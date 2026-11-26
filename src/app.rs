@@ -7395,7 +7395,7 @@ impl App {
             Tab::Issues,
             Self::issue_filter_values,
         );
-        self.retain_queue_table_issues(&mut list);
+        self.retain_queue_issues(self.dashboard.queue_table, &mut list);
         list
     }
 
@@ -7700,7 +7700,7 @@ impl App {
             Tab::MergeRequests,
             Self::mr_filter_values,
         );
-        self.retain_queue_table_mrs(&mut list);
+        self.retain_queue_mrs(self.dashboard.queue_table, &mut list);
         list
     }
 

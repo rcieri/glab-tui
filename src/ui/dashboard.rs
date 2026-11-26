@@ -182,7 +182,7 @@ pub(crate) fn render_tab_dashboard(
     let cards = app.dashboard_cards();
     let grid = card_grid(inner, cards.len());
     app.dashboard.grid_columns.set(grid.columns);
-    let is_table_open = app.dashboard.queue_table.is_some();
+    let is_table_open = app.shown_queue().is_some();
     if ctx.focus == DashboardFocus::List && !grid.shows_list {
         if is_table_open {
             return Some((inner, item_list_title(&ctx)));
@@ -227,8 +227,10 @@ pub(crate) fn render_tab_dashboard(
     None
 }
 
-/// The Dashboard with the open queue listed in its tab's own table below
-/// the cards, and that tab's preview beside them.
+/// The Dashboard with the shown queue listed in its tab's own table below
+/// the cards. Once `Enter` opened it, the table has the tab's keys and its
+/// preview beside it. Before, it only previews the selected queue row, with
+/// no row highlighted.
 pub(crate) fn render_queue_table(
     f: &mut Frame,
     render: &RenderCtx<'_>,
@@ -238,29 +240,53 @@ pub(crate) fn render_queue_table(
     block: Block,
 ) {
     let [area, detail_rect] = areas;
+    let is_open = app.dashboard.queue_table.is_some();
     let slot = render_tab_dashboard(f, render, app, area, block);
-    app.dashboard.queue_table_area = slot.as_ref().map(|(list_area, _)| *list_area);
+    app.dashboard.queue_table_area = slot
+        .as_ref()
+        .filter(|_| is_open)
+        .map(|(list_area, _)| *list_area);
     let Some((list_area, title)) = slot else {
         return;
     };
     let count = match table {
-        QueueTable::Mrs(_) => app.filtered_mrs().len(),
-        QueueTable::Issues(_) => app.filtered_issues().len(),
+        QueueTable::Mrs(_) => {
+            let mut mrs = app.filtered_mrs();
+            app.retain_queue_mrs(Some(table), &mut mrs);
+            mrs.len()
+        }
+        QueueTable::Issues(_) => {
+            let mut issues = app.filtered_issues();
+            app.retain_queue_issues(Some(table), &mut issues);
+            issues.len()
+        }
     };
     let theme = &render.theme;
+    let hint = if is_open {
+        QUEUE_TABLE_HINT
+    } else {
+        focus_hint(app.dashboard.focus)
+    };
     let list_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.border_focused))
+        .border_style(Style::default().fg(if is_open {
+            theme.border_focused
+        } else {
+            theme.border
+        }))
         .title(Span::styled(
             format!(" {title} · {count} "),
             Style::default()
                 .fg(theme.header_fg)
                 .add_modifier(Modifier::BOLD),
         ))
-        .title(
-            Line::styled(QUEUE_TABLE_HINT, Style::default().fg(theme.text_muted)).right_aligned(),
-        );
+        .title(Line::styled(hint, Style::default().fg(theme.text_muted)).right_aligned());
+    let state = match table {
+        QueueTable::Mrs(_) => &mut app.mrs.state,
+        QueueTable::Issues(_) => &mut app.issues.state,
+    };
+    let kept_state = (!is_open).then(|| std::mem::take(state));
     match table {
         QueueTable::Mrs(_) => super::tabs::render_tab_merge_requests(
             f,
@@ -273,6 +299,22 @@ pub(crate) fn render_queue_table(
         QueueTable::Issues(_) => {
             super::tabs::render_tab_issues(f, render, app, list_area, detail_rect, list_block)
         }
+    }
+    if let Some(kept_state) = kept_state {
+        match table {
+            QueueTable::Mrs(_) => app.mrs.state = kept_state,
+            QueueTable::Issues(_) => app.issues.state = kept_state,
+        }
+    }
+}
+
+/// The keys the item list's border names at each focus level.
+fn focus_hint(focus: DashboardFocus) -> &'static str {
+    match focus {
+        DashboardFocus::Tab => " Enter navigate the cards ",
+        DashboardFocus::Cards => " h/j/k/l move · Enter open card · Esc leave ",
+        DashboardFocus::Rows => " j/k pick · Enter list · Esc cards ",
+        DashboardFocus::List => " Enter open · Esc back ",
     }
 }
 
@@ -1095,12 +1137,7 @@ fn render_item_list(f: &mut Frame, ctx: &Context, area: Rect) {
     let (theme, app) = (ctx.theme, ctx.app);
     let items = app.dashboard_items_for(ctx.selected.as_ref(), ctx.now);
     let is_focused = ctx.focus == DashboardFocus::List;
-    let hint = match ctx.focus {
-        DashboardFocus::Tab => " Enter navigate the cards ",
-        DashboardFocus::Cards => " h/j/k/l move · Enter open card · Esc leave ",
-        DashboardFocus::Rows => " j/k pick · Enter list · Esc cards ",
-        DashboardFocus::List => " Enter open · Esc back ",
-    };
+    let hint = focus_hint(ctx.focus);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)

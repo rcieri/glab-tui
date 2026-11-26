@@ -541,7 +541,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 .add_modifier(Modifier::BOLD),
         );
 
-    if let Some(table) = app.dashboard.queue_table {
+    if let Some(table) = app.shown_queue() {
         dashboard::render_queue_table(
             f,
             ctx,

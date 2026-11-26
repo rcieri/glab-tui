@@ -508,9 +508,24 @@ impl App {
         }
     }
 
-    /// Keeps only the MRs/PRs of the open queue table, if it lists MRs/PRs.
-    pub fn retain_queue_table_mrs(&self, mrs: &mut Vec<&MergeRequest>) {
-        let Some(QueueTable::Mrs(queue)) = self.dashboard.queue_table else {
+    /// The queue whose rows the MRs/PRs or Issues table shows: the open
+    /// queue table, or on the Dashboard the selected queue row, previewed
+    /// in the same table before `Enter` opens it.
+    pub fn shown_queue(&self) -> Option<QueueTable> {
+        if self.dashboard.queue_table.is_some() {
+            return self.dashboard.queue_table;
+        }
+        if self.active_tab != Tab::Dashboard {
+            return None;
+        }
+        self.dashboard_selected_row(self.dashboard_now())
+            .as_ref()
+            .and_then(QueueTable::of_row)
+    }
+
+    /// Keeps only the MRs/PRs of `queue`, if it lists MRs/PRs.
+    pub fn retain_queue_mrs(&self, queue: Option<QueueTable>, mrs: &mut Vec<&MergeRequest>) {
+        let Some(QueueTable::Mrs(queue)) = queue else {
             return;
         };
         let (now, signed_in) = (self.dashboard_now(), self.dashboard_signed_in_user());
@@ -518,9 +533,9 @@ impl App {
         mrs.retain(|mr| queue.holds(mr, person, signed_in, now));
     }
 
-    /// Keeps only the issues of the open queue table, if it lists issues.
-    pub fn retain_queue_table_issues(&self, issues: &mut Vec<&Issue>) {
-        let Some(QueueTable::Issues(queue)) = self.dashboard.queue_table else {
+    /// Keeps only the issues of `queue`, if it lists issues.
+    pub fn retain_queue_issues(&self, queue: Option<QueueTable>, issues: &mut Vec<&Issue>) {
+        let Some(QueueTable::Issues(queue)) = queue else {
             return;
         };
         let (now, person) = (self.dashboard_now(), self.dashboard_person());

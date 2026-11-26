@@ -555,6 +555,24 @@ pub fn gh_state_from_fields(
     (Some(approval), Some(mergeability))
 }
 
+/// GitHub drops a reviewer from `reviewRequests` once they review and adds
+/// them back when the author asks again, so being listed there means a
+/// review is owed now, whatever reviews they left before.
+fn reopen_requested_review(
+    approval: Option<&mut crate::domain::mr_state::ApprovalState>,
+    reviewers: &[crate::domain::mr::Reviewer],
+    current_user: Option<&str>,
+) {
+    let Some(approval) = approval else {
+        return;
+    };
+    let is_requested =
+        current_user.is_some_and(|me| reviewers.iter().any(|r| !r.is_team && r.username == me));
+    if is_requested {
+        approval.you_reviewed = false;
+    }
+}
+
 /// The authenticated GitHub login, resolved at most once per process.
 ///
 /// Process-global rather than a field on `GhBackend`: `GitlabClient::clone`
@@ -2194,7 +2212,7 @@ impl Backend for GhBackend {
                             &gp.latest_reviews
                         };
                         let reviews_summary = split_review_authors(raw_reviews);
-                        let (approval, mergeability) = gh_state_from_fields(
+                        let (mut approval, mergeability) = gh_state_from_fields(
                             gp.review_decision.as_deref(),
                             gp.mergeable.as_deref(),
                             gp.merge_state_status.as_deref(),
@@ -2206,6 +2224,7 @@ impl Backend for GhBackend {
                             .iter()
                             .filter_map(requested_reviewer)
                             .collect();
+                        reopen_requested_review(approval.as_mut(), &reviewers, me);
                         let related_issues = gp.closing_issues_references.map(|refs| {
                             if refs.is_empty() {
                                 crate::domain::mr::RelatedIssuesState::Empty
@@ -5274,6 +5293,27 @@ mod tests {
             Some("octocat"),
         );
         assert!(approval.unwrap().you_reviewed);
+    }
+
+    #[test]
+    fn a_review_requested_again_after_you_reviewed_is_owed_again() {
+        let (mut approval, _) = gh_state_from_fields(
+            None,
+            Some("MERGEABLE"),
+            Some("CLEAN"),
+            &LatestReviews {
+                authors: vec!["octocat".to_string()],
+                approvers: vec![],
+                has_changes_requested: false,
+            },
+            Some("octocat"),
+        );
+        let reviewers = [crate::domain::mr::Reviewer {
+            username: "octocat".to_string(),
+            is_team: false,
+        }];
+        reopen_requested_review(approval.as_mut(), &reviewers, Some("octocat"));
+        assert!(!approval.expect("review state").you_reviewed);
     }
 
     #[test]

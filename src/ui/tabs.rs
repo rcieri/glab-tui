@@ -1880,7 +1880,7 @@ pub(crate) fn render_tab_jobs(
                     j.needs().join(", ")
                 };
                 row_cells.push(Cell::from(Span::styled(
-                    truncate(&sanitize_untrusted(&needs_str), 25),
+                    truncate(&needs_str, 25),
                     Style::default().fg(theme.text_muted),
                 )));
             }
@@ -4197,7 +4197,97 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pipeline_name_behind_a_long_escape_sequence_is_still_drawn() {
+        let mut terminal = Terminal::new(TestBackend::new(200, 12)).unwrap();
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.active_tab = Tab::Pipelines;
+        app.enabled_columns
+            .insert(Tab::Pipelines, ["ID", "Name"].map(String::from).into());
+        let name = "\u{1b}]8;;https://example.com/a/long/link/target\u{1b}\\build-and-test";
+        app.pipelines.items = serde_json::from_value(serde_json::json!([
+            { "id": 1, "status": "success", "ref": "main", "updated_at": "", "name": name }
+        ]))
+        .unwrap();
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_tab_pipelines(
+                    f,
+                    ctx,
+                    &mut app,
+                    Rect::new(0, 0, area.width, 6),
+                    Rect::new(0, 6, area.width, 6),
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rows = buffer_rows(&terminal);
+        let row = rows
+            .iter()
+            .find(|row| row.contains("#1"))
+            .unwrap_or_else(|| panic!("no pipeline row in {rows:#?}"));
+        assert!(row.contains("build-and-test"), "{row:?}");
+    }
+
     type TabRenderer = fn(&mut Frame, &RenderCtx<'_>, &mut App, Rect, Rect, Block<'_>);
+
+    #[test]
+    fn release_name_behind_an_escape_sequence_longer_than_the_cut_is_still_drawn() {
+        let mut terminal = Terminal::new(TestBackend::new(160, 20)).unwrap();
+        let mut app = App::default();
+        app.active_tab = Tab::Releases;
+        let link = format!("https://example.com/{}", "x".repeat(100));
+        app.releases
+            .set_items(vec![crate::domain::releases::Release {
+                name: format!("\u{1b}]8;;{link}\u{1b}\\v1.2.3 release"),
+                tag_name: "v1.2.3".to_string(),
+                released_at: String::new(),
+                description: None,
+                author_name: None,
+                commit_id: None,
+                commit_title: None,
+                assets_link: None,
+                project_path: String::new(),
+            }]);
+        app.sync_list_views();
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_tab_releases(
+                    f,
+                    ctx,
+                    &mut app,
+                    Rect::new(0, 0, area.width, 10),
+                    Rect::new(0, 10, area.width, 10),
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rows = buffer_rows(&terminal);
+        let row = rows
+            .iter()
+            .find(|row| row.contains("v1.2.3 "))
+            .unwrap_or_else(|| panic!("no release row in {rows:#?}"));
+        assert!(row.contains("v1.2.3 release"), "{row:?}");
+    }
 
     #[test]
     fn render_tab_environments_strips_escape_sequences_from_url() {

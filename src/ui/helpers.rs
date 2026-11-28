@@ -366,7 +366,7 @@ pub(crate) fn append_stage_summaries(
         };
         text.push(Line::from(vec![
             Span::styled(
-                format!("{:15} ", truncate(&sanitize_untrusted(&s.name), 15)),
+                format!("{:15} ", truncate(&s.name, 15)),
                 Style::default().fg(ctx.theme.text_normal),
             ),
             Span::styled(
@@ -393,7 +393,6 @@ pub(crate) fn append_job_summaries(
     theme: &Theme,
 ) {
     for job in jobs {
-        let name = sanitize_untrusted(job.name());
         let status = sanitize_untrusted(job.status());
         let status_color = match status.as_ref() {
             "success" => theme.green,
@@ -413,7 +412,7 @@ pub(crate) fn append_job_summaries(
         };
         text.push(Line::from(vec![
             Span::styled(
-                format!("{} ", truncate(&name, 24)),
+                format!("{} ", truncate(job.name(), 24)),
                 Style::default().fg(theme.text_normal),
             ),
             Span::styled(

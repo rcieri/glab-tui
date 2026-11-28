@@ -8457,7 +8457,7 @@ impl App {
         match col {
             "ID" => vec![item.id().to_string()],
             "Stage" => vec![item.stage().to_string()],
-            "Status" => vec![Self::pipeline_status_display(item.status()).to_string()],
+            "Status" => vec![crate::domain::pipelines::status_display(item.status()).to_string()],
             "Name" => vec![item.name().to_string()],
             "Matrix" => vec![item.matrix().map(|m| m.to_string()).unwrap_or_default()],
             "Runner" => vec![item.runner().unwrap_or("-").to_string()],
@@ -9268,28 +9268,6 @@ impl App {
         self.key_buffer.expire(std::time::Instant::now(), timeout);
     }
 
-    /// Canonicalise a saved filter value to the display string that
-    /// `mr_filter_values` / issue filter functions now produce.
-    ///
-    /// Older config files stored lowercase API values ("opened", "Draft", …).
-    /// After the display-alignment change those no longer appear in the
-    /// filter-value sets, so this mapping keeps pre-existing filters working.
-    /// Maps raw API pipeline/job status strings to the uppercase display text
-    /// shown in the table cell (e.g. `"success"` → `"SUCCESS"`, `"canceled"` → `"CANCEL"`).
-    fn pipeline_status_display(raw: &str) -> &str {
-        match raw {
-            "success" => "SUCCESS",
-            "failed" => "FAILED",
-            "running" => "RUNNING",
-            "canceled" | "cancelled" => "CANCEL",
-            "pending" => "PENDING",
-            "skipped" => "SKIP",
-            "manual" => "MANUAL",
-            "created" | "waiting_for_resource" | "preparing" => "PENDING",
-            other => other,
-        }
-    }
-
     /// Filter values for one Pipelines column.
     ///
     /// Single source of truth for the column-filter picker, `filtered_pipelines`,
@@ -9314,7 +9292,7 @@ impl App {
                 }
             }
             "ID" => vec![item.id().to_string()],
-            "Status" => vec![Self::pipeline_status_display(item.status()).to_string()],
+            "Status" => vec![crate::domain::pipelines::status_display(item.status()).to_string()],
             "Ref" => {
                 let raw = item.ref_branch().to_string();
                 let display = crate::utils::format::format_ref(&raw);
@@ -9344,6 +9322,12 @@ impl App {
         }
     }
 
+    /// Canonicalise a saved filter value to the display string that
+    /// `mr_filter_values` / issue filter functions now produce.
+    ///
+    /// Older config files stored lowercase API values ("opened", "Draft", …).
+    /// After the display-alignment change those no longer appear in the
+    /// filter-value sets, so this mapping keeps pre-existing filters working.
     fn normalize_filter_value(v: &str) -> &str {
         match v {
             // State
@@ -9379,8 +9363,8 @@ impl App {
             "manual" => "MANUAL",
             // Todos state
             "unread" | "done" => {
-                // "unread"→"NEW", "done"→"READ" — handled via pipeline_status_display
-                // but normalize maps them too for saved-filter compat
+                // Saved raw "unread"/"done" filters become "NEW"/"READ",
+                // the words `todo_filter_values` gives the State column
                 if v == "unread" { "NEW" } else { "READ" }
             }
             // Runners Active: bool strings saved before the YES/NO cell text

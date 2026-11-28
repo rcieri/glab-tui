@@ -7254,8 +7254,8 @@ impl App {
             if let Some(cols) = &pane.columns {
                 let col_set: std::collections::HashSet<String> = cols.iter().cloned().collect();
                 self.enabled_columns.insert(tab, col_set);
-                // Every list saved before columns could be reordered was
-                // sorted alphabetically, so a sorted list carries no order.
+                // A save writes a tab without a stored order as its enabled
+                // columns sorted, so a sorted list carries no order.
                 if cols.is_sorted() {
                     self.column_order.remove(&tab);
                 } else {

@@ -1,9 +1,10 @@
-//! End-to-end coverage for the generic list-tab model on the Runners,
+//! End-to-end coverage for the generic list-tab model on the Jobs, Runners,
 //! Releases, Branches and Environments tabs: exact rendered cells, search
-//! running through the cached view, and search reaching the Release Notes
-//! column under the label the table shows.
+//! running through the cached view, search reaching the Release Notes
+//! column under the label the table shows, and the Jobs columns only one
+//! host has.
 
-use crate::TestSession;
+use crate::{Sandbox, TestSession};
 
 #[test]
 fn runners_tab_renders_typed_columns_and_filters_through_the_view() {
@@ -70,4 +71,57 @@ fn branches_tab_shows_flag_badges_from_typed_columns() {
     session
         .wait_for_screen_without("main", 5000)
         .expect("search must filter the branches view");
+}
+
+/// Every Jobs column enabled, the host-only ones of both hosts included.
+const JOBS_WITH_EVERY_COLUMN: &str = "active_tab = \"jobs\"\n[jobs]\ncolumns = \
+    [\"ID\", \"Stage\", \"Status\", \"Name\", \"Runner\", \"Needs\"]\n";
+
+fn jobs_session(is_github: bool, envs: &[(&str, &str)]) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), JOBS_WITH_EVERY_COLUMN).unwrap();
+    TestSession::launch(sandbox, 24, 140, envs)
+}
+
+#[test]
+fn gitlab_jobs_tab_leaves_out_the_github_only_columns_and_searches_through_the_view() {
+    // The mock lists two jobs, rspec and rubocop.
+    let mut session = jobs_session(false, &[("TEST_GLAB_FAILED_JOBS", "1")]);
+    session
+        .wait_for_screen_contains("rubocop", 15000)
+        .expect("the jobs fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("Stage"), "Stage header missing: {screen}");
+    assert!(
+        !screen.contains("Runner") && !screen.contains("Needs"),
+        "GitHub-only columns drawn on GitLab: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"rubocop");
+    session
+        .wait_for_screen_without("rspec", 5000)
+        .expect("search must filter the jobs view");
+}
+
+#[test]
+fn github_jobs_tab_leaves_out_the_gitlab_only_stage_column_and_searches_through_the_view() {
+    let mut session = jobs_session(true, &[]);
+    session
+        .wait_for_screen_contains("rspec", 15000)
+        .expect("the jobs fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("Runner"), "Runner header missing: {screen}");
+    assert!(
+        !screen.contains("Stage"),
+        "the GitLab-only Stage column drawn on GitHub: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"no such job");
+    session
+        .wait_for_screen_without("rspec", 5000)
+        .expect("search must filter the jobs view");
 }

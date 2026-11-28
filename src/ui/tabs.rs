@@ -1698,7 +1698,7 @@ pub(crate) fn render_tab_jobs(
     let header_style = ctx.header_style();
     let theme = &ctx.theme;
     let icons = ctx.icons;
-    if app.jobs.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.jobs.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading jobs...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -1717,277 +1717,25 @@ pub(crate) fn render_tab_jobs(
                 .style(Style::default().fg(theme.text_muted)),
             detail_rect,
         );
-    } else if !app.jobs.items.is_empty() {
-        let mut filtered_jobs = App::filtered_jobs_list(
-            &app.jobs.items,
-            &app.search_query,
-            &app.enabled_columns,
-            app.group_ascending.get(&Tab::Jobs).copied().unwrap_or(true),
-            app.group_by_column.get(&Tab::Jobs).unwrap_or(&None),
-        );
-        App::apply_column_filters(
-            &mut filtered_jobs,
-            &app.column_filters,
-            Tab::Jobs,
-            App::job_filter_values,
-        );
-
-        let permutation = app.column_permutation(Tab::Jobs);
-        let shown = app.shown_columns(Tab::Jobs);
-        let rows = filtered_jobs.iter().enumerate().map(|(i, j)| {
-            let (matrix_display, status_text_display, status_color_display, status_bg_display) = {
-                let (status_text, status_color, bg_color) = match j.status() {
-                    "success" => (
-                        format!("{} SUCCESS", icons.status_success),
-                        theme.green,
-                        theme.green_bg,
-                    ),
-                    "failed" => (
-                        format!("{} FAILED", icons.status_failed),
-                        theme.red,
-                        theme.red_bg,
-                    ),
-                    "running" => (
-                        format!("{} RUNNING", icons.status_running),
-                        theme.blue,
-                        theme.blue_bg,
-                    ),
-                    "canceled" => (
-                        format!("{} CANCEL", icons.status_canceled),
-                        theme.text_muted,
-                        theme.inactive_bg,
-                    ),
-                    "pending" => (
-                        format!("{} PENDING", icons.status_pending),
-                        theme.yellow,
-                        theme.yellow_bg,
-                    ),
-                    "skipped" => (
-                        format!("{} SKIP", icons.status_skipped),
-                        theme.text_muted,
-                        theme.inactive_bg,
-                    ),
-                    "manual" => (
-                        format!("{} MANUAL", icons.status_manual),
-                        theme.text_muted,
-                        theme.inactive_bg,
-                    ),
-                    "preparing" => (
-                        format!("{} PREPARE", icons.status_pending),
-                        theme.yellow,
-                        theme.yellow_bg,
-                    ),
-                    _ => (
-                        format!("{} UNKNOWN", icons.status_unknown),
-                        theme.text_muted,
-                        theme.inactive_bg,
-                    ),
-                };
-                let m_str = if let Some(m) = j.matrix() {
-                    format!("{} [{}]", icons.matrix_variant, m)
-                } else {
-                    String::new()
-                };
-                (m_str, status_text, status_color, bg_color)
-            };
-
-            let is_job_selected = Some(i) == app.jobs.state.selected();
-            let is_checked = app.selected_jobs.contains(&j.id());
-            let status_bg = if is_job_selected {
-                theme.highlight_bg
-            } else {
-                status_bg_display
-            };
-
-            let matrix_str = matrix_display;
-            let status_text = status_text_display;
-            let status_color = status_color_display;
-            let mut row_cells = Vec::new();
-            if shown.contains("ID") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &format!("#{}", j.id()),
-                    &app.search_query,
-                    is_job_selected,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Stage") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    j.stage(),
-                    &app.search_query,
-                    is_job_selected,
-                    is_checked,
-                    Style::default().fg(theme.purple),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Status") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &status_text,
-                    &app.search_query,
-                    is_job_selected,
-                    is_checked,
-                    Style::default()
-                        .fg(status_color)
-                        .bg(status_bg)
-                        .add_modifier(Modifier::BOLD),
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Name") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    j.name(),
-                    &app.search_query,
-                    is_job_selected,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Matrix") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &matrix_str,
-                    &app.search_query,
-                    is_job_selected,
-                    is_checked,
-                    Style::default().fg(theme.text_muted),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Runner") {
-                let runner_str = j.runner().unwrap_or("-");
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(runner_str, 20),
-                    &app.search_query,
-                    is_job_selected,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Needs") {
-                let needs_str = if j.needs().is_empty() {
-                    "-".to_string()
-                } else {
-                    j.needs().join(", ")
-                };
-                row_cells.push(Cell::from(Span::styled(
-                    truncate(&sanitize_untrusted(&needs_str), 25),
-                    Style::default().fg(theme.text_muted),
-                )));
-            }
-            if shown.contains("Duration") {
-                let dur_str = match j.duration_seconds() {
-                    Some(d) => format!("{}m {}s", d / 60, d % 60),
-                    None => "-".to_string(),
-                };
-                row_cells.push(Cell::from(Span::styled(
-                    dur_str,
-                    Style::default().fg(theme.text_normal),
-                )));
-            }
-            let row_style = if is_job_selected {
-                Style::default().bg(theme.highlight_bg)
-            } else {
-                Style::default()
-            };
-            let bar_cell = Cell::from(ratatui::text::Span::styled(
-                " ",
-                if is_checked {
-                    Style::default().bg(theme.checked_bg)
-                } else {
-                    Style::default()
-                },
-            ));
-            let mut row_cells = crate::column_order::permute(row_cells, &permutation);
-            row_cells.insert(0, bar_cell);
-            Row::new(row_cells).style(row_style).height(1)
-        });
-
-        let mut header_cells = Vec::new();
-        let mut widths = Vec::new();
-
-        header_cells.push(Cell::from(""));
-        widths.push(Constraint::Length(1));
-
-        let sort = app.sort_for(Tab::Jobs);
-        let header_line = |name: &str| Line::from(sort_header_label(name, sort, icons));
-        let header = |name: &str| Cell::from(header_line(name));
-
-        if shown.contains("ID") {
-            header_cells.push(header("ID"));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("Stage") {
-            header_cells.push(header("Stage"));
-            widths.push(Constraint::Length(14));
-        }
-        if shown.contains("Status") {
-            header_cells.push(Cell::from(
-                header_line("Status").alignment(Alignment::Center),
-            ));
-            widths.push(Constraint::Length(12));
-        }
-        if shown.contains("Name") {
-            header_cells.push(header("Name"));
-            widths.push(Constraint::Fill(1));
-        }
-        if shown.contains("Matrix") {
-            header_cells.push(header("Matrix"));
-            widths.push(Constraint::Length(20));
-        }
-        if shown.contains("Runner") {
-            header_cells.push(header("Runner"));
-            widths.push(Constraint::Length(18));
-        }
-        if shown.contains("Needs") {
-            header_cells.push(header("Needs"));
-            widths.push(Constraint::Length(14));
-        }
-        if shown.contains("Duration") {
-            header_cells.push(header("Duration"));
-            widths.push(Constraint::Length(14));
-        }
-
-        let header_cells = crate::column_order::permute_after(header_cells, 1, &permutation);
-        let widths = crate::column_order::permute_after(widths, 1, &permutation);
-
+    } else if !app.jobs.items().is_empty() {
         let kind = ctx.kind;
         let jobs_title = Tab::Jobs.title(kind, ctx.icons);
-        let table = Table::new(rows, widths)
-            .header(Row::new(header_cells).style(header_style).height(1))
-            .block(main_block.clone().title(format!(" {jobs_title} ")))
-            .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", icons.highlight_arrow));
-
-        let mut state = app.jobs.state;
-        let filtered_count = filtered_jobs.len();
-        if filtered_count > 0 {
-            if let Some(sel) = state.selected()
-                && sel >= filtered_count
-            {
-                state.select(Some(filtered_count.saturating_sub(1)));
-            }
-        } else {
-            state.select(None);
-        }
-        f.render_stateful_widget(table, content_area, &mut state);
-        app.jobs.state = state;
+        app.jobs.render(
+            f,
+            content_area,
+            TableContext {
+                block: main_block.clone().title(format!(" {jobs_title} ")),
+                header_style,
+                highlight_style: ctx.highlight_style(),
+                theme,
+                icons,
+                query: &app.search_query,
+                is_checked: Some(&|job| app.selected_jobs.contains(&job.id())),
+            },
+        );
 
         let shows_trace = app.job_trace_loading || app.job_trace.is_some();
-        let selected_job = app
-            .jobs
-            .state
-            .selected()
-            .and_then(|selected| filtered_jobs.get(selected).copied());
+        let selected_job = app.jobs.cursor_row();
         if shows_trace {
             let header = selected_job.map(|job| {
                 crate::entity_editor::build_job_document(job, InspectorContent::Empty(""))
@@ -2032,7 +1780,7 @@ pub(crate) fn render_tab_jobs(
                 render_job_trace(f, app, trace_rect, theme);
             }
         } else {
-            let summary = InspectorContent::Custom(job_summary_lines(ctx, &app.jobs.items));
+            let summary = InspectorContent::Custom(job_summary_lines(ctx, app.jobs.items()));
             let document = match selected_job {
                 Some(job) => crate::entity_editor::build_job_document(job, summary),
                 None => EntityDocument {
@@ -3664,7 +3412,7 @@ mod tests {
 
     fn jobs_app_showing_trace(trace: crate::domain::job_trace::JobTrace) -> App {
         let mut app = App::default();
-        app.jobs.items = vec![crate::domain::pipelines::Job {
+        app.jobs.set_items(vec![crate::domain::pipelines::Job {
             id: 1,
             status: "success".to_string(),
             stage: "test".to_string(),
@@ -3673,7 +3421,7 @@ mod tests {
             duration_seconds: None,
             runner: None,
             ..Default::default()
-        }];
+        }]);
         app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(trace));
         app
     }
@@ -3736,9 +3484,11 @@ mod tests {
     fn render_tab_jobs_shows_the_selected_jobs_metadata_above_its_trace() {
         let trace = crate::domain::job_trace::JobTrace::from_read(b"first part\n", false);
         let mut app = jobs_app_showing_trace(trace);
-        app.jobs.items[0].runner = Some("gitlab-runner-7".to_string());
-        app.jobs.items[0].web_url = Some("https://gitlab.com/o/r/-/jobs/1".to_string());
-        app.jobs.state.select(Some(0));
+        app.jobs.update(&1, |job| {
+            job.runner = Some("gitlab-runner-7".to_string());
+            job.web_url = Some("https://gitlab.com/o/r/-/jobs/1".to_string());
+        });
+        app.jobs.select(&1);
         let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -3790,9 +3540,11 @@ mod tests {
     fn render_tab_jobs_header_keeps_a_wrapped_url_in_the_side_pane() {
         let trace = crate::domain::job_trace::JobTrace::from_read(b"first part\n", false);
         let mut app = jobs_app_showing_trace(trace);
-        app.jobs.items[0].runner = Some("gitlab-runner-7".to_string());
-        app.jobs.items[0].web_url = Some("https://gitlab.com/o/r/-/jobs/1".to_string());
-        app.jobs.state.select(Some(0));
+        app.jobs.update(&1, |job| {
+            job.runner = Some("gitlab-runner-7".to_string());
+            job.web_url = Some("https://gitlab.com/o/r/-/jobs/1".to_string());
+        });
+        app.jobs.select(&1);
         let mut terminal = Terminal::new(TestBackend::new(45, 40)).unwrap();
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -3920,7 +3672,7 @@ mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.jobs.items = vec![crate::domain::pipelines::Job {
+        app.jobs.set_items(vec![crate::domain::pipelines::Job {
             id: 1,
             status: "success".to_string(),
             stage: "test".to_string(),
@@ -3933,11 +3685,13 @@ mod tests {
                 "\u{9b}2Jlint".to_string(),
             ],
             ..Default::default()
-        }];
+        }]);
         app.enabled_columns
             .entry(Tab::Jobs)
             .or_default()
             .insert("Needs".to_string());
+        app.active_tab = Tab::Jobs;
+        app.sync_list_views();
 
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -4124,10 +3878,12 @@ mod tests {
                         .unwrap();
                     }
                     Tab::Jobs => {
-                        app.jobs.items = serde_json::from_value(serde_json::json!([
-                            { "id": 1, "status": "success", "stage": "build", "name": CELL }
-                        ]))
-                        .unwrap();
+                        app.jobs.set_items(
+                            serde_json::from_value(serde_json::json!([
+                                { "id": 1, "status": "success", "stage": "build", "name": CELL }
+                            ]))
+                            .unwrap(),
+                        );
                     }
                     Tab::Todos => {
                         app.todos.items = vec![crate::domain::notifications::Notification {
@@ -4143,6 +3899,7 @@ mod tests {
                     }
                     _ => unreachable!("{tab:?} has no renderer in this test"),
                 }
+                app.sync_list_views();
 
                 let icons = std::sync::Arc::clone(&app.icons);
                 let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);

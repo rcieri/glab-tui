@@ -9,6 +9,7 @@
 
 pub mod branches;
 pub mod environments;
+pub mod jobs;
 pub mod releases;
 pub mod runners;
 
@@ -265,6 +266,15 @@ impl<C: ColumnDef> ListTab<C> {
                 let pos = self.cursor_pos.unwrap_or(0).min(self.view.len() - 1);
                 self.move_cursor_to(pos);
             }
+        }
+    }
+
+    /// Select the row with `key`, if a row has it. The next refresh finds
+    /// its place in the view.
+    pub fn select(&mut self, key: &<C::Row as Row>::Key) {
+        if self.get(key).is_some() {
+            self.cursor = Some(key.clone());
+            self.spec = None;
         }
     }
 

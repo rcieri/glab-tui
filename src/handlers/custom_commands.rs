@@ -509,7 +509,7 @@ fn targets(app: &App, pane: CommandPane) -> Result<Selection, String> {
             } else {
                 let mut loaded: Vec<_> = app
                     .jobs
-                    .items
+                    .items()
                     .iter()
                     .filter(|job| app.selected_jobs.contains(&job.id))
                     .collect();
@@ -1219,13 +1219,13 @@ mod tests {
     fn job_values_come_from_the_highlighted_row() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.jobs.items = vec![
+        app.jobs.set_items(vec![
             job(
                 serde_json::json!({"id": 5, "status": "success", "stage": "build", "name": "compile"}),
             ),
             job(serde_json::json!({"id": 6, "status": "failed", "stage": "test", "name": "rspec"})),
-        ];
-        app.jobs.state.select(Some(1));
+        ]);
+        app.jobs.select(&6);
 
         let values = single_values(&app, CommandPane::Jobs).unwrap();
         assert_eq!(
@@ -1242,12 +1242,12 @@ mod tests {
     fn selected_jobs_each_get_a_run_in_id_order_and_vanished_ones_are_reported() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.jobs.items = vec![
+        app.jobs.set_items(vec![
             job(serde_json::json!({"id": 30, "status": "failed", "stage": "test", "name": "c"})),
             job(serde_json::json!({"id": 10, "status": "failed", "stage": "test", "name": "a"})),
             job(serde_json::json!({"id": 20, "status": "success", "stage": "test", "name": "b"})),
-        ];
-        app.jobs.state.select(Some(2));
+        ]);
+        app.jobs.select(&20);
         app.selected_jobs = [30, 10, 99].into_iter().collect();
 
         let selection = targets(&app, CommandPane::Jobs).unwrap();
@@ -1264,10 +1264,10 @@ mod tests {
     fn github_job_has_no_stage_to_pass() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.jobs.items = vec![job(
+        app.jobs.set_items(vec![job(
             serde_json::json!({"id": 7, "status": "success", "stage": "", "name": "lint"}),
-        )];
-        app.jobs.state.select(Some(0));
+        )]);
+        app.jobs.select(&7);
 
         let values = single_values(&app, CommandPane::Jobs).unwrap();
         assert_eq!(
@@ -1280,11 +1280,11 @@ mod tests {
     fn group_scope_job_takes_its_repo_name_from_the_web_url() {
         let mut app = App::default();
         app.scope = Scope::Group("acme".to_string());
-        app.jobs.items = vec![job(serde_json::json!({
+        app.jobs.set_items(vec![job(serde_json::json!({
             "id": 8, "status": "failed", "stage": "test", "name": "rspec",
             "web_url": "https://gitlab.com/acme/sub/tool/-/jobs/8"
-        }))];
-        app.jobs.state.select(Some(0));
+        }))]);
+        app.jobs.select(&8);
 
         let values = single_values(&app, CommandPane::Jobs).unwrap();
         assert_eq!(
@@ -1297,10 +1297,10 @@ mod tests {
     fn matrix_job_passes_the_name_the_api_reported() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.jobs.items = vec![job(serde_json::json!({
+        app.jobs.set_items(vec![job(serde_json::json!({
             "id": 9, "status": "failed", "stage": "test", "name": "rspec: [3.2, pg]"
-        }))];
-        app.jobs.state.select(Some(0));
+        }))]);
+        app.jobs.select(&9);
 
         let values = single_values(&app, CommandPane::Jobs).unwrap();
         assert_eq!(

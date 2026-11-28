@@ -18,6 +18,7 @@ use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::templates::TemplateKind;
 use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
+use crate::ui::list_tab::jobs::JobColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::{
@@ -259,19 +260,7 @@ impl Tab {
                 cols.extend(["Actor", "Created", "Duration", "Ref"]);
                 cols
             }
-            Tab::Jobs => {
-                let mut cols = vec!["ID"];
-                if !kind.is_github() {
-                    cols.push("Stage");
-                }
-                cols.extend(["Status", "Name", "Matrix"]);
-                if kind.is_github() {
-                    cols.push("Runner");
-                    cols.push("Needs");
-                }
-                cols.push("Duration");
-                cols
-            }
+            Tab::Jobs => column_labels::<JobColumn>(kind),
             Tab::Runners => column_labels::<RunnerColumn>(kind),
             Tab::Releases => column_labels::<ReleaseColumn>(kind),
             Tab::Todos => vec!["State", "Project", "Type", "ID", "Title", "Updated"],
@@ -325,13 +314,7 @@ impl Tab {
                 }
                 cols
             }
-            Tab::Jobs => {
-                if kind.is_github() {
-                    vec!["Name", "Status", "Runner", "Duration"]
-                } else {
-                    vec!["ID", "Stage", "Status", "Name", "Matrix"]
-                }
-            }
+            Tab::Jobs => default_column_labels::<JobColumn>(kind),
             Tab::Runners => default_column_labels::<RunnerColumn>(kind),
             Tab::Releases => default_column_labels::<ReleaseColumn>(kind),
             Tab::Todos => vec!["State", "Project", "Type", "ID", "Title", "Updated"],
@@ -4609,7 +4592,7 @@ pub struct App {
     /// `switch_repo_paths`.
     pub switch_repo_groups: std::collections::HashSet<String>,
     pub page_size_input: String,
-    pub jobs: StatefulTable<crate::domain::pipelines::Job>,
+    pub jobs: ListTab<JobColumn>,
     pub detail_scroll: u16,
     pub selected_pipelines: std::collections::HashSet<u64>,
     pub selected_jobs: std::collections::HashSet<u64>,
@@ -4821,7 +4804,7 @@ impl App {
             switch_repo_paths: std::collections::HashMap::new(),
             switch_repo_groups: std::collections::HashSet::new(),
             page_size_input: String::new(),
-            jobs: StatefulTable::with_items(vec![]),
+            jobs: ListTab::default(),
             detail_scroll: 0,
             selected_pipelines: std::collections::HashSet::new(),
             selected_jobs: std::collections::HashSet::new(),
@@ -5786,7 +5769,7 @@ impl App {
                 self.selected_pipelines.len().saturating_sub(before)
             }
             Tab::Jobs => {
-                let keys: Vec<u64> = self.filtered_jobs().into_iter().map(|j| j.id()).collect();
+                let keys: Vec<u64> = self.jobs.view_rows().map(|j| j.id()).collect();
                 let before = self.selected_jobs.len();
                 for key in keys {
                     self.selected_jobs.insert(key);
@@ -5845,7 +5828,7 @@ impl App {
                 Tab::Issues => self.issues.state.selected(),
                 Tab::MergeRequests => self.mrs.state.selected(),
                 Tab::Pipelines => self.pipelines.state.selected(),
-                Tab::Jobs => self.jobs.state.selected(),
+                Tab::Jobs => self.jobs.cursor_pos(),
                 Tab::Branches => self.branches.cursor_pos(),
                 Tab::Todos => self.todos.state.selected(),
                 _ => None,
@@ -5913,14 +5896,13 @@ impl App {
                 }
             }
             Tab::Jobs => {
-                if let Some(curr) = self.jobs.state.selected() {
-                    let filtered = self.filtered_jobs();
-                    if !filtered.is_empty() {
+                if let Some(curr) = self.jobs.cursor_pos() {
+                    let rows: Vec<&crate::domain::pipelines::Job> = self.jobs.view_rows().collect();
+                    if !rows.is_empty() {
                         let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(filtered.len().saturating_sub(1));
+                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
                         if start <= end {
-                            self.selected_jobs =
-                                filtered[start..=end].iter().map(|j| j.id()).collect();
+                            self.selected_jobs = rows[start..=end].iter().map(|j| j.id()).collect();
                         }
                     }
                 }
@@ -6109,9 +6091,8 @@ impl App {
 
     /// The job a fetched log is shown for: the selected job of the Jobs tab.
     pub fn trace_job_id(&self) -> Option<u64> {
-        let idx = self.jobs.state.selected()?;
         match self.active_tab {
-            Tab::Jobs => self.filtered_jobs().get(idx).map(|job| job.id()),
+            Tab::Jobs => self.selected_job().map(|job| job.id()),
             _ => None,
         }
     }
@@ -6133,8 +6114,7 @@ impl App {
 
     /// The highlighted row of the Jobs tab.
     pub fn selected_job(&self) -> Option<&crate::domain::pipelines::Job> {
-        let index = self.jobs.state.selected()?;
-        self.filtered_jobs().get(index).copied()
+        self.jobs.cursor_row()
     }
 
     /// The web page of the highlighted row of the Jobs tab.
@@ -6682,12 +6662,14 @@ impl App {
             Tab::Issues => Some(&mut self.issues.state),
             Tab::MergeRequests => Some(&mut self.mrs.state),
             Tab::Pipelines => Some(&mut self.pipelines.state),
-            Tab::Jobs => Some(&mut self.jobs.state),
             Tab::Todos => Some(&mut self.todos.state),
             Tab::Milestones => Some(&mut self.milestones.state),
-            Tab::Runners | Tab::Releases | Tab::Branches | Tab::Environments | Tab::Terminal => {
-                None
-            }
+            Tab::Jobs
+            | Tab::Runners
+            | Tab::Releases
+            | Tab::Branches
+            | Tab::Environments
+            | Tab::Terminal => None,
         }
     }
 
@@ -6696,6 +6678,7 @@ impl App {
     pub fn list_navigation_mut(&mut self, tab: Tab) -> Option<&mut dyn ListNavigation> {
         self.sync_list_views();
         match tab {
+            Tab::Jobs => Some(&mut self.jobs),
             Tab::Runners => Some(&mut self.runners),
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
@@ -6706,6 +6689,7 @@ impl App {
 
     fn list_navigation(&self, tab: Tab) -> Option<&dyn ListNavigation> {
         match tab {
+            Tab::Jobs => Some(&self.jobs),
             Tab::Runners => Some(&self.runners),
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
@@ -6719,14 +6703,23 @@ impl App {
     /// every tab, and rebuilding a hidden view with it would move that tab's
     /// cursor off a row the search hides.
     pub fn sync_list_views(&mut self) {
-        if self.list_navigation(self.active_tab).is_none() {
+        self.refresh_list_view(self.active_tab);
+    }
+
+    /// Rebuild `tab`'s `ListTab` view if its rows or view inputs changed,
+    /// whether or not `tab` is shown. The Jobs tab's refetch calls it while
+    /// the tab may be hidden, to close a kept log whose job the view no
+    /// longer shows, so the log never sits under another job.
+    pub fn refresh_list_view(&mut self, tab: Tab) {
+        if self.list_navigation(tab).is_none() {
             return;
         }
-        let offered = self.active_tab.columns(self.kind(), self.scope.is_group());
+        let kind = self.kind();
+        let offered = tab.columns(kind, self.scope.is_group());
         // A saved or default column the host offers no data for is not drawn.
         let offered_enabled: Option<HashSet<String>> = self
             .enabled_columns
-            .get(&self.active_tab)
+            .get(&tab)
             .filter(|set| set.iter().any(|col| !offered.contains(&col.as_str())))
             .map(|set| {
                 set.iter()
@@ -6734,9 +6727,8 @@ impl App {
                     .cloned()
                     .collect()
             });
-        let kind = self.kind();
         let Self {
-            active_tab,
+            ref mut jobs,
             ref mut runners,
             ref mut releases,
             ref mut branches,
@@ -6749,7 +6741,7 @@ impl App {
             ref group_ascending,
             ..
         } = *self;
-        let inputs = |tab: Tab| ViewInputs {
+        let inputs = ViewInputs {
             kind,
             query: search_query,
             enabled_columns: offered_enabled
@@ -6762,11 +6754,12 @@ impl App {
                 .and_then(Option::as_deref)
                 .map(|col| (col, group_ascending.get(&tab).copied().unwrap_or(true))),
         };
-        match active_tab {
-            Tab::Runners => runners.refresh(inputs(Tab::Runners)),
-            Tab::Releases => releases.refresh(inputs(Tab::Releases)),
-            Tab::Branches => branches.refresh(inputs(Tab::Branches)),
-            Tab::Environments => environments.refresh(inputs(Tab::Environments)),
+        match tab {
+            Tab::Jobs => jobs.refresh(inputs),
+            Tab::Runners => runners.refresh(inputs),
+            Tab::Releases => releases.refresh(inputs),
+            Tab::Branches => branches.refresh(inputs),
+            Tab::Environments => environments.refresh(inputs),
             _ => {}
         }
     }
@@ -8332,154 +8325,6 @@ impl App {
         list
     }
 
-    pub fn filter_jobs_list<'a>(
-        items: &'a [crate::domain::pipelines::Job],
-        query: &str,
-        enabled_cols: &std::collections::HashSet<String>,
-    ) -> Vec<&'a crate::domain::pipelines::Job> {
-        if query.trim().is_empty() {
-            return items.iter().collect();
-        }
-        let matcher = &*FUZZY_MATCHER;
-        let mut scored_items: Vec<(i64, &crate::domain::pipelines::Job)> = Vec::new();
-
-        for item in items {
-            let mut best_score: Option<i64> = None;
-
-            let mut check_match = |text: &str| {
-                if let Some(score) = matcher.fuzzy_match(text, query)
-                    && (best_score.is_none() || Some(score) > best_score)
-                {
-                    best_score = Some(score);
-                }
-            };
-
-            if enabled_cols.contains("ID") {
-                check_match(&item.id().to_string());
-            }
-            if enabled_cols.contains("Status") {
-                check_match(item.status());
-            }
-            if enabled_cols.contains("Stage") {
-                check_match(item.stage());
-            }
-            if enabled_cols.contains("Name") {
-                check_match(item.name());
-            }
-            if enabled_cols.contains("Matrix")
-                && let Some(matrix) = item.matrix()
-            {
-                check_match(matrix);
-            }
-            if enabled_cols.contains("Runner")
-                && let Some(runner) = item.runner()
-            {
-                check_match(runner);
-            }
-            if enabled_cols.contains("Needs") {
-                for need in item.needs() {
-                    check_match(need);
-                }
-            }
-            if enabled_cols.contains("Duration")
-                && let Some(dur) = item.duration_seconds()
-            {
-                check_match(&format!("{}m {}s", dur / 60, dur % 60));
-            }
-
-            if let Some(score) = best_score {
-                scored_items.push((score, item));
-            }
-        }
-
-        scored_items.sort_by_key(|a| std::cmp::Reverse(a.0));
-        scored_items.into_iter().map(|(_, item)| item).collect()
-    }
-
-    pub fn filtered_jobs_list<'a>(
-        items: &'a [crate::domain::pipelines::Job],
-        query: &str,
-        enabled_columns: &std::collections::HashMap<Tab, std::collections::HashSet<String>>,
-        ascending: bool,
-        group_by_column: &Option<String>,
-    ) -> Vec<&'a crate::domain::pipelines::Job> {
-        let default_set = std::collections::HashSet::new();
-        let enabled_cols = enabled_columns.get(&Tab::Jobs).unwrap_or(&default_set);
-        let mut list = Self::filter_jobs_list(items, query, enabled_cols);
-        if let Some(col) = group_by_column {
-            list.sort_by(|a, b| {
-                let val_a = match col.as_str() {
-                    "Status" => a.status().to_string(),
-                    "Stage" => a.stage().to_string(),
-                    "Name" => a.name().to_string(),
-                    "ID" => a.id().to_string(),
-                    "Runner" => a.runner().unwrap_or("-").to_string(),
-                    "Duration" => a
-                        .duration_seconds()
-                        .map(|d| format!("{}m", d / 60))
-                        .unwrap_or_default(),
-                    _ => String::new(),
-                };
-                let val_b = match col.as_str() {
-                    "Status" => b.status().to_string(),
-                    "Stage" => b.stage().to_string(),
-                    "Name" => b.name().to_string(),
-                    "ID" => b.id().to_string(),
-                    "Runner" => b.runner().unwrap_or("-").to_string(),
-                    "Duration" => b
-                        .duration_seconds()
-                        .map(|d| format!("{}m", d / 60))
-                        .unwrap_or_default(),
-                    _ => String::new(),
-                };
-                let cmp = match (val_a.parse::<u64>(), val_b.parse::<u64>()) {
-                    (Ok(a), Ok(b)) => a.cmp(&b),
-                    _ => val_a.cmp(&val_b),
-                };
-                if !ascending { cmp.reverse() } else { cmp }
-            });
-        }
-        list
-    }
-
-    pub fn job_filter_values(item: &crate::domain::pipelines::Job, col: &str) -> Vec<String> {
-        match col {
-            "ID" => vec![item.id().to_string()],
-            "Stage" => vec![item.stage().to_string()],
-            "Status" => vec![crate::domain::pipelines::status_display(item.status()).to_string()],
-            "Name" => vec![item.name().to_string()],
-            "Matrix" => vec![item.matrix().map(|m| m.to_string()).unwrap_or_default()],
-            "Runner" => vec![item.runner().unwrap_or("-").to_string()],
-            "Needs" => item.needs().to_vec(),
-            "Duration" => vec![
-                item.duration_seconds()
-                    .map(|d| d.to_string())
-                    .unwrap_or_default(),
-            ],
-            _ => vec![],
-        }
-    }
-
-    pub fn filtered_jobs(&self) -> Vec<&crate::domain::pipelines::Job> {
-        let mut list = Self::filtered_jobs_list(
-            &self.jobs.items,
-            &self.search_query,
-            &self.enabled_columns,
-            self.group_ascending
-                .get(&Tab::Jobs)
-                .copied()
-                .unwrap_or(true),
-            self.group_by_column.get(&Tab::Jobs).unwrap_or(&None),
-        );
-        Self::apply_column_filters(
-            &mut list,
-            &self.column_filters,
-            Tab::Jobs,
-            Self::job_filter_values,
-        );
-        list
-    }
-
     pub fn filter_todos_list<'a>(
         items: &'a [crate::domain::notifications::Notification],
         query: &str,
@@ -9442,13 +9287,6 @@ impl App {
                     }
                 }
             }
-            Tab::Jobs => {
-                for item in &self.jobs.items {
-                    for v in Self::job_filter_values(item, col) {
-                        values.insert(v);
-                    }
-                }
-            }
             Tab::Todos => {
                 let kind = self.kind();
                 for item in &self.todos.items {
@@ -9464,7 +9302,12 @@ impl App {
                     }
                 }
             }
-            Tab::Runners | Tab::Releases | Tab::Branches | Tab::Environments | Tab::Terminal => {}
+            Tab::Jobs
+            | Tab::Runners
+            | Tab::Releases
+            | Tab::Branches
+            | Tab::Environments
+            | Tab::Terminal => {}
         }
         values.into_iter().collect()
     }
@@ -9661,27 +9504,6 @@ impl App {
                 }
                 map
             }
-            Tab::Jobs => {
-                let items = self.filtered_jobs();
-                let mut map: std::collections::BTreeMap<String, Vec<usize>> =
-                    std::collections::BTreeMap::new();
-                for (idx, j) in items.iter().enumerate() {
-                    let key = match col.as_str() {
-                        "Status" => j.status().to_string(),
-                        "Stage" => j.stage().to_string(),
-                        "Name" => j.name().to_string(),
-                        "ID" => format!("#{}", j.id()),
-                        "Runner" => j.runner().unwrap_or("-").to_string(),
-                        "Duration" => j
-                            .duration_seconds()
-                            .map(|d| format!("{}m", d / 60))
-                            .unwrap_or_default(),
-                        _ => "Unknown".to_string(),
-                    };
-                    map.entry(key).or_default().push(idx);
-                }
-                map
-            }
             Tab::Releases => {
                 let mut map: std::collections::BTreeMap<String, Vec<usize>> =
                     std::collections::BTreeMap::new();
@@ -9821,24 +9643,6 @@ impl App {
                     }
                 }
             }
-            Tab::Jobs => {
-                let len = self.filtered_jobs().len();
-                let sel = self.jobs.state.selected();
-                if len == 0 {
-                    self.jobs.state.select(None);
-                } else {
-                    match sel {
-                        Some(idx) => {
-                            if idx >= len {
-                                self.jobs.state.select(Some(len - 1));
-                            }
-                        }
-                        None => {
-                            self.jobs.state.select(Some(0));
-                        }
-                    }
-                }
-            }
             Tab::Milestones => {
                 let len = self.filtered_milestones().len();
                 let sel = self.milestones.state.selected();
@@ -9857,7 +9661,12 @@ impl App {
                     }
                 }
             }
-            Tab::Runners | Tab::Releases | Tab::Branches | Tab::Environments | Tab::Terminal => {}
+            Tab::Jobs
+            | Tab::Runners
+            | Tab::Releases
+            | Tab::Branches
+            | Tab::Environments
+            | Tab::Terminal => {}
         }
         self.rebuild_group_map();
     }
@@ -11058,16 +10867,18 @@ mod tests {
             ..App::default()
         };
         app.active_tab = Tab::Jobs;
-        app.jobs.items = serde_json::from_str(
-            r#"[
+        app.jobs.set_items(
+            serde_json::from_str(
+                r#"[
                 {"id": 11, "status": "success", "stage": "build", "name": "compile",
                  "web_url": "https://gitlab.com/acme/app/-/jobs/11"},
                 {"id": 12, "status": "failed", "stage": "test", "name": "rspec",
                  "web_url": "https://gitlab.com/acme/app/-/jobs/12"}
             ]"#,
-        )
-        .unwrap();
-        app.jobs.state.select(Some(1));
+            )
+            .unwrap(),
+        );
+        app.jobs.select(&12);
 
         app.copy_selected_job_url().unwrap();
         app.copy_selected_job_id().unwrap();
@@ -11081,11 +10892,13 @@ mod tests {
     #[test]
     fn job_url_copy_fails_when_the_job_has_no_url() {
         let mut app = App::default();
-        app.jobs.items = serde_json::from_str(
-            r#"[{"id": 11, "status": "success", "stage": "build", "name": "compile"}]"#,
-        )
-        .unwrap();
-        app.jobs.state.select(Some(0));
+        app.jobs.set_items(
+            serde_json::from_str(
+                r#"[{"id": 11, "status": "success", "stage": "build", "name": "compile"}]"#,
+            )
+            .unwrap(),
+        );
+        app.jobs.select(&11);
 
         assert_eq!(
             app.copy_selected_job_url().unwrap_err().to_string(),
@@ -11544,8 +11357,9 @@ mod tests {
             runner: None,
             ..Default::default()
         };
-        app.jobs.items = vec![job];
+        app.jobs.set_items(vec![job]);
         app.active_tab = Tab::Jobs;
+        app.sync_list_views();
 
         let added = app.select_all_filtered();
         assert_eq!(added, 1);
@@ -14665,6 +14479,18 @@ index 123456..789012 100644
     }
 
     #[test]
+    fn jobs_default_columns_leave_out_stage_on_github() {
+        assert_eq!(
+            Tab::Jobs.default_columns(BackendKind::GitLab, false),
+            ["ID", "Stage", "Status", "Name", "Matrix"]
+        );
+        assert_eq!(
+            Tab::Jobs.default_columns(BackendKind::GitHub, false),
+            ["ID", "Status", "Name", "Matrix"]
+        );
+    }
+
+    #[test]
     fn sorting_by_mergeable_puts_conflicts_first() {
         use crate::domain::mr_state::MergeabilityState;
         let mut conflicted = mr_fixture(1, "opened", "a", false, "conflicted");
@@ -14771,7 +14597,7 @@ index 123456..789012 100644
     }
 
     #[test]
-    fn column_filtering_works_for_pipelines_jobs_and_todos() {
+    fn column_filtering_works_for_pipelines_todos_and_issues() {
         let mut app = App::default();
 
         // 1. Pipelines

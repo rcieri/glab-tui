@@ -96,8 +96,14 @@ pub trait ColumnDef: Copy + Eq + 'static {
         Alignment::Left
     }
 
-    /// The value the search query, the column filter and the sort read.
+    /// The value the column filter and the sort read, and the search unless
+    /// `search_text` says otherwise.
     fn text(self, row: &Self::Row) -> Cow<'_, str>;
+
+    /// The value the search query matches.
+    fn search_text(self, row: &Self::Row) -> Cow<'_, str> {
+        self.text(row)
+    }
 
     fn cell(self, row: &Self::Row, ctx: &CellContext) -> Cell<'static>;
 
@@ -442,9 +448,11 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
             } else {
                 let mut best: Option<i64> = None;
                 for col in &searchable {
-                    if let Some(score) =
-                        fuzzy_matcher::FuzzyMatcher::fuzzy_match(matcher, &col.text(row), query)
-                    {
+                    if let Some(score) = fuzzy_matcher::FuzzyMatcher::fuzzy_match(
+                        matcher,
+                        &col.search_text(row),
+                        query,
+                    ) {
                         best = Some(best.map_or(score, |b| b.max(score)));
                     }
                 }

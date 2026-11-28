@@ -123,7 +123,7 @@ impl ColumnDef for JobColumn {
         match self {
             Self::Id => Cow::Owned(row.id().to_string()),
             Self::Stage => Cow::Borrowed(row.stage()),
-            Self::Status => Cow::Borrowed(row.status()),
+            Self::Status => Cow::Borrowed(status_display(row.status())),
             Self::Name => Cow::Borrowed(row.name()),
             Self::Matrix => Cow::Borrowed(row.matrix().unwrap_or_default()),
             Self::Runner => Cow::Borrowed(row.runner().unwrap_or(NO_VALUE)),
@@ -133,6 +133,16 @@ impl ColumnDef for JobColumn {
                 .map_or(Cow::Borrowed(NO_VALUE), |seconds| {
                     Cow::Owned(duration_text(seconds))
                 }),
+        }
+    }
+
+    /// Status is found by the word the cell shows and by the raw status.
+    fn search_text(self, row: &Job) -> Cow<'_, str> {
+        match self {
+            Self::Status if status_display(row.status()) != row.status() => {
+                Cow::Owned(format!("{} {}", status_display(row.status()), row.status()))
+            }
+            _ => self.text(row),
         }
     }
 
@@ -146,14 +156,13 @@ impl ColumnDef for JobColumn {
 
     fn filter_values(self, row: &Job) -> Vec<String> {
         match self {
-            Self::Status => vec![status_display(row.status()).to_string()],
             Self::Needs => row.needs().to_vec(),
             // Filters hold the duration in seconds.
             Self::Duration => row
                 .duration_seconds()
                 .map(|seconds| vec![seconds.to_string()])
                 .unwrap_or_default(),
-            Self::Id | Self::Stage | Self::Name | Self::Matrix | Self::Runner => {
+            Self::Id | Self::Stage | Self::Status | Self::Name | Self::Matrix | Self::Runner => {
                 cell_filter_values(self.text(row))
             }
         }
@@ -302,6 +311,61 @@ mod tests {
             list.distinct_filter_values("Status", BackendKind::GitLab),
             ["FAILED", "SUCCESS"]
         );
+    }
+
+    /// Jobs with the given raw statuses, ids from 1, refreshed with `query`
+    /// and `sort`.
+    fn status_view(
+        statuses: &[&str],
+        query: &str,
+        sort: Option<(&str, bool)>,
+    ) -> ListTab<JobColumn> {
+        let mut list = ListTab::default();
+        list.set_items(
+            statuses
+                .iter()
+                .zip(1u64..)
+                .map(|(status, id)| {
+                    job(
+                        serde_json::json!({"id": id, "status": status, "stage": "build",
+                    "name": format!("job{id}")}),
+                    )
+                })
+                .collect(),
+        );
+        list.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
+            query,
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            sort,
+        });
+        list
+    }
+
+    #[test]
+    fn a_search_finds_jobs_by_the_shown_and_the_raw_status_word() {
+        let statuses = ["success", "failed", "canceled"];
+        for (query, expected) in [("FAILED", 2), ("canceled", 3)] {
+            let list = status_view(&statuses, query, None);
+            let ids: Vec<u64> = list.view_rows().map(|job| job.id()).collect();
+            assert_eq!(ids, [expected], "query {query:?}");
+        }
+    }
+
+    #[test]
+    fn status_sorts_by_the_shown_word() {
+        let list = status_view(
+            &["success", "created", "failed", "preparing"],
+            "",
+            Some(("Status", true)),
+        );
+        let words: Vec<&str> = list
+            .view_rows()
+            .map(|job| status_display(job.status()))
+            .collect();
+        assert_eq!(words, ["FAILED", "PENDING", "PENDING", "SUCCESS"]);
     }
 
     #[test]

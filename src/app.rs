@@ -81,17 +81,6 @@ pub enum Tab {
     Terminal,
 }
 
-/// `labels` without the columns `kind` has no data for: GitHub lists
-/// environments without their last deployment.
-fn environment_columns(mut labels: Vec<&'static str>, kind: BackendKind) -> Vec<&'static str> {
-    if kind.is_github() {
-        let unavailable =
-            crate::ui::list_tab::ColumnDef::label(EnvironmentColumn::DeploymentStatus);
-        labels.retain(|label| *label != unavailable);
-    }
-    labels
-}
-
 impl Tab {
     pub const ALL: [Tab; 11] = [
         Tab::Issues,
@@ -283,12 +272,12 @@ impl Tab {
                 cols.push("Duration");
                 cols
             }
-            Tab::Runners => column_labels::<RunnerColumn>(),
-            Tab::Releases => column_labels::<ReleaseColumn>(),
+            Tab::Runners => column_labels::<RunnerColumn>(kind),
+            Tab::Releases => column_labels::<ReleaseColumn>(kind),
             Tab::Todos => vec!["State", "Project", "Type", "ID", "Title", "Updated"],
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
-            Tab::Branches => column_labels::<BranchColumn>(),
-            Tab::Environments => environment_columns(column_labels::<EnvironmentColumn>(), kind),
+            Tab::Branches => column_labels::<BranchColumn>(kind),
+            Tab::Environments => column_labels::<EnvironmentColumn>(kind),
             Tab::Terminal => vec![],
         }
     }
@@ -343,14 +332,12 @@ impl Tab {
                     vec!["ID", "Stage", "Status", "Name", "Matrix"]
                 }
             }
-            Tab::Runners => default_column_labels::<RunnerColumn>(),
-            Tab::Releases => default_column_labels::<ReleaseColumn>(),
+            Tab::Runners => default_column_labels::<RunnerColumn>(kind),
+            Tab::Releases => default_column_labels::<ReleaseColumn>(kind),
             Tab::Todos => vec!["State", "Project", "Type", "ID", "Title", "Updated"],
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
-            Tab::Branches => default_column_labels::<BranchColumn>(),
-            Tab::Environments => {
-                environment_columns(default_column_labels::<EnvironmentColumn>(), kind)
-            }
+            Tab::Branches => default_column_labels::<BranchColumn>(kind),
+            Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
             Tab::Terminal => vec![],
         }
     }
@@ -6747,6 +6734,7 @@ impl App {
                     .cloned()
                     .collect()
             });
+        let kind = self.kind();
         let Self {
             active_tab,
             ref mut runners,
@@ -6762,6 +6750,7 @@ impl App {
             ..
         } = *self;
         let inputs = |tab: Tab| ViewInputs {
+            kind,
             query: search_query,
             enabled_columns: offered_enabled
                 .as_ref()
@@ -9397,7 +9386,7 @@ impl App {
     pub fn collect_unique_column_values(&self, tab: Tab, col: &str) -> Vec<String> {
         use std::collections::BTreeSet;
         if let Some(list) = self.list_navigation(tab) {
-            return list.distinct_filter_values(col);
+            return list.distinct_filter_values(col, self.kind());
         }
         let mut values: BTreeSet<String> = BTreeSet::new();
         // Rows listed for one state cannot offer the others, so every state
@@ -10082,6 +10071,7 @@ mod tests {
         let mut list = ListTab::<RunnerColumn>::default();
         list.set_items(runners);
         list.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
             query: "docker",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10106,6 +10096,7 @@ mod tests {
         let mut list1 = ListTab::<RunnerColumn>::default();
         list1.set_items(runners.clone());
         list1.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
             query: "YES",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10117,6 +10108,7 @@ mod tests {
         let mut list2 = ListTab::<RunnerColumn>::default();
         list2.set_items(runners);
         list2.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
             query: "NO",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10213,7 +10205,11 @@ mod tests {
         ]);
 
         assert_eq!(
-            crate::ui::list_tab::ListNavigation::distinct_filter_values(&app.runners, "Tags"),
+            crate::ui::list_tab::ListNavigation::distinct_filter_values(
+                &app.runners,
+                "Tags",
+                BackendKind::GitLab
+            ),
             vec![
                 "docker".to_string(),
                 "linux".to_string(),
@@ -10281,6 +10277,7 @@ mod tests {
         let mut list_asc = ListTab::<RunnerColumn>::default();
         list_asc.set_items(runners.clone());
         list_asc.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -10291,6 +10288,7 @@ mod tests {
         let mut list_desc = ListTab::<RunnerColumn>::default();
         list_desc.set_items(runners);
         list_desc.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -10315,6 +10313,7 @@ mod tests {
         let mut list = ListTab::<RunnerColumn>::default();
         list.set_items(runners);
         list.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
             query: "",
             enabled_columns: None,
             column_order: None,

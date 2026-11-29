@@ -403,6 +403,8 @@ struct GhPullRequest {
 
 #[derive(Deserialize)]
 struct GhReviewCommentPayload {
+    #[serde(default)]
+    action: String,
     comment: GhComment,
     pull_request: GhPullRequest,
 }
@@ -517,6 +519,9 @@ fn github_contributions(event: GhEvent) -> Vec<Contribution> {
             else {
                 return Vec::new();
             };
+            if payload.action != "created" {
+                return Vec::new();
+            }
             vec![base(
                 ContributionKind::ThreadComment,
                 first_line(payload.comment.body.as_deref().unwrap_or_default()),
@@ -903,7 +908,11 @@ mod tests {
                          "issue": {"number": 9, "title": "Add cache"}}},
             {"type": "PullRequestReviewCommentEvent", "actor": {"login": "cy"},
              "created_at": "2026-10-03T00:00:00Z",
-             "payload": {"comment": {"body": "nit", "path": "src/cache.rs"},
+             "payload": {"action": "created", "comment": {"body": "nit", "path": "src/cache.rs"},
+                         "pull_request": {"number": 9}}},
+            {"type": "PullRequestReviewCommentEvent", "actor": {"login": "cy"},
+             "created_at": "2026-10-03T00:00:00Z",
+             "payload": {"action": "deleted", "comment": {"body": "gone", "path": "src/cache.rs"},
                          "pull_request": {"number": 9}}},
             {"type": "PullRequestReviewEvent", "actor": {"login": "cy"}, "created_at": "2026-10-03T00:00:00Z",
              "payload": {"action": "created", "review": {"state": "changes_requested"},

@@ -912,7 +912,13 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
         Shortcut {
             category: "Dashboard",
             key: s("Enter"),
-            action: "Go one level down: tab → cards → queues/people → items → open the item"
+            action: "Go one level down: tab → cards → queues/people → items or queue table"
+                .to_string(),
+        },
+        Shortcut {
+            category: "Dashboard",
+            key: s("Enter (on an MR/PR or issue queue)"),
+            action: "List the queue in its tab's table below the cards, with that tab's keys"
                 .to_string(),
         },
         Shortcut {
@@ -932,7 +938,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
         },
         Shortcut {
             category: "Dashboard",
-            key: s("Enter (in the list)"),
+            key: s("Enter (in the item list)"),
             action: "Open the issue, MR/PR, pipeline, milestone or release in its tab".to_string(),
         },
         Shortcut {

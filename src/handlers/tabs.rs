@@ -763,7 +763,7 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
     } else {
         return false;
     };
-    let Some(rect) = app.content_rect else {
+    let Some(rect) = app.table_area() else {
         return false;
     };
     // The table loses four rows to its borders, header and header gap.
@@ -2899,6 +2899,8 @@ pub fn handle_active_tab_key(
                     }
                 } else if app.active_tab == crate::app::Tab::Pipelines && app.nav_depth() > 0 {
                     app.ascend();
+                } else if app.dashboard.queue_table.is_some() && !app.search_query.is_empty() {
+                    app.clear_search_query();
                 } else if app.close_queue_table()
                     || (app.active_tab == crate::app::Tab::Dashboard && app.leave_dashboard_level())
                 {

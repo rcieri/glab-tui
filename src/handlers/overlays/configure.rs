@@ -198,15 +198,21 @@ pub(crate) fn activate_row(
             app.config.prefetch_tabs = !app.config.prefetch_tabs;
         }
         ConfigureRow::Theme => app.open_theme_picker(),
-        ConfigureRow::Tab(shown_tab) => {
+        ConfigureRow::Tab(toggled) => {
             let enabled = app.enabled_tabs();
-            if !toggle_tab(&mut app.config.layout, shown_tab, |t| enabled.contains(&t)) {
+            if !toggle_tab(&mut app.config.layout, toggled, |t| enabled.contains(&t)) {
                 app.show_notice("The last shown tab cannot be hidden".to_string());
                 return;
             }
-            if shown_tab == tab {
+            let left = app.shown_tab();
+            let hides_queue_table = app
+                .dashboard
+                .queue_table
+                .is_some_and(|table| table.tab() == toggled);
+            if toggled == left || hides_queue_table {
+                app.close_queue_table();
                 app.land_on_available_tab();
-                if app.active_tab != tab {
+                if app.shown_tab() != left {
                     crate::handlers::tabs::load_entered_tab(app, tx, fx);
                 }
             }
@@ -267,7 +273,7 @@ fn previous_section_start(rows: &[ConfigureRow], cursor: usize) -> usize {
 
 fn refresh_active_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     if let Some(client) = app.gitlab_client.clone() {
-        app.start_loading_tab(app.active_tab);
+        app.start_loading_tab(app.shown_tab());
         let tx = app.scoped_sender(tx.clone());
         spawn_refresh_shown_tab(
             fx,

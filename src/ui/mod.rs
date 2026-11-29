@@ -440,7 +440,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
             Style::default().fg(ctx.theme.yellow),
         ));
     }
-    if let Some(stale) = app.stale_tabs.get(&app.active_tab) {
+    if let Some(stale) = app.stale_tabs.get(&app.shown_tab()) {
         let theme = &ctx.theme;
         title_spans.push(Span::raw(" "));
         title_spans.push(Span::styled(

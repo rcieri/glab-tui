@@ -59,7 +59,7 @@ pub fn handle_key(
                         }
                         app.refreshed_tabs.clear();
                         if let Some(client) = app.gitlab_client.clone() {
-                            app.start_loading_tab(app.active_tab);
+                            app.start_loading_tab(app.shown_tab());
                             let tx = app.scoped_sender(tx.clone());
                             crate::fetch::spawn_refresh_shown_tab(
                                 fx,

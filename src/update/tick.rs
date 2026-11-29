@@ -73,20 +73,21 @@ fn poll_followed_job_trace(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut 
 /// members every five, while no form or picker is open. Switching tabs
 /// restarts both timers.
 fn refresh_periodically(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    if app.active_tab != app.refresh_timer_tab {
-        app.refresh_timer_tab = app.active_tab;
+    let shown_tab = app.shown_tab();
+    if shown_tab != app.refresh_timer_tab {
+        app.refresh_timer_tab = shown_tab;
         app.last_list_refresh = Instant::now();
         app.last_attr_refresh = Instant::now();
         return;
     }
     let is_form_open =
         app.text_input().is_some() || app.edit_menu().is_some() || app.selector().is_some();
-    if app.last_list_refresh.elapsed() >= LIST_REFRESH_INTERVAL && app.active_tab.is_high_churn() {
+    if app.last_list_refresh.elapsed() >= LIST_REFRESH_INTERVAL && shown_tab.is_high_churn() {
         if !is_form_open
-            && !app.loading_tabs.contains(&app.active_tab)
+            && !app.loading_tabs.contains(&shown_tab)
             && let Some(client) = app.gitlab_client.clone()
         {
-            app.start_loading_tab(app.active_tab);
+            app.start_loading_tab(shown_tab);
             let tx = app.scoped_sender(tx.clone());
             fetch::spawn_refresh_shown_tab(
                 fx,

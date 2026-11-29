@@ -7730,9 +7730,6 @@ impl App {
     /// The user moving to `tab` (tab keys, sidebar click): leaves select mode
     /// and the zoomed preview behind, and restores `tab`'s own preview.
     pub fn switch_to_tab(&mut self, tab: Tab) {
-        if self.dashboard.queue_table.is_some() {
-            self.dashboard.leave();
-        }
         self.set_active_tab(tab);
         self.selected_pipelines.clear();
         self.selected_jobs.clear();
@@ -7747,16 +7744,16 @@ impl App {
     }
 
     /// Makes `tab` active, keeping each tab's preview visibility apart:
-    /// the one being left is remembered and `tab`'s is restored.
+    /// the one being left is remembered and `tab`'s is restored. Any jump,
+    /// to the tab already active included, closes an open queue table.
     pub fn set_active_tab(&mut self, tab: Tab) {
+        if self.dashboard.queue_table.is_some() {
+            self.dashboard.leave();
+        }
         if tab == self.active_tab {
             return;
         }
-        let leaves_queue_table = self
-            .dashboard
-            .queue_table
-            .is_some_and(|table| table.tab() != tab);
-        if self.active_tab == Tab::Dashboard || leaves_queue_table {
+        if self.active_tab == Tab::Dashboard {
             self.dashboard.leave();
         }
         self.preview_visible_by_tab

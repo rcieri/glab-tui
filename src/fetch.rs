@@ -509,7 +509,7 @@ pub fn spawn_refresh_shown_tab(
     refresh: crate::dashboard::DashboardRefresh,
     tx: ScopedSender,
 ) {
-    if app.active_tab == app::Tab::Dashboard {
+    if app.shown_tab() == app::Tab::Dashboard {
         spawn_refresh_dashboard(fx, client, app, refresh, tx);
     } else {
         spawn_refresh_active_tab(

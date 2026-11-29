@@ -565,6 +565,12 @@ impl App {
         true
     }
 
+    /// Where the active tab's table was last drawn: below the cards while a
+    /// queue table is open, else the whole content area.
+    pub fn table_area(&self) -> Option<Rect> {
+        self.dashboard.queue_table_area.or(self.content_rect)
+    }
+
     /// The Dashboard's cards in the current scope, in order, without the
     /// tabs the config disables. Contributors follows the MR/PR and issue
     /// cards it draws on.
@@ -791,7 +797,7 @@ impl App {
     /// Whether a Dashboard card on screen already draws `reason` as why
     /// `tab`'s list failed, so a toast would only repeat it.
     pub fn dashboard_card_shows_failure(&self, tab: Tab, reason: &str) -> bool {
-        self.active_tab == Tab::Dashboard
+        self.shown_tab() == Tab::Dashboard
             && self
                 .fetch_failures
                 .get(&tab)
@@ -1858,6 +1864,170 @@ mod tests {
         assert_eq!(app.dashboard.queue_table, None);
         assert_eq!(app.shown_tab(), Tab::MergeRequests);
         assert_eq!(app.filtered_mrs().len(), 2);
+    }
+
+    /// The Drafts queue of three MRs, the first `drafts` of them drafts,
+    /// listed in the MRs table below the cards.
+    fn drafts_queue_table(drafts: usize) -> App {
+        let mut app = App::default();
+        app.config.dashboard.enabled = true;
+        app.scope = Scope::Repository("g/r".to_string());
+        app.active_tab = Tab::Dashboard;
+        app.mrs.items = open_mrs(3);
+        for mr in app.mrs.items.iter_mut().take(drafts) {
+            mr.draft = true;
+        }
+        app.dashboard.person = DashboardPerson::Everyone;
+        app.dashboard
+            .select_row(Some(&DashboardRow::Mr(MrQueue::Drafts)));
+        app.dashboard.focus = DashboardFocus::Rows;
+        app.enter_dashboard();
+        assert_eq!(
+            app.dashboard.queue_table,
+            Some(QueueTable::Mrs(MrQueue::Drafts))
+        );
+        app
+    }
+
+    fn test_client() -> crate::domain::client::GitlabClient {
+        crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        }
+    }
+
+    fn press(
+        app: &mut App,
+        code: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) {
+        let key = crossterm::event::KeyEvent::new(code, modifiers);
+        crate::update::update(
+            app,
+            crate::event::Event::KeyPress(crate::keybinding::KeyPress::from(key)),
+        );
+    }
+
+    #[test]
+    fn jumping_to_an_mr_outside_the_open_queue_table_closes_it() {
+        let mut app = drafts_queue_table(2);
+
+        assert!(app.focus_mr(None, 3));
+        assert_eq!(app.dashboard.queue_table, None);
+        assert_eq!(app.shown_tab(), Tab::MergeRequests);
+        let selected = app
+            .mrs
+            .state
+            .selected()
+            .map(|idx| app.filtered_mrs()[idx].iid);
+        assert_eq!(selected, Some(3));
+    }
+
+    #[test]
+    fn refreshing_inside_a_queue_table_refreshes_every_dashboard_list() {
+        let mut app = drafts_queue_table(2);
+        app.gitlab_client = Some(test_client());
+
+        press(
+            &mut app,
+            crossterm::event::KeyCode::F(5),
+            crossterm::event::KeyModifiers::NONE,
+        );
+
+        assert!(app.loading_tabs.contains(&Tab::Dashboard));
+        assert!(app.loading_tabs.contains(&Tab::Issues));
+        assert!(app.loading_tabs.contains(&Tab::Pipelines));
+    }
+
+    #[test]
+    fn esc_in_a_filtered_queue_table_clears_the_search_before_closing_it() {
+        let mut app = drafts_queue_table(2);
+        app.search_query = "mr".to_string();
+
+        press(
+            &mut app,
+            crossterm::event::KeyCode::Esc,
+            crossterm::event::KeyModifiers::NONE,
+        );
+        assert_eq!(app.search_query, "");
+        assert_eq!(app.shown_tab(), Tab::Dashboard);
+        assert_eq!(app.active_tab, Tab::MergeRequests);
+
+        press(
+            &mut app,
+            crossterm::event::KeyCode::Esc,
+            crossterm::event::KeyModifiers::NONE,
+        );
+        assert_eq!(app.active_tab, Tab::Dashboard);
+        assert_eq!(app.dashboard.focus, DashboardFocus::Rows);
+    }
+
+    fn toggle_tab_in_configure(app: &mut App, tab: Tab) {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        crate::handlers::overlays::configure::activate_row(
+            app,
+            crate::configure_view::ConfigureRow::Tab(tab),
+            &tx,
+            &mut crate::effect::Effects::default(),
+        );
+    }
+
+    #[test]
+    fn hiding_the_dashboard_from_its_queue_table_lands_on_a_shown_tab() {
+        let mut app = drafts_queue_table(2);
+
+        toggle_tab_in_configure(&mut app, Tab::Dashboard);
+
+        assert_eq!(app.dashboard.queue_table, None);
+        assert_ne!(app.shown_tab(), Tab::Dashboard);
+        assert!(app.available_tabs().contains(&app.shown_tab()));
+    }
+
+    #[test]
+    fn hiding_the_mrs_tab_from_its_queue_table_returns_to_the_dashboard() {
+        let mut app = drafts_queue_table(2);
+
+        toggle_tab_in_configure(&mut app, Tab::MergeRequests);
+
+        assert_eq!(app.active_tab, Tab::Dashboard);
+        assert_eq!(app.dashboard.queue_table, None);
+        assert_eq!(app.dashboard.focus, DashboardFocus::Rows);
+    }
+
+    #[test]
+    fn a_card_above_a_queue_table_already_shows_its_list_failure() {
+        let mut app = drafts_queue_table(2);
+        app.fetch_failures
+            .insert(Tab::Issues, "HTTP 500".to_string());
+
+        assert!(app.dashboard_card_shows_failure(Tab::Issues, "HTTP 500"));
+    }
+
+    #[test]
+    fn half_a_page_in_a_queue_table_is_half_the_table_not_the_content_area() {
+        let mut app = App::default();
+        app.config.dashboard.enabled = true;
+        app.active_tab = Tab::Dashboard;
+        app.mrs.items = open_mrs(30);
+        app.dashboard.person = DashboardPerson::Everyone;
+        app.dashboard.focus = DashboardFocus::Rows;
+        app.enter_dashboard();
+        app.content_rect = Some(Rect::new(0, 0, 100, 40));
+        app.dashboard.queue_table_area = Some(Rect::new(0, 30, 100, 10));
+        app.detail_visible = false;
+
+        press(
+            &mut app,
+            crossterm::event::KeyCode::Char('d'),
+            crossterm::event::KeyModifiers::CONTROL,
+        );
+
+        assert_eq!(app.mrs.state.selected(), Some(3));
     }
 
     fn filter_state(app: &mut App, tab: Tab, state: &str) {

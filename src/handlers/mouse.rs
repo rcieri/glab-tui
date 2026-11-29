@@ -152,9 +152,9 @@ pub fn handle_mouse_event(
             }
 
             // Fallback: content area scrolling
-            let content_rect = app.layout.map(|l| l.content_area);
-            if let Some(content_rect) = content_rect
-                && rect_contains(content_rect, row, col)
+            let table_rect = app.table_area();
+            if let Some(table_rect) = table_rect
+                && rect_contains(table_rect, row, col)
             {
                 app.scroll_active_table(scroll_down);
                 return;
@@ -258,10 +258,7 @@ pub fn handle_mouse_event(
                 return;
             }
 
-            let table_rect = app
-                .dashboard
-                .queue_table_area
-                .or_else(|| app.layout.map(|l| l.content_area));
+            let table_rect = app.table_area();
             if let Some(table_rect) = table_rect
                 && rect_contains(table_rect, row, col)
                 && row >= table_rect.y + 3

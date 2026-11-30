@@ -153,20 +153,20 @@ impl ActionSpec {
 }
 
 macro_rules! registry {
-    ( $( $action:ident => $spec:expr ; )+ ) => {
+    ( $( $(#[$meta:meta])* $action:ident => $spec:expr ; )+ ) => {
         /// Every key-driven action. Its rows live in [`ACTIONS`], in the
         /// same order.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Action {
-            $( $action ),+
+            $( $(#[$meta])* $action ),+
         }
 
         impl Action {
-            pub const ALL: &'static [Action] = &[ $( Action::$action ),+ ];
+            pub const ALL: &'static [Action] = &[ $( $(#[$meta])* Action::$action ),+ ];
         }
 
         /// The registry, indexed by `Action as usize`.
-        pub const ACTIONS: &[ActionSpec] = &[ $( $spec ),+ ];
+        pub const ACTIONS: &[ActionSpec] = &[ $( $(#[$meta])* $spec ),+ ];
     };
 }
 
@@ -217,6 +217,7 @@ registry! {
     ListOpen => ActionSpec::new(ListView, "open", &["Enter"], "Open details, zoom, then edit; descend into a pipeline");
     ListBack => ActionSpec::new(ListView, "back", &["Esc", "Backspace"], "Go back: clear the selection, close details, leave a pipeline, clear the filter");
     ListSearch => ActionSpec::new(ListView, "search", &["f"], "Open fuzzy search / filter bar (unless the tab uses the key)");
+    #[cfg(feature = "self-update")]
     ListCheckUpdates => ActionSpec::new(ListView, "check_updates", &["u"], "Check for updates");
 
     IssuesCreateIssue => ActionSpec::new(ISSUES, "create_issue", &["n"], "Create new Issue");

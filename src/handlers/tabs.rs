@@ -3095,7 +3095,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::GlobalNextTab, key_event) =>
             {
-                if app.dashboard.queue_table.is_none() {
+                if app.tab_switch_enabled() && app.dashboard.queue_table.is_none() {
                     app.next_tab();
                     load_entered_tab(app, tx, fx);
                 }
@@ -3105,7 +3105,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::GlobalPrevTab, key_event) =>
             {
-                if app.dashboard.queue_table.is_none() {
+                if app.tab_switch_enabled() && app.dashboard.queue_table.is_none() {
                     app.previous_tab();
                     load_entered_tab(app, tx, fx);
                 }
@@ -5353,5 +5353,44 @@ pub(crate) mod tests {
             }
             other => panic!("no fixture for destructive action {other:?}"),
         }
+    }
+
+    #[test]
+    fn tab_switch_in_zoom_false_blocks_tab_keys_only_when_preview_zooms() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+        let mut app = App::default();
+        app.config.layout.tab_switch_in_zoom = false;
+        app.active_tab = Tab::Issues;
+        app.details_zoomed = true;
+
+        let next_key = crate::keybinding::KeyPress::from(KeyEvent::new(
+            KeyCode::Char('l'),
+            KeyModifiers::NONE,
+        ));
+        let prev_key = crate::keybinding::KeyPress::from(KeyEvent::new(
+            KeyCode::Char('h'),
+            KeyModifiers::NONE,
+        ));
+
+        handle_active_tab_key(&mut app, &next_key, &tx, &mut fx);
+        assert_eq!(app.active_tab, Tab::Issues, "next tab blocked while zoomed");
+        handle_active_tab_key(&mut app, &prev_key, &tx, &mut fx);
+        assert_eq!(app.active_tab, Tab::Issues, "prev tab blocked while zoomed");
+
+        // Pipelines cannot zoom its preview, even with jobs loaded, so tab keys still switch.
+        app.active_tab = Tab::Pipelines;
+        app.jobs.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "id": 70, "status": "running", "stage": "test", "name": "job-70"
+            }))
+            .expect("job fixture"),
+        ]);
+        handle_active_tab_key(&mut app, &next_key, &tx, &mut fx);
+        assert_ne!(
+            app.active_tab,
+            Tab::Pipelines,
+            "Pipelines cannot zoom so tab switching stays enabled"
+        );
     }
 }

@@ -241,6 +241,17 @@ pub fn handle_mouse_event(
                 return;
             }
 
+            // Top navigation clicks
+            for &(rect, tab) in &app.top_nav_hits {
+                if rect_contains(rect, row, col) {
+                    if tab != app.shown_tab() {
+                        app.switch_to_tab(tab);
+                        crate::handlers::tabs::load_entered_tab(app, tx, fx);
+                    }
+                    return;
+                }
+            }
+
             // Fallback: sidebar / content clicks
             let sidebar_rect = app.layout.and_then(|l| l.sidebar_rect_opt());
             if let Some(sidebar_rect) = sidebar_rect
@@ -411,9 +422,40 @@ fn handle_configure_mouse(
 mod tests {
     use super::*;
     use crate::app::Tab;
+    use crate::config::NavPosition;
     use crate::dashboard::DashboardFocus;
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
+
+    #[test]
+    fn clicking_top_nav_hit_switches_to_that_tab() {
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut app = App::default();
+        app.config.layout.nav_position = NavPosition::Top;
+        app.active_tab = Tab::Issues;
+        terminal.draw(|f| crate::ui::render(f, &mut app)).unwrap();
+
+        let (target_rect, target_tab) = app
+            .top_nav_hits
+            .iter()
+            .copied()
+            .find(|(_, tab)| *tab == Tab::MergeRequests)
+            .expect("MergeRequests hit rect rendered in top nav");
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: target_rect.x,
+            row: target_rect.y,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse_event(&mut app, &click, &tx, &mut fx);
+
+        assert_eq!(app.active_tab, target_tab);
+    }
 
     fn click_sidebar_tab(app: &mut App, tab: Tab) -> Vec<crate::effect::Effect> {
         let sidebar = Rect::new(0, 0, 20, 30);

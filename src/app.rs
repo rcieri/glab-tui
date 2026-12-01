@@ -4828,6 +4828,7 @@ pub struct App {
     pub layout: Option<crate::ui::layout::LayoutPlan>,
     pub content_rect: Option<Rect>,
     pub detail_rect: Option<Rect>,
+    pub top_nav_hits: Vec<(Rect, Tab)>,
     pub overlay_stack: Vec<(OverlayKind, Rect)>,
     pub cached_labels: Vec<String>,
     /// Real per-label colors fetched from the API (name → color).
@@ -4996,6 +4997,7 @@ impl App {
             layout: None,
             content_rect: None,
             detail_rect: None,
+            top_nav_hits: Vec::new(),
             overlay_stack: vec![],
             cached_labels: Vec::new(),
             label_colors: std::collections::HashMap::new(),
@@ -5194,7 +5196,7 @@ impl App {
         crate::ui::layout::LayoutState {
             active_tab: self.active_tab,
             detail_visible: self.detail_visible,
-            details_zoomed: self.details_zoomed,
+            details_zoomed: self.preview_zoomed(),
             edit_zoomed: self.edit_menu().is_some(),
         }
     }
@@ -7876,6 +7878,16 @@ impl App {
             current_index - 1
         };
         self.switch_to_tab(tabs[prev_index]);
+    }
+
+    /// Whether the preview pane fills the workspace.
+    pub fn preview_zoomed(&self) -> bool {
+        self.details_zoomed && self.active_tab.can_zoom_preview()
+    }
+
+    /// Whether the next/previous-tab keys switch tabs right now.
+    pub fn tab_switch_enabled(&self) -> bool {
+        self.config.layout.tab_switch_in_zoom || !self.preview_zoomed()
     }
 
     /// The user moving to `tab` (tab keys, sidebar click): leaves select mode

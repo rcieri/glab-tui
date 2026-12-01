@@ -142,34 +142,15 @@ pub fn handle_key(
                 selector.move_by(false, SELECTOR_HALF_PAGE_ROWS);
                 app.push_modal(crate::app::Modal::Selector(selector));
             }
-            Some(Action::SelectorToggle) => {
-                if !filtered_items.is_empty() {
-                    let item = &filtered_items[selector.cursor_idx];
-                    if item.starts_with("+ Create \"") {
-                        let clean_val = selector.search_query.trim().to_string();
-                        if !clean_val.is_empty() {
-                            if selector.multi_select {
-                                if selector.selected_items.contains(&clean_val) {
-                                    selector.selected_items.remove(&clean_val);
-                                } else {
-                                    selector.selected_items.insert(clean_val);
-                                }
-                            } else {
-                                selector.selected_items.clear();
-                                selector.selected_items.insert(clean_val);
-                            }
-                        }
-                    } else if selector.multi_select {
-                        if selector.selected_items.contains(item) {
-                            selector.selected_items.remove(item);
-                        } else {
-                            selector.selected_items.insert(item.clone());
-                        }
-                    } else if selector.selected_items.contains(item) {
-                        selector.selected_items.remove(item);
+            Some(action @ (Action::SelectorToggle | Action::SelectorExclude)) => {
+                let value = filtered_items
+                    .get(selector.cursor_idx)
+                    .and_then(|item| selector.value_of(item));
+                if let Some(value) = value {
+                    if action == Action::SelectorExclude {
+                        selector.toggle_exclusion(value);
                     } else {
-                        selector.selected_items.clear();
-                        selector.selected_items.insert(item.clone());
+                        selector.toggle_item(value);
                     }
                 }
                 app.push_modal(crate::app::Modal::Selector(selector));
@@ -240,11 +221,16 @@ pub fn handle_key(
                             );
                         }
                     }
-                    app::SelectorPurpose::ColumnFilter { tab, column } => {
+                    app::SelectorPurpose::ColumnFilter {
+                        tab,
+                        column,
+                        excluded,
+                    } => {
                         app.apply_column_filter_picker(
                             tab,
                             column,
                             selector.selected_items.clone(),
+                            excluded,
                         );
                     }
                     app::SelectorPurpose::SwitchRepo => {

@@ -3405,7 +3405,14 @@ pub(crate) fn focus_or_fetch_mr(
         return true;
     }
     app.mrs.state.select(None);
-    crate::fetch::spawn_fetch_mr(fx, client, project, iid, app.scoped_sender(tx.clone()));
+    crate::fetch::spawn_fetch_mr(
+        fx,
+        client,
+        &app.scope,
+        project,
+        iid,
+        app.scoped_sender(tx.clone()),
+    );
     false
 }
 

@@ -46,10 +46,6 @@
     "isDraft": false,
     "assignees": [],
     "milestone": null,
-    "reviewDecision": "",
-    "latestReviews": [],
-    "mergeable": "MERGEABLE",
-    "mergeStateStatus": "CLEAN",
     "reviewRequests": [],
     "url": "https://github.com/test-owner/test-repo/pull/1",
     "closingIssuesReferences": []

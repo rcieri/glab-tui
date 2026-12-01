@@ -8,10 +8,10 @@
 //! also shows.
 //!
 //! Data sources: GitLab fills both axes with one bulk `glab api graphql` query
-//! over `mergeRequests(iids: [...])`, batched by `api_per_page`. GitHub
-//! derives them from the review and merge fields `gh pr list` returns
-//! (`reviewDecision`, `latestReviews`, `mergeable`, `mergeStateStatus`,
-//! `reviewRequests`) plus the current login from `gh api user --jq .login`.
+//! over `mergeRequests(iids: [...])`, batched by `api_per_page`. GitHub, in
+//! repository scope, fills them with `gh api graphql` batches of 50 aliased
+//! `pullRequest(number:)` queries, plus the current login from
+//! `gh api user --jq .login`. A failed batch leaves only its own rows unknown.
 //! Either axis may be `None` (unknown), never a guessed value.
 //!
 //! `MergeRequest` carries `approval` and `mergeability` as `Option`s and a

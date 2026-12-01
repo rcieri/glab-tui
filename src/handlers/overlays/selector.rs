@@ -45,7 +45,14 @@ fn jump_to_unloaded_mr(app: &mut App, iid: u64, tx: &UnboundedSender<Event>, fx:
         return;
     };
     let project = app.scope.as_str().to_string();
-    crate::fetch::spawn_fetch_mr(fx, &client, &project, iid, app.scoped_sender(tx.clone()));
+    crate::fetch::spawn_fetch_mr(
+        fx,
+        &client,
+        &app.scope,
+        &project,
+        iid,
+        app.scoped_sender(tx.clone()),
+    );
 }
 
 /// Keys while a selector overlay is open.

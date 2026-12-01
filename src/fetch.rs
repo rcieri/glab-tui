@@ -609,9 +609,8 @@ async fn refresh_list(
         app::Tab::MergeRequests => {
             match domain::mr::list_mrs(&client, &scope, states.mrs).await {
                 Ok(mut mrs) => {
-                    // GitHub already populated both axes during list_mrs.
-                    // GitLab needs one bulk GraphQL call for the same iids.
-                    if !client.is_github && !mrs.is_empty() {
+                    // Both axes come from bulk GraphQL queries per project.
+                    if fetches_mr_state(&client, &scope) && !mrs.is_empty() {
                         let mut by_project: std::collections::HashMap<String, Vec<u64>> =
                             std::collections::HashMap::new();
                         for mr in mrs.iter() {
@@ -642,10 +641,9 @@ async fn refresh_list(
                                             .unwrap_or_default()
                                     };
                                     if (mr_proj == proj || scope.is_repository())
-                                        && let Some((approval, mergeability)) = state.get(&mr.iid)
+                                        && let Some(mr_state) = state.get(&mr.iid)
                                     {
-                                        mr.approval = approval.clone();
-                                        mr.mergeability = mergeability.clone();
+                                        apply_mr_state(client.is_github, mr, mr_state);
                                     }
                                 }
                             }
@@ -803,31 +801,56 @@ pub fn spawn_fetch_issue(
     });
 }
 
+/// Whether MRs/PRs listed in `scope` get their approval and mergeability
+/// state. GitHub org listings carry none.
+fn fetches_mr_state(client: &domain::client::GitlabClient, scope: &crate::scope::Scope) -> bool {
+    !client.is_github || scope.is_repository()
+}
+
+/// Puts the fetched approval and mergeability on `mr`. On GitHub a review
+/// requested again from the signed-in user is owed, whatever they reviewed
+/// before (`reopen_requested_review`).
+fn apply_mr_state(
+    is_github: bool,
+    mr: &mut domain::mr::MergeRequest,
+    (approval, mergeability): &(
+        Option<domain::mr_state::ApprovalState>,
+        Option<domain::mr_state::MergeabilityState>,
+    ),
+) {
+    mr.approval = approval.clone();
+    mr.mergeability = mergeability.clone();
+    if is_github {
+        crate::backend::gh::reopen_requested_review(mr.approval.as_mut(), &mr.reviewers);
+    }
+}
+
 /// Fetch a single MR/PR by iid from `project_path` for the "go to issue/MR by
-/// ID" prompt. GitLab fills the approval/mergeability axes with the same bulk
-/// GraphQL state query used by the list path; GitHub derives both inside
-/// `gh pr view`. Suppresses the terminal command log like other background fetches.
+/// ID" prompt. The approval/mergeability axes come from the same bulk
+/// GraphQL state query the list path uses, in the scopes `fetches_mr_state`
+/// allows. Suppresses the terminal command log like other background fetches.
 pub fn spawn_fetch_mr(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
+    scope: &crate::scope::Scope,
     project_path: &str,
     iid: u64,
     tx: ScopedSender,
 ) {
     let client = client.clone().muted();
     let project_path = project_path.to_string();
+    let fetches_state = fetches_mr_state(&client, scope);
     fx.spawn(async move {
         let result = domain::mr::get_mr(&client, &project_path, iid).await;
         let result = match result {
             Ok(mut mr) => {
-                // GitLab: merge the Approval/Mergeable state, then re-derive
-                // the workflow column (it reads from approval state).
-                if !client.is_github
+                // Merge the Approval/Mergeable state, then re-derive the
+                // workflow column (it reads from approval state).
+                if fetches_state
                     && let Ok(state) = client.list_mr_state(&project_path, &[iid]).await
-                    && let Some((approval, mergeability)) = state.get(&iid)
+                    && let Some(mr_state) = state.get(&iid)
                 {
-                    mr.approval = approval.clone();
-                    mr.mergeability = mergeability.clone();
+                    apply_mr_state(client.is_github, &mut mr, mr_state);
                 }
                 if mr.project_path.is_empty() {
                     mr.project_path = project_path.clone();
@@ -1859,5 +1882,44 @@ mod tests {
         } else {
             panic!("Expected RelatedMrsState::Items on issue 2");
         }
+    }
+
+    fn requested_from_octocat() -> MergeRequest {
+        let mut mr = mr_fixture(1, "author", None);
+        mr.reviewers = vec![crate::domain::mr::Reviewer {
+            username: "octocat".to_string(),
+            is_team: false,
+        }];
+        mr
+    }
+
+    fn reviewed_by_octocat() -> (
+        Option<ApprovalState>,
+        Option<domain::mr_state::MergeabilityState>,
+    ) {
+        let approval = ApprovalState {
+            you_reviewed: true,
+            current_user: Some("octocat".to_string()),
+            ..ApprovalState::default()
+        };
+        (Some(approval), None)
+    }
+
+    #[test]
+    fn a_github_review_requested_again_is_owed_once_the_state_lands() {
+        let mut mr = requested_from_octocat();
+
+        apply_mr_state(true, &mut mr, &reviewed_by_octocat());
+
+        assert!(!mr.approval.expect("review state").you_reviewed);
+    }
+
+    #[test]
+    fn a_gitlab_reviewer_who_reviewed_stays_reviewed() {
+        let mut mr = requested_from_octocat();
+
+        apply_mr_state(false, &mut mr, &reviewed_by_octocat());
+
+        assert!(mr.approval.expect("review state").you_reviewed);
     }
 }

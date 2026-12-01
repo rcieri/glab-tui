@@ -1,8 +1,9 @@
 use super::bounded_output::CapturedStdout;
 use super::cli_runner::CliRunner;
 use super::{
-    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, NotificationOps,
-    ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
+    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
 use crate::domain::branches::Branch;
@@ -77,14 +78,6 @@ fn chunk_iids(iids: &[u64], batch_size: usize) -> Vec<&[u64]> {
     }
     iids.chunks(batch_size).collect()
 }
-
-type MrStateMap = HashMap<
-    u64,
-    (
-        Option<crate::domain::mr_state::ApprovalState>,
-        Option<crate::domain::mr_state::MergeabilityState>,
-    ),
->;
 
 /// The project path originates from `git remote get-url` and is interpolated
 /// into a GraphQL query string, so it must be constrained before use.
@@ -552,40 +545,6 @@ fn ordered_or_first_error<T>(mut results: Vec<(usize, Result<T>)>) -> Result<Vec
         ordered.push(result?);
     }
     Ok(ordered)
-}
-
-/// Merge indexed batch results, tolerating partial failure.
-///
-/// A failed batch shouldn't poison the batches that did succeed — the caller
-/// (src/fetch.rs) already degrades a missing entry to "—" per row. But if every
-/// batch failed, surface the error rather than returning a suspiciously-empty
-/// `Ok(HashMap::new())`, which the caller cannot distinguish from "no MRs had
-/// state". Sorting first keeps both which error surfaces and which duplicate
-/// key wins tied to batch order rather than completion order.
-fn merge_tolerating_partial_failure(
-    mut results: Vec<(usize, Result<MrStateMap>)>,
-) -> Result<MrStateMap> {
-    results.sort_by_key(|(index, _)| *index);
-
-    let mut merged = HashMap::new();
-    let mut last_err = None;
-    let mut any_batch_succeeded = false;
-
-    for (_, result) in results {
-        match result {
-            Ok(state) => {
-                any_batch_succeeded = true;
-                merged.extend(state);
-            }
-            Err(e) => last_err = Some(e),
-        }
-    }
-
-    if !any_batch_succeeded && let Some(e) = last_err {
-        return Err(e);
-    }
-
-    Ok(merged)
 }
 
 /// First element of the JSON array a `glab … --output json` list printed.
@@ -4423,59 +4382,6 @@ mod tests {
             .collect();
 
         assert_eq!(merged, vec![1, 2, 3, 4]);
-    }
-
-    // ── merging concurrently-fetched MR-state batches (tolerate partial) ──
-
-    fn mr_state_for(iid: u64) -> MrStateMap {
-        let mut state: MrStateMap = HashMap::new();
-        state.insert(iid, (None, None));
-        state
-    }
-
-    #[test]
-    fn merge_tolerating_partial_failure_keeps_the_batches_that_succeeded() {
-        // src/fetch.rs degrades a missing entry to "—" per row, so one bad
-        // batch must not discard the state the others returned.
-        let results: Vec<(usize, Result<MrStateMap>)> = vec![
-            (1, Err(anyhow::anyhow!("batch 2 was truncated"))),
-            (0, Ok(mr_state_for(7))),
-            (2, Ok(mr_state_for(9))),
-        ];
-
-        let merged =
-            merge_tolerating_partial_failure(results).expect("successful batches still count");
-
-        assert_eq!(merged.len(), 2);
-        assert!(merged.contains_key(&7));
-        assert!(merged.contains_key(&9));
-    }
-
-    #[test]
-    fn merge_tolerating_partial_failure_errors_when_every_batch_failed() {
-        // An empty map here is indistinguishable from "no MRs had state".
-        let results: Vec<(usize, Result<MrStateMap>)> = vec![
-            (1, Err(anyhow::anyhow!("batch 2 was truncated"))),
-            (0, Err(anyhow::anyhow!("batch 1 was truncated"))),
-        ];
-
-        let err = merge_tolerating_partial_failure(results)
-            .expect_err("a total failure must not look like an empty result");
-
-        // The last batch in batch order, not whichever finished last.
-        assert!(err.to_string().contains("batch 2 was truncated"));
-    }
-
-    #[test]
-    fn merge_tolerating_partial_failure_treats_an_empty_batch_as_a_success() {
-        // An empty response is a successful batch, not a failure, so it must
-        // not push the merge onto the "every batch failed" path.
-        let results: Vec<(usize, Result<MrStateMap>)> = vec![(0, Ok(HashMap::new()))];
-
-        let merged = merge_tolerating_partial_failure(results)
-            .expect("an empty batch is a success, not a failure");
-
-        assert!(merged.is_empty());
     }
 
     #[test]

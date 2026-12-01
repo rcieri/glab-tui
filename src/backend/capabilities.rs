@@ -1,0 +1,43 @@
+//! What a backend can do in a given [`crate::scope::Scope`].
+//!
+//! `Backend::capabilities(scope)` (or `BackendKind::capabilities(scope)` without
+//! a client, read by `App::capabilities()`) returns these bitflags from one
+//! table per backend (`glab::capabilities`, `gh::capabilities`).
+//!
+//! * `Tab::listing_capability` names the flag a tab's list takes, and
+//!   `Tab::is_listable_with(caps)` decides whether it is fetched
+//!   (`fetch::spawn_refresh_active_tab`, `refresh_tab`, pipeline jobs prefetch)
+//!   and whether its render function draws the group-scope placeholder
+//!   (`group_scope_unavailable`) instead of a list.
+//! * On a tab that cannot be listed only `keymap::UNLISTED_TAB_ACTIONS` act;
+//!   `App::offers` consumes every other tab action and omits it from Help.
+//! * In a GitLab group only Milestones (`LIST_MILESTONES`) is listed among the
+//!   flagged tabs: Pipelines, Runners, Releases, Branches and Environments are
+//!   not fetched.
+//! * In a GitHub org only Pipelines (`LIST_PIPELINES`, enumerating
+//!   `orgs/{org}/repos` then `repos/{repo}/actions/runs` per repo) is listed.
+//! * Issues, MRs, Jobs, Todos and Terminal take no flag: issues and MRs
+//!   aggregate across the group or org (`search/issues` on GitHub), members
+//!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
+//! * `MANAGE_RUNNERS` (pause, resume, rename) is GitLab repository scope only.
+//! * Backend methods still return `Err` outside their capabilities, so a new
+//!   capability check goes through the table, never a host or scope test at the
+//!   call site.
+
+bitflags::bitflags! {
+    /// What a backend can do in a scope. Screens and key handlers read it to
+    /// leave out what the host cannot do, instead of offering it and showing
+    /// the error the call returns.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Capabilities: u16 {
+        const LIST_PIPELINES = 1;
+        const LIST_RUNNERS = 1 << 1;
+        /// Pausing, resuming and renaming runners.
+        const MANAGE_RUNNERS = 1 << 2;
+        const LIST_RELEASES = 1 << 3;
+        const LIST_MILESTONES = 1 << 4;
+        const LIST_BRANCHES = 1 << 5;
+        /// Environments and their deployments.
+        const LIST_ENVIRONMENTS = 1 << 6;
+    }
+}

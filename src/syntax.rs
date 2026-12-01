@@ -1,3 +1,57 @@
+//! Syntax highlighting for diffs, Markdown fences and code suggestions. All
+//! syntect use lives here.
+//!
+//! The grammars are bat's set from `two-face` (syntect's defaults plus
+//! TypeScript/TSX, TOML, Dockerfile, Kotlin, Swift, Nix, Zig, Terraform,
+//! Svelte, Vue, …), in its newline variant, so
+//! [`LineHighlighter::highlight`] feeds every line with its `\n` restored.
+//! syntect's own `default-syntaxes` feature is off: both sets would be linked
+//! in. There is no syntect theme: colors come only from the app's [`Theme`].
+//!
+//! # Stateful highlighting
+//!
+//! A [`LineHighlighter`] carries the parse state from line to line, so feed
+//! it the lines of one text in order. Markdown fences ([`highlight_code`])
+//! and code suggestions highlight a block as one text.
+//! [`DiffView::new`](crate::app::DiffView::new) drives a [`DiffHighlighter`],
+//! which keeps one state per side of the current file (context rows feed
+//! both, removals the old side, additions the new side) and restarts both at
+//! every hunk header ([`DiffHighlighter::start_hunk`]).
+//!
+//! # Grammar detection
+//!
+//! [`syntax_for_path`] matches the whole file name first (`Makefile`,
+//! `Dockerfile`), then the extension. A diffed file it cannot name is decided
+//! by [`syntax_for_first_line`] (shebang, mode line) only when its first diff
+//! row is line 1; otherwise it gets no grammar. Fences go through
+//! [`syntax_for_token`] (extension, then grammar name, case-insensitive). An
+//! extension bat's set gives to two grammars resolves through
+//! `EXTENSION_GRAMMARS` first, for paths and fences alike (`fs` is F#, though
+//! GLSL claims it too): add such an extension there, never as a fence alias.
+//! `resolve_syntax_lang` in [`crate::utils::markdown`] only maps the fence
+//! tokens that name no grammar by themselves (`python3`, `shell`, `csharp`,
+//! `fsharp`) to a grammar name.
+//!
+//! # Theme-safe tokens
+//!
+//! Highlighting yields [`SyntaxToken`] runs (a [`TokenKind`] and a byte
+//! range), never resolved colors.
+//! [`DiffLine::syntax_highlighted`](crate::app::DiffLine::syntax_highlighted)
+//! stores them over [`DiffLine::code`](crate::app::DiffLine::code) (the line
+//! without its diff marker). Renderers call
+//! [`DiffLine::syntax_spans`](crate::app::DiffLine::syntax_spans) or
+//! [`styled_tokens`], which map each kind to a theme color through
+//! [`TokenKind::style`], so a theme reload recolors an open diff. Scope names
+//! are classified once per interned scope by [`ScopeKinds`]. A token takes
+//! the kind of its innermost non-`meta.*` scope: region scopes such as
+//! `meta.method.body.java` stay open across lines and would otherwise color
+//! every identifier inside them.
+//!
+//! [`DiffView::without_highlighting`](crate::app::DiffView::without_highlighting)
+//! parses the same diff structure with no highlighting and no word marks. The
+//! headless `glab-tui review` subcommand uses it, since it only checks
+//! anchors.
+
 use crate::config::Theme;
 use ratatui::style::{Modifier, Style};
 use std::collections::HashMap;

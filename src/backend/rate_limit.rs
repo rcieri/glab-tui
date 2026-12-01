@@ -1,3 +1,35 @@
+//! Concurrency bounding, request pacing and rate-limit retries for `gh` and
+//! `glab` subprocess calls.
+//!
+//! [`RATE_LIMITER`] is the one [`ApiRateLimiter`] of the process.
+//! [`ApiRateLimiter::pace_request`] hands out one of
+//! [`MAX_CONCURRENT_REQUESTS`] slots and spaces the starts of consecutive
+//! requests by at least [`MIN_INTER_REQUEST_DELAY`].
+//!
+//! `run_glab_bounded`, `GhBackend::run_gh_bounded` and both backends'
+//! `raw_api` run each call through [`execute_with_retry`], which:
+//!
+//! - holds a slot for the duration of one attempt only, and releases it
+//!   before any backoff sleep, so a request backing off leaves its slot to
+//!   the others,
+//! - retries a failure [`is_rate_limit_error`] recognizes from its text (a
+//!   `429` HTTP status such as `HTTP 429` or `GET <url>: 429`, never bare
+//!   digits like `#429`; `rate limit` written with a space, `_`, `-` or
+//!   nothing between the words, `abuse detection`, `abuse-rate-limits`,
+//!   `too many requests`, `retry-after`, `try again later`, `please wait`)
+//!   up to [`MAX_RATE_LIMIT_RETRIES`] times, with exponential backoff from
+//!   [`BASE_BACKOFF_DURATION`] plus a jitter mixed from the thread id,
+//! - returns any other error at once, so the UI shows the real failure.
+//!
+//! A Terminal-tab re-run (`backend::logged_command::rerun`) takes a slot
+//! through [`ApiRateLimiter::pace_request`] and is not retried. The diff
+//! view's comment edit and delete run their `gh api` / `glab api` call
+//! outside the limiter.
+//!
+//! Bulk operations (merging, editing or marking many items, the background
+//! tab prefetch) call [`pace_bulk_operation`] before each item, which waits
+//! [`BULK_PACING_DELAY`], to stay under secondary rate limits.
+
 use anyhow::Result;
 use std::sync::LazyLock;
 use tokio::sync::{Mutex, Semaphore};
@@ -81,7 +113,8 @@ fn mentions_http_429(lower: &str) -> bool {
     })
 }
 
-/// Checks if an error string or stderr output indicates rate limiting, HTTP 429, or abuse detection.
+/// Checks if an error string or stderr output indicates rate limiting, HTTP
+/// 429, or abuse detection.
 pub fn is_rate_limit_error(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
     mentions_http_429(&lower)

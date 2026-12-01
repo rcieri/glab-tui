@@ -39,8 +39,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.pipeline_jobs.insert(id, jobs.clone());
 
             if app.active_tab == app::Tab::Jobs && app.active_pipeline_id == Some(id) {
-                app.jobs.items = jobs;
-                app.jobs.state.select(app.jobs.state.selected().or(Some(0)));
+                app.jobs.set_items(jobs);
             }
 
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
@@ -68,29 +67,36 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                         job.matrix.clone(),
                     )
                 });
-                app.jobs.items = jobs;
-                let shown = app.filtered_jobs();
-                let same_run = shown
-                    .iter()
-                    .position(|job| selected.as_ref().is_some_and(|(id, ..)| job.id == *id));
-                // A retry lists the job under a new id, and its log belongs to
-                // the previous run.
-                let retried = shown.iter().position(|job| {
-                    selected.as_ref().is_some_and(|(_, stage, name, matrix)| {
-                        job.stage == *stage && job.name == *name && job.matrix == *matrix
-                    })
-                });
-                if same_run.is_none() {
+                app.jobs.set_items(jobs);
+                // The rows on screen decide: a job the search or a filter now
+                // hides is no longer the one the log pane is under.
+                app.refresh_list_view(app::Tab::Jobs);
+                let same_run = selected
+                    .as_ref()
+                    .is_some_and(|(id, ..)| app.jobs.view_rows().any(|job| job.id == *id));
+                if !same_run {
                     app.detail_scroll = 0;
                     app.close_job_trace();
+                    // A retry lists the job under a new id, and its log belongs
+                    // to the previous run.
+                    let retried = app
+                        .jobs
+                        .view_rows()
+                        .find(|job| {
+                            selected.as_ref().is_some_and(|(_, stage, name, matrix)| {
+                                job.stage == *stage && job.name == *name && job.matrix == *matrix
+                            })
+                        })
+                        .map(|job| job.id);
+                    match retried {
+                        Some(id) => app.jobs.select(&id),
+                        None => app.jobs.reset_cursor(),
+                    }
                 }
-                app.jobs
-                    .state
-                    .select(Some(same_run.or(retried).unwrap_or(0)));
             } else {
-                app.jobs.items = jobs;
+                app.jobs.set_items(jobs);
                 app.active_pipeline_id = Some(pipeline_id);
-                app.jobs.state.select(Some(0));
+                app.jobs.reset_cursor();
                 app.detail_scroll = 0;
                 app.close_job_trace();
             }
@@ -948,9 +954,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             }
         }
         Event::JobStatusRevert { job_id, status } => {
-            if let Some(job) = app.jobs.items.iter_mut().find(|j| j.id() == job_id) {
-                job.status = status;
-            }
+            app.jobs.update(&job_id, |job| job.status = status);
         }
         Event::Mouse(mouse_event) => {
             handlers::mouse::handle_mouse_event(app, &mouse_event, tx, fx);

@@ -2202,12 +2202,12 @@ diff --git a/a.rs b/a.rs
     fn the_pipelines_tab_does_not_zoom_its_preview() {
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
         let mut app = App::default();
-        app.jobs.items = vec![
+        app.jobs.set_items(vec![
             serde_json::from_value(serde_json::json!({
                 "id": 70, "status": "running", "stage": "test", "name": "job-70"
             }))
             .expect("job fixture"),
-        ];
+        ]);
         app.active_tab = Tab::Pipelines;
         app.detail_visible = true;
         app.details_zoomed = true;

@@ -196,6 +196,23 @@ pub struct PendingTrigger {
     pub status: String,
 }
 
+/// The upper-case word a pipeline or job status is shown and filtered by
+/// (`"success"` → `"SUCCESS"`, `"canceled"` → `"CANCEL"`); a status with no
+/// word of its own is returned as it is.
+pub fn status_display(raw: &str) -> &str {
+    match raw {
+        "success" => "SUCCESS",
+        "failed" => "FAILED",
+        "running" => "RUNNING",
+        "canceled" | "cancelled" => "CANCEL",
+        "pending" => "PENDING",
+        "skipped" => "SKIP",
+        "manual" => "MANUAL",
+        "created" | "waiting_for_resource" | "preparing" => "PENDING",
+        other => other,
+    }
+}
+
 /// Split a parent pipeline's bridges into the two kinds of row its level shows.
 /// A spawned bridge becomes its downstream pipeline, carrying the trigger job's
 /// name so the row says which trigger produced it.

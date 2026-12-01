@@ -1,5 +1,23 @@
 //! A job log kept parsed for display, so a frame only parses what the log
 //! gained since the previous one and copies only the lines on screen.
+//!
+//! [`App::job_trace`](crate::app::App::job_trace) holds a [`JobTraceView`]
+//! over the Jobs pane's [`JobTrace`] while a log is open. The view parses
+//! only the text added since the last frame, plus the still incomplete last
+//! line, and re-parses everything only after a theme change or a
+//! [`TraceUpdate::Restart`]. It counts the wrapped rows of every line for the
+//! last width it was asked about; another width counts them again from the
+//! first line. [`JobTraceView::visible_lines`] hands the renderer only the
+//! lines on screen. Render code reads the log through this view and never
+//! calls [`parse_ansi_trace`] on the whole log.
+//!
+//! [`JobTraceView::row_of_line`] maps a log line to its (wrapped) row, and
+//! [`JobTraceView::jump_to_line`] does the same for a jump while remembering
+//! the line. [`JobTraceView::failure_search_start`] is that line while the
+//! last draw kept it on screen, else the line the last draw put at the top of
+//! the pane. [`JobTraceView::viewport_height`] is the rows the last draw gave
+//! the log, which the page-scroll keys step by on the Jobs tab, since the job
+//! header above the log takes part of `detail_rect`.
 
 use super::helpers::rendered_line_count;
 use crate::config::Theme;
@@ -94,7 +112,11 @@ impl JobTraceView {
     }
 
     /// Line the next failure is searched after: the one the last jump went
-    /// to while it is on screen, else the one at the top of the pane.
+    /// to while it is on screen, else the one at the top of the pane. The
+    /// jumped-to line counts because the scroll clamp keeps a failure on the
+    /// last page from reaching the top of the pane: searching from the top
+    /// line would find that failure again on the next press instead of
+    /// passing it.
     pub fn failure_search_start(&self) -> usize {
         self.jumped_to.unwrap_or(self.top_line)
     }

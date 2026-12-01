@@ -1,6 +1,15 @@
 //! How both backends run `glab`, `gh` and `git`: every call is logged to the
-//! Terminal tab, and every `glab`/`gh` call takes a `RATE_LIMITER` slot and
-//! is retried on a rate-limit error.
+//! Terminal tab through `LoggedCommand`, and every `glab`/`gh` call takes a
+//! `RATE_LIMITER` slot and is retried on a rate-limit error (local `git` reads
+//! take no slot).
+//!
+//! * `run` / `run_capped` (bounded stdout) and `run_concurrent` (indexed
+//!   parallel requests) read output through `bounded_output::output_bounded`.
+//! * `raw_api` (`<program> api [-X <method>] [--input -] <endpoint>`) runs
+//!   through `subprocess::output`.
+//! * `open_url` runs `git web--browse` (logged, no timeout or rate-limit slot).
+//! * `CliRunner::git()` builds the runner for `git`; each backend holds one in
+//!   its `cli` field.
 
 use anyhow::Result;
 use tokio::process::Command;

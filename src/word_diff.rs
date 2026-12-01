@@ -1,3 +1,16 @@
+//! The word diff of a removed diff line against its replacement, for the
+//! diff view's word-level marks.
+//!
+//! [`changed_ranges`] splits both lines at UAX #29 word boundaries
+//! (`split_word_bound_indices`) and diffs them with
+//! `similar::algorithms::myers` directly, since `similar::TextDiff` links in
+//! every algorithm it can dispatch to (about 300 KiB of code). It returns
+//! [`ChangedRanges`], byte ranges of each line joined across whitespace, or
+//! `None` when under half the words are unchanged (`MIN_UNCHANGED_RATIO`, a
+//! rewrite rather than an edit) or a line exceeds `MAX_LINE_BYTES`. The ratio
+//! counts only segments with a letter or digit, since spaces and punctuation
+//! are shared by most code lines.
+
 use similar::DiffOp;
 use similar::algorithms::{Capture, myers};
 use std::ops::Range;
@@ -22,8 +35,8 @@ pub struct ChangedRanges {
 
 /// Diffs `old` against `new` by Unicode words (UAX #29 word boundaries) and
 /// returns the ranges of each that changed. `None` when the lines share too
-/// little to pair (see [`MIN_UNCHANGED_RATIO`]) or either is longer than
-/// [`MAX_LINE_BYTES`].
+/// little to pair (see `MIN_UNCHANGED_RATIO`) or either is longer than
+/// `MAX_LINE_BYTES`.
 pub fn changed_ranges(old: &str, new: &str) -> Option<ChangedRanges> {
     if old.len() > MAX_LINE_BYTES || new.len() > MAX_LINE_BYTES {
         return None;

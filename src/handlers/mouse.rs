@@ -308,11 +308,7 @@ fn handle_selector_mouse(app: &mut App, row: u16, col: u16) {
     // Toggle or select
     if sel.multi_select {
         let item = items[item_idx].to_string();
-        if sel.selected_items.contains(&item) {
-            sel.selected_items.remove(&item);
-        } else {
-            sel.selected_items.insert(item);
-        }
+        sel.toggle_item(item);
     } else {
         // For single-select: select + confirm
         let item = items[item_idx].to_string();

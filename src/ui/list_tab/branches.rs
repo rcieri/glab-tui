@@ -285,4 +285,13 @@ impl ColumnDef for BranchColumn {
             }
         }
     }
+
+    fn matches_exclusion(self, row: &Branch, excluded: &HashSet<String>) -> bool {
+        match self {
+            Self::Default | Self::Protected => self.matches_filter(row, excluded),
+            Self::Name | Self::Sha | Self::Author | Self::Date | Self::AheadBehind => {
+                crate::app::column_filter_excludes(self.label(), &self.filter_values(row), excluded)
+            }
+        }
+    }
 }

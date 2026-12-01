@@ -146,6 +146,7 @@ mod tests {
                 enabled_columns: None,
                 column_order: None,
                 column_filters: None,
+                column_exclusions: None,
                 sort: None,
             });
         };

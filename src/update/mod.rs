@@ -1572,4 +1572,75 @@ mod tests {
         update(&mut app, click(2, 5));
         assert_eq!(app.active_tab, Tab::MergeRequests);
     }
+
+    fn mouse(kind: crossterm::event::MouseEventKind, row: u16) -> Event {
+        Event::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column: 5,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    /// `jobs_tab_following_job_71` with the job list drawn at the top left
+    /// and the log beside it.
+    fn jobs_list_drawn_beside_the_followed_log() -> App {
+        let mut app = jobs_tab_following_job_71();
+        app.layout = Some(crate::ui::layout::LayoutPlan {
+            content_area: ratatui::layout::Rect::new(0, 0, 40, 20),
+            detail_rect: ratatui::layout::Rect::new(40, 0, 60, 20),
+            ..Default::default()
+        });
+        app
+    }
+
+    #[test]
+    fn scrolling_the_job_list_with_the_mouse_closes_the_log_and_ends_follow_mode() {
+        let mut app = jobs_list_drawn_beside_the_followed_log();
+
+        update(
+            &mut app,
+            mouse(crossterm::event::MouseEventKind::ScrollUp, 5),
+        );
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_none(), "the log shown is job 71's");
+        assert!(!app.job_trace_follow, "the next log opens unfollowed");
+    }
+
+    #[test]
+    fn clicking_another_job_closes_the_log_and_ends_follow_mode() {
+        let mut app = jobs_list_drawn_beside_the_followed_log();
+
+        // The first job row is drawn three rows below the top of the content area.
+        update(
+            &mut app,
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                3,
+            ),
+        );
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_none(), "the log shown is job 71's");
+        assert!(!app.job_trace_follow, "the next log opens unfollowed");
+    }
+
+    #[test]
+    fn clicking_the_highlighted_job_keeps_its_log_followed() {
+        let mut app = jobs_list_drawn_beside_the_followed_log();
+
+        // Job 71 is the second job row, one below the first.
+        update(
+            &mut app,
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                4,
+            ),
+        );
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(71));
+        assert!(app.job_trace.is_some());
+        assert!(app.job_trace_follow);
+    }
 }

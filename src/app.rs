@@ -6766,6 +6766,7 @@ impl App {
 
     /// Mouse wheel over the active table: move the selection one row.
     pub fn scroll_active_table(&mut self, down: bool) {
+        let job = self.selected_job().map(|job| job.id);
         if let Some(list) = self.list_navigation_mut(self.active_tab) {
             list.step(down);
         } else if let Some(state) = self.legacy_table_state_mut() {
@@ -6776,14 +6777,25 @@ impl App {
                 selected.saturating_sub(1)
             }));
         }
+        self.close_job_trace_if_highlight_moved(job);
     }
 
     /// Mouse click on the `row`-th drawn line of the active table.
     pub fn click_active_table_row(&mut self, row: usize) {
+        let job = self.selected_job().map(|job| job.id);
         if let Some(list) = self.list_navigation_mut(self.active_tab) {
             list.select_visible_row(row);
         } else if let Some(state) = self.legacy_table_state_mut() {
             state.select(Some(row));
+        }
+        self.close_job_trace_if_highlight_moved(job);
+    }
+
+    /// Closes the job log once the Jobs tab highlights another job than
+    /// `before`, as moving the highlight with the keyboard does.
+    fn close_job_trace_if_highlight_moved(&mut self, before: Option<u64>) {
+        if self.active_tab == Tab::Jobs && self.selected_job().map(|job| job.id) != before {
+            self.close_job_trace();
         }
     }
 

@@ -10,7 +10,7 @@ use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};
 use crate::domain::pipelines::{Job, status_display};
 use crate::ui::helpers::render_fuzzy_cell;
-use crate::utils::format::{sanitize_untrusted, truncate};
+use crate::utils::format::truncate;
 
 const RUNNER_MAX_CHARS: usize = 20;
 const NEEDS_MAX_CHARS: usize = 25;
@@ -233,7 +233,7 @@ impl ColumnDef for JobColumn {
                     self.text(row)
                 };
                 Cell::from(Span::styled(
-                    truncate(&sanitize_untrusted(&needs), NEEDS_MAX_CHARS),
+                    truncate(&needs, NEEDS_MAX_CHARS),
                     Style::default().fg(theme.text_muted),
                 ))
             }

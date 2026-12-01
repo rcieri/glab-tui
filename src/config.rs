@@ -340,6 +340,7 @@ pub struct Icons {
     pub check_on: String,
     pub check_off: String,
     pub check_mixed: String,
+    pub check_excluded: String,
     pub radio_on: String,
     pub radio_off: String,
     pub label_details: String,
@@ -469,6 +470,7 @@ impl Icons {
             check_on: "\u{f4a7}".to_string(),
             check_off: "\u{f51d}".to_string(),
             check_mixed: "\u{f48b}".to_string(),
+            check_excluded: "\u{f52f}".to_string(),
             radio_on: "\u{f444}".to_string(),
             radio_off: "\u{f4aa}".to_string(),
             label_details: "\u{f4a5}".to_string(),
@@ -600,6 +602,7 @@ impl Icons {
             check_on: "+".to_string(),
             check_off: "-".to_string(),
             check_mixed: "~".to_string(),
+            check_excluded: "x".to_string(),
             radio_on: "*".to_string(),
             radio_off: "o".to_string(),
             label_details: "i".to_string(),
@@ -1442,6 +1445,8 @@ pub struct CustomKeybindingConfig {
 pub struct PaneConfig {
     pub columns: Option<Vec<String>>,
     pub column_filters: HashMap<String, Vec<String>>,
+    /// The values each column hides.
+    pub column_exclusions: HashMap<String, Vec<String>>,
     pub group_by_column: Option<String>,
     pub group_ascending: bool,
     pub page_size: Option<usize>,
@@ -1452,6 +1457,7 @@ impl Default for PaneConfig {
         Self {
             columns: None,
             column_filters: HashMap::new(),
+            column_exclusions: HashMap::new(),
             group_by_column: None,
             group_ascending: true,
             page_size: None,
@@ -1850,6 +1856,8 @@ issue_idle_days = 14
 # columns = ["ID", "State", "Title", "Labels"]
 # [issues.column_filters]
 # State = ["opened"]
+# [issues.column_exclusions]
+# Labels = ["wontfix"]
 # group_by_column = "State"
 # group_ascending = true
 
@@ -2173,9 +2181,15 @@ impl Config {
                     ),
                 );
             }
-            if !pane.column_filters.is_empty() {
+            for (key, columns) in [
+                ("column_filters", &pane.column_filters),
+                ("column_exclusions", &pane.column_exclusions),
+            ] {
+                if columns.is_empty() {
+                    continue;
+                }
                 let mut filters = toml::Table::new();
-                for (col, vals) in &pane.column_filters {
+                for (col, vals) in columns {
                     filters.insert(
                         col.clone(),
                         toml::Value::Array(
@@ -2185,7 +2199,7 @@ impl Config {
                         ),
                     );
                 }
-                table.insert("column_filters".to_string(), toml::Value::Table(filters));
+                table.insert(key.to_string(), toml::Value::Table(filters));
             }
             if let Some(col) = &pane.group_by_column {
                 table.insert(

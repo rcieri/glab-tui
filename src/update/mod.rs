@@ -2978,6 +2978,7 @@ mod tests {
             purpose: crate::app::SelectorPurpose::ColumnFilter {
                 tab: Tab::Issues,
                 column: "State".to_string(),
+                excluded: Default::default(),
             },
             multi_select: true,
             state: ratatui::widgets::ListState::default(),
@@ -3047,6 +3048,7 @@ mod tests {
             purpose: crate::app::SelectorPurpose::ColumnFilter {
                 tab: Tab::MergeRequests,
                 column: "State".to_string(),
+                excluded: Default::default(),
             },
             multi_select: true,
             state: ratatui::widgets::ListState::default(),

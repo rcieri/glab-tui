@@ -9,6 +9,7 @@ mod api_requests;
 mod assign_people;
 mod branch_selector;
 mod cli_contract;
+mod column_exclusion;
 mod config;
 mod custom_keybindings;
 mod dashboard;

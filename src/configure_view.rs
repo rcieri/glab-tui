@@ -239,7 +239,15 @@ pub fn configure_rows(app: &App) -> Vec<ConfigureRow> {
             .into_iter()
             .map(|(tab, _)| ConfigureRow::Tab(tab)),
     );
-    rows.extend(LayoutSetting::ALL.map(ConfigureRow::Layout));
+    rows.extend(
+        LayoutSetting::ALL
+            .into_iter()
+            .filter(|setting| {
+                *setting != LayoutSetting::NavWidth
+                    || app.config.layout.nav_position != NavPosition::Top
+            })
+            .map(ConfigureRow::Layout),
+    );
     rows.push(ConfigureRow::Save);
     rows
 }
@@ -386,5 +394,25 @@ mod tests {
         assert_eq!(layout.nav_width, 50);
         LayoutSetting::NavWidth.step(&mut layout, false);
         assert_eq!(layout.nav_width, *NAV_WIDTH_RANGE.end());
+    }
+
+    #[test]
+    fn nav_position_steps_between_left_and_top_and_hides_nav_width_in_top_mode() {
+        let mut app = App::default();
+        assert_eq!(app.config.layout.nav_position, NavPosition::Left);
+        assert!(
+            configure_rows(&app).contains(&ConfigureRow::Layout(LayoutSetting::NavWidth)),
+            "NavWidth is shown in left-sidebar mode"
+        );
+
+        LayoutSetting::NavPosition.step(&mut app.config.layout, true);
+        assert_eq!(app.config.layout.nav_position, NavPosition::Top);
+        assert!(
+            !configure_rows(&app).contains(&ConfigureRow::Layout(LayoutSetting::NavWidth)),
+            "NavWidth is hidden in top-nav mode"
+        );
+
+        LayoutSetting::NavPosition.step(&mut app.config.layout, false);
+        assert_eq!(app.config.layout.nav_position, NavPosition::Left);
     }
 }

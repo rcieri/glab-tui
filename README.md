@@ -575,8 +575,8 @@ Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Mil
 
 These two sections apply to every tab.
 
-- **TABS** lists every tab. `Space` shows or hides one (the last shown tab stays), and `J` / `K` move a shown tab later / earlier in the sidebar and in the `h` / `l` order. Hiding the active tab moves to the first shown one.
-- **LAYOUT** holds the navigation sidebar, the preview (placement, width, height) and the terminal pane (visibility, height). `Space` or `l` / `→` picks the next value, `h` / `←` the previous one.
+- **TABS** lists every tab. `Space` shows or hides one (the last shown tab stays), and `J` / `K` move a shown tab later / earlier in the navigation bar and in the `h` / `l` order. Hiding the active tab moves to the first shown one.
+- **LAYOUT** holds the navigation (position, visibility, width), the preview (placement, width, height) and the terminal pane (visibility, height). `Space` or `l` / `→` picks the next value, `h` / `←` the previous one.
 
 ### Saving & persistence
 
@@ -601,7 +601,7 @@ These two sections apply to every tab.
 | `l` / `→` | Next tab | `next_tab` |
 | `h` / `←` | Previous tab | `prev_tab` |
 | `Tab` / `,` | Open the Configure View (`Space` toggle, `Enter` filter by column values, `J`/`K` reorder columns and tabs) | `configure` |
-| `Alt+n` | Show / hide the navigation sidebar | `toggle_nav` |
+| `Alt+n` | Show / hide the navigation bar | `toggle_nav` |
 | `Alt+t` | Show / hide the terminal pane | `toggle_terminal_pane` |
 | `Esc` | Close configure popup / overlay | — |
 | `j` / `↓` | Move selection down | `list.next_row` |

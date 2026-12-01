@@ -542,11 +542,6 @@ pub fn render(f: &mut Frame, app: &mut App) {
 
     // Top banner: a text row (left content and a right-aligned mode
     // indicator) above a separator that spans the full width.
-    let header_rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(1), Constraint::Length(1)])
-        .split(plan.header_area);
-
     let title = Paragraph::new(Line::from(title_spans)).style(Style::default().bg(ctx.theme.bg));
     f.render_widget(title, plan.banner_title);
     render_mode_indicator(f, ctx, app, plan.banner_mode);
@@ -556,7 +551,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
             .borders(Borders::TOP)
             .border_style(Style::default().fg(ctx.theme.border))
             .style(Style::default().bg(ctx.theme.bg)),
-        header_rows[1],
+        plan.banner_separator,
     );
 
     if plan.has_top_nav() {
@@ -2558,5 +2553,13 @@ diff --git a/a.rs b/a.rs
         app.details_zoomed = true;
         terminal.draw(|f| render(f, &mut app)).unwrap();
         assert!(app.top_nav_hits.is_empty(), "hidden while zoomed");
+
+        // Pipelines cannot zoom, so the top nav bar stays visible even with details_zoomed set.
+        app.active_tab = Tab::Pipelines;
+        terminal.draw(|f| render(f, &mut app)).unwrap();
+        assert!(
+            !app.top_nav_hits.is_empty(),
+            "shown on Pipelines because its preview does not zoom"
+        );
     }
 }

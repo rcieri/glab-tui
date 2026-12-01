@@ -88,6 +88,8 @@ pub struct LayoutPlan {
     pub banner_title: Rect,
     /// Right portion of the header bar (mode indicator, [`BANNER_MODE_WIDTH`] columns).
     pub banner_mode: Rect,
+    /// Full-width separator row beneath the banner.
+    pub banner_separator: Rect,
     /// Top horizontal tab navigation strip area (height 1 across workspace top when nav_position is Top and visible).
     pub top_nav_area: Rect,
     /// Middle workspace area (between header and bottom).
@@ -132,10 +134,11 @@ impl LayoutPlan {
 
         let state = inputs.state;
         let panes = inputs.panes;
+        let preview_zoomed = state.details_zoomed && state.active_tab.can_zoom_preview();
         let is_top_nav = panes.nav_position == NavPosition::Top && panes.nav_visible;
 
         let show_top_nav =
-            is_top_nav && !state.edit_zoomed && (!state.details_zoomed || panes.tab_switch_in_zoom);
+            is_top_nav && !state.edit_zoomed && (!preview_zoomed || panes.tab_switch_in_zoom);
 
         let (top_nav_area, workspace_area) = if show_top_nav {
             let v = Layout::default()
@@ -152,13 +155,13 @@ impl LayoutPlan {
             header_area,
             banner_title: banner[0],
             banner_mode: banner[1],
+            banner_separator: header_rows[1],
             top_nav_area,
             workspace_area,
             ..Default::default()
         };
 
-        let is_zoomed =
-            (state.details_zoomed && state.active_tab.can_zoom_preview()) || state.edit_zoomed;
+        let is_zoomed = preview_zoomed || state.edit_zoomed;
         if is_zoomed {
             return plan.zoomed();
         }
@@ -262,10 +265,6 @@ impl LayoutPlan {
 
     pub fn has_top_nav(&self) -> bool {
         self.top_nav_area.height > 0 && self.top_nav_area.width > 0
-    }
-
-    pub fn top_nav_area_opt(&self) -> Option<Rect> {
-        self.has_top_nav().then_some(self.top_nav_area)
     }
 
     pub fn has_sidebar(&self) -> bool {

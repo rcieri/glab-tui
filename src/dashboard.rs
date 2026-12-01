@@ -1,5 +1,49 @@
 //! Where the Dashboard's selection is, whose work it shows, and what each
 //! selectable row lists.
+//!
+//! * **Opt-in tab:** `App::available_tabs` lists `Tab::Dashboard` only with
+//!   `[dashboard] enabled = true` (`config::DashboardConfig`: `person`,
+//!   `mr_idle_days`, `issue_idle_days`). It is first in `Tab::ALL`, has no
+//!   list/pane/columns of its own, and exposes `Action::DashboardCycleWindow`
+//!   (`[keybindings.dashboard] cycle_window`). `Tab::dashboard_sources(scope,
+//!   kind)` names the tabs it summarizes; `App::dashboard_cards()` drops tabs
+//!   `layout.tabs` hides and adds the Contributors card after MR/PR and Issues.
+//! * **Refreshing:** `fetch::spawn_refresh_dashboard` (via
+//!   `spawn_refresh_shown_tab`) drives refreshes, never
+//!   `spawn_refresh_active_tab` (`refresh_tab(Tab::Dashboard)` only sends
+//!   `Event::DashboardRefreshed`). `App::dashboard_fetch_plan(DashboardRefresh)`
+//!   picks sources and whether the activity feed is read: `Full` reads every
+//!   shown source; `Missing` only sources not in `refreshed_tabs` and `NotLoaded`
+//!   feed; `Periodic` nothing until `SLOW_REFRESH_INTERVAL` (5 min) passes
+//!   since `slow_refreshed_at`, then every shown source and the feed (except
+//!   org pipelines, which only `Full`/`Missing` read). Every plan skips hidden
+//!   or already-loading tabs and marks fetched tabs loading.
+//! * **Activity feed:** Repository scope reads `HISTORY_DAYS` (30) via
+//!   `domain::contributions::list_contributions` into
+//!   `DashboardState::contributions` (`ContributionFeed`, reset on scope
+//!   change). Failed refreshes over a loaded feed (or a feed cut short by
+//!   `read_error` over a complete one) keep the old feed and set
+//!   `StaleData::RefreshFailed`.
+//! * **Focus & navigation:** `DashboardFocus` (`Tab` -> `Cards` -> `Rows` ->
+//!   `List`; cards without rows skip `Rows`). `DashboardState::leave` resets
+//!   focus to `Tab` on any tab switch while keeping selections;
+//!   `reset_for_scope` keeps the contributors view/sort and restores the
+//!   configured person (never overwritten by `apply_config`). `step_card`
+//!   strides by `grid_columns` from the last draw.
+//! * **Queues, failures & counts:** MR queues use `MergeRequest::workflow` for
+//!   the signed-in user and approvals otherwise; `needs_review_state` is
+//!   omitted in GitHub orgs and `needs_due_dates` on GitHub. Cards show
+//!   `Loading` or `App::fetch_failures` (which `dashboard_card_shows_failure`
+//!   suppresses duplicate toasts for) and `App::dashboard_count_cut`
+//!   (`StateFilter` or `FetchLimit` at `Backend::max_listed_rows`).
+//! * **Queue tables:** `Enter` on an MR/PR or Issues queue row calls
+//!   `App::open_queue_table`, setting `DashboardState::queue_table`
+//!   (`QueueTable::Mrs` / `Issues`) and switching to that tab while keeping
+//!   `App::shown_tab()` on the Dashboard; `filtered_mrs` / `filtered_issues`
+//!   filter live to the queue, `Esc` calls `close_queue_table`, and
+//!   `shown_queue()` previews the hovered queue unfocused before `Enter`.
+//! * **E2E coverage:** `tests/e2e/dashboard.rs` (driven by `events.json` /
+//!   `gh_events.json` with `cat_relative` `HOURS_AGO_<n>` placeholders).
 
 use crate::app::{App, Tab};
 use crate::backend::BackendKind;
@@ -568,7 +612,10 @@ impl App {
     /// Where the active tab's table was last drawn: below the cards while a
     /// queue table is open, else the whole content area.
     pub fn table_area(&self) -> Option<Rect> {
-        self.dashboard.queue_table_area.or(self.content_rect)
+        self.dashboard
+            .queue_table_area
+            .or(self.content_rect)
+            .or_else(|| self.layout.as_ref().map(|l| l.content_area))
     }
 
     /// The Dashboard's cards in the current scope, in order, without the
@@ -608,7 +655,7 @@ impl App {
         let sources: Vec<Tab> = self
             .shown_dashboard_sources()
             .filter(|tab| {
-                tab.is_fetchable_in(&self.scope, self.kind()) && !self.loading_tabs.contains(tab)
+                tab.is_listable_with(self.capabilities()) && !self.loading_tabs.contains(tab)
             })
             .filter(|tab| match refresh {
                 DashboardRefresh::Full => true,

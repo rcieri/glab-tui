@@ -2003,6 +2003,24 @@ impl Config {
             table.remove("prefetch_tabs");
         }
 
+        if self.dashboard.enabled != base_config.dashboard.enabled {
+            let dash = table
+                .entry("dashboard")
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            if !dash.is_table() {
+                *dash = toml::Value::Table(toml::Table::new());
+            }
+            dash.as_table_mut().unwrap().insert(
+                "enabled".to_string(),
+                toml::Value::Boolean(self.dashboard.enabled),
+            );
+        } else if let Some(dash) = table.get_mut("dashboard").and_then(|v| v.as_table_mut()) {
+            dash.remove("enabled");
+            if dash.is_empty() {
+                table.remove("dashboard");
+            }
+        }
+
         let layout_diff = self.layout.diff_from(&base_config.layout);
         if layout_diff.is_empty() {
             table.remove("layout");

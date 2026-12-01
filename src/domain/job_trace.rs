@@ -1,5 +1,39 @@
 //! A job log read in bounded pieces: the first read takes it from the start,
 //! follow mode appends only what was written since.
+//!
+//! A [`JobTrace`] holds at most [`JOB_TRACE_MAX_BYTES`] (16 MiB) of a log. It
+//! tracks the bytes read in its [`TraceCursor`], holds back a UTF-8 character
+//! split across reads until the rest of it arrives, and records truncation
+//! ([`JobTrace::is_truncated`]): a read that stopped at the limit, or an
+//! append past it.
+//!
+//! # Reading on from a cursor
+//!
+//! A backend reads the next piece from [`TraceCursor::resume_offset`], which
+//! re-requests the last bytes already read (up to 1 KiB), and finds the new
+//! bytes in the reply with [`TraceCursor::new_bytes_in_resumed_read`]: `None`
+//! means the reply does not start with the re-requested bytes. A log read
+//! whole from its first byte goes through
+//! [`TraceCursor::new_bytes_in_full_read`] instead. The new bytes become
+//! [`TraceCursor::append_update`]. A whole log that no longer starts with
+//! what was read becomes [`TraceCursor::restart_update`]
+//! ([`TraceUpdate::Restart`]), which replaces the trace.
+//!
+//! [`JobTrace::apply`] refuses an update read from another position than its
+//! own cursor and returns `false`, so a reply that raced another update
+//! changes nothing.
+//!
+//! [`TraceUpdate::has_new_text`] tells whether an update brought text.
+//!
+//! # Failure lines
+//!
+//! [`JobTrace::next_failure_line`] serves the Jobs tab's `jump_to_failure`
+//! key: the next line whose [`trace_line_content`] holds one of
+//! `FAILURE_WORDS` as a whole word (words keep `-`, `.` and `/`, so
+//! `proc-macro-error` and `src/error.rs` do not match), not next to a zero
+//! count (`0 failed`, `Failed: 0`).
+//!
+//! [`trace_line_content`]: crate::utils::format::trace_line_content
 
 /// Most bytes of one job log glab-tui reads. A longer log is cut there and
 /// marked truncated rather than buffered whole.

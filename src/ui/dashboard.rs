@@ -1,3 +1,19 @@
+//! Rendering for the Dashboard tab (`render_tab_dashboard` and
+//! `render_queue_table`).
+//!
+//! * **Compaction:** `card_grid` steps from 3 cards per line to 2, then 1
+//!   while a card would get fewer than `CARD_MIN_WIDTH` columns, then drops the
+//!   item list below the cards when fewer than `LIST_MIN_HEIGHT` rows remain.
+//!   `visible_card_lines` scrolls cards by whole lines so the selected card is
+//!   always drawn. `ListColumns::fit` drops updated, note, people, then author
+//!   to keep the title at least `LIST_TITLE_MIN_WIDTH` cells.
+//! * **Cards & notes:** `contributors_availability` waits on MR/PR or Issues
+//!   in open-work view and shows `Loading`, feed errors, or scope-unavailable
+//!   in activity views. `card_note` draws `CountCut` notes in yellow after the
+//!   feed note on the card's bottom border. `render_queue_table` draws the
+//!   queue's tab table in the item list's `queue_table_area` with its preview
+//!   beside it (unfocused while hovering a queue row, focused once opened).
+
 use crate::ui::compaction::compact;
 use crate::ui::render_ctx::RenderCtx;
 use ratatui::{

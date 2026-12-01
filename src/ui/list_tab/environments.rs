@@ -6,6 +6,7 @@ use ratatui::text::Span;
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row};
+use crate::backend::BackendKind;
 use crate::domain::deployments::Environment;
 use crate::ui::helpers::{badge_style_for, render_fuzzy_cell};
 use crate::utils::format::sanitize_untrusted;
@@ -71,6 +72,13 @@ impl ColumnDef for EnvironmentColumn {
         !matches!(self, Self::Url)
     }
 
+    fn only_on(self) -> Option<BackendKind> {
+        match self {
+            Self::DeploymentStatus => Some(BackendKind::GitLab),
+            Self::Name | Self::State | Self::Url => None,
+        }
+    }
+
     fn width(self) -> Constraint {
         match self {
             Self::Name => Constraint::Length(24),
@@ -114,5 +122,44 @@ impl ColumnDef for EnvironmentColumn {
 
     fn searchable(self) -> bool {
         !matches!(self, Self::Url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::list_tab::{ListTab, ViewInputs};
+
+    #[test]
+    fn deployment_status_is_left_out_on_github() {
+        let mut list: ListTab<EnvironmentColumn> = ListTab::default();
+        list.set_items(
+            serde_json::from_value(serde_json::json!([
+                {"id": 1, "name": "production", "state": "available"}
+            ]))
+            .expect("environment fixture"),
+        );
+        let refresh = |list: &mut ListTab<EnvironmentColumn>, kind| {
+            list.refresh(ViewInputs {
+                kind,
+                query: "",
+                enabled_columns: None,
+                column_order: None,
+                column_filters: None,
+                sort: None,
+            });
+        };
+
+        refresh(&mut list, BackendKind::GitHub);
+        assert!(
+            !list
+                .visible_columns()
+                .contains(&EnvironmentColumn::DeploymentStatus)
+        );
+        refresh(&mut list, BackendKind::GitLab);
+        assert!(
+            list.visible_columns()
+                .contains(&EnvironmentColumn::DeploymentStatus)
+        );
     }
 }

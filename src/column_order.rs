@@ -1,5 +1,20 @@
 //! The user's column order: a tab's columns sorted by the saved column list
 //! (`columns = [...]` in a pane's config, or the Configure View's `J`/`K`).
+//!
+//! - [`same_column`]: whether two names are one column's GitLab and GitHub
+//!   names (`MRs` / `PRs`), so an order saved on one host holds on the other.
+//! - [`order_columns`]: the listed columns first, in list order, then the
+//!   rest in built-in order.
+//! - [`display_permutation`], [`permute`] and [`permute_after`]: rearrange a
+//!   table's cells, built in built-in order, into display order.
+//! - [`merge_order`]: keeps the stored place of a column the current host or
+//!   scope lacks when an order is stored again.
+//! - [`move_item`]: one `J`/`K` step.
+//!
+//! [`App::apply_config`](crate::app::App::apply_config) reads an
+//! alphabetically sorted `columns` list as no order (the built-in order),
+//! since a save writes a tab without a stored order as its enabled columns
+//! sorted.
 
 /// Column names that mean the same column on GitLab and GitHub, so an order
 /// saved against one host keeps its place on the other.

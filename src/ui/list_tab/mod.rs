@@ -9,6 +9,7 @@
 
 pub mod branches;
 pub mod environments;
+pub mod jobs;
 pub mod releases;
 pub mod runners;
 
@@ -22,6 +23,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Row as TableRow, Table, TableState};
 
+use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};
 use crate::ui::helpers::sort_header_label;
 
@@ -77,14 +79,31 @@ pub trait ColumnDef: Copy + Eq + 'static {
 
     fn is_default(self) -> bool;
 
+    /// The one host whose data this column shows; `None` for both hosts.
+    /// On the other host the column is left out of the table, the column
+    /// picker, the search and the column filters.
+    fn only_on(self) -> Option<BackendKind> {
+        None
+    }
+
+    fn is_available_on(self, kind: BackendKind) -> bool {
+        self.only_on().is_none_or(|only| only == kind)
+    }
+
     fn width(self) -> Constraint;
 
     fn header_alignment(self) -> Alignment {
         Alignment::Left
     }
 
-    /// The value the search query, the column filter and the sort read.
+    /// The value the column filter and the sort read, and the search unless
+    /// `search_text` says otherwise.
     fn text(self, row: &Self::Row) -> Cow<'_, str>;
+
+    /// The value the search query matches.
+    fn search_text(self, row: &Self::Row) -> Cow<'_, str> {
+        self.text(row)
+    }
 
     fn cell(self, row: &Self::Row, ctx: &CellContext) -> Cell<'static>;
 
@@ -113,6 +132,7 @@ pub trait ColumnDef: Copy + Eq + 'static {
 /// The inputs a view is computed from, borrowed from the app state.
 #[derive(Clone, Copy)]
 pub struct ViewInputs<'a> {
+    pub kind: BackendKind,
     pub query: &'a str,
     /// `None` shows every column.
     pub enabled_columns: Option<&'a HashSet<String>>,
@@ -124,8 +144,9 @@ pub struct ViewInputs<'a> {
 }
 
 /// An owned copy of the `ViewInputs` the current view was built from.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct ViewSpec {
+    kind: BackendKind,
     query: String,
     enabled_columns: Option<HashSet<String>>,
     column_order: Option<Vec<String>>,
@@ -136,6 +157,7 @@ struct ViewSpec {
 impl ViewSpec {
     fn from_inputs(inputs: ViewInputs) -> Self {
         Self {
+            kind: inputs.kind,
             query: inputs.query.to_string(),
             enabled_columns: inputs.enabled_columns.cloned(),
             column_order: inputs.column_order.map(<[String]>::to_vec),
@@ -145,7 +167,8 @@ impl ViewSpec {
     }
 
     fn matches(&self, inputs: ViewInputs) -> bool {
-        self.query == inputs.query
+        self.kind == inputs.kind
+            && self.query == inputs.query
             && self.enabled_columns.as_ref() == inputs.enabled_columns
             && self.column_order.as_deref() == inputs.column_order
             && match inputs.column_filters {
@@ -155,10 +178,12 @@ impl ViewSpec {
             && self.sort.as_ref().map(|(col, asc)| (col.as_str(), *asc)) == inputs.sort
     }
 
-    fn is_column_visible(&self, label: &str) -> bool {
-        self.enabled_columns
-            .as_ref()
-            .is_none_or(|set| set.contains(label))
+    fn is_column_visible<C: ColumnDef>(&self, col: C) -> bool {
+        col.is_available_on(self.kind)
+            && self
+                .enabled_columns
+                .as_ref()
+                .is_none_or(|set| set.contains(col.label()))
     }
 }
 
@@ -285,12 +310,12 @@ impl<C: ColumnDef> ListTab<C> {
     pub fn visible_columns(&self) -> Vec<C> {
         let labels: Vec<&'static str> = C::ALL
             .iter()
-            .map(|col| col.label())
-            .filter(|label| {
+            .filter(|&&col| {
                 self.spec
                     .as_ref()
-                    .is_none_or(|spec| spec.is_column_visible(label))
+                    .is_none_or(|spec| spec.is_column_visible(col))
             })
+            .map(|col| col.label())
             .collect();
         let order = self
             .spec
@@ -312,8 +337,8 @@ impl<C: ColumnDef> ListTab<C> {
 
     /// Distinct column-filter values over every row, not just the view, so
     /// a value that the current filter hides can still be picked.
-    pub fn distinct_filter_values(&self, column: &str) -> Vec<String> {
-        let Some(col) = C::from_label(column) else {
+    pub fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String> {
+        let Some(col) = C::from_label(column).filter(|col| col.is_available_on(kind)) else {
             return Vec::new();
         };
         let values: BTreeSet<String> = self
@@ -406,13 +431,14 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
     let searchable: Vec<C> = C::ALL
         .iter()
         .copied()
-        .filter(|col| col.searchable() && spec.is_column_visible(col.label()))
+        .filter(|&col| col.searchable() && spec.is_column_visible(col))
         .collect();
     let filters: Vec<(C, &HashSet<String>)> = spec
         .column_filters
         .iter()
         .filter(|(_, selected)| !selected.is_empty())
         .filter_map(|(label, selected)| C::from_label(label).map(|col| (col, selected)))
+        .filter(|(col, _)| col.is_available_on(spec.kind))
         .collect();
     let matcher = &*crate::app::FUZZY_MATCHER;
     let mut scored: Vec<(usize, Option<i64>)> = items
@@ -424,9 +450,11 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
             } else {
                 let mut best: Option<i64> = None;
                 for col in &searchable {
-                    if let Some(score) =
-                        fuzzy_matcher::FuzzyMatcher::fuzzy_match(matcher, &col.text(row), query)
-                    {
+                    if let Some(score) = fuzzy_matcher::FuzzyMatcher::fuzzy_match(
+                        matcher,
+                        &col.search_text(row),
+                        query,
+                    ) {
                         best = Some(best.map_or(score, |b| b.max(score)));
                     }
                 }
@@ -475,7 +503,7 @@ pub trait ListNavigation {
     fn step(&mut self, down: bool);
     /// Move `rows` rows without wrapping.
     fn move_by(&mut self, down: bool, rows: usize);
-    fn distinct_filter_values(&self, column: &str) -> Vec<String>;
+    fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String>;
 }
 
 impl<C: ColumnDef> ListNavigation for ListTab<C> {
@@ -544,21 +572,25 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
         self.move_cursor_to(pos);
     }
 
-    fn distinct_filter_values(&self, column: &str) -> Vec<String> {
-        ListTab::distinct_filter_values(self, column)
+    fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String> {
+        ListTab::distinct_filter_values(self, column, kind)
     }
 }
 
-/// Column labels in display order, for `Tab::columns`.
-pub fn column_labels<C: ColumnDef>() -> Vec<&'static str> {
-    C::ALL.iter().map(|col| col.label()).collect()
-}
-
-/// Labels of the columns shown before the user configures any.
-pub fn default_column_labels<C: ColumnDef>() -> Vec<&'static str> {
+/// Labels of the columns `kind` has, in display order, for `Tab::columns`.
+pub fn column_labels<C: ColumnDef>(kind: BackendKind) -> Vec<&'static str> {
     C::ALL
         .iter()
-        .filter(|col| col.is_default())
+        .filter(|col| col.is_available_on(kind))
+        .map(|col| col.label())
+        .collect()
+}
+
+/// Labels of the columns `kind` shows before the user configures any.
+pub fn default_column_labels<C: ColumnDef>(kind: BackendKind) -> Vec<&'static str> {
+    C::ALL
+        .iter()
+        .filter(|col| col.is_default() && col.is_available_on(kind))
         .map(|col| col.label())
         .collect()
 }
@@ -596,6 +628,7 @@ mod tests {
         sort: Option<(&'a str, bool)>,
     ) -> ViewInputs<'a> {
         ViewInputs {
+            kind: BackendKind::GitLab,
             query,
             enabled_columns: None,
             column_order: None,
@@ -690,7 +723,7 @@ mod tests {
         list.refresh(inputs("first cut", None, None));
         assert_eq!(view_tags(&list), ["v1.0.0"]);
         assert_eq!(
-            list.distinct_filter_values("Release Notes"),
+            list.distinct_filter_values("Release Notes", BackendKind::GitLab),
             ["adds widgets", "first cut", "removes widgets"]
         );
     }
@@ -704,7 +737,10 @@ mod tests {
         ]))
         .expect("branch fixture");
         list.set_items(rows);
-        assert_eq!(list.distinct_filter_values("Default"), ["NO", "YES"]);
+        assert_eq!(
+            list.distinct_filter_values("Default", BackendKind::GitLab),
+            ["NO", "YES"]
+        );
 
         for saved in ["YES", "true"] {
             let filters =
@@ -776,5 +812,106 @@ mod tests {
         list.update(&2, |row| row.0 = 2);
         list.refresh(inputs("2", None, None));
         assert_eq!(calls(), 6, "a changed row rebuilds the view");
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum HostColumn {
+        Both,
+        GitLabOnly,
+        GitHubOnly,
+    }
+
+    impl ColumnDef for HostColumn {
+        type Row = Numbered;
+
+        const ALL: &'static [Self] = &[Self::Both, Self::GitLabOnly, Self::GitHubOnly];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::Both => "Both",
+                Self::GitLabOnly => "Lab",
+                Self::GitHubOnly => "Hub",
+            }
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn only_on(self) -> Option<BackendKind> {
+            match self {
+                Self::Both => None,
+                Self::GitLabOnly => Some(BackendKind::GitLab),
+                Self::GitHubOnly => Some(BackendKind::GitHub),
+            }
+        }
+
+        fn width(self) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered) -> Cow<'_, str> {
+            let prefix = match self {
+                Self::Both => "both",
+                Self::GitLabOnly => "lab",
+                Self::GitHubOnly => "hub",
+            };
+            Cow::Owned(format!("{prefix}{}", row.0))
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
+            Cell::from(self.text(row).into_owned()).style(ctx.row_style)
+        }
+    }
+
+    #[test]
+    fn a_column_of_one_host_is_left_out_on_the_other() {
+        let mut list: ListTab<HostColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1), Numbered(2)]);
+        let on_github = |query, filters| ViewInputs {
+            kind: BackendKind::GitHub,
+            ..inputs(query, filters, None)
+        };
+
+        list.refresh(on_github("", None));
+        assert_eq!(
+            list.visible_columns(),
+            [HostColumn::Both, HostColumn::GitHubOnly]
+        );
+        assert_eq!(
+            column_labels::<HostColumn>(BackendKind::GitHub),
+            ["Both", "Hub"]
+        );
+        assert_eq!(
+            default_column_labels::<HostColumn>(BackendKind::GitLab),
+            ["Both", "Lab"]
+        );
+        assert!(
+            list.distinct_filter_values("Lab", BackendKind::GitHub)
+                .is_empty()
+        );
+        assert_eq!(
+            list.distinct_filter_values("Hub", BackendKind::GitHub),
+            ["hub1", "hub2"]
+        );
+
+        list.refresh(on_github("lab1", None));
+        assert_eq!(
+            list.view_rows().count(),
+            0,
+            "search reached a GitLab-only column on GitHub"
+        );
+
+        let filters = HashMap::from([("Lab".to_string(), HashSet::from(["lab1".to_string()]))]);
+        list.refresh(on_github("", Some(&filters)));
+        assert_eq!(
+            list.view_rows().count(),
+            2,
+            "a filter on a GitLab-only column applied on GitHub"
+        );
+
+        list.refresh(inputs("", Some(&filters), None));
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [1], "the filter did not apply on GitLab");
     }
 }

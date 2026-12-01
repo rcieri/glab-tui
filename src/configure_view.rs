@@ -227,7 +227,6 @@ pub fn configure_rows(app: &App) -> Vec<ConfigureRow> {
             .layout
             .tab_order()
             .into_iter()
-            .filter(|(tab, _)| tab.is_enabled_in(&app.config))
             .map(|(tab, _)| ConfigureRow::Tab(tab)),
     );
     rows.extend(LayoutSetting::ALL.map(ConfigureRow::Layout));

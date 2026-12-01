@@ -1,3 +1,28 @@
+//! The queue behind every toast, header notice and in-modal notice.
+//!
+//! All user feedback lives in one [`NoticeQueue`], `App::notices`, filled
+//! through [`App::show_error`](crate::app::App::show_error),
+//! [`App::show_notice`](crate::app::App::show_notice) or, for a notice built
+//! here, [`App::push_notice`](crate::app::App::push_notice). A [`Notice`] has a
+//! [`NoticeLevel`] (`Info` / `Error`), its text, an optional detail line
+//! ([`Notice::with_detail`], e.g. [`CLI_LOG_HINT`]) and an optional origin
+//! [`RequestTag`] ([`Notice::from_request`]). A newer notice replaces only an
+//! older one of the same level and origin, which no surface could draw any
+//! more, so a burst of info notices never evicts a live error: each surface
+//! draws the newest notice meant for it.
+//!
+//! [`App::tick`](crate::app::App::tick) (the `Event::Tick` update step) calls
+//! [`NoticeQueue::expire`], which drops notices older than
+//! [`NOTICE_LIFETIME`] (5 seconds), except those routed to the open modal:
+//! they stay until it closes. Render code only reads the queue
+//! ([`App::toast_notice`](crate::app::App::toast_notice),
+//! [`App::header_notice`](crate::app::App::header_notice),
+//! [`App::modal_notice`](crate::app::App::modal_notice)) and never expires or
+//! clears anything. The toast and header lookups
+//! ([`NoticeQueue::latest_outside`]) still skip a notice past its lifetime,
+//! so a modal's notice kept past it does not come back as a toast in the
+//! frame drawn as the modal closes, before the next tick drops it.
+
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 

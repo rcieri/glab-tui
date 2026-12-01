@@ -199,10 +199,26 @@ pub(crate) fn activate_row(
         }
         ConfigureRow::Theme => app.open_theme_picker(),
         ConfigureRow::Tab(toggled) => {
-            let enabled = app.enabled_tabs();
-            if !toggle_tab(&mut app.config.layout, toggled, |t| enabled.contains(&t)) {
-                app.show_notice("The last shown tab cannot be hidden".to_string());
-                return;
+            if toggled == crate::app::Tab::Dashboard && !app.config.dashboard.enabled {
+                app.config.dashboard.enabled = true;
+                if app
+                    .config
+                    .layout
+                    .tab_order()
+                    .contains(&(crate::app::Tab::Dashboard, false))
+                {
+                    let enabled = app.enabled_tabs();
+                    toggle_tab(&mut app.config.layout, toggled, |t| enabled.contains(&t));
+                }
+            } else {
+                let enabled = app.enabled_tabs();
+                if !toggle_tab(&mut app.config.layout, toggled, |t| enabled.contains(&t)) {
+                    app.show_notice("The last shown tab cannot be hidden".to_string());
+                    return;
+                }
+                if toggled == crate::app::Tab::Dashboard {
+                    app.config.dashboard.enabled = false;
+                }
             }
             let left = app.shown_tab();
             let hides_queue_table = app
@@ -504,5 +520,47 @@ mod tests {
 
         assert!(app.refreshed_tabs.is_empty());
         assert!(app.loading_tabs.contains(&Tab::Issues));
+    }
+
+    #[test]
+    fn dashboard_can_be_toggled_and_reordered_in_configure_view() {
+        let mut app = configure_open_on(Tab::Issues);
+        assert!(!app.config.dashboard.enabled);
+        assert!(configure_rows(&app).contains(&ConfigureRow::Tab(Tab::Dashboard)));
+        assert!(!app.available_tabs().contains(&Tab::Dashboard));
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+
+        // Focus Dashboard row and toggle it ON.
+        focus_row(&mut app, ConfigureRow::Tab(Tab::Dashboard));
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            &tx,
+            &mut fx,
+        );
+        assert!(app.config.dashboard.enabled);
+        assert!(app.available_tabs().contains(&Tab::Dashboard));
+
+        // Reorder Dashboard down one slot with `J`.
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT)),
+            &tx,
+            &mut fx,
+        );
+        assert_eq!(app.available_tabs()[1], Tab::Dashboard);
+
+        // Toggle Dashboard back OFF.
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            &tx,
+            &mut fx,
+        );
+        assert!(!app.config.dashboard.enabled);
+        assert!(!app.available_tabs().contains(&Tab::Dashboard));
+        assert!(configure_rows(&app).contains(&ConfigureRow::Tab(Tab::Dashboard)));
     }
 }

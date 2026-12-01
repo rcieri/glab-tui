@@ -5,6 +5,14 @@
 //! up as an ordinary push by whoever clicked merge: the feed gives no way to
 //! tell a merge commit's push apart from any other, so it counts as a
 //! commit like any other push.
+//!
+//! `list_contributions` pages `RepoOps::list_contribution_page` back
+//! `HISTORY_DAYS` (30) until `ContributionHistory::add_page` reaches that
+//! date or `FeedPage::is_last` is set (empty page on GitLab, since GitLab
+//! filters unreadable events after paging; short page on GitHub), capped at
+//! `MAX_GITLAB_PAGES` (10) / `MAX_GITHUB_PAGES` (3). `cut_off_at` records
+//! where a short read stopped, and a failed page after the first stops with
+//! `read_error` and keeps earlier pages.
 
 use crate::domain::client::GitlabClient;
 use crate::scope::Scope;

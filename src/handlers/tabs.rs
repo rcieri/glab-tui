@@ -156,15 +156,23 @@ pub(crate) fn flip_pipeline_statuses(
         .collect()
 }
 
+/// Closes the open log after a Jobs navigation key, so it never stays under
+/// another job.
+fn close_log_left_behind(app: &mut App) {
+    if app.active_tab == crate::app::Tab::Jobs {
+        app.close_job_trace();
+    }
+}
+
 pub(crate) fn flip_job_statuses(app: &mut App, ids: &[u64], status: &str) -> Vec<OptimisticRow> {
     ids.iter()
         .map(|&id| {
-            let previous = app
-                .jobs
-                .items
-                .iter_mut()
-                .find(|job| job.id() == id && job.status != status)
-                .map(|job| std::mem::replace(&mut job.status, status.to_string()));
+            let mut previous = None;
+            app.jobs.update(&id, |job| {
+                if job.status != status {
+                    previous = Some(std::mem::replace(&mut job.status, status.to_string()));
+                }
+            });
             (id, previous)
         })
         .collect()
@@ -195,7 +203,7 @@ pub(crate) async fn run_optimistic_mutation<F, Fut>(
         }
     }
     if let Some(message) = mutation_failure_message(action, &failures) {
-        let _ = tx.send(Event::CommandCompleted(table.tab(), Err(message)));
+        let _ = tx.send_unscoped(Event::CommandCompleted(table.tab(), Err(message)));
     }
 }
 
@@ -405,7 +413,10 @@ fn handle_environments_key(
                 return;
             };
             let result = client
-                .open_environment_in_browser(&project_path, &environment.name)
+                .open_in_browser(crate::backend::WebTarget::Environment {
+                    project: &project_path,
+                    name: &environment.name,
+                })
                 .await;
             let _ = tx.send(Event::CommandCompleted(
                 crate::app::Tab::Environments,
@@ -479,21 +490,23 @@ fn spawn_deployment_log_fetch(app: &mut App, tx: &UnboundedSender<Event>, fx: &m
 /// After the user moved to another tab: fetch it unless it is loading or
 /// fresh, and the related items its highlighted row previews.
 pub fn load_entered_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    if let Some(client) = app.gitlab_client.clone()
+    if app.gitlab_client.is_some()
         && !app.loading_tabs.contains(&app.active_tab)
         && !app.refreshed_tabs.contains(&app.active_tab)
     {
         if !app.loaded_tabs.contains(&app.active_tab) {
-            app.loading_tabs.insert(app.active_tab);
+            app.start_loading_tab(app.active_tab);
         }
-        let tx = app.scoped_sender(tx.clone());
-        crate::fetch::spawn_refresh_shown_tab(
-            fx,
-            &client,
-            app,
-            crate::dashboard::DashboardRefresh::Missing,
-            tx,
-        );
+        if let Some(client) = app.gitlab_client.clone() {
+            let tx = app.scoped_sender(tx.clone());
+            crate::fetch::spawn_refresh_shown_tab(
+                fx,
+                &client,
+                app,
+                crate::dashboard::DashboardRefresh::Missing,
+                tx,
+            );
+        }
     }
     if app.active_tab == Tab::Issues {
         maybe_fetch_related_mrs(app, tx);
@@ -770,6 +783,7 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
     let rows = (rect.height.saturating_sub(4) / 2).max(1) as usize;
     if let Some(list) = app.list_navigation_mut(app.active_tab) {
         list.move_by(down, rows);
+        close_log_left_behind(app);
     } else {
         match app.active_tab {
             crate::app::Tab::Issues => app.issues.move_by(app.filtered_issues().len(), down, rows),
@@ -777,11 +791,6 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
             crate::app::Tab::Pipelines => {
                 app.pipelines
                     .move_by(app.filtered_pipelines().len(), down, rows)
-            }
-            crate::app::Tab::Jobs => {
-                let len = app.filtered_jobs().len();
-                app.jobs.move_by(len, down, rows);
-                app.close_job_trace();
             }
             crate::app::Tab::Todos => app.todos.move_by(app.filtered_todos().len(), down, rows),
             crate::app::Tab::Milestones => {
@@ -818,6 +827,11 @@ pub fn handle_active_tab_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) -> bool {
+    if Action::in_context(KeyContext::Tab(app.active_tab))
+        .any(|a| !app.offers(a) && app.config.keybindings.matches(a, key_event))
+    {
+        return true;
+    }
     if let Some(action) = Action::in_context(KeyContext::Tab(app.active_tab))
         .find(|a| a.is_destructive() && app.config.keybindings.matches(*a, key_event))
     {
@@ -1072,7 +1086,11 @@ pub fn handle_active_tab_key(
                     let tx2 = tx.clone();
                     fx.spawn(async move {
                         let result = client
-                            .open_in_browser(&project_path, "issue", &iid_str)
+                            .open_in_browser(crate::backend::WebTarget::View {
+                                project: &project_path,
+                                entity: crate::backend::ViewEntity::Issue,
+                                id: &iid_str,
+                            })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
                             crate::app::Tab::Issues,
@@ -1456,8 +1474,6 @@ pub fn handle_active_tab_key(
                             .keybindings
                             .matches(Action::MrsOpenInBrowser, key_event) =>
                         {
-                            let is_github = app.is_github();
-                            let entity = if is_github { "pr" } else { "mr" };
                             let Some(client) = app.gitlab_client.clone() else {
                                 return false;
                             };
@@ -1470,7 +1486,11 @@ pub fn handle_active_tab_key(
                             let iid_str = mr_iid.to_string();
                             fx.spawn(async move {
                                 let result = client
-                                    .open_in_browser(&project_path, entity, &iid_str)
+                                    .open_in_browser(crate::backend::WebTarget::View {
+                                        project: &project_path,
+                                        entity: crate::backend::ViewEntity::MergeRequest,
+                                        id: &iid_str,
+                                    })
                                     .await;
                                 let _ = tx2.send(Event::CommandCompleted(
                                     crate::app::Tab::MergeRequests,
@@ -1806,8 +1826,10 @@ pub fn handle_active_tab_key(
                             let tx2 = tx.clone();
                             fx.spawn(async move {
                                 let result = client
-                                    .backend
-                                    .open_workflow_in_browser(&project_context, &workflow)
+                                    .open_in_browser(crate::backend::WebTarget::Workflow {
+                                        project: &project_context,
+                                        workflow: &workflow,
+                                    })
                                     .await;
                                 let _ = tx2.send(Event::CommandCompleted(
                                     crate::app::Tab::Pipelines,
@@ -1832,7 +1854,10 @@ pub fn handle_active_tab_key(
                             let tx2 = tx.clone();
                             fx.spawn(async move {
                                 let result = client
-                                    .open_pipeline_in_browser(&project_path, &pid_str)
+                                    .open_in_browser(crate::backend::WebTarget::Pipeline {
+                                        project: &project_path,
+                                        id: &pid_str,
+                                    })
                                     .await;
                                 let _ = tx2.send(Event::CommandCompleted(
                                     crate::app::Tab::Pipelines,
@@ -1932,158 +1957,176 @@ pub fn handle_active_tab_key(
             {
                 let added = app.select_all_filtered();
                 show_selected_all_notice(app, added);
-            } else if let Some(idx) = app.jobs.state.selected() {
-                let job_info = app
-                    .filtered_jobs()
-                    .get(idx)
-                    .map(|j| (j.id(), j.name().to_string()));
-                if let Some((job_id, job_name)) = job_info {
-                    match key_event.code {
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsSelectJob, key_event) =>
-                        {
-                            if app.selected_jobs.contains(&job_id) {
-                                app.selected_jobs.remove(&job_id);
+            } else if let Some((job_id, job_name)) =
+                app.selected_job().map(|j| (j.id(), j.name().to_string()))
+            {
+                match key_event.code {
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsSelectJob, key_event) =>
+                    {
+                        if app.selected_jobs.contains(&job_id) {
+                            app.selected_jobs.remove(&job_id);
+                        } else {
+                            app.selected_jobs.insert(job_id);
+                        }
+                    }
+                    _ if app.config.keybindings.matches(Action::JobsRetry, key_event) => {
+                        if let Some(client) = &app.gitlab_client {
+                            let client_clone = client.clone();
+                            let pipe_id = app.active_pipeline_id.unwrap_or(0);
+                            let project_context = app.project_path_for_pipeline(pipe_id);
+                            let tx = app.scoped_sender(tx.clone());
+                            let job_ids: Vec<u64> = if app.selected_jobs.is_empty() {
+                                vec![job_id]
                             } else {
-                                app.selected_jobs.insert(job_id);
-                            }
+                                app.clear_info_notices();
+                                app.selected_jobs.drain().collect()
+                            };
+                            let rows = flip_job_statuses(app, &job_ids, "running");
+                            fx.spawn(async move {
+                                run_optimistic_mutation(
+                                    OptimisticTable::Jobs,
+                                    "retry job",
+                                    rows,
+                                    &tx,
+                                    |id| client_clone.retry_job(&project_context, id),
+                                )
+                                .await;
+                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                if let Ok(jobs) = crate::domain::pipelines::list_pipeline_jobs(
+                                    &client_clone,
+                                    &project_context,
+                                    pipe_id,
+                                )
+                                .await
+                                {
+                                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
+                                }
+                            });
                         }
-                        _ if app.config.keybindings.matches(Action::JobsRetry, key_event) => {
-                            if let Some(client) = &app.gitlab_client {
-                                let client_clone = client.clone();
-                                let pipe_id = app.active_pipeline_id.unwrap_or(0);
-                                let project_context = app.project_path_for_pipeline(pipe_id);
-                                let tx = app.scoped_sender(tx.clone());
-                                let job_ids: Vec<u64> = if app.selected_jobs.is_empty() {
-                                    vec![job_id]
-                                } else {
-                                    app.clear_info_notices();
-                                    app.selected_jobs.drain().collect()
-                                };
-                                let rows = flip_job_statuses(app, &job_ids, "running");
-                                fx.spawn(async move {
-                                    run_optimistic_mutation(
-                                        OptimisticTable::Jobs,
-                                        "retry job",
-                                        rows,
-                                        &tx,
-                                        |id| client_clone.retry_job(&project_context, id),
-                                    )
-                                    .await;
-                                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                                    if let Ok(jobs) = crate::domain::pipelines::list_pipeline_jobs(
-                                        &client_clone,
-                                        &project_context,
-                                        pipe_id,
-                                    )
-                                    .await
-                                    {
-                                        let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
-                                    }
-                                });
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsStartJob, key_event) =>
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsStartJob, key_event) =>
+                    {
+                        // GitHub cannot start a manual job. The key is still
+                        // taken there, so it never reaches a custom binding.
+                        if !app.is_github()
+                            && let Some(client) = &app.gitlab_client
                         {
-                            // GitHub cannot start a manual job. The key is still
-                            // taken there, so it never reaches a custom binding.
-                            if !app.is_github()
-                                && let Some(client) = &app.gitlab_client
-                            {
-                                let client_clone = client.clone();
-                                let pipe_id = app.active_pipeline_id.unwrap_or(0);
-                                let project_context = app.project_path_for_pipeline(pipe_id);
-                                let tx = app.scoped_sender(tx.clone());
+                            let client_clone = client.clone();
+                            let pipe_id = app.active_pipeline_id.unwrap_or(0);
+                            let project_context = app.project_path_for_pipeline(pipe_id);
+                            let tx = app.scoped_sender(tx.clone());
 
-                                let previous = app
-                                    .jobs
-                                    .items
-                                    .iter_mut()
-                                    .find(|job| job.id() == job_id && job.status == "manual")
-                                    .map(|job| {
-                                        std::mem::replace(&mut job.status, "running".to_string())
-                                    });
-                                fx.spawn(async move {
-                                    run_optimistic_mutation(
-                                        OptimisticTable::Jobs,
-                                        "start job",
-                                        vec![(job_id, previous)],
-                                        &tx,
-                                        |id| client_clone.start_job(&project_context, id),
-                                    )
+                            let mut previous = None;
+                            app.jobs.update(&job_id, |job| {
+                                if job.status == "manual" {
+                                    previous = Some(std::mem::replace(
+                                        &mut job.status,
+                                        "running".to_string(),
+                                    ));
+                                }
+                            });
+                            fx.spawn(async move {
+                                run_optimistic_mutation(
+                                    OptimisticTable::Jobs,
+                                    "start job",
+                                    vec![(job_id, previous)],
+                                    &tx,
+                                    |id| client_clone.start_job(&project_context, id),
+                                )
+                                .await;
+                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                if let Ok(jobs) = crate::domain::pipelines::list_pipeline_jobs(
+                                    &client_clone,
+                                    &project_context,
+                                    pipe_id,
+                                )
+                                .await
+                                {
+                                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
+                                }
+                            });
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsSelectStage, key_event) =>
+                    {
+                        let highlighted_stage =
+                            app.selected_job().map(|job| job.stage().to_string());
+                        if let Some(stage_name) = highlighted_stage {
+                            let stage_ids: Vec<u64> = app
+                                .jobs
+                                .view_rows()
+                                .filter(|job| job.stage() == stage_name)
+                                .map(|job| job.id())
+                                .collect();
+                            app.selected_jobs.extend(stage_ids);
+                            app.show_notice(format!("Selected all jobs in stage '{stage_name}'"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsDownloadArtifact, key_event) =>
+                    {
+                        if let Some(client) = app.gitlab_client.clone() {
+                            let ref_name = app
+                                .active_pipeline_id
+                                .and_then(|pipe_id| {
+                                    app.pipelines
+                                        .items
+                                        .iter()
+                                        .find(|p| p.id() == pipe_id)
+                                        .map(|p| p.ref_branch().to_string())
+                                })
+                                .unwrap_or_else(|| "master".to_string());
+                            let active_pipe_path = app
+                                .active_pipeline_id
+                                .and_then(|p_id| {
+                                    app.pipelines
+                                        .items
+                                        .iter()
+                                        .find(|p| p.id() == p_id)
+                                        .map(|p| p.project_path.clone())
+                                })
+                                .filter(|p| !p.is_empty());
+                            let project_path =
+                                active_pipe_path.unwrap_or_else(|| app.scope.as_str().to_string());
+                            let tx2 = tx.clone();
+                            fx.spawn(async move {
+                                let result = client
+                                    .download_artifact(&project_path, &ref_name, &job_name)
                                     .await;
-                                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                                    if let Ok(jobs) = crate::domain::pipelines::list_pipeline_jobs(
-                                        &client_clone,
-                                        &project_context,
-                                        pipe_id,
-                                    )
-                                    .await
-                                    {
-                                        let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
-                                    }
-                                });
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsSelectStage, key_event) =>
-                        {
-                            let highlighted_stage = app
-                                .filtered_jobs()
-                                .get(idx)
-                                .map(|job| job.stage().to_string());
-                            if let Some(stage_name) = highlighted_stage {
-                                let stage_ids: Vec<u64> = app
-                                    .filtered_jobs()
-                                    .iter()
-                                    .filter(|job| job.stage() == stage_name)
-                                    .map(|job| job.id())
-                                    .collect();
-                                app.selected_jobs.extend(stage_ids);
-                                app.show_notice(format!(
-                                    "Selected all jobs in stage '{stage_name}'"
+                                let _ = tx2.send(Event::CommandCompleted(
+                                    crate::app::Tab::Jobs,
+                                    CommandOutcome::read_only(result),
                                 ));
-                            }
+                            });
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsDownloadArtifact, key_event) =>
-                        {
-                            if let Some(client) = app.gitlab_client.clone() {
-                                let ref_name = app
-                                    .active_pipeline_id
-                                    .and_then(|pipe_id| {
-                                        app.pipelines
-                                            .items
-                                            .iter()
-                                            .find(|p| p.id() == pipe_id)
-                                            .map(|p| p.ref_branch().to_string())
-                                    })
-                                    .unwrap_or_else(|| "master".to_string());
-                                let active_pipe_path = app
-                                    .active_pipeline_id
-                                    .and_then(|p_id| {
-                                        app.pipelines
-                                            .items
-                                            .iter()
-                                            .find(|p| p.id() == p_id)
-                                            .map(|p| p.project_path.clone())
-                                    })
-                                    .filter(|p| !p.is_empty());
-                                let project_path = active_pipe_path
-                                    .unwrap_or_else(|| app.scope.as_str().to_string());
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsOpenInBrowser, key_event) =>
+                    {
+                        let Some(client) = app.gitlab_client.clone() else {
+                            return false;
+                        };
+                        match app.selected_job_url() {
+                            Ok(url) => {
                                 let tx2 = tx.clone();
                                 fx.spawn(async move {
                                     let result = client
-                                        .download_artifact(&project_path, &ref_name, &job_name)
+                                        .open_in_browser(crate::backend::WebTarget::Job {
+                                            web_url: &url,
+                                        })
                                         .await;
                                     let _ = tx2.send(Event::CommandCompleted(
                                         crate::app::Tab::Jobs,
@@ -2091,125 +2134,99 @@ pub fn handle_active_tab_key(
                                     ));
                                 });
                             }
+                            Err(error) => app.show_error(format!("Failed to open job: {error}")),
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsOpenInBrowser, key_event) =>
-                        {
-                            let Some(client) = app.gitlab_client.clone() else {
-                                return false;
-                            };
-                            match app.selected_job_url() {
-                                Ok(url) => {
-                                    let tx2 = tx.clone();
-                                    fx.spawn(async move {
-                                        let result = client.open_job_url(&url).await;
-                                        let _ = tx2.send(Event::CommandCompleted(
-                                            crate::app::Tab::Jobs,
-                                            CommandOutcome::read_only(result),
-                                        ));
-                                    });
-                                }
-                                Err(error) => {
-                                    app.show_error(format!("Failed to open job: {error}"))
-                                }
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsViewTraceEditor, key_event) =>
-                        {
-                            if app.job_trace.is_some() {
-                                fx.suspend(ForegroundJob::ViewJobTrace { job_id });
-                            } else if spawn_job_trace_fetch(app, tx, job_id, fx) {
-                                app.pending_job_trace_editor = Some(job_id);
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsViewTrace, key_event) =>
-                        {
-                            if app.job_trace.is_some() {
-                                app.details_zoomed = !app.details_zoomed;
-                            } else {
-                                spawn_job_trace_fetch(app, tx, job_id, fx);
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsToggleTraceWrap, key_event) =>
-                        {
-                            app.job_trace_wrap = !app.job_trace_wrap;
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsToggleTraceFollow, key_event) =>
-                        {
-                            // GitHub serves only the logs of completed jobs, which
-                            // never grow. The key is still taken there, so it never
-                            // reaches a custom binding.
-                            if !app.is_github() {
-                                app.job_trace_follow = !app.job_trace_follow;
-                                if app.job_trace_follow {
-                                    app.detail_scroll_to_bottom = true;
-                                }
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsCopySha, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_job_sha() {
-                                app.show_error(format!("Failed to copy commit SHA: {error}"));
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsCopyUrl, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_job_url() {
-                                app.show_error(format!("Failed to copy job URL: {error}"));
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsCopyId, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_job_id() {
-                                app.show_error(format!("Failed to copy job ID: {error}"));
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::JobsJumpToFailure, key_event) =>
-                        {
-                            if let Some(view) = &app.job_trace {
-                                let after = view.failure_search_start();
-                                app.jump_to_trace_failure(Some(after));
-                            } else if spawn_job_trace_fetch(app, tx, job_id, fx) {
-                                app.pending_job_trace_failure = Some(job_id);
-                            }
-                        }
-                        _ => handled = false,
                     }
-                } else {
-                    handled = false;
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsViewTraceEditor, key_event) =>
+                    {
+                        if app.job_trace.is_some() {
+                            fx.suspend(ForegroundJob::ViewJobTrace { job_id });
+                        } else if spawn_job_trace_fetch(app, tx, job_id, fx) {
+                            app.pending_job_trace_editor = Some(job_id);
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsViewTrace, key_event) =>
+                    {
+                        if app.job_trace.is_some() {
+                            app.details_zoomed = !app.details_zoomed;
+                        } else {
+                            spawn_job_trace_fetch(app, tx, job_id, fx);
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsToggleTraceWrap, key_event) =>
+                    {
+                        app.job_trace_wrap = !app.job_trace_wrap;
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsToggleTraceFollow, key_event) =>
+                    {
+                        // GitHub serves only the logs of completed jobs, which
+                        // never grow. The key is still taken there, so it never
+                        // reaches a custom binding.
+                        if !app.is_github() {
+                            app.job_trace_follow = !app.job_trace_follow;
+                            if app.job_trace_follow {
+                                app.detail_scroll_to_bottom = true;
+                            }
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsCopySha, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_job_sha() {
+                            app.show_error(format!("Failed to copy commit SHA: {error}"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsCopyUrl, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_job_url() {
+                            app.show_error(format!("Failed to copy job URL: {error}"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsCopyId, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_job_id() {
+                            app.show_error(format!("Failed to copy job ID: {error}"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsJumpToFailure, key_event) =>
+                    {
+                        if let Some(view) = &app.job_trace {
+                            let after = view.failure_search_start();
+                            app.jump_to_trace_failure(Some(after));
+                        } else if spawn_job_trace_fetch(app, tx, job_id, fx) {
+                            app.pending_job_trace_failure = Some(job_id);
+                        }
+                    }
+                    _ => handled = false,
                 }
             } else {
                 handled = false;
             }
         }
         crate::app::Tab::Runners => {
-            let can_manage_runners = app.kind().supports_runner_management();
             if app
                 .config
                 .keybindings
@@ -2219,40 +2236,19 @@ pub fn handle_active_tab_key(
             } else if let Some(item) = app.runners.cursor_row() {
                 let runner_id = item.id;
                 match key_event.code {
-                    // GitHub cannot pause, resume or rename a runner. The keys are still
-                    // taken there, so a rebinding never reaches a list-view or custom binding.
-                    _ if !can_manage_runners
-                        && [
-                            Action::RunnersPause,
-                            Action::RunnersResume,
-                            Action::RunnersEditDescription,
-                        ]
-                        .into_iter()
-                        .any(|action| app.config.keybindings.matches(action, key_event)) => {}
                     _ if app
                         .config
                         .keybindings
                         .matches(Action::RunnersPause, key_event) =>
                     {
-                        let prev = item.status.clone();
-                        let prev_active = item.active;
-                        app.runners.update(&runner_id, |runner| {
-                            runner.status = "paused".to_string();
-                            runner.active = false;
-                        });
                         if let Some(client) = app.gitlab_client.clone() {
                             let scope = app.scope.clone();
                             let tx = tx.clone();
-                            let scoped_tx = app.scoped_sender(tx.clone());
+                            let _ = tx.send(Event::CommandStarted(format!(
+                                "Pausing runner #{runner_id}"
+                            )));
                             fx.spawn(async move {
                                 let result = client.pause_runner(&scope, runner_id).await;
-                                if result.is_err() {
-                                    let _ = scoped_tx.send(Event::RunnerStateRevert {
-                                        runner_id,
-                                        status: prev,
-                                        active: prev_active,
-                                    });
-                                }
                                 let _ = tx.send(Event::CommandCompleted(
                                     crate::app::Tab::Runners,
                                     CommandOutcome::mutation(result),
@@ -2265,25 +2261,14 @@ pub fn handle_active_tab_key(
                         .keybindings
                         .matches(Action::RunnersResume, key_event) =>
                     {
-                        let prev = item.status.clone();
-                        let prev_active = item.active;
-                        app.runners.update(&runner_id, |runner| {
-                            runner.status = "online".to_string();
-                            runner.active = true;
-                        });
                         if let Some(client) = app.gitlab_client.clone() {
                             let scope = app.scope.clone();
                             let tx = tx.clone();
-                            let scoped_tx = app.scoped_sender(tx.clone());
+                            let _ = tx.send(Event::CommandStarted(format!(
+                                "Resuming runner #{runner_id}"
+                            )));
                             fx.spawn(async move {
                                 let result = client.resume_runner(&scope, runner_id).await;
-                                if result.is_err() {
-                                    let _ = scoped_tx.send(Event::RunnerStateRevert {
-                                        runner_id,
-                                        status: prev,
-                                        active: prev_active,
-                                    });
-                                }
                                 let _ = tx.send(Event::CommandCompleted(
                                     crate::app::Tab::Runners,
                                     CommandOutcome::mutation(result),
@@ -2320,8 +2305,12 @@ pub fn handle_active_tab_key(
                             let Some(client) = client else {
                                 return;
                             };
-                            let result =
-                                client.open_runner_in_browser(&scope, runner_id_local).await;
+                            let result = client
+                                .open_in_browser(crate::backend::WebTarget::Runner {
+                                    scope: &scope,
+                                    runner_id: runner_id_local,
+                                })
+                                .await;
                             let _ = tx2.send(Event::CommandCompleted(
                                 crate::app::Tab::Runners,
                                 CommandOutcome::read_only(result),
@@ -2416,7 +2405,11 @@ pub fn handle_active_tab_key(
 
                     fx.spawn(async move {
                         let result = client
-                            .open_in_browser(&project_path, "release", tag_name.as_str())
+                            .open_in_browser(crate::backend::WebTarget::View {
+                                project: &project_path,
+                                entity: crate::backend::ViewEntity::Release,
+                                id: tag_name.as_str(),
+                            })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
                             crate::app::Tab::Releases,
@@ -2622,7 +2615,10 @@ pub fn handle_active_tab_key(
 
                         fx.spawn(async move {
                             let result = client
-                                .open_milestone_in_browser(&project_path, &milestone)
+                                .open_in_browser(crate::backend::WebTarget::Milestone {
+                                    project: &project_path,
+                                    milestone: &milestone,
+                                })
                                 .await;
                             let _ = tx2.send(Event::CommandCompleted(
                                 crate::app::Tab::Milestones,
@@ -2756,7 +2752,10 @@ pub fn handle_active_tab_key(
                             return;
                         };
                         let result = client
-                            .open_branch_in_browser(&project_path, &branch_local)
+                            .open_in_browser(crate::backend::WebTarget::Branch {
+                                project: &project_path,
+                                branch: &branch_local,
+                            })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
                             crate::app::Tab::Branches,
@@ -3130,18 +3129,15 @@ pub fn handle_active_tab_key(
                         crate::app::Tab::Pipelines => {
                             app.pipelines.next(app.filtered_pipelines().len());
                         }
-                        crate::app::Tab::Jobs => {
-                            let len = app.filtered_jobs().len();
-                            app.jobs.next(len);
-                            app.close_job_trace();
-                        }
-                        crate::app::Tab::Runners
+                        crate::app::Tab::Jobs
+                        | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
                         | crate::app::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.next();
                             }
+                            close_log_left_behind(app);
                         }
                         crate::app::Tab::Todos => {
                             app.todos.next(app.filtered_todos().len());
@@ -3184,18 +3180,15 @@ pub fn handle_active_tab_key(
                         crate::app::Tab::Pipelines => {
                             app.pipelines.previous(app.filtered_pipelines().len());
                         }
-                        crate::app::Tab::Jobs => {
-                            let len = app.filtered_jobs().len();
-                            app.jobs.previous(len);
-                            app.close_job_trace();
-                        }
-                        crate::app::Tab::Runners
+                        crate::app::Tab::Jobs
+                        | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
                         | crate::app::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.previous();
                             }
+                            close_log_left_behind(app);
                         }
                         crate::app::Tab::Todos => {
                             app.todos.previous(app.filtered_todos().len());
@@ -3238,18 +3231,15 @@ pub fn handle_active_tab_key(
                         crate::app::Tab::Pipelines => {
                             app.pipelines.first(app.filtered_pipelines().len());
                         }
-                        crate::app::Tab::Jobs => {
-                            let len = app.filtered_jobs().len();
-                            app.jobs.first(len);
-                            app.close_job_trace();
-                        }
-                        crate::app::Tab::Runners
+                        crate::app::Tab::Jobs
+                        | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
                         | crate::app::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.first();
                             }
+                            close_log_left_behind(app);
                         }
                         crate::app::Tab::Todos => {
                             app.todos.first(app.filtered_todos().len());
@@ -3295,18 +3285,15 @@ pub fn handle_active_tab_key(
                         crate::app::Tab::Pipelines => {
                             app.pipelines.last(app.filtered_pipelines().len());
                         }
-                        crate::app::Tab::Jobs => {
-                            let len = app.filtered_jobs().len();
-                            app.jobs.last(len);
-                            app.close_job_trace();
-                        }
-                        crate::app::Tab::Runners
+                        crate::app::Tab::Jobs
+                        | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
                         | crate::app::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.last();
                             }
+                            close_log_left_behind(app);
                         }
                         crate::app::Tab::Todos => {
                             app.todos.last(app.filtered_todos().len());
@@ -3563,9 +3550,9 @@ pub fn apply_opened_pipeline(
                 return;
             }
             if !jobs.is_empty() || opening == PipelineOpening::Descend {
-                app.jobs.items = jobs;
+                app.jobs.set_items(jobs);
                 app.open_pipeline_in_jobs_tab(pipeline_id);
-                app.jobs.state.select(Some(0));
+                app.jobs.reset_cursor();
                 app.detail_scroll = 0;
                 app.close_job_trace();
                 app.set_active_tab_keeping_preview(crate::app::Tab::Jobs);
@@ -3691,6 +3678,35 @@ pub(crate) mod tests {
         .await;
         drop(tx);
         assert!(rx.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn failed_mutation_still_reports_after_a_scope_switch_but_drops_its_revert() {
+        let (raw_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tx = ScopedSender::new(raw_tx, ScopeGeneration::default());
+        run_optimistic_mutation(
+            OptimisticTable::Jobs,
+            "cancel job",
+            vec![(7, Some("running".to_string()))],
+            &tx,
+            |_| async { Err(anyhow::anyhow!("offline")) },
+        )
+        .await;
+        drop(tx);
+
+        let after_switch = ScopeGeneration::default().next();
+        let mut delivered = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let Some(event) = event.for_scope(after_switch) {
+                delivered.push(event);
+            }
+        }
+        match delivered.as_slice() {
+            [Event::CommandCompleted(Tab::Jobs, Err(message))] => {
+                assert_eq!(message, "Failed to cancel job #7: offline");
+            }
+            other => panic!("unexpected events {other:?}"),
+        }
     }
 
     #[test]
@@ -4086,6 +4102,48 @@ pub(crate) mod tests {
         );
     }
 
+    fn group_app_with_gitlab_client(tab: crate::app::Tab) -> App {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 100,
+            api_per_page: 100,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.scope = crate::scope::Scope::Group("acme".to_string());
+        app.active_tab = tab;
+        app
+    }
+
+    #[tokio::test]
+    async fn trigger_pipeline_key_spawns_nothing_on_the_group_pipelines_placeholder() {
+        let mut app = group_app_with_gitlab_client(crate::app::Tab::Pipelines);
+        let press = KeyPress::from(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+
+        let consumed = handle_active_tab_key(&mut app, &press, &tx, &mut fx);
+
+        assert!(consumed);
+        assert!(fx.into_vec().is_empty());
+    }
+
+    #[tokio::test]
+    async fn n_on_the_group_releases_placeholder_still_opens_the_create_release_form() {
+        let mut app = group_app_with_gitlab_client(crate::app::Tab::Releases);
+
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
+        );
+
+        let menu = app.edit_menu().expect("create release form opened");
+        assert_eq!(menu.title, "Create Release");
+    }
+
     #[tokio::test]
     async fn cancelling_selected_jobs_asks_for_confirmation_first() {
         use crate::domain::pipelines::Job;
@@ -4103,8 +4161,8 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.active_tab = crate::app::Tab::Jobs;
         app.active_pipeline_id = Some(7);
-        app.jobs.items = vec![job(3), job(1), job(2)];
-        app.jobs.state.select(Some(0));
+        app.jobs.set_items(vec![job(3), job(1), job(2)]);
+        app.jobs.select(&3);
         app.selected_jobs.extend([3, 1]);
 
         dispatch(
@@ -4123,7 +4181,7 @@ pub(crate) mod tests {
             }
             other => panic!("expected CancelJobs, got {other:?}"),
         }
-        assert!(app.jobs.items.iter().all(|j| j.status == "running"));
+        assert!(app.jobs.items().iter().all(|j| j.status == "running"));
         assert_eq!(app.selected_jobs.len(), 2);
     }
 
@@ -4142,14 +4200,14 @@ pub(crate) mod tests {
             opened_pipeline: None,
         });
         app.active_tab = crate::app::Tab::Jobs;
-        app.jobs.items = vec![Job {
+        app.jobs.set_items(vec![Job {
             id: 1,
             status: "success".to_string(),
             stage: "test".to_string(),
             name: "build".to_string(),
             ..Default::default()
-        }];
-        app.jobs.state.select(Some(0));
+        }]);
+        app.jobs.select(&1);
         app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(
             crate::domain::job_trace::JobTrace::from_read(b"done\n", false),
         ));
@@ -4733,15 +4791,18 @@ pub(crate) mod tests {
     async fn select_stage_selects_visible_jobs_in_the_highlighted_stage() {
         let mut app = App::default();
         app.active_tab = crate::app::Tab::Jobs;
-        app.jobs.items = serde_json::from_value(serde_json::json!([
-            { "id": 1, "status": "success", "stage": "build", "name": "compile" },
-            { "id": 2, "status": "success", "stage": "test", "name": "unit" },
-            { "id": 3, "status": "failed", "stage": "test", "name": "e2e" },
-        ]))
-        .expect("job fixtures");
+        app.jobs.set_items(
+            serde_json::from_value(serde_json::json!([
+                { "id": 1, "status": "success", "stage": "build", "name": "compile" },
+                { "id": 2, "status": "success", "stage": "test", "name": "unit" },
+                { "id": 3, "status": "failed", "stage": "test", "name": "e2e" },
+            ]))
+            .expect("job fixtures"),
+        );
         app.column_filters
             .insert(crate::app::Tab::Jobs, column_filter("Name", "e2e"));
-        app.jobs.state.select(Some(0));
+        app.jobs.select(&3);
+        app.sync_list_views();
 
         dispatch(
             &mut app,
@@ -4812,7 +4873,7 @@ pub(crate) mod tests {
 
         assert_eq!(app.active_tab, crate::app::Tab::Issues);
         assert_eq!(app.active_pipeline_id, None);
-        assert!(app.jobs.items.is_empty());
+        assert!(app.jobs.items().is_empty());
         let cached: Vec<u64> = app.pipeline_jobs[&7].iter().map(|j| j.id()).collect();
         assert_eq!(cached, vec![70]);
         assert!(!app.loading_tabs.contains(&crate::app::Tab::Jobs));
@@ -5233,8 +5294,8 @@ pub(crate) mod tests {
             Action::JobsCancel => {
                 let mut app = App::default();
                 app.active_tab = Tab::Jobs;
-                app.jobs.items = vec![job(1)];
-                app.jobs.state.select(Some(0));
+                app.jobs.set_items(vec![job(1)]);
+                app.jobs.select(&1);
                 app.active_pipeline_id = Some(1);
                 app
             }

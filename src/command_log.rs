@@ -1,3 +1,19 @@
+//! `CommandLog`, the Terminal tab's history behind `App::terminal_commands`.
+//!
+//! Keeps the newest `MAX_LOG_ENTRIES` (1,000) `TerminalCommand`s and hands out
+//! `LogRow` handles that stay valid while older entries are dropped or the log
+//! is cleared. Update entries through `find_latest` / `set_status` / `settle` /
+//! `App::settle_command`, never by position, since positions shift on every
+//! eviction.
+//!
+//! Each entry carries an `Execution` (`started_at`, `duration`, `exit_code`,
+//! captured `stdout`/`stderr`, and the `Invocation` that makes it re-runnable;
+//! entries that only describe an action have no invocation). The Terminal tab
+//! filters it with the global search bar and `StatusFilter`
+//! (`App::filtered_terminal_commands`, `cycle_status_filter`), acts on
+//! `App::terminal_cursor` / `selected_terminal_row` or the inspected entry:
+//! `copy_command`, `copy_output`, `rerun_command`, and `clear_log`.
+
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::time::Duration;

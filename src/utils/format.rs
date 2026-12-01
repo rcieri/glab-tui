@@ -1,3 +1,17 @@
+//! Time parsing (`parse_rfc3339`, an RFC 3339 timestamp in UTC), ANSI
+//! formatting, string truncation (`truncate`, which sanitizes untrusted text),
+//! `displayable` (text being edited as drawn, with tabs and carriage returns as
+//! one space so byte offsets hold), tab expansion (`expand_tabs`), text wrapping
+//! (`wrap_text`, and `wrap_ranges`, which keeps whitespace, measures display
+//! columns like `Span::width` so a CJK row fits the box it is drawn in, and
+//! returns byte ranges so an editing cursor maps to its row).
+//!
+//! `trace_line_content` strips the GitLab Runner timestamp, GitLab section
+//! markers (`section_start:`/`section_end:`, with any leading CSI sequences), or
+//! the `<job>\t<step>\t` prefix of `gh run view --log` (only when a GitHub
+//! timestamp follows it) — the same split `parse_ansi_trace` renders and
+//! `JobTrace::next_failure_line` searches.
+
 use std::borrow::Cow;
 use std::iter::Peekable;
 use std::str::Chars;
@@ -119,6 +133,12 @@ pub fn wrap_ranges(text: &str, width: usize) -> Vec<std::ops::Range<usize>> {
         line_start += line.len() + 1;
     }
     rows
+}
+
+pub fn parse_rfc3339(timestamp: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(timestamp)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
 }
 
 pub fn time_ago(date_str: &str) -> String {

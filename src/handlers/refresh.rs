@@ -1,7 +1,7 @@
 use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;
-use crate::fetch::{spawn_fetch_repo_attributes, spawn_refresh_active_tab};
+use crate::fetch::{spawn_fetch_repo_attributes, spawn_refresh_shown_tab};
 use crate::keybinding::KeyPress;
 use crate::keymap::Action;
 use std::time::Instant;
@@ -31,17 +31,17 @@ pub fn handle_refresh(
         app.last_attr_refresh = Instant::now();
         if let Some(client) = app.gitlab_client.clone() {
             let tx = app.scoped_sender(tx.clone());
-            if !app.loading_tabs.contains(&app.active_tab) {
-                if app.active_tab == crate::app::Tab::Milestones {
+            let shown_tab = app.shown_tab();
+            if !app.loading_tabs.contains(&shown_tab) {
+                if shown_tab == crate::app::Tab::Milestones {
                     app.milestone_prefetch = None;
                 }
-                app.start_loading_tab(app.active_tab);
-                spawn_refresh_active_tab(
+                app.start_loading_tab(shown_tab);
+                spawn_refresh_shown_tab(
                     fx,
                     &client,
-                    &app.scope,
-                    app.requested_state_queries(),
-                    app.active_tab,
+                    app,
+                    crate::dashboard::DashboardRefresh::Full,
                     tx.clone(),
                 );
             }

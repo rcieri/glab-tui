@@ -509,12 +509,7 @@ pub fn handle_key(
                                     .and_then(|s| s.trim_end_matches(':').parse::<u64>().ok())
                             });
                             if let Some(target) = iid_str {
-                                if let Some(idx) =
-                                    app.mrs.items.iter().position(|m| m.iid == target)
-                                {
-                                    app.mrs.state.select(Some(idx));
-                                    app.detail_scroll = 0;
-                                    app.details_zoomed = false;
+                                if app.focus_mr(None, target) {
                                     return;
                                 }
                                 if let Some(client) = app.gitlab_client.clone() {

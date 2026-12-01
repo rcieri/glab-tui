@@ -10,6 +10,7 @@ mod branch_selector;
 mod cli_contract;
 mod config;
 mod custom_keybindings;
+mod dashboard;
 mod edit_people;
 mod environments;
 mod gitlab_merge;

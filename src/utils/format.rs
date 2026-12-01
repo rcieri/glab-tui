@@ -33,9 +33,13 @@ pub fn expand_tabs(text: &str, tab_width: usize) -> String {
     out
 }
 
+/// `s` through `sanitize_untrusted`, cut to `max_chars` characters plus `...`.
+/// Sanitizing first keeps escape sequences out of the count, and keeps a
+/// sequence cut in half from swallowing the `...` or the rest of the text.
 pub fn truncate(s: &str, max_chars: usize) -> String {
+    let s = sanitize_untrusted(s);
     match s.char_indices().nth(max_chars) {
-        None => String::from(s),
+        None => s.into_owned(),
         Some((idx, _)) => {
             let mut truncated = String::from(&s[..idx]);
             truncated.push_str("...");
@@ -860,6 +864,23 @@ fn classify_line(line: &str, lower: &str, theme: &crate::config::Theme) -> Style
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncate_does_not_count_escape_sequences_toward_the_width() {
+        let text = format!("\u{1b}[31m{}", "a".repeat(10));
+        assert_eq!(truncate(&text, 5), "aaaaa...");
+    }
+
+    #[test]
+    fn truncate_keeps_text_behind_an_escape_sequence_longer_than_the_width() {
+        let text = "\u{1b}]8;;https://example.com/a/long/link/target\u{1b}\\build-and-test";
+        assert_eq!(truncate(text, 10), "build-and-...");
+    }
+
+    #[test]
+    fn truncate_strips_escape_sequences_from_text_that_fits() {
+        assert_eq!(truncate("\u{1b}[31mbuild", 10), "build");
+    }
 
     fn wrapped(text: &str, width: usize) -> Vec<&str> {
         wrap_ranges(text, width)

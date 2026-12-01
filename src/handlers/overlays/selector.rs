@@ -585,8 +585,8 @@ pub fn handle_key(
                             }
                             if let Some(client) = &app.gitlab_client {
                                 let project_context = app.project_path_for_jobs();
-                                app.jobs.state.select(Some(0));
-                                app.jobs.items.clear();
+                                app.jobs.set_items(Vec::new());
+                                app.jobs.reset_cursor();
                                 app.loading_tabs.insert(app::Tab::Jobs);
                                 let client_clone = client.clone();
                                 let tx = app.scoped_sender(tx.clone());

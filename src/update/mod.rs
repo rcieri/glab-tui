@@ -979,8 +979,8 @@ mod tests {
         let mut app = app_with_client();
         app.active_tab = Tab::Jobs;
         app.active_pipeline_id = Some(7);
-        app.jobs.items = jobs(&[70, 71]);
-        app.jobs.state.select(Some(1));
+        app.jobs.set_items(jobs(&[70, 71]));
+        app.jobs.select(&71);
         app.job_trace = Some(open_log());
         app
     }
@@ -999,6 +999,31 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_after_which_a_filter_hides_the_selected_job_closes_its_log() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.column_filters.insert(
+            Tab::Jobs,
+            std::collections::HashMap::from([(
+                "Status".to_string(),
+                std::collections::HashSet::from(["RUNNING".to_string()]),
+            )]),
+        );
+        let mut finished = job(71);
+        finished.status = "success".to_string();
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(JobsSource::Branch, 7, vec![job(70), finished]),
+        );
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
     fn a_refresh_that_no_longer_lists_the_selected_job_closes_its_log() {
         let mut app = jobs_tab_showing_pipeline_7();
 
@@ -1007,6 +1032,7 @@ mod tests {
             Event::JobsTabFetched(JobsSource::Branch, 7, jobs(&[70])),
         );
 
+        app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
         assert!(app.job_trace.is_none());
     }
@@ -1036,6 +1062,7 @@ mod tests {
         );
 
         assert_eq!(app.active_pipeline_id, Some(8));
+        app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(80));
         assert!(app.job_trace.is_none());
     }
@@ -1074,6 +1101,7 @@ mod tests {
             .map(|pipeline| pipeline.id);
         assert_eq!(opened, Some(7));
         assert_eq!(app.active_pipeline_id, Some(7));
+        app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
     }
 
@@ -1116,6 +1144,7 @@ mod tests {
             .map(|pipeline| pipeline.id);
         assert_eq!(opened, Some(9));
         assert_eq!(app.active_pipeline_id, Some(9));
+        app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(90));
     }
 
@@ -1128,11 +1157,11 @@ mod tests {
             job.stage = stage.to_string();
             job
         };
-        app.jobs.items = vec![
+        app.jobs.set_items(vec![
             in_stage(70, "deploy", "staging"),
             in_stage(71, "deploy", "production"),
-        ];
-        app.jobs.state.select(Some(1));
+        ]);
+        app.jobs.select(&71);
 
         update(
             &mut app,
@@ -1232,7 +1261,7 @@ mod tests {
             "the next visit fetches the branch pipeline"
         );
         assert!(!app.refreshed_tabs.contains(&Tab::Jobs));
-        let shown: Vec<u64> = app.jobs.items.iter().map(|job| job.id).collect();
+        let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);
     }
 
@@ -1285,6 +1314,7 @@ mod tests {
                 .iter()
                 .any(|effect| matches!(effect, Effect::Spawn(_)))
         );
+        app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
     }
 
@@ -1326,7 +1356,7 @@ mod tests {
 
         update(&mut app, Event::PipelineJobs(9, jobs(&[90])));
 
-        let shown: Vec<u64> = app.jobs.items.iter().map(|job| job.id).collect();
+        let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);
         assert!(app.pipeline_jobs.contains_key(&9));
     }
@@ -1342,7 +1372,7 @@ mod tests {
         update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
         update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
 
-        let shown: Vec<u64> = app.jobs.items.iter().map(|job| job.id).collect();
+        let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);
         assert_eq!(app.selected_job().map(|job| job.id), Some(71));
         assert!(app.job_trace.is_some());
@@ -1541,5 +1571,76 @@ mod tests {
 
         update(&mut app, click(2, 5));
         assert_eq!(app.active_tab, Tab::MergeRequests);
+    }
+
+    fn mouse(kind: crossterm::event::MouseEventKind, row: u16) -> Event {
+        Event::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column: 5,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    /// `jobs_tab_following_job_71` with the job list drawn at the top left
+    /// and the log beside it.
+    fn jobs_list_drawn_beside_the_followed_log() -> App {
+        let mut app = jobs_tab_following_job_71();
+        app.layout = Some(crate::ui::layout::LayoutPlan {
+            content_area: ratatui::layout::Rect::new(0, 0, 40, 20),
+            detail_rect: ratatui::layout::Rect::new(40, 0, 60, 20),
+            ..Default::default()
+        });
+        app
+    }
+
+    #[test]
+    fn scrolling_the_job_list_with_the_mouse_closes_the_log_and_ends_follow_mode() {
+        let mut app = jobs_list_drawn_beside_the_followed_log();
+
+        update(
+            &mut app,
+            mouse(crossterm::event::MouseEventKind::ScrollUp, 5),
+        );
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_none(), "the log shown is job 71's");
+        assert!(!app.job_trace_follow, "the next log opens unfollowed");
+    }
+
+    #[test]
+    fn clicking_another_job_closes_the_log_and_ends_follow_mode() {
+        let mut app = jobs_list_drawn_beside_the_followed_log();
+
+        // The first job row is drawn three rows below the top of the content area.
+        update(
+            &mut app,
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                3,
+            ),
+        );
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_none(), "the log shown is job 71's");
+        assert!(!app.job_trace_follow, "the next log opens unfollowed");
+    }
+
+    #[test]
+    fn clicking_the_highlighted_job_keeps_its_log_followed() {
+        let mut app = jobs_list_drawn_beside_the_followed_log();
+
+        // Job 71 is the second job row, one below the first.
+        update(
+            &mut app,
+            mouse(
+                crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                4,
+            ),
+        );
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(71));
+        assert!(app.job_trace.is_some());
+        assert!(app.job_trace_follow);
     }
 }

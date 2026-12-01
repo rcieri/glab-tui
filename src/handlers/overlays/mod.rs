@@ -731,7 +731,7 @@ diff --git a/src/lib.rs b/src/lib.rs
         };
         let mut app = App::default();
         app.active_pipeline_id = Some(7);
-        app.jobs.items = vec![job(1), job(2), job(3)];
+        app.jobs.set_items(vec![job(1), job(2), job(3)]);
         app.selected_jobs.extend([1, 3]);
         app.open_submit_dialog(crate::app::SubmitDialog::build(
             crate::app::ConfirmAction::CancelJobs {
@@ -760,7 +760,7 @@ diff --git a/src/lib.rs b/src/lib.rs
         press_in_submit_dialog(&mut app, KeyCode::Esc);
 
         assert!(app.submit_dialog().is_none());
-        assert!(app.jobs.items.iter().all(|j| j.status == "running"));
+        assert!(app.jobs.items().iter().all(|j| j.status == "running"));
         assert_eq!(app.selected_jobs.len(), 2);
     }
 
@@ -791,7 +791,7 @@ diff --git a/src/lib.rs b/src/lib.rs
         press_in_submit_dialog(&mut app, KeyCode::Left);
         press_in_submit_dialog(&mut app, KeyCode::Enter);
 
-        assert!(app.jobs.items.iter().all(|j| j.status == "running"));
+        assert!(app.jobs.items().iter().all(|j| j.status == "running"));
         assert_eq!(app.selected_jobs.len(), 2);
     }
 
@@ -813,7 +813,7 @@ diff --git a/src/lib.rs b/src/lib.rs
 
         let statuses: Vec<(u64, &str)> = app
             .jobs
-            .items
+            .items()
             .iter()
             .map(|j| (j.id, j.status.as_str()))
             .collect();

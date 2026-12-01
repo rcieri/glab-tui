@@ -1378,47 +1378,7 @@ pub(crate) fn render_inspector_content(
             )));
             lines.push(Line::from(""));
             for job in jobs {
-                let (status_text, status_style) = match job.status.as_str() {
-                    "success" => (
-                        format!("{} SUCCESS", icons.status_success),
-                        Style::default()
-                            .fg(theme.green)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    "failed" => (
-                        format!("{} FAILED", icons.status_failed),
-                        Style::default().fg(theme.red).add_modifier(Modifier::BOLD),
-                    ),
-                    "running" => (
-                        format!("{} RUNNING", icons.status_running),
-                        Style::default().fg(theme.blue).add_modifier(Modifier::BOLD),
-                    ),
-                    "pending" | "waiting" => (
-                        format!("{} PENDING", icons.status_pending),
-                        Style::default()
-                            .fg(theme.yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    "canceled" | "cancelled" => (
-                        format!("{} CANCELED", icons.status_canceled),
-                        Style::default().fg(theme.text_muted),
-                    ),
-                    _ => (
-                        job.status.to_uppercase(),
-                        Style::default().fg(theme.text_normal),
-                    ),
-                };
-                lines.push(Line::from(vec![
-                    Span::styled(
-                        format!("[{}] ", job.stage),
-                        Style::default().fg(theme.purple),
-                    ),
-                    Span::styled(
-                        format!("{:<24} ", job.name),
-                        Style::default().fg(theme.text_normal),
-                    ),
-                    Span::styled(status_text, status_style),
-                ]));
+                lines.push(stage_job_line(job, theme, icons));
             }
             let total_lines = rendered_line_count(&lines, area.width as usize, true);
             let max_scroll =
@@ -1457,6 +1417,55 @@ pub(crate) fn render_inspector_content(
             0
         }
     }
+}
+
+fn stage_job_line(
+    job: &crate::domain::pipelines::Job,
+    theme: &Theme,
+    icons: &crate::config::Icons,
+) -> Line<'static> {
+    let status = sanitize_untrusted(&job.status);
+    let (status_text, status_style) = match status.as_ref() {
+        "success" => (
+            format!("{} SUCCESS", icons.status_success),
+            Style::default()
+                .fg(theme.green)
+                .add_modifier(Modifier::BOLD),
+        ),
+        "failed" => (
+            format!("{} FAILED", icons.status_failed),
+            Style::default().fg(theme.red).add_modifier(Modifier::BOLD),
+        ),
+        "running" => (
+            format!("{} RUNNING", icons.status_running),
+            Style::default().fg(theme.blue).add_modifier(Modifier::BOLD),
+        ),
+        "pending" | "waiting" => (
+            format!("{} PENDING", icons.status_pending),
+            Style::default()
+                .fg(theme.yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
+        "canceled" | "cancelled" => (
+            format!("{} CANCELED", icons.status_canceled),
+            Style::default().fg(theme.text_muted),
+        ),
+        _ => (
+            status.to_uppercase(),
+            Style::default().fg(theme.text_normal),
+        ),
+    };
+    Line::from(vec![
+        Span::styled(
+            format!("[{}] ", sanitize_untrusted(&job.stage)),
+            Style::default().fg(theme.purple),
+        ),
+        Span::styled(
+            format!("{:<24} ", sanitize_untrusted(&job.name)),
+            Style::default().fg(theme.text_normal),
+        ),
+        Span::styled(status_text, status_style),
+    ])
 }
 
 fn failed_job_line(
@@ -1730,6 +1739,41 @@ mod tests {
 
         // 7 lines in a 5-row area: 2 rows can't be scrolled into view.
         assert_eq!(max_scroll, 2);
+    }
+
+    fn stage_list_job(stage: &str, name: &str, status: &str) -> crate::domain::pipelines::Job {
+        crate::domain::pipelines::Job {
+            stage: stage.to_string(),
+            name: name.to_string(),
+            status: status.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn stage_list_strips_escape_sequences_and_colors_by_the_real_status() {
+        let theme = Theme::default();
+        let icons = crate::config::Icons::ascii();
+        let job = stage_list_job("\u{1b}[31mbuild", "\u{1b}[31mcompile", "\u{1b}[31msuccess");
+        let line = stage_job_line(&job, &theme, &icons);
+
+        assert_eq!(line.spans[0].content, "[build] ");
+        assert_eq!(line.spans[1].content.trim_end(), "compile");
+        assert_eq!(
+            line.spans[2].content,
+            format!("{} SUCCESS", icons.status_success)
+        );
+        assert_eq!(line.spans[2].style.fg, Some(theme.green));
+    }
+
+    #[test]
+    fn stage_list_strips_escape_sequences_from_an_unknown_status() {
+        let theme = Theme::default();
+        let icons = crate::config::Icons::ascii();
+        let job = stage_list_job("test", "unit", "\u{1b}[31mmanual");
+        let line = stage_job_line(&job, &theme, &icons);
+
+        assert_eq!(line.spans[2].content, "MANUAL");
     }
 
     #[test]

@@ -100,10 +100,7 @@ fn cancel_pipeline(app: &mut App) {
 }
 
 fn cancel_jobs(app: &mut App) {
-    let Some(idx) = app.jobs.state.selected() else {
-        return;
-    };
-    let Some(job_id) = app.filtered_jobs().get(idx).map(|j| j.id()) else {
+    let Some(job_id) = app.selected_job().map(|j| j.id()) else {
         return;
     };
     let pipe_id = app.active_pipeline_id.unwrap_or(0);

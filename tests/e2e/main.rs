@@ -25,6 +25,7 @@ mod open_cli;
 mod pagination;
 mod pipelines;
 mod pr_diff_fallback;
+mod pr_review_state;
 mod rest_mutations;
 mod review_cli;
 mod review_threads;

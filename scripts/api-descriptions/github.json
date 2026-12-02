@@ -707,6 +707,24 @@
             "path": {},
             "viewerViewedState": {}
           }
+        },
+        "reviewDecision": {},
+        "mergeable": {},
+        "mergeStateStatus": {},
+        "latestOpinionatedReviews": {
+          "nodes": {
+            "author": {
+              "login": {}
+            },
+            "state": {}
+          }
+        },
+        "latestReviews": {
+          "nodes": {
+            "author": {
+              "login": {}
+            }
+          }
         }
       }
     }

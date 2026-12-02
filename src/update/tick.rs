@@ -88,7 +88,6 @@ fn refresh_periodically(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
             && let Some(client) = app.gitlab_client.clone()
         {
             app.start_loading_tab(shown_tab);
-            let tx = app.scoped_sender(tx.clone());
             fetch::spawn_refresh_shown_tab(
                 fx,
                 &client.muted(),

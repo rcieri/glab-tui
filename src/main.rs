@@ -247,7 +247,7 @@ async fn main() -> Result<()> {
         {
             crate::utils::cache::add_recent_group(&group);
         }
-        let tx = app.scoped_sender(events.sender());
+        let sender = events.sender();
         if app.issues.items.is_empty() {
             app.start_loading_tab(app.active_tab);
         }
@@ -256,13 +256,14 @@ async fn main() -> Result<()> {
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Full,
-            tx.clone(),
+            &sender,
         );
         // If configured, queue background fetches for remaining enabled tabs
         // so a quick tab-switch lands on already-populated data.
         if app.config.prefetch_tabs {
-            spawn_refresh_all_tabs(&mut fx, &client, &mut app, tx.clone());
+            spawn_refresh_all_tabs(&mut fx, &client, &mut app, &sender);
         }
+        let tx = app.scoped_sender(sender);
         spawn_fetch_repo_attributes(&mut fx, &client.muted(), &app.scope, tx);
     } else {
         let timestamp = chrono::Local::now().format("%H:%M:%S").to_string();

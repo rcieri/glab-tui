@@ -290,7 +290,6 @@ fn previous_section_start(rows: &[ConfigureRow], cursor: usize) -> usize {
 fn refresh_active_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     if let Some(client) = app.gitlab_client.clone() {
         app.start_loading_tab(app.shown_tab());
-        let tx = app.scoped_sender(tx.clone());
         spawn_refresh_shown_tab(
             fx,
             &client,

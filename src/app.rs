@@ -5352,6 +5352,18 @@ impl App {
         crate::event::ScopedSender::new(tx, self.scope_generation)
     }
 
+    /// Begins a new request for `tab`'s list and returns the sender its
+    /// fetch reports on. The request replaces the one in flight, whose
+    /// replies `update` then drops.
+    pub fn tab_sender(
+        &mut self,
+        tab: Tab,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::event::Event>,
+    ) -> crate::event::TabSender {
+        let request = self.tab_fetches.begin(tab);
+        crate::event::TabSender::new(self.scoped_sender(tx), tab, request)
+    }
+
     pub fn reset_on_scope_change(&mut self) {
         self.scope_generation = self.scope_generation.next();
         self.fetching_merge_methods.clear();

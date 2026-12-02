@@ -2,7 +2,7 @@ use crate::app;
 use crate::domain;
 use crate::domain::state_query::StateQueries;
 use crate::effect::Effects;
-use crate::event::{Event, ScopedSender};
+use crate::event::{Event, ScopedSender, TabSender};
 use crate::git_helpers::get_current_branch;
 
 /// Fetches an MR/PR diff with its review comments and, when `sync_viewed`,
@@ -449,50 +449,60 @@ pub fn dispatch_state_query_refetch(
     let states = app.requested_state_queries();
     for tab in tabs {
         app.start_loading_tab(tab);
-        spawn_refresh_active_tab(
-            fx,
-            client,
-            &app.scope,
-            states,
-            tab,
-            app.scoped_sender(tx.clone()),
-        );
+        let tab_tx = app.tab_sender(tab, tx.clone());
+        spawn_refresh_active_tab(fx, client, &app.scope, states, tab_tx);
     }
 }
 
-/// Fetch `tab`'s list in the background. The Dashboard has no list of its
-/// own and refreshes through `spawn_refresh_dashboard`, which reads the app
-/// to decide what to fetch.
+/// Begins a new request for `tab`'s list and fetches it in the background.
+/// A tab the client cannot list begins no request, so the one in flight
+/// stays current.
+pub fn spawn_tab_refresh(
+    fx: &mut Effects,
+    client: &domain::client::GitlabClient,
+    app: &mut app::App,
+    tab: app::Tab,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    if !tab.is_listable_with(client.capabilities(&app.scope)) {
+        return;
+    }
+    let states = app.requested_state_queries();
+    let tab_tx = app.tab_sender(tab, tx.clone());
+    spawn_refresh_active_tab(fx, client, &app.scope, states, tab_tx);
+}
+
+/// Fetch the list of `tx`'s tab in the background. The Dashboard has no list
+/// of its own and refreshes through `spawn_refresh_dashboard`, which reads
+/// the app to decide what to fetch.
 pub fn spawn_refresh_active_tab(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
     scope: &crate::scope::Scope,
     states: StateQueries,
-    tab: app::Tab,
-    tx: ScopedSender,
+    tx: TabSender,
 ) {
-    if tab.is_listable_with(client.capabilities(scope)) {
-        fx.spawn(refresh_tab(client.clone(), scope.clone(), states, tab, tx));
+    if tx.tab().is_listable_with(client.capabilities(scope)) {
+        fx.spawn(refresh_tab(client.clone(), scope.clone(), states, tx));
     }
 }
 
-/// Lists `tab`'s rows and reports them, or the failure, on `tx`. Code
-/// already running inside a task awaits it. Event handlers go through
-/// `spawn_refresh_active_tab`.
+/// Lists the rows of `tx`'s tab and reports them, or the failure, on `tx`.
+/// Event handlers go through `spawn_refresh_active_tab`, and the background
+/// prefetcher's task spawns it for each tab.
 pub async fn refresh_tab(
     client: domain::client::GitlabClient,
     scope: crate::scope::Scope,
     states: StateQueries,
-    tab: app::Tab,
-    tx: ScopedSender,
+    tx: TabSender,
 ) {
-    if !tab.is_listable_with(client.capabilities(&scope)) {
+    if !tx.tab().is_listable_with(client.capabilities(&scope)) {
         return;
     }
-    if tab == app::Tab::Dashboard {
+    if tx.tab() == app::Tab::Dashboard {
         let _ = tx.send(Event::DashboardRefreshed);
     } else {
-        refresh_list(client, scope, states, tab, tx).await;
+        refresh_list(client, scope, states, tx).await;
     }
 }
 
@@ -503,19 +513,13 @@ pub fn spawn_refresh_shown_tab(
     client: &domain::client::GitlabClient,
     app: &mut app::App,
     refresh: crate::dashboard::DashboardRefresh,
-    tx: ScopedSender,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
     if app.shown_tab() == app::Tab::Dashboard {
         spawn_refresh_dashboard(fx, client, app, refresh, tx);
     } else {
-        spawn_refresh_active_tab(
-            fx,
-            client,
-            &app.scope,
-            app.requested_state_queries(),
-            app.active_tab,
-            tx,
-        );
+        let tab = app.active_tab;
+        spawn_tab_refresh(fx, client, app, tab, tx);
     }
 }
 
@@ -526,7 +530,7 @@ pub fn spawn_refresh_dashboard(
     client: &domain::client::GitlabClient,
     app: &mut app::App,
     refresh: crate::dashboard::DashboardRefresh,
-    tx: ScopedSender,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
     let plan = app.dashboard_fetch_plan(refresh);
     if plan.restarts_slow_refresh {
@@ -544,12 +548,19 @@ pub fn spawn_refresh_dashboard(
             app.fetch_failures.remove(tab);
         }
     }
+    let sources: Vec<TabSender> = plan
+        .sources
+        .iter()
+        .map(|source| app.tab_sender(*source, tx.clone()))
+        .collect();
+    let dashboard_tx = app.tab_sender(app::Tab::Dashboard, tx.clone());
     fx.spawn(refresh_dashboard(
         client.clone(),
         app.scope.clone(),
         app.requested_state_queries(),
-        plan,
-        tx,
+        sources,
+        plan.reads_activity,
+        dashboard_tx,
     ));
 }
 
@@ -557,25 +568,21 @@ async fn refresh_dashboard(
     client: domain::client::GitlabClient,
     scope: crate::scope::Scope,
     states: StateQueries,
-    plan: crate::dashboard::DashboardFetchPlan,
-    tx: ScopedSender,
+    sources: Vec<TabSender>,
+    reads_activity: bool,
+    tx: TabSender,
 ) {
     let client = client.muted();
-    let mut fetches: Vec<_> = plan
-        .sources
+    let mut fetches: Vec<_> = sources
         .into_iter()
-        .map(|source| {
-            tokio::spawn(refresh_list(
-                client.clone(),
-                scope.clone(),
-                states,
-                source,
-                tx.clone(),
-            ))
-        })
+        .map(|source| tokio::spawn(refresh_list(client.clone(), scope.clone(), states, source)))
         .collect();
-    if plan.reads_activity {
-        fetches.push(spawn_contributions_fetch(&client, &scope, tx.clone()));
+    if reads_activity {
+        fetches.push(spawn_contributions_fetch(
+            &client,
+            &scope,
+            tx.scoped().clone(),
+        ));
     }
     for fetch in fetches {
         let _ = fetch.await;
@@ -587,9 +594,9 @@ async fn refresh_list(
     client: domain::client::GitlabClient,
     scope: crate::scope::Scope,
     states: StateQueries,
-    tab: app::Tab,
-    tx: ScopedSender,
+    tx: TabSender,
 ) {
+    let tab = tx.tab();
     let repo_path = scope.as_str().to_string();
     match tab {
         app::Tab::Dashboard => {}
@@ -1110,7 +1117,7 @@ pub fn spawn_refresh_all_tabs(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
     app: &mut app::App,
-    tx: ScopedSender,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
     let client = client.clone();
     let scope = app.scope.clone();
@@ -1126,19 +1133,17 @@ pub fn spawn_refresh_all_tabs(
                 && !app.tab_fetches.is_loaded(*tab)
         })
         .collect();
-    for tab in &tabs {
-        app.start_loading_tab(*tab);
-    }
+    let senders: Vec<TabSender> = tabs
+        .into_iter()
+        .map(|tab| {
+            app.start_loading_tab(tab);
+            app.tab_sender(tab, tx.clone())
+        })
+        .collect();
     fx.spawn(async move {
-        for tab in tabs {
+        for tab_tx in senders {
             crate::backend::rate_limit::pace_bulk_operation().await;
-            tokio::spawn(refresh_tab(
-                client.clone(),
-                scope.clone(),
-                states,
-                tab,
-                tx.clone(),
-            ));
+            tokio::spawn(refresh_tab(client.clone(), scope.clone(), states, tab_tx));
         }
     });
 }
@@ -1504,7 +1509,6 @@ mod tests {
         app.scope = crate::scope::Scope::Group("group".to_string());
         let client = dummy_client();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let tx = app.scoped_sender(tx);
         let mut fx = crate::effect::Effects::default();
 
         spawn_refresh_dashboard(
@@ -1512,7 +1516,7 @@ mod tests {
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Periodic,
-            tx.clone(),
+            &tx,
         );
         assert!(app.tab_fetches.is_loading(app::Tab::Milestones));
 
@@ -1522,7 +1526,7 @@ mod tests {
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Periodic,
-            tx,
+            &tx,
         );
         assert!(!app.tab_fetches.is_loading(app::Tab::Milestones));
     }
@@ -1536,7 +1540,6 @@ mod tests {
         app.start_loading_tab(app::Tab::Dashboard);
         let client = dummy_client();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let tx = app.scoped_sender(tx);
         let mut fx = crate::effect::Effects::default();
 
         spawn_refresh_dashboard(
@@ -1544,7 +1547,7 @@ mod tests {
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Periodic,
-            tx,
+            &tx,
         );
 
         assert!(fx.into_vec().is_empty());

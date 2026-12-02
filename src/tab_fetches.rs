@@ -14,16 +14,28 @@
 //!
 //! `complete` runs on a successful reply and on a failed one alike, so a
 //! failed fetch also counts as loaded and refreshed.
+//!
+//! Each list fetch is a request: `begin` hands out its `RequestId`, which
+//! the fetch's `TabSender` stamps on every event it sends. The newest request
+//! of a tab is its current one, and `update` applies such an event only while
+//! `is_current` holds for it. `forget` and `reset` leave a tab with no
+//! current request, so every event still in flight for it is dropped.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::app::Tab;
+
+/// One list fetch of one tab. Ids are never reused within a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RequestId(u64);
 
 #[derive(Debug, Default)]
 pub struct TabFetches {
     loading: HashSet<Tab>,
     loaded: HashSet<Tab>,
     refreshed: HashSet<Tab>,
+    current: HashMap<Tab, RequestId>,
+    last_request: u64,
 }
 
 impl TabFetches {
@@ -42,6 +54,20 @@ impl TabFetches {
     /// Whether a fetch of any tab is in flight.
     pub fn is_any_loading(&self) -> bool {
         !self.loading.is_empty()
+    }
+
+    /// A new request for `tab`, which replaces the one in flight as the
+    /// tab's current request.
+    pub fn begin(&mut self, tab: Tab) -> RequestId {
+        self.last_request += 1;
+        let request = RequestId(self.last_request);
+        self.current.insert(tab, request);
+        request
+    }
+
+    /// Whether `request` is `tab`'s current request.
+    pub fn is_current(&self, tab: Tab, request: RequestId) -> bool {
+        self.current.get(&tab) == Some(&request)
     }
 
     /// Marks a fetch of `tab` as in flight.
@@ -71,11 +97,13 @@ impl TabFetches {
         self.loaded.insert(tab);
     }
 
-    /// Forgets everything about `tab`, so it is fetched when next shown.
+    /// Forgets everything about `tab`, so it is fetched when next shown,
+    /// and drops the replies still in flight for it.
     pub fn forget(&mut self, tab: Tab) {
         self.loading.remove(&tab);
         self.loaded.remove(&tab);
         self.refreshed.remove(&tab);
+        self.current.remove(&tab);
     }
 
     /// Every tab is fetched again when next shown, keeping its rows.
@@ -83,9 +111,18 @@ impl TabFetches {
         self.refreshed.clear();
     }
 
-    /// Forgets every tab, for a new scope.
+    /// Forgets every tab, for a new scope. Request ids keep counting, so no
+    /// reply from before the reset matches a request begun after it.
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            last_request: self.last_request,
+            ..Self::default()
+        };
+    }
+
+    #[cfg(test)]
+    pub fn current_request(&self, tab: Tab) -> Option<RequestId> {
+        self.current.get(&tab).copied()
     }
 
     #[cfg(test)]
@@ -177,6 +214,41 @@ mod tests {
         assert!(!fetches.is_refreshed(Tab::Issues));
         assert!(fetches.is_loaded(Tab::Issues));
         assert!(fetches.is_loading(Tab::MergeRequests));
+    }
+
+    #[test]
+    fn the_newest_request_of_a_tab_is_its_current_one() {
+        let mut fetches = TabFetches::default();
+        let first = fetches.begin(Tab::Issues);
+        let second = fetches.begin(Tab::Issues);
+        let other_tab = fetches.begin(Tab::Jobs);
+
+        assert!(!fetches.is_current(Tab::Issues, first));
+        assert!(fetches.is_current(Tab::Issues, second));
+        assert!(fetches.is_current(Tab::Jobs, other_tab));
+        assert!(!fetches.is_current(Tab::Jobs, second));
+    }
+
+    #[test]
+    fn a_forgotten_tab_has_no_current_request() {
+        let mut fetches = TabFetches::default();
+        let request = fetches.begin(Tab::Jobs);
+
+        fetches.forget(Tab::Jobs);
+
+        assert!(!fetches.is_current(Tab::Jobs, request));
+    }
+
+    #[test]
+    fn a_request_from_before_a_reset_never_matches_one_after_it() {
+        let mut fetches = TabFetches::default();
+        let before = fetches.begin(Tab::Issues);
+
+        fetches.reset();
+        let after = fetches.begin(Tab::Issues);
+
+        assert!(!fetches.is_current(Tab::Issues, before));
+        assert!(fetches.is_current(Tab::Issues, after));
     }
 
     #[test]

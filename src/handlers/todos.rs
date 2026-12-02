@@ -209,14 +209,7 @@ pub fn toggle_show_read(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
         return;
     };
     app.start_loading_tab(Tab::Todos);
-    crate::fetch::spawn_refresh_active_tab(
-        fx,
-        &client,
-        &app.scope,
-        app.requested_state_queries(),
-        Tab::Todos,
-        app.scoped_sender(tx.clone()),
-    );
+    crate::fetch::spawn_tab_refresh(fx, &client, app, Tab::Todos, tx);
 }
 
 fn backend_client(app: &mut App) -> Option<GitlabClient> {

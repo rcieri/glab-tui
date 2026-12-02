@@ -586,9 +586,9 @@ pub fn handle_key(
                                 let project_context = app.project_path_for_jobs();
                                 app.jobs.set_items(Vec::new());
                                 app.jobs.reset_cursor();
-                                app.tab_fetches.start(app::Tab::Jobs);
                                 let client_clone = client.clone();
-                                let tx = app.scoped_sender(tx.clone());
+                                app.tab_fetches.start(app::Tab::Jobs);
+                                let tx = app.tab_sender(app::Tab::Jobs, tx.clone());
                                 fx.spawn(async move {
                                         match domain::pipelines::list_pipeline_jobs(
                                             &client_clone,

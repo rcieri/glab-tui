@@ -60,7 +60,6 @@ pub fn handle_key(
                         app.tab_fetches.invalidate_refreshed();
                         if let Some(client) = app.gitlab_client.clone() {
                             app.start_loading_tab(app.shown_tab());
-                            let tx = app.scoped_sender(tx.clone());
                             crate::fetch::spawn_refresh_shown_tab(
                                 fx,
                                 &client,
@@ -151,7 +150,7 @@ pub fn handle_key(
                             let project_context = app.project_path_for_pipeline(pipeline_id);
                             app.open_pipeline_in_jobs_tab(pipeline_id);
                             app.tab_fetches.start(app::Tab::Jobs);
-                            let tx = app.scoped_sender(tx.clone());
+                            let tx = app.tab_sender(app::Tab::Jobs, tx.clone());
                             fx.spawn(async move {
                                 match domain::pipelines::list_pipeline_jobs(
                                     &client_clone,

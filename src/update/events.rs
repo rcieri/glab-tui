@@ -1,7 +1,6 @@
 use crate::app::App;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
-use crate::fetch::spawn_refresh_active_tab;
 use crate::{app, handlers};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -478,14 +477,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 if !app.tab_fetches.is_loading(app::Tab::Issues) {
                     app.start_loading_tab(app::Tab::Issues);
                 }
-                spawn_refresh_active_tab(
-                    fx,
-                    &client.muted(),
-                    &app.scope,
-                    app.requested_state_queries(),
-                    app::Tab::Issues,
-                    app.scoped_sender(tx.clone()),
-                );
+                crate::fetch::spawn_tab_refresh(fx, &client.muted(), app, app::Tab::Issues, tx);
             }
         }
         Event::MrDeleted => {
@@ -495,13 +487,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 if !app.tab_fetches.is_loading(app::Tab::MergeRequests) {
                     app.start_loading_tab(app::Tab::MergeRequests);
                 }
-                spawn_refresh_active_tab(
+                crate::fetch::spawn_tab_refresh(
                     fx,
                     &client.muted(),
-                    &app.scope,
-                    app.requested_state_queries(),
+                    app,
                     app::Tab::MergeRequests,
-                    app.scoped_sender(tx.clone()),
+                    tx,
                 );
             }
         }
@@ -919,6 +910,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::CommandCompleted(_, Err(err)) => {
             app.show_cli_error(err);
         }
+        Event::RefreshAfterMutation(tab) => {
+            if let Some(client) = app.gitlab_client.clone() {
+                app.start_loading_tab(tab);
+                crate::fetch::spawn_tab_refresh(fx, &client, app, tab, tx);
+            }
+        }
         Event::Notice(msg) => {
             app.show_notice(msg);
         }
@@ -955,14 +952,7 @@ fn refetch_after_mutation(
 ) {
     if let Some(client) = app.gitlab_client.clone() {
         app.start_loading_tab(tab);
-        spawn_refresh_active_tab(
-            fx,
-            &client.muted(),
-            &app.scope,
-            app.requested_state_queries(),
-            tab,
-            app.scoped_sender(tx.clone()),
-        );
+        crate::fetch::spawn_tab_refresh(fx, &client.muted(), app, tab, tx);
     }
     let (Some((project_context, mr_iid)), Some(client)) = (
         app.diff_view().map(|d| (d.project_path.clone(), d.mr_iid)),

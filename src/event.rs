@@ -201,6 +201,8 @@ pub enum Event {
         project: String,
         result: Result<crate::domain::mr::MergeMethods, String>,
     },
+    /// A pipeline mutation on `Tab` is done: refetch its list.
+    RefreshAfterMutation(crate::app::Tab),
     /// An optimistic pipeline retry/cancel failed; restore the row's prior status.
     PipelineStatusRevert {
         pipeline_id: u64,
@@ -214,6 +216,14 @@ pub enum Event {
     /// A background fetch result, tagged with the scope generation that was
     /// current when the fetch started. Built only by `ScopedSender`.
     Scoped(ScopeGeneration, Box<Event>),
+    /// A reply of a tab's list fetch, tagged with the request it answers.
+    /// `update` applies `reply` only while `request` is the tab's current
+    /// request. Built only by `TabSender`.
+    TabReply {
+        tab: crate::app::Tab,
+        request: crate::tab_fetches::RequestId,
+        reply: Box<Event>,
+    },
 }
 
 /// What a command that succeeded did, which decides whether the lists it
@@ -287,6 +297,53 @@ impl ScopedSender {
     /// its failure whatever scope is open by then.
     pub fn send_unscoped(&self, event: Event) -> Result<(), mpsc::error::SendError<Event>> {
         self.tx.send(event)
+    }
+}
+
+/// The sending half handed to one list fetch of one tab: every event it
+/// sends is wrapped in `Event::TabReply` with the fetch's request, then sent
+/// through a `ScopedSender`. `App::tab_sender` begins the request.
+#[derive(Clone, Debug)]
+pub struct TabSender {
+    scoped: ScopedSender,
+    tab: crate::app::Tab,
+    request: crate::tab_fetches::RequestId,
+}
+
+impl TabSender {
+    pub(crate) fn new(
+        scoped: ScopedSender,
+        tab: crate::app::Tab,
+        request: crate::tab_fetches::RequestId,
+    ) -> Self {
+        Self {
+            scoped,
+            tab,
+            request,
+        }
+    }
+
+    pub fn tab(&self) -> crate::app::Tab {
+        self.tab
+    }
+
+    #[cfg(test)]
+    pub fn request(&self) -> crate::tab_fetches::RequestId {
+        self.request
+    }
+
+    pub fn send(&self, event: Event) -> Result<(), mpsc::error::SendError<Event>> {
+        self.scoped.send(Event::TabReply {
+            tab: self.tab,
+            request: self.request,
+            reply: Box::new(event),
+        })
+    }
+
+    /// The scoped sender underneath, for an event that answers no tab
+    /// request (the Dashboard's activity feed).
+    pub(crate) fn scoped(&self) -> &ScopedSender {
+        &self.scoped
     }
 }
 

@@ -235,10 +235,8 @@ fn spawn_pipeline_retry(
     let Some(client) = app.gitlab_client.clone() else {
         return;
     };
-    let scope = app.scope.clone();
+    let tab = app.active_tab;
     let tx = app.scoped_sender(tx.clone());
-    let active_tab = app.active_tab;
-    let states = app.requested_state_queries();
     let pipe_ids: Vec<u64> = if app.selected_pipelines.is_empty() {
         vec![pipe_id]
     } else {
@@ -270,7 +268,7 @@ fn spawn_pipeline_retry(
         )
         .await;
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        crate::fetch::refresh_tab(client, scope, states, active_tab, tx).await;
+        let _ = tx.send(Event::RefreshAfterMutation(tab));
     });
 }
 
@@ -498,7 +496,6 @@ pub fn load_entered_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
             app.start_loading_tab(app.active_tab);
         }
         if let Some(client) = app.gitlab_client.clone() {
-            let tx = app.scoped_sender(tx.clone());
             crate::fetch::spawn_refresh_shown_tab(
                 fx,
                 &client,
@@ -1451,14 +1448,13 @@ pub fn handle_active_tab_key(
                             });
                             app.set_active_tab_keeping_preview(crate::app::Tab::Pipelines);
                             app.pending_pipeline_select = pipe_id;
-                            if let Some(client) = &app.gitlab_client {
-                                crate::fetch::spawn_refresh_active_tab(
+                            if let Some(client) = app.gitlab_client.clone() {
+                                crate::fetch::spawn_tab_refresh(
                                     fx,
-                                    client,
-                                    &app.scope,
-                                    app.requested_state_queries(),
+                                    &client,
+                                    app,
                                     crate::app::Tab::Pipelines,
-                                    app.scoped_sender(tx.clone()),
+                                    tx,
                                 );
                             }
                         }
@@ -3432,14 +3428,7 @@ pub(crate) fn jump_to_mr_tab(
     }
     app.detail_scroll = 0;
     if let Some(client) = client {
-        crate::fetch::spawn_refresh_active_tab(
-            fx,
-            &client,
-            &app.scope,
-            app.requested_state_queries(),
-            crate::app::Tab::MergeRequests,
-            app.scoped_sender(tx),
-        );
+        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::app::Tab::MergeRequests, &tx);
     } else {
         app.show_error("No backend client available to load Merge Requests.".to_string());
     }
@@ -3587,14 +3576,7 @@ pub(crate) fn jump_to_issue_tab(
     }
     app.detail_scroll = 0;
     if let Some(client) = client {
-        crate::fetch::spawn_refresh_active_tab(
-            fx,
-            &client,
-            &app.scope,
-            app.requested_state_queries(),
-            crate::app::Tab::Issues,
-            app.scoped_sender(tx),
-        );
+        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::app::Tab::Issues, &tx);
     } else {
         app.show_error("No backend client available to load Issues.".to_string());
     }

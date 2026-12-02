@@ -30,7 +30,7 @@ pub fn handle_refresh(
         app.last_list_refresh = Instant::now();
         app.last_attr_refresh = Instant::now();
         if let Some(client) = app.gitlab_client.clone() {
-            let tx = app.scoped_sender(tx.clone());
+            let scoped = app.scoped_sender(tx.clone());
             let shown_tab = app.shown_tab();
             if !app.tab_fetches.is_loading(shown_tab) {
                 if shown_tab == crate::app::Tab::Milestones {
@@ -42,7 +42,7 @@ pub fn handle_refresh(
                     &client,
                     app,
                     crate::dashboard::DashboardRefresh::Full,
-                    tx.clone(),
+                    tx,
                 );
             }
             if let Some(parent_id) = app.current_parent_id() {
@@ -51,10 +51,10 @@ pub fn handle_refresh(
                     &client,
                     app.scope.as_str(),
                     parent_id,
-                    tx.clone(),
+                    scoped.clone(),
                 );
             }
-            spawn_fetch_repo_attributes(fx, &client.muted(), &app.scope, tx);
+            spawn_fetch_repo_attributes(fx, &client.muted(), &app.scope, scoped);
         }
         return true;
     }

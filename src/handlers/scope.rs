@@ -101,17 +101,17 @@ pub(crate) fn apply_client_ready(
         crate::utils::cache::add_recent_group(group);
     }
 
-    let tx = app.scoped_sender(tx.clone());
     crate::fetch::spawn_refresh_shown_tab(
         fx,
         &client,
         app,
         crate::dashboard::DashboardRefresh::Full,
-        tx.clone(),
+        tx,
     );
     if app.config.prefetch_tabs {
-        spawn_refresh_all_tabs(fx, &client, app, tx.clone());
+        spawn_refresh_all_tabs(fx, &client, app, tx);
     }
+    let tx = app.scoped_sender(tx.clone());
     spawn_fetch_repo_attributes(fx, &client.muted(), &app.scope, tx);
 }
 

@@ -433,24 +433,26 @@ async fn fetch_current_branch_jobs(
 }
 
 /// Refetch Issues and MRs/PRs whose State column filter now asks the server
-/// for different states. Called from `Event::Tick`, so every path that edits a
-/// filter (the picker, jumping to an item, a scope switch) refetches without
-/// each one having to remember to.
+/// for different states. `update` calls it after every event, so every path
+/// that edits a filter (the picker, jumping to an item, a scope switch)
+/// refetches without each one having to remember to, and the refetch begins
+/// before a reply listed for the previous states can be applied.
 pub fn dispatch_state_query_refetch(
-    fx: &mut Effects,
-    client: &domain::client::GitlabClient,
     app: &mut app::App,
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+    fx: &mut Effects,
 ) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
     let tabs = app.take_state_query_refetches();
     if tabs.is_empty() {
         return;
     }
     let states = app.requested_state_queries();
     for tab in tabs {
-        app.start_loading_tab(tab);
-        let tab_tx = app.tab_sender(tab, tx.clone());
-        spawn_refresh_active_tab(fx, client, &app.scope, states, tab_tx);
+        let tab_tx = app.start_tab_fetch(tab, tx.clone());
+        spawn_refresh_active_tab(fx, &client, &app.scope, states, tab_tx);
     }
 }
 
@@ -700,13 +702,11 @@ async fn refresh_list(
             }
         },
         app::Tab::Todos => {
-            let show_read = client.show_read_notifications;
-            match domain::notifications::list_notifications(&client, show_read).await {
+            match domain::notifications::list_notifications(&client, client.show_read_notifications)
+                .await
+            {
                 Ok(notifications) => {
-                    let _ = tx.send(Event::TodosFetched {
-                        notifications,
-                        show_read,
-                    });
+                    let _ = tx.send(Event::TodosFetched { notifications });
                 }
                 Err(e) => {
                     let _ = tx.send(Event::FetchFailed(
@@ -718,11 +718,7 @@ async fn refresh_list(
         }
         app::Tab::Jobs => match fetch_jobs_tab(&client, &repo_path).await {
             Ok((pipeline_id, jobs)) => {
-                let _ = tx.send(Event::JobsTabFetched(
-                    client.jobs_source(),
-                    pipeline_id,
-                    jobs,
-                ));
+                let _ = tx.send(Event::JobsTabFetched(pipeline_id, jobs));
             }
             Err(message) => {
                 let _ = tx.send(Event::FetchFailed(tab, message));
@@ -1135,10 +1131,7 @@ pub fn spawn_refresh_all_tabs(
         .collect();
     let senders: Vec<TabSender> = tabs
         .into_iter()
-        .map(|tab| {
-            app.start_loading_tab(tab);
-            app.tab_sender(tab, tx.clone())
-        })
+        .map(|tab| app.start_tab_fetch(tab, tx.clone()))
         .collect();
     fx.spawn(async move {
         for tab_tx in senders {

@@ -4529,6 +4529,21 @@ fn drop_unviewed_marks(
     true
 }
 
+/// A pipeline opening in flight on the Jobs tab, and whether a refetch of
+/// Jobs waits for its reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpeningPipeline {
+    /// The Jobs request that fetches what lies below the pipeline.
+    pub request: crate::tab_fetches::RequestId,
+    /// A mutation refetch of the Jobs tab begins once the opening's reply is
+    /// applied, in the `PipelineOpened` arm of `events::apply`.
+    pub refetch_jobs: bool,
+    /// This opening, or an opening it replaced, superseded a Jobs fetch in
+    /// flight, which begins again once the opening's reply is applied unless
+    /// that reply puts the pipeline's jobs on the Jobs tab.
+    pub superseded_jobs_fetch: bool,
+}
+
 pub struct App {
     pub config: Config,
     /// Resolved from `config.theme_preset`, `config.theme` and
@@ -4684,6 +4699,9 @@ pub struct App {
     /// `max`, so it resolves the flag in the same frame and clears it.
     pub detail_scroll_to_bottom: bool,
     pub job_trace_loading: bool,
+    /// The pipeline opening in flight on the Jobs tab, until its reply is
+    /// applied. See `waits_for_pipeline_opening`.
+    pub opening_pipeline: Option<OpeningPipeline>,
     /// Job whose trace opens in the editor once its in-flight fetch lands.
     pub pending_job_trace_editor: Option<u64>,
     /// Deployment whose job log opens in the editor once its in-flight fetch
@@ -4877,6 +4895,7 @@ impl App {
             column_order: std::collections::HashMap::new(),
             detail_scroll_to_bottom: false,
             job_trace_loading: false,
+            opening_pipeline: None,
             pending_job_trace_editor: None,
             pending_deployment_log: None,
             pending_job_trace_failure: None,
@@ -5364,6 +5383,17 @@ impl App {
         crate::event::TabSender::new(self.scoped_sender(tx), tab, request)
     }
 
+    /// Marks `tab` loading and begins a new request for its list, returning
+    /// the sender its fetch reports on.
+    pub fn start_tab_fetch(
+        &mut self,
+        tab: Tab,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::event::Event>,
+    ) -> crate::event::TabSender {
+        self.start_loading_tab(tab);
+        self.tab_sender(tab, tx)
+    }
+
     pub fn reset_on_scope_change(&mut self) {
         self.scope_generation = self.scope_generation.next();
         self.fetching_merge_methods.clear();
@@ -5390,6 +5420,7 @@ impl App {
         self.select_mode = false;
         self.select_anchor = None;
         self.tab_fetches.reset();
+        self.opening_pipeline = None;
         self.fetch_failures.clear();
         self.observed_state_queries = None;
         let person = self.configured_dashboard_person();
@@ -5775,6 +5806,20 @@ impl App {
                 parents,
             }));
         }
+    }
+
+    /// Whether a refetch of `tab` after a mutation waits for the pipeline
+    /// opening in flight: `tab` is Jobs and the opening's request is the
+    /// Jobs tab's current one, so a Jobs request begun since, `forget` and
+    /// `reset` end the wait too. A refetch begun now would supersede the
+    /// opening and drop its reply, and the opening may have read the server
+    /// before the mutation landed, so the refetch begins after that reply
+    /// (`OpeningPipeline::refetch_jobs`).
+    pub fn waits_for_pipeline_opening(&self, tab: Tab) -> bool {
+        tab == Tab::Jobs
+            && self
+                .opening_pipeline
+                .is_some_and(|opening| self.tab_fetches.is_current(Tab::Jobs, opening.request))
     }
 
     /// Puts the Jobs tab back on the checked-out branch's pipeline, fetched

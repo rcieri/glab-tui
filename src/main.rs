@@ -171,66 +171,7 @@ async fn main() -> Result<()> {
     }
 
     // Load offline cache
-    let cache = crate::utils::cache::load_cache(app.scope.as_str());
-    app.project_cache = cache.clone();
-    app.restore_cached_issues(cache.data.issues, cache.data.issues_state_query);
-    app.rebuild_milestone_progress_cache();
-    app.restore_cached_mrs(cache.data.mrs, cache.data.mrs_state_query);
-    // workflow is #[serde(skip)] — cached rows arrive with it unset even
-    // though the approval state it derives from was persisted and just
-    // loaded above.
-    crate::fetch::derive_workflow(&mut app.mrs.items);
-    crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
-    app.pipelines.items = cache.data.pipelines;
-    app.runners.set_items(cache.data.runners);
-    app.releases.set_items(cache.data.releases);
-    app.todos.items = cache.data.todos;
-    app.milestones.items = cache.data.milestones;
-    app.pipeline_jobs = cache.data.pipeline_jobs;
-    app.branches.set_items(cache.data.branches);
-    app.environments.set_items(cache.data.environments);
-    app.milestone_issues_cache = cache.data.milestone_issues;
-    app.rebuild_milestone_progress_cache();
-    app.cached_labels = cache.data.labels;
-    if app.config.fetch_label_colors {
-        app.label_colors = cache
-            .data
-            .label_colors
-            .iter()
-            .filter_map(|(name, hex)| crate::config::parse_color(hex).map(|c| (name.clone(), c)))
-            .collect();
-    }
-    app.cached_members = cache.data.members;
-
-    app.mark_cached_tabs_stale();
-
-    if !app.issues.items.is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::Issues);
-    }
-    if !app.mrs.items.is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::MergeRequests);
-    }
-    if !app.pipelines.items.is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::Pipelines);
-    }
-    if !app.runners.items().is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::Runners);
-    }
-    if !app.releases.items().is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::Releases);
-    }
-    if !app.todos.items.is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::Todos);
-    }
-    if !app.milestones.items.is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::Milestones);
-    }
-    if !app.branches.items().is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::Branches);
-    }
-    if !app.environments.items().is_empty() {
-        app.tab_fetches.restore_from_cache(app::Tab::Environments);
-    }
+    app.restore_cache(crate::utils::cache::load_cache(app.scope.as_str()));
     app.update_filter_selection();
 
     let mut fx = effect::Effects::default();
@@ -248,9 +189,6 @@ async fn main() -> Result<()> {
             crate::utils::cache::add_recent_group(&group);
         }
         let sender = events.sender();
-        if app.issues.items.is_empty() {
-            app.start_loading_tab(app.active_tab);
-        }
         crate::fetch::spawn_refresh_shown_tab(
             &mut fx,
             &client,

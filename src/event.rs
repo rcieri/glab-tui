@@ -8,7 +8,10 @@ pub static PAUSED: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
 pub enum Event {
-    Tick,
+    /// The input thread's timer fired, at the given time. The periodic list
+    /// and attribute refreshes are timed by it, and `App::last_tick` keeps
+    /// it for the failed tabs' backoff (`TabFetches::fail` / `is_due`).
+    Tick(Instant),
     /// A keypress read from the terminal, before key sequences are resolved.
     Key(KeyEvent),
     /// A key, or a completed key sequence, as `App::key_buffer` resolved it.
@@ -393,7 +396,7 @@ impl EventHandler {
                 }
 
                 if last_tick.elapsed() >= tick_rate {
-                    if _sender.send(Event::Tick).is_err() {
+                    if _sender.send(Event::Tick(Instant::now())).is_err() {
                         break;
                     }
                     last_tick = Instant::now();
@@ -462,6 +465,9 @@ mod tests {
     #[test]
     fn unscoped_event_passes_through_any_generation() {
         let current = ScopeGeneration::default().next().next();
-        assert!(matches!(Event::Tick.for_scope(current), Some(Event::Tick)));
+        assert!(matches!(
+            Event::Tick(Instant::now()).for_scope(current),
+            Some(Event::Tick(_))
+        ));
     }
 }

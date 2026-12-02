@@ -485,25 +485,25 @@ fn spawn_deployment_log_fetch(app: &mut App, tx: &UnboundedSender<Event>, fx: &m
     });
 }
 
-/// After the user moved to another tab: fetch it unless it is loading or
-/// fresh, and the related items its highlighted row previews.
+/// After the user moved to another tab: fetch it unless it is loading,
+/// fresh, or failed within its backoff, and the related items its
+/// highlighted row previews.
 pub fn load_entered_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    if app.gitlab_client.is_some()
-        && !app.tab_fetches.is_loading(app.active_tab)
-        && !app.tab_fetches.is_refreshed(app.active_tab)
+    if !app.tab_fetches.is_loading(app.active_tab)
+        && app.tab_fetches.is_due(
+            app.active_tab,
+            app.last_tick,
+            crate::tab_fetches::Trigger::Unrefreshed,
+        )
+        && let Some(client) = app.gitlab_client.clone()
     {
-        if !app.tab_fetches.is_loaded(app.active_tab) {
-            app.start_loading_tab(app.active_tab);
-        }
-        if let Some(client) = app.gitlab_client.clone() {
-            crate::fetch::spawn_refresh_shown_tab(
-                fx,
-                &client,
-                app,
-                crate::dashboard::DashboardRefresh::Missing,
-                tx,
-            );
-        }
+        crate::fetch::spawn_refresh_shown_tab(
+            fx,
+            &client,
+            app,
+            crate::dashboard::DashboardRefresh::Missing,
+            tx,
+        );
     }
     if app.active_tab == Tab::Issues {
         maybe_fetch_related_mrs(app, tx);
@@ -3493,6 +3493,9 @@ fn spawn_open_pipeline(
     let tx = app.start_tab_fetch(crate::app::Tab::Jobs, tx.clone());
     app.opening_pipeline = Some(crate::app::OpeningPipeline {
         request: tx.request(),
+        pipeline_id,
+        project: project_context.clone(),
+        opening,
         refetch_jobs,
         superseded_jobs_fetch,
     });
@@ -3504,6 +3507,30 @@ fn spawn_open_pipeline(
             result,
         });
     });
+}
+
+/// Begins `opening` again as a new Jobs request. A Jobs refetch that waited
+/// for it waits for the new request.
+pub fn restart_pipeline_opening(
+    app: &mut App,
+    tx: &UnboundedSender<Event>,
+    opening: crate::app::OpeningPipeline,
+    fx: &mut Effects,
+) {
+    let (refetch_jobs, superseded_jobs_fetch) =
+        (opening.refetch_jobs, opening.superseded_jobs_fetch);
+    spawn_open_pipeline(
+        app,
+        tx,
+        opening.pipeline_id,
+        opening.project,
+        opening.opening,
+        fx,
+    );
+    if let Some(restarted) = app.opening_pipeline.as_mut() {
+        restarted.refetch_jobs = refetch_jobs;
+        restarted.superseded_jobs_fetch = superseded_jobs_fetch;
+    }
 }
 
 /// Shows pipeline `pipeline_id` on the Jobs tab and fetches its jobs as a
@@ -3605,6 +3632,7 @@ pub fn apply_opened_pipeline(
             }
             if !jobs.is_empty() || opening == PipelineOpening::Descend {
                 app.jobs.set_items(jobs);
+                app.tab_fetches.succeed(crate::app::Tab::Jobs);
                 app.open_pipeline_in_jobs_tab(pipeline_id);
                 app.jobs.reset_cursor();
                 app.detail_scroll = 0;
@@ -4926,6 +4954,32 @@ pub(crate) mod tests {
         let cached: Vec<u64> = app.pipeline_jobs[&7].iter().map(|j| j.id()).collect();
         assert_eq!(cached, vec![70]);
         assert!(!app.tab_fetches.is_loading(crate::app::Tab::Jobs));
+    }
+
+    /// Opening a pipeline is a Jobs request, so the jobs it puts on the Jobs
+    /// tab end that tab's failure.
+    #[test]
+    fn opened_jobs_end_a_failure_of_the_jobs_tab() {
+        let mut app = App::default();
+        app.pipelines.items = vec![listed_pipeline(7)];
+        app.active_tab = crate::app::Tab::Pipelines;
+        app.tab_fetches.fail(
+            crate::app::Tab::Jobs,
+            crate::tab_fetches::Kept::Rows,
+            std::time::Instant::now(),
+        );
+        app.tab_fetches.start(crate::app::Tab::Jobs);
+
+        apply_opened_pipeline(
+            &mut app,
+            7,
+            PipelineOpening::Descend,
+            Ok(PipelineContents::Jobs(vec![job(70)])),
+        );
+
+        assert_eq!(app.active_tab, crate::app::Tab::Jobs);
+        assert!(app.tab_fetches.is_refreshed(crate::app::Tab::Jobs));
+        assert_eq!(app.tab_fetches.stale(crate::app::Tab::Jobs), None);
     }
 
     /// A group-scope pipeline with no project of its own must not record the

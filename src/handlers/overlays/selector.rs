@@ -302,28 +302,9 @@ pub fn handle_key(
                                 app.scope = crate::scope::Scope::Group(group_name.clone());
                                 app.reset_on_scope_change();
                                 crate::utils::cache::add_recent_group(&group_name);
-                                let cache = crate::utils::cache::load_cache(app.scope.as_str());
-                                app.project_cache = cache.clone();
-                                app.restore_cached_issues(
-                                    cache.data.issues,
-                                    cache.data.issues_state_query,
-                                );
-                                app.restore_cached_mrs(cache.data.mrs, cache.data.mrs_state_query);
-                                crate::fetch::derive_workflow(&mut app.mrs.items);
-                                crate::fetch::sync_linked_references(
-                                    &mut app.issues.items,
-                                    &mut app.mrs.items,
-                                );
-                                app.pipelines.items = cache.data.pipelines;
-                                app.runners.set_items(cache.data.runners);
-                                app.releases.set_items(cache.data.releases);
-                                app.todos.items = cache.data.todos;
-                                app.milestones.items = cache.data.milestones;
-                                app.pipeline_jobs = cache.data.pipeline_jobs;
-                                app.branches.set_items(cache.data.branches);
-                                app.environments.set_items(cache.data.environments);
-                                app.milestone_issues_cache = cache.data.milestone_issues;
-                                app.rebuild_milestone_progress_cache();
+                                app.restore_cache(crate::utils::cache::load_cache(
+                                    app.scope.as_str(),
+                                ));
                                 app.start_loading_tab(app.active_tab);
                                 handlers::scope::spawn_client_for_scope(app, tx, fx);
                                 return;
@@ -358,54 +339,9 @@ pub fn handle_key(
                                     app.selected_milestone_issues = None;
                                     app.selected_milestone_iid = None;
 
-                                    let cache = crate::utils::cache::load_cache(app.scope.as_str());
-                                    app.project_cache = cache.clone();
-                                    app.restore_cached_issues(
-                                        cache.data.issues,
-                                        cache.data.issues_state_query,
-                                    );
-                                    app.restore_cached_mrs(
-                                        cache.data.mrs,
-                                        cache.data.mrs_state_query,
-                                    );
-                                    // Cached rows arrive with `workflow` unset: it is #[serde(skip)].
-                                    crate::fetch::derive_workflow(&mut app.mrs.items);
-                                    app.pipelines.items = cache.data.pipelines;
-                                    app.runners.set_items(cache.data.runners);
-                                    app.releases.set_items(cache.data.releases);
-                                    app.todos.items = cache.data.todos;
-                                    app.milestones.items = cache.data.milestones;
-                                    app.pipeline_jobs = cache.data.pipeline_jobs;
-                                    app.branches.set_items(cache.data.branches);
-                                    app.environments.set_items(cache.data.environments);
-                                    app.milestone_issues_cache = cache.data.milestone_issues;
-                                    app.rebuild_milestone_progress_cache();
-                                    app.cached_labels = cache.data.labels;
-                                    app.cached_members = cache.data.members;
-
-                                    app.mark_cached_tabs_stale();
-
-                                    if !app.issues.items.is_empty() {
-                                        app.tab_fetches.restore_from_cache(app::Tab::Issues);
-                                    }
-                                    if !app.mrs.items.is_empty() {
-                                        app.tab_fetches.restore_from_cache(app::Tab::MergeRequests);
-                                    }
-                                    if !app.pipelines.items.is_empty() {
-                                        app.tab_fetches.restore_from_cache(app::Tab::Pipelines);
-                                    }
-                                    if !app.runners.items().is_empty() {
-                                        app.tab_fetches.restore_from_cache(app::Tab::Runners);
-                                    }
-                                    if !app.releases.items().is_empty() {
-                                        app.tab_fetches.restore_from_cache(app::Tab::Releases);
-                                    }
-                                    if !app.todos.items.is_empty() {
-                                        app.tab_fetches.restore_from_cache(app::Tab::Todos);
-                                    }
-                                    if !app.milestones.items.is_empty() {
-                                        app.tab_fetches.restore_from_cache(app::Tab::Milestones);
-                                    }
+                                    app.restore_cache(crate::utils::cache::load_cache(
+                                        app.scope.as_str(),
+                                    ));
 
                                     app.issues.state.select(if app.issues.items.is_empty() {
                                         None
@@ -426,17 +362,7 @@ pub fn handle_key(
                                         });
                                     app.update_filter_selection();
 
-                                    let has_cached = match app.active_tab {
-                                        app::Tab::Issues => !app.issues.items.is_empty(),
-                                        app::Tab::MergeRequests => !app.mrs.items.is_empty(),
-                                        app::Tab::Pipelines => !app.pipelines.items.is_empty(),
-                                        app::Tab::Runners => !app.runners.items().is_empty(),
-                                        app::Tab::Releases => !app.releases.items().is_empty(),
-                                        app::Tab::Todos => !app.todos.items.is_empty(),
-                                        app::Tab::Milestones => !app.milestones.items.is_empty(),
-                                        _ => false,
-                                    };
-                                    if !has_cached {
+                                    if !app.has_rows(app.active_tab) {
                                         app.tab_fetches.start(app.active_tab);
                                     }
                                     handlers::scope::spawn_client_for_scope(app, tx, fx);
@@ -1155,6 +1081,134 @@ mod tests {
             desc_scroll: 0,
             source_on_forge: false,
         }
+    }
+
+    fn open_switch_repo(app: &mut App, item: &str) {
+        app.open_selector(Selector {
+            title: "Switch".to_string(),
+            all_items: vec![item.to_string()],
+            selected_items: std::collections::HashSet::new(),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: SelectorPurpose::SwitchRepo,
+            multi_select: false,
+            state: ListState::default(),
+            request: None,
+        });
+        let tx = app.tx.clone();
+        let enter = KeyPress::from(crossterm::event::KeyEvent::new(
+            KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        handle_key(app, &enter, &tx, &mut Effects::default());
+    }
+
+    #[test]
+    fn switching_repository_onto_a_cached_branches_tab_shows_it_without_loading() {
+        let config = crate::config::isolate_config();
+        let repo = cached_repository(config.path());
+        let mut app = App::default();
+        app.active_tab = crate::app::Tab::Branches;
+
+        open_switch_repo(&mut app, &repo.to_string_lossy());
+
+        assert!(!app.tab_fetches.is_loading(crate::app::Tab::Branches));
+        crate::utils::cache::flush_cache_writes();
+    }
+
+    /// A checkout of `group/project` under `home` whose offline cache holds
+    /// one branch and one environment.
+    fn cached_repository(home: &std::path::Path) -> std::path::PathBuf {
+        let repo = home.join("project");
+        std::fs::create_dir(&repo).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://gitlab.com/group/project.git",
+            ],
+        ] {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        }
+        crate::utils::cache::save_cache("group/project", &cache_with_branches_and_environments());
+        repo
+    }
+
+    /// A cache holding one branch and one environment.
+    fn cache_with_branches_and_environments() -> crate::utils::cache::ProjectCache {
+        let mut cache = crate::utils::cache::ProjectCache::default();
+        cache.data.branches = vec![
+            serde_json::from_value(serde_json::json!({
+                "name": "main",
+                "default": true,
+                "protected": true,
+                "web_url": "",
+            }))
+            .expect("branch fixture"),
+        ];
+        cache.data.environments = vec![
+            serde_json::from_value(serde_json::json!({
+                "id": 1,
+                "name": "production",
+                "state": "available",
+            }))
+            .expect("environment fixture"),
+        ];
+        cache
+    }
+
+    fn assert_restored_from_cache(app: &App, tabs: &[crate::app::Tab]) {
+        for tab in tabs {
+            assert!(app.tab_fetches.is_loaded(*tab), "{tab:?} is loaded");
+            assert_eq!(
+                app.tab_fetches.stale(*tab),
+                Some(crate::app::StaleData::FromCache),
+                "{tab:?} is stale"
+            );
+        }
+    }
+
+    #[test]
+    fn switching_repository_marks_cached_branches_and_environments_restored() {
+        let config = crate::config::isolate_config();
+        let repo = cached_repository(config.path());
+        let mut app = App::default();
+
+        open_switch_repo(&mut app, &repo.to_string_lossy());
+
+        assert_eq!(app.scope.as_str(), "group/project");
+        assert_restored_from_cache(
+            &app,
+            &[crate::app::Tab::Branches, crate::app::Tab::Environments],
+        );
+        crate::utils::cache::flush_cache_writes();
+    }
+
+    #[test]
+    fn switching_to_a_group_marks_its_cached_lists_restored() {
+        let _config = crate::config::isolate_config();
+        crate::utils::cache::save_cache("grp", &cache_with_branches_and_environments());
+        let mut app = App::default();
+
+        open_switch_repo(&mut app, "grp");
+
+        assert_eq!(app.scope, crate::scope::Scope::Group("grp".to_string()));
+        assert_restored_from_cache(
+            &app,
+            &[crate::app::Tab::Branches, crate::app::Tab::Environments],
+        );
+        crate::utils::cache::flush_cache_writes();
     }
 
     /// The template picker of a new MR fills the Description from the

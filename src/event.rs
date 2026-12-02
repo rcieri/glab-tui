@@ -90,11 +90,8 @@ pub enum Event {
         changes: Vec<(String, bool)>,
         result: Result<Vec<crate::domain::viewed_files::RejectedViewedPath>, String>,
     },
-    /// `show_read` is the filter the list was requested with. A result for a
-    /// filter the user has since toggled away from is stale.
     TodosFetched {
         notifications: Vec<crate::domain::notifications::Notification>,
-        show_read: bool,
     },
     TodoChanged(crate::domain::notifications::TodoChange, Result<(), String>),
     /// The comment or description behind GitHub notification `id`, read from
@@ -104,11 +101,7 @@ pub enum Event {
         detail_api_path: String,
         result: Result<crate::domain::notifications::NotificationDetail, String>,
     },
-    JobsTabFetched(
-        crate::domain::client::JobsSource,
-        u64,
-        Vec<crate::domain::pipelines::Job>,
-    ),
+    JobsTabFetched(u64, Vec<crate::domain::pipelines::Job>),
     CommandStarted(String),
     CommandCompleted(crate::app::Tab, Result<CommandOutcome, String>),
     /// Non-error feedback from a background task, shown in the header bar.
@@ -327,7 +320,6 @@ impl TabSender {
         self.tab
     }
 
-    #[cfg(test)]
     pub fn request(&self) -> crate::tab_fetches::RequestId {
         self.request
     }

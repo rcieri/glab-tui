@@ -3464,7 +3464,10 @@ pub enum PipelineContents {
 }
 
 /// Fetches what lies below `pipeline_id` off the event loop and reports it as
-/// `Event::PipelineOpened`, applied by `apply_opened_pipeline`.
+/// `Event::PipelineOpened`, applied by `apply_opened_pipeline`. The fetch is
+/// a request of the Jobs tab, so it supersedes a Jobs fetch in flight, which
+/// begins again once the opening's reply is applied unless that reply puts
+/// the pipeline's jobs on the Jobs tab.
 fn spawn_open_pipeline(
     app: &mut App,
     tx: &UnboundedSender<Event>,
@@ -3477,8 +3480,22 @@ fn spawn_open_pipeline(
         app.show_error("Failed to fetch jobs".to_string());
         return;
     };
-    app.tab_fetches.start(crate::app::Tab::Jobs);
-    let tx = app.scoped_sender(tx.clone());
+    let (refetch_jobs, superseded_jobs_fetch) = match &app.opening_pipeline {
+        Some(waiting)
+            if app
+                .tab_fetches
+                .is_current(crate::app::Tab::Jobs, waiting.request) =>
+        {
+            (waiting.refetch_jobs, waiting.superseded_jobs_fetch)
+        }
+        _ => (false, app.tab_fetches.is_loading(crate::app::Tab::Jobs)),
+    };
+    let tx = app.start_tab_fetch(crate::app::Tab::Jobs, tx.clone());
+    app.opening_pipeline = Some(crate::app::OpeningPipeline {
+        request: tx.request(),
+        refetch_jobs,
+        superseded_jobs_fetch,
+    });
     fx.spawn(async move {
         let result = fetch_pipeline_contents(&client, &project_context, pipeline_id, opening).await;
         let _ = tx.send(Event::PipelineOpened {
@@ -3486,6 +3503,44 @@ fn spawn_open_pipeline(
             opening,
             result,
         });
+    });
+}
+
+/// Shows pipeline `pipeline_id` on the Jobs tab and fetches its jobs as a
+/// request of the Jobs tab, reported as `Event::JobsTabFetched` or
+/// `Event::FetchFailed`. `clear_rows` empties the Jobs list while the fetch
+/// runs. Without a backend client it does nothing.
+pub fn spawn_open_pipeline_jobs(
+    app: &mut App,
+    tx: &UnboundedSender<Event>,
+    pipeline_id: u64,
+    clear_rows: bool,
+    fx: &mut Effects,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    app.open_pipeline_in_jobs_tab(pipeline_id);
+    let project_context = app.project_path_for_jobs();
+    if clear_rows {
+        app.jobs.set_items(Vec::new());
+        app.jobs.reset_cursor();
+    }
+    let tx = app.start_tab_fetch(Tab::Jobs, tx.clone());
+    fx.spawn(async move {
+        match crate::domain::pipelines::list_pipeline_jobs(&client, &project_context, pipeline_id)
+            .await
+        {
+            Ok(jobs) => {
+                let _ = tx.send(Event::JobsTabFetched(pipeline_id, jobs));
+            }
+            Err(e) => {
+                let _ = tx.send(Event::FetchFailed(
+                    Tab::Jobs,
+                    format!("Failed to fetch jobs for pipeline {pipeline_id}: {e}"),
+                ));
+            }
+        }
     });
 }
 
@@ -3518,18 +3573,20 @@ async fn fetch_pipeline_contents(
 /// Applies an `Event::PipelineOpened` reply. A reply for a pipeline that is no
 /// longer listed on the Pipelines tab (the user moved on while it was in
 /// flight) only caches the jobs, so it never yanks the user to another view.
+/// Returns whether it put the pipeline's jobs on the Jobs tab.
 pub fn apply_opened_pipeline(
     app: &mut App,
     pipeline_id: u64,
     opening: PipelineOpening,
     result: Result<PipelineContents, String>,
-) {
+) -> bool {
     app.tab_fetches.stop_loading(crate::app::Tab::Jobs);
+    app.opening_pipeline = None;
     let contents = match result {
         Ok(contents) => contents,
         Err(message) => {
             app.show_error(message);
-            return;
+            return false;
         }
     };
     let is_still_listed = app.active_tab == crate::app::Tab::Pipelines
@@ -3539,11 +3596,12 @@ pub fn apply_opened_pipeline(
             if is_still_listed {
                 app.descend_into(pipeline_id, level);
             }
+            false
         }
         PipelineContents::Jobs(jobs) => {
             app.pipeline_jobs.insert(pipeline_id, jobs.clone());
             if !is_still_listed {
-                return;
+                return false;
             }
             if !jobs.is_empty() || opening == PipelineOpening::Descend {
                 app.jobs.set_items(jobs);
@@ -3552,8 +3610,10 @@ pub fn apply_opened_pipeline(
                 app.detail_scroll = 0;
                 app.close_job_trace();
                 app.set_active_tab_keeping_preview(crate::app::Tab::Jobs);
+                true
             } else {
                 app.show_error(format!("Pipeline {pipeline_id} has no jobs of its own"));
+                false
             }
         }
     }

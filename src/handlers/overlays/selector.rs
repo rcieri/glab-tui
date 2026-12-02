@@ -579,47 +579,13 @@ pub fn handle_key(
                                 val.strip_prefix('#').and_then(|s| s.split(" — ").next())
                             && let Ok(pipeline_id) = id_str.parse::<u64>()
                         {
-                            if app.gitlab_client.is_some() {
-                                app.open_pipeline_in_jobs_tab(pipeline_id);
-                            }
-                            if let Some(client) = &app.gitlab_client {
-                                let project_context = app.project_path_for_jobs();
-                                app.jobs.set_items(Vec::new());
-                                app.jobs.reset_cursor();
-                                let client_clone = client.clone();
-                                app.tab_fetches.start(app::Tab::Jobs);
-                                let tx = app.tab_sender(app::Tab::Jobs, tx.clone());
-                                fx.spawn(async move {
-                                        match domain::pipelines::list_pipeline_jobs(
-                                            &client_clone,
-                                            &project_context,
-                                            pipeline_id,
-                                        )
-                                        .await
-                                        {
-                                            Ok(jobs) => {
-                                                let _ =
-                                                    tx.send(Event::JobsTabFetched(
-                                                        domain::client::JobsSource::Opened(
-                                                            pipeline_id,
-                                                        ),
-                                                        pipeline_id,
-                                                        jobs,
-                                                    ));
-                                            }
-                                            Err(e) => {
-                                                let _ = tx.send(
-                                                    Event::FetchFailed(
-                                                        app::Tab::Jobs,
-                                                        format!(
-                                                            "Failed to fetch jobs for pipeline {pipeline_id}: {e}"
-                                                        ),
-                                                    ),
-                                                );
-                                            }
-                                        }
-                                    });
-                            }
+                            handlers::tabs::spawn_open_pipeline_jobs(
+                                app,
+                                tx,
+                                pipeline_id,
+                                true,
+                                fx,
+                            );
                         }
                     }
 

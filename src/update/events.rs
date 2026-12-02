@@ -57,7 +57,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 return;
             }
             app.complete_loading_tab(app::Tab::Jobs, "Success");
-            app.loaded_tabs.insert(app::Tab::Jobs);
             if app.active_pipeline_id == Some(pipeline_id) {
                 let selected = app.selected_job().map(|job| {
                     (
@@ -163,8 +162,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             if !app.covers_state_filter(app::Tab::MergeRequests, listed) => {}
         Event::IssuesFetched(listed, issues) => {
             app.complete_loading_tab(app::Tab::Issues, "Success");
-            app.loaded_tabs.insert(app::Tab::Issues);
-            app.refreshed_tabs.insert(app::Tab::Issues);
             app.stale_tabs.remove(&app::Tab::Issues);
             app.issues.items = issues;
             crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
@@ -180,8 +177,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::MrsFetched(listed, mrs) => {
             app.complete_loading_tab(app::Tab::MergeRequests, "Success");
-            app.loaded_tabs.insert(app::Tab::MergeRequests);
-            app.refreshed_tabs.insert(app::Tab::MergeRequests);
             app.stale_tabs.remove(&app::Tab::MergeRequests);
             app.mrs.items = mrs;
             app.apply_pr_stacks();
@@ -291,8 +286,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::PipelinesFetched(pipelines) => {
             app.complete_loading_tab(app::Tab::Pipelines, "Success");
-            app.loaded_tabs.insert(app::Tab::Pipelines);
-            app.refreshed_tabs.insert(app::Tab::Pipelines);
             app.stale_tabs.remove(&app::Tab::Pipelines);
             app.drop_jobs_of_changed_pipelines(&pipelines);
             if app.nav_depth() > 0 {
@@ -321,8 +314,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::TodosFetched { show_read, .. } if show_read != app.shows_read_todos() => {}
         Event::TodosFetched { notifications, .. } => {
             app.complete_loading_tab(app::Tab::Todos, "Success");
-            app.loaded_tabs.insert(app::Tab::Todos);
-            app.refreshed_tabs.insert(app::Tab::Todos);
             app.stale_tabs.remove(&app::Tab::Todos);
             app.set_todos(notifications);
             app.update_filter_selection();
@@ -346,8 +337,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::RunnersFetched(runners) => {
             app.complete_loading_tab(app::Tab::Runners, "Success");
-            app.loaded_tabs.insert(app::Tab::Runners);
-            app.refreshed_tabs.insert(app::Tab::Runners);
             app.stale_tabs.remove(&app::Tab::Runners);
             app.runners.set_items(runners);
             app.update_filter_selection();
@@ -356,8 +345,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::ReleasesFetched(releases) => {
             app.complete_loading_tab(app::Tab::Releases, "Success");
-            app.loaded_tabs.insert(app::Tab::Releases);
-            app.refreshed_tabs.insert(app::Tab::Releases);
             app.stale_tabs.remove(&app::Tab::Releases);
             app.releases.set_items(releases);
             app.update_filter_selection();
@@ -366,8 +353,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::MilestonesFetched(milestones) => {
             app.complete_loading_tab(app::Tab::Milestones, "Success");
-            app.loaded_tabs.insert(app::Tab::Milestones);
-            app.refreshed_tabs.insert(app::Tab::Milestones);
             app.stale_tabs.remove(&app::Tab::Milestones);
             app.milestones.items = milestones;
             app.update_filter_selection();
@@ -490,7 +475,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.issues.items.clear();
             app.milestone_progress_cache.clear();
             if let Some(client) = app.gitlab_client.clone() {
-                if !app.loading_tabs.contains(&app::Tab::Issues) {
+                if !app.tab_fetches.is_loading(app::Tab::Issues) {
                     app.start_loading_tab(app::Tab::Issues);
                 }
                 spawn_refresh_active_tab(
@@ -507,7 +492,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.complete_loading_tab(app::Tab::MergeRequests, "Success");
             app.mrs.items.clear();
             if let Some(client) = app.gitlab_client.clone() {
-                if !app.loading_tabs.contains(&app::Tab::MergeRequests) {
+                if !app.tab_fetches.is_loading(app::Tab::MergeRequests) {
                     app.start_loading_tab(app::Tab::MergeRequests);
                 }
                 spawn_refresh_active_tab(
@@ -522,8 +507,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::BranchesFetched(branches) => {
             app.complete_loading_tab(app::Tab::Branches, "Success");
-            app.loaded_tabs.insert(app::Tab::Branches);
-            app.refreshed_tabs.insert(app::Tab::Branches);
             app.stale_tabs.remove(&app::Tab::Branches);
             app.branches.set_items(branches);
             app.update_filter_selection();
@@ -532,8 +515,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::EnvironmentsFetched(envs) => {
             app.complete_loading_tab(app::Tab::Environments, "Success");
-            app.loaded_tabs.insert(app::Tab::Environments);
-            app.refreshed_tabs.insert(app::Tab::Environments);
             app.stale_tabs.remove(&app::Tab::Environments);
             app.environments.set_items(envs);
             app.update_filter_selection();

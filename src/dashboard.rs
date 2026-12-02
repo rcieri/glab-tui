@@ -13,8 +13,8 @@
 //!   `spawn_refresh_active_tab` (`refresh_tab(Tab::Dashboard)` only sends
 //!   `Event::DashboardRefreshed`). `App::dashboard_fetch_plan(DashboardRefresh)`
 //!   picks sources and whether the activity feed is read: `Full` reads every
-//!   shown source; `Missing` only sources not in `refreshed_tabs` and `NotLoaded`
-//!   feed; `Periodic` nothing until `SLOW_REFRESH_INTERVAL` (5 min) passes
+//!   shown source; `Missing` only sources not yet refreshed
+//!   (`TabFetches::is_refreshed`) and a `NotLoaded` feed; `Periodic` nothing until `SLOW_REFRESH_INTERVAL` (5 min) passes
 //!   since `slow_refreshed_at`, then every shown source and the feed (except
 //!   org pipelines, which only `Full`/`Missing` read). Every plan skips hidden
 //!   or already-loading tabs and marks fetched tabs loading.
@@ -655,11 +655,11 @@ impl App {
         let sources: Vec<Tab> = self
             .shown_dashboard_sources()
             .filter(|tab| {
-                tab.is_listable_with(self.capabilities()) && !self.loading_tabs.contains(tab)
+                tab.is_listable_with(self.capabilities()) && !self.tab_fetches.is_loading(*tab)
             })
             .filter(|tab| match refresh {
                 DashboardRefresh::Full => true,
-                DashboardRefresh::Missing => !self.refreshed_tabs.contains(tab),
+                DashboardRefresh::Missing => !self.tab_fetches.is_refreshed(*tab),
                 DashboardRefresh::Periodic => {
                     is_slow_refresh_due && !self.is_read_only_on_request(*tab)
                 }
@@ -1555,8 +1555,8 @@ mod tests {
                 .restarts_slow_refresh
         );
 
-        app.refreshed_tabs
-            .extend([Tab::MergeRequests, Tab::Issues, Tab::Milestones]);
+        app.tab_fetches
+            .mark_refreshed([Tab::MergeRequests, Tab::Issues, Tab::Milestones]);
         assert_eq!(
             app.dashboard_fetch_plan(DashboardRefresh::Missing),
             DashboardFetchPlan {
@@ -1665,7 +1665,7 @@ mod tests {
                 .filter(|&t| t != Tab::Releases)
                 .collect(),
         );
-        app.loading_tabs.insert(Tab::Issues);
+        app.tab_fetches.start(Tab::Issues);
 
         assert_eq!(
             app.dashboard_fetch_plan(DashboardRefresh::Full).sources,
@@ -1676,8 +1676,8 @@ mod tests {
     #[test]
     fn entering_the_tab_reads_only_what_was_not_read_yet() {
         let mut app = repository_app();
-        app.refreshed_tabs
-            .extend([Tab::MergeRequests, Tab::Issues, Tab::Pipelines]);
+        app.tab_fetches
+            .mark_refreshed([Tab::MergeRequests, Tab::Issues, Tab::Pipelines]);
         app.dashboard.contributions = ContributionFeed::Loaded(ContributionHistory::default());
 
         assert_eq!(
@@ -1986,9 +1986,9 @@ mod tests {
             crossterm::event::KeyModifiers::NONE,
         );
 
-        assert!(app.loading_tabs.contains(&Tab::Dashboard));
-        assert!(app.loading_tabs.contains(&Tab::Issues));
-        assert!(app.loading_tabs.contains(&Tab::Pipelines));
+        assert!(app.tab_fetches.is_loading(Tab::Dashboard));
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
     }
 
     #[test]

@@ -84,7 +84,7 @@ fn refresh_periodically(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
         app.text_input().is_some() || app.edit_menu().is_some() || app.selector().is_some();
     if app.last_list_refresh.elapsed() >= LIST_REFRESH_INTERVAL && shown_tab.is_high_churn() {
         if !is_form_open
-            && !app.loading_tabs.contains(&shown_tab)
+            && !app.tab_fetches.is_loading(shown_tab)
             && let Some(client) = app.gitlab_client.clone()
         {
             app.start_loading_tab(shown_tab);

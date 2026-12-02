@@ -1122,8 +1122,8 @@ pub fn spawn_refresh_all_tabs(
             *tab != app.active_tab
                 && !matches!(tab, app::Tab::Terminal | app::Tab::Dashboard)
                 && tab.is_listable_with(client.capabilities(&app.scope))
-                && !app.loading_tabs.contains(tab)
-                && !app.loaded_tabs.contains(tab)
+                && !app.tab_fetches.is_loading(*tab)
+                && !app.tab_fetches.is_loaded(*tab)
         })
         .collect();
     for tab in &tabs {
@@ -1514,9 +1514,9 @@ mod tests {
             crate::dashboard::DashboardRefresh::Periodic,
             tx.clone(),
         );
-        assert!(app.loading_tabs.contains(&app::Tab::Milestones));
+        assert!(app.tab_fetches.is_loading(app::Tab::Milestones));
 
-        app.loading_tabs.clear();
+        app.tab_fetches.stop_all_loading();
         spawn_refresh_dashboard(
             &mut fx,
             &client,
@@ -1524,7 +1524,7 @@ mod tests {
             crate::dashboard::DashboardRefresh::Periodic,
             tx,
         );
-        assert!(!app.loading_tabs.contains(&app::Tab::Milestones));
+        assert!(!app.tab_fetches.is_loading(app::Tab::Milestones));
     }
 
     #[test]
@@ -1548,7 +1548,7 @@ mod tests {
         );
 
         assert!(fx.into_vec().is_empty());
-        assert!(app.loading_tabs.is_empty());
+        assert!(!app.tab_fetches.is_any_loading());
     }
 
     /// A GitHub app on the PRs tab with the inspector open on PR #11.

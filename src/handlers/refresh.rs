@@ -32,7 +32,7 @@ pub fn handle_refresh(
         if let Some(client) = app.gitlab_client.clone() {
             let tx = app.scoped_sender(tx.clone());
             let shown_tab = app.shown_tab();
-            if !app.loading_tabs.contains(&shown_tab) {
+            if !app.tab_fetches.is_loading(shown_tab) {
                 if shown_tab == crate::app::Tab::Milestones {
                     app.milestone_prefetch = None;
                 }

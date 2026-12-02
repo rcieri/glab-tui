@@ -4622,8 +4622,7 @@ pub struct App {
     /// PR open in the inspector and when it got there. Its stack is fetched
     /// only once it has stayed selected for the debounce window.
     pub pr_stack_candidate: Option<((String, u64), std::time::Instant)>,
-    pub loading_tabs: std::collections::HashSet<Tab>,
-    pub loaded_tabs: std::collections::HashSet<Tab>,
+    pub tab_fetches: crate::tab_fetches::TabFetches,
     /// Why the last fetch of a tab with no rows failed, until its next fetch
     /// completes. The Dashboard shows it instead of counting an empty list.
     pub fetch_failures: std::collections::HashMap<Tab, String>,
@@ -4723,7 +4722,6 @@ pub struct App {
     pub todos: StatefulTable<crate::domain::notifications::Notification>,
     pub stale_tabs: std::collections::HashMap<Tab, StaleData>,
     clipboard: Box<dyn ClipboardWriter>,
-    pub refreshed_tabs: std::collections::HashSet<Tab>,
     /// Where background tasks report. `App::default()` holds a sender whose
     /// receiver is already gone, so whatever is sent before the event loop
     /// installs its own is dropped.
@@ -4853,8 +4851,7 @@ impl App {
             merge_methods: HashMap::new(),
             fetching_merge_methods: HashSet::new(),
             pr_stack_candidate: None,
-            loading_tabs: std::collections::HashSet::new(),
-            loaded_tabs: std::collections::HashSet::new(),
+            tab_fetches: crate::tab_fetches::TabFetches::default(),
             fetch_failures: std::collections::HashMap::new(),
             observed_state_queries: None,
             switch_repo_paths: std::collections::HashMap::new(),
@@ -4903,7 +4900,6 @@ impl App {
             todos: StatefulTable::with_items(vec![]),
             stale_tabs: std::collections::HashMap::new(),
             clipboard: Box::new(SystemClipboard::default()),
-            refreshed_tabs: std::collections::HashSet::new(),
             tx: tokio::sync::mpsc::unbounded_channel().0,
             enabled_columns: {
                 let mut ec = std::collections::HashMap::new();
@@ -5381,10 +5377,8 @@ impl App {
         self.todo_detail_candidate = None;
         self.select_mode = false;
         self.select_anchor = None;
-        self.loaded_tabs.clear();
+        self.tab_fetches.reset();
         self.fetch_failures.clear();
-        self.loading_tabs.clear();
-        self.refreshed_tabs.clear();
         self.observed_state_queries = None;
         let person = self.configured_dashboard_person();
         if self.dashboard.queue_table.is_some() {
@@ -5777,9 +5771,7 @@ impl App {
         if let Some(client) = self.gitlab_client.as_mut() {
             client.opened_pipeline = None;
         }
-        self.loading_tabs.remove(&Tab::Jobs);
-        self.loaded_tabs.remove(&Tab::Jobs);
-        self.refreshed_tabs.remove(&Tab::Jobs);
+        self.tab_fetches.forget(Tab::Jobs);
     }
 
     pub fn project_path_for_milestone(&self, iid: u64) -> String {
@@ -6937,14 +6929,12 @@ impl App {
             .as_ref()
             .is_some_and(|client| !tab.is_listable_with(client.capabilities(&self.scope)));
         if !client_cannot_list {
-            self.loading_tabs.insert(tab);
+            self.tab_fetches.start(tab);
         }
     }
 
     pub fn complete_loading_tab(&mut self, tab: Tab, _status: &str) {
-        self.loading_tabs.remove(&tab);
-        self.loaded_tabs.insert(tab);
-        self.refreshed_tabs.insert(tab);
+        self.tab_fetches.complete(tab);
         self.fetch_failures.remove(&tab);
     }
 
@@ -7197,7 +7187,7 @@ impl App {
         ]
         .into_iter()
         .filter(|(tab, before, now)| {
-            before != now && (self.loaded_tabs.contains(tab) || self.loading_tabs.contains(tab))
+            before != now && (self.tab_fetches.is_loaded(*tab) || self.tab_fetches.is_loading(*tab))
         })
         .map(|(tab, ..)| tab)
         .collect()
@@ -17304,8 +17294,8 @@ index 123456..789012 100644
     #[test]
     fn changing_the_state_filter_refetches_a_loaded_tab_once() {
         let mut app = github_repo_app();
-        app.loaded_tabs.insert(Tab::Issues);
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::Issues);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         filter_state(&mut app, Tab::Issues, &["OPEN"]);
         assert_eq!(app.take_state_query_refetches(), Vec::<Tab>::new());
 
@@ -17834,7 +17824,7 @@ index 123456..789012 100644
     #[test]
     fn a_state_filter_change_refetches_a_tab_still_loading_but_not_an_unvisited_one() {
         let mut app = github_repo_app();
-        app.loading_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.start(Tab::MergeRequests);
         app.take_state_query_refetches();
 
         filter_state(&mut app, Tab::Issues, &["OPEN"]);
@@ -17845,7 +17835,7 @@ index 123456..789012 100644
     #[test]
     fn changing_the_state_filter_on_gitlab_never_refetches() {
         let mut app = app_on(false, crate::scope::Scope::Repository("g/r".to_string()));
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         app.take_state_query_refetches();
 
         filter_state(&mut app, Tab::MergeRequests, &["MERGED"]);
@@ -17855,11 +17845,11 @@ index 123456..789012 100644
     #[test]
     fn a_scope_change_lets_its_first_fetch_use_the_current_filter_without_a_refetch() {
         let mut app = github_repo_app();
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         app.take_state_query_refetches();
 
         app.reset_on_scope_change();
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         filter_state(&mut app, Tab::MergeRequests, &["OPEN"]);
         assert_eq!(app.take_state_query_refetches(), Vec::<Tab>::new());
     }

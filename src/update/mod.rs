@@ -473,7 +473,7 @@ mod tests {
         );
 
         assert_eq!(spawned(&effects), 0);
-        assert!(!app.loading_tabs.contains(&Tab::Issues));
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
     }
 
     #[test]
@@ -486,7 +486,7 @@ mod tests {
         );
 
         assert_eq!(spawned(&effects), 2);
-        assert!(app.loading_tabs.contains(&Tab::Issues));
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
     #[test]
@@ -915,7 +915,7 @@ mod tests {
 
         let effects = update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.scope, group);
-        assert!(app.loading_tabs.contains(&app.active_tab));
+        assert!(app.tab_fetches.is_loading(app.active_tab));
         assert_eq!(spawned(&effects), 1, "the group's client is built again");
     }
 
@@ -1228,7 +1228,7 @@ mod tests {
         assert_eq!(app.active_tab, Tab::Pipelines);
         assert_eq!(opened_pipeline_id(&app), None);
         assert!(
-            !app.refreshed_tabs.contains(&Tab::Jobs),
+            !app.tab_fetches.is_refreshed(Tab::Jobs),
             "the jobs still listed belong to the pipeline that was open"
         );
     }
@@ -1257,10 +1257,10 @@ mod tests {
         );
 
         assert!(
-            !app.loaded_tabs.contains(&Tab::Jobs),
+            !app.tab_fetches.is_loaded(Tab::Jobs),
             "the next visit fetches the branch pipeline"
         );
-        assert!(!app.refreshed_tabs.contains(&Tab::Jobs));
+        assert!(!app.tab_fetches.is_refreshed(Tab::Jobs));
         let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);
     }
@@ -1268,12 +1268,12 @@ mod tests {
     #[test]
     fn returning_to_the_jobs_tab_after_esc_fetches_the_branch_pipeline() {
         let mut app = pipeline_7_closed_while_its_refresh_runs();
-        assert!(!app.loading_tabs.contains(&Tab::Jobs));
+        assert!(!app.tab_fetches.is_loading(Tab::Jobs));
 
         app.active_tab = Tab::Jobs;
         let effects = update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
 
-        assert!(app.loading_tabs.contains(&Tab::Jobs));
+        assert!(app.tab_fetches.is_loading(Tab::Jobs));
         assert!(
             effects
                 .iter()
@@ -1289,7 +1289,7 @@ mod tests {
 
         update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
 
-        assert!(!app.loading_tabs.contains(&Tab::Branches));
+        assert!(!app.tab_fetches.is_loading(Tab::Branches));
     }
 
     #[test]
@@ -1317,7 +1317,7 @@ mod tests {
             &mut app,
             Event::JobsTabFetched(JobsSource::Branch, 3, jobs(&[30])),
         );
-        assert!(!app.loading_tabs.contains(&Tab::Jobs));
+        assert!(!app.tab_fetches.is_loading(Tab::Jobs));
         let effects = update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
 
         assert!(

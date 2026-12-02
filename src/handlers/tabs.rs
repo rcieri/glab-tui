@@ -491,10 +491,10 @@ fn spawn_deployment_log_fetch(app: &mut App, tx: &UnboundedSender<Event>, fx: &m
 /// fresh, and the related items its highlighted row previews.
 pub fn load_entered_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     if app.gitlab_client.is_some()
-        && !app.loading_tabs.contains(&app.active_tab)
-        && !app.refreshed_tabs.contains(&app.active_tab)
+        && !app.tab_fetches.is_loading(app.active_tab)
+        && !app.tab_fetches.is_refreshed(app.active_tab)
     {
-        if !app.loaded_tabs.contains(&app.active_tab) {
+        if !app.tab_fetches.is_loaded(app.active_tab) {
             app.start_loading_tab(app.active_tab);
         }
         if let Some(client) = app.gitlab_client.clone() {
@@ -3488,7 +3488,7 @@ fn spawn_open_pipeline(
         app.show_error("Failed to fetch jobs".to_string());
         return;
     };
-    app.loading_tabs.insert(crate::app::Tab::Jobs);
+    app.tab_fetches.start(crate::app::Tab::Jobs);
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         let result = fetch_pipeline_contents(&client, &project_context, pipeline_id, opening).await;
@@ -3535,7 +3535,7 @@ pub fn apply_opened_pipeline(
     opening: PipelineOpening,
     result: Result<PipelineContents, String>,
 ) {
-    app.loading_tabs.remove(&crate::app::Tab::Jobs);
+    app.tab_fetches.stop_loading(crate::app::Tab::Jobs);
     let contents = match result {
         Ok(contents) => contents,
         Err(message) => {
@@ -4869,7 +4869,7 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.pipelines.items = vec![listed_pipeline(7)];
         app.active_tab = crate::app::Tab::Issues;
-        app.loading_tabs.insert(crate::app::Tab::Jobs);
+        app.tab_fetches.start(crate::app::Tab::Jobs);
 
         apply_opened_pipeline(
             &mut app,
@@ -4883,7 +4883,7 @@ pub(crate) mod tests {
         assert!(app.jobs.items().is_empty());
         let cached: Vec<u64> = app.pipeline_jobs[&7].iter().map(|j| j.id()).collect();
         assert_eq!(cached, vec![70]);
-        assert!(!app.loading_tabs.contains(&crate::app::Tab::Jobs));
+        assert!(!app.tab_fetches.is_loading(crate::app::Tab::Jobs));
     }
 
     /// A group-scope pipeline with no project of its own must not record the

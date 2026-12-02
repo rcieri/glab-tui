@@ -344,9 +344,6 @@ pub fn handle_key(
                                     }
                                     app.reset_on_scope_change();
 
-                                    app.loaded_tabs.clear();
-                                    app.loading_tabs.clear();
-                                    app.refreshed_tabs.clear();
                                     app.issues.items.clear();
                                     app.milestone_progress_cache.clear();
                                     app.mrs.items.clear();
@@ -389,25 +386,25 @@ pub fn handle_key(
                                     app.mark_cached_tabs_stale();
 
                                     if !app.issues.items.is_empty() {
-                                        app.loaded_tabs.insert(app::Tab::Issues);
+                                        app.tab_fetches.restore_from_cache(app::Tab::Issues);
                                     }
                                     if !app.mrs.items.is_empty() {
-                                        app.loaded_tabs.insert(app::Tab::MergeRequests);
+                                        app.tab_fetches.restore_from_cache(app::Tab::MergeRequests);
                                     }
                                     if !app.pipelines.items.is_empty() {
-                                        app.loaded_tabs.insert(app::Tab::Pipelines);
+                                        app.tab_fetches.restore_from_cache(app::Tab::Pipelines);
                                     }
                                     if !app.runners.items().is_empty() {
-                                        app.loaded_tabs.insert(app::Tab::Runners);
+                                        app.tab_fetches.restore_from_cache(app::Tab::Runners);
                                     }
                                     if !app.releases.items().is_empty() {
-                                        app.loaded_tabs.insert(app::Tab::Releases);
+                                        app.tab_fetches.restore_from_cache(app::Tab::Releases);
                                     }
                                     if !app.todos.items.is_empty() {
-                                        app.loaded_tabs.insert(app::Tab::Todos);
+                                        app.tab_fetches.restore_from_cache(app::Tab::Todos);
                                     }
                                     if !app.milestones.items.is_empty() {
-                                        app.loaded_tabs.insert(app::Tab::Milestones);
+                                        app.tab_fetches.restore_from_cache(app::Tab::Milestones);
                                     }
 
                                     app.issues.state.select(if app.issues.items.is_empty() {
@@ -440,7 +437,7 @@ pub fn handle_key(
                                         _ => false,
                                     };
                                     if !has_cached {
-                                        app.loading_tabs.insert(app.active_tab);
+                                        app.tab_fetches.start(app.active_tab);
                                     }
                                     handlers::scope::spawn_client_for_scope(app, tx, fx);
                                 } else {
@@ -589,7 +586,7 @@ pub fn handle_key(
                                 let project_context = app.project_path_for_jobs();
                                 app.jobs.set_items(Vec::new());
                                 app.jobs.reset_cursor();
-                                app.loading_tabs.insert(app::Tab::Jobs);
+                                app.tab_fetches.start(app::Tab::Jobs);
                                 let client_clone = client.clone();
                                 let tx = app.scoped_sender(tx.clone());
                                 fx.spawn(async move {

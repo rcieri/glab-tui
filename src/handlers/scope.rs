@@ -76,11 +76,11 @@ pub(crate) fn apply_client_ready(
     // Without a client nothing could fetch the tabs the user left while it
     // was being built, so their loading marks would never clear.
     let active_tab = app.active_tab;
-    app.loading_tabs.retain(|tab| *tab == active_tab);
+    app.tab_fetches.keep_loading_only(active_tab);
     let mut client = match result {
         Ok(client) => client,
         Err(message) => {
-            app.loading_tabs.remove(&active_tab);
+            app.tab_fetches.stop_loading(active_tab);
             app.show_error(message);
             return;
         }
@@ -91,7 +91,7 @@ pub(crate) fn apply_client_ready(
     client.backend.set_tx(tx.clone());
     app.gitlab_client = Some(client.clone());
     if !active_tab.is_listable_with(client.capabilities(&app.scope)) {
-        app.loading_tabs.remove(&active_tab);
+        app.tab_fetches.stop_loading(active_tab);
     }
     // Remember the group implied by a repository scope so the Switch view
     // accumulates every group worked in (see startup).
@@ -123,7 +123,7 @@ mod tests {
     fn failed_client_build_clears_loading_marks_of_tabs_left_while_it_ran() {
         let mut app = App::default();
         app.scope = Scope::Group("grp".to_string());
-        app.loading_tabs.insert(crate::app::Tab::Issues);
+        app.tab_fetches.start(crate::app::Tab::Issues);
         app.active_tab = crate::app::Tab::MergeRequests;
         let scope = app.scope.clone();
         let tx = app.tx.clone();
@@ -136,7 +136,7 @@ mod tests {
             &mut Effects::default(),
         );
 
-        assert!(app.loading_tabs.is_empty());
+        assert!(!app.tab_fetches.is_any_loading());
     }
 
     #[test]
@@ -144,7 +144,7 @@ mod tests {
         let mut app = App::default();
         app.scope = Scope::Group("grp".to_string());
         app.active_tab = crate::app::Tab::Branches;
-        app.loading_tabs.insert(crate::app::Tab::Branches);
+        app.tab_fetches.start(crate::app::Tab::Branches);
         let scope = app.scope.clone();
         let tx = app.tx.clone();
         let client = GitlabClient {
@@ -159,6 +159,6 @@ mod tests {
 
         apply_client_ready(&mut app, scope, Ok(client), &tx, &mut Effects::default());
 
-        assert!(app.loading_tabs.is_empty());
+        assert!(!app.tab_fetches.is_any_loading());
     }
 }

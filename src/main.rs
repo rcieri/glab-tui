@@ -205,31 +205,31 @@ async fn main() -> Result<()> {
     app.mark_cached_tabs_stale();
 
     if !app.issues.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::Issues);
+        app.tab_fetches.restore_from_cache(app::Tab::Issues);
     }
     if !app.mrs.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(app::Tab::MergeRequests);
     }
     if !app.pipelines.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::Pipelines);
+        app.tab_fetches.restore_from_cache(app::Tab::Pipelines);
     }
     if !app.runners.items().is_empty() {
-        app.loaded_tabs.insert(app::Tab::Runners);
+        app.tab_fetches.restore_from_cache(app::Tab::Runners);
     }
     if !app.releases.items().is_empty() {
-        app.loaded_tabs.insert(app::Tab::Releases);
+        app.tab_fetches.restore_from_cache(app::Tab::Releases);
     }
     if !app.todos.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::Todos);
+        app.tab_fetches.restore_from_cache(app::Tab::Todos);
     }
     if !app.milestones.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::Milestones);
+        app.tab_fetches.restore_from_cache(app::Tab::Milestones);
     }
     if !app.branches.items().is_empty() {
-        app.loaded_tabs.insert(app::Tab::Branches);
+        app.tab_fetches.restore_from_cache(app::Tab::Branches);
     }
     if !app.environments.items().is_empty() {
-        app.loaded_tabs.insert(app::Tab::Environments);
+        app.tab_fetches.restore_from_cache(app::Tab::Environments);
     }
     app.update_filter_selection();
 

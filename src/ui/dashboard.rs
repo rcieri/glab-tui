@@ -421,13 +421,13 @@ fn list_availability(app: &App, tab: Tab) -> ListAvailability<'_> {
     if app.has_rows(tab) {
         return ListAvailability::Ready;
     }
-    if app.loading_tabs.contains(&tab) || app.loading_tabs.contains(&Tab::Dashboard) {
+    if app.tab_fetches.is_loading(tab) || app.tab_fetches.is_loading(Tab::Dashboard) {
         return ListAvailability::Loading;
     }
     if let Some(reason) = app.fetch_failures.get(&tab) {
         return ListAvailability::Failed(reason);
     }
-    if app.loaded_tabs.contains(&tab) {
+    if app.tab_fetches.is_loaded(tab) {
         ListAvailability::Ready
     } else {
         ListAvailability::NotLoaded
@@ -445,7 +445,7 @@ fn contributors_availability(app: &App) -> ListAvailability<'_> {
         (ContributorsView::OpenWork, _) => open_work_availability(app),
         (_, ContributionFeed::Loaded(_)) => ListAvailability::Ready,
         _ if !app.scope.is_repository() => ListAvailability::NoActivityFeed,
-        _ if app.loading_tabs.contains(&Tab::Dashboard) => ListAvailability::Loading,
+        _ if app.tab_fetches.is_loading(Tab::Dashboard) => ListAvailability::Loading,
         (_, ContributionFeed::Failed(reason)) => ListAvailability::Failed(reason),
         (_, ContributionFeed::NotLoaded) => ListAvailability::NotLoaded,
     }
@@ -1732,10 +1732,10 @@ mod tests {
         let mut app = in_activity_view(dashboard_app(repository()));
         assert_eq!(contributors_availability(&app), ListAvailability::NotLoaded);
 
-        app.loading_tabs.insert(Tab::Dashboard);
+        app.tab_fetches.start(Tab::Dashboard);
         assert_eq!(contributors_availability(&app), ListAvailability::Loading);
 
-        app.loading_tabs.clear();
+        app.tab_fetches.stop_loading(Tab::Dashboard);
         app.dashboard.contributions = ContributionFeed::Failed("HTTP 502".to_string());
         assert_eq!(
             contributors_availability(&app),
@@ -1749,10 +1749,10 @@ mod tests {
     #[test]
     fn open_work_waits_for_a_loading_list_and_counts_once_one_list_loaded() {
         let mut app = dashboard_app(repository());
-        app.loading_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.start(Tab::MergeRequests);
         assert_eq!(contributors_availability(&app), ListAvailability::Loading);
 
-        app.loading_tabs.clear();
+        app.tab_fetches.stop_loading(Tab::MergeRequests);
         app.fetch_failures
             .insert(Tab::Issues, "HTTP 500".to_string());
         assert_eq!(
@@ -1760,7 +1760,7 @@ mod tests {
             ListAvailability::Failed("HTTP 500")
         );
 
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         assert_eq!(contributors_availability(&app), ListAvailability::Ready);
     }
 

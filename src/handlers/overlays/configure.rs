@@ -85,7 +85,7 @@ pub fn handle_key(
                     if let Some(ref mut client) = app.gitlab_client {
                         client.page_size = new_size;
                     }
-                    app.refreshed_tabs.clear();
+                    app.tab_fetches.invalidate_refreshed();
                     refresh_active_tab(app, tx, fx);
                 }
                 if let Some(c) = app.configure_mut() {
@@ -505,21 +505,23 @@ mod tests {
                 .count(),
             1
         );
-        assert!(app.loading_tabs.contains(&Tab::MergeRequests));
-        assert!(app.loading_tabs.contains(&Tab::Issues));
+        assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
     #[test]
     fn a_new_page_size_makes_every_other_list_read_again_on_its_next_visit() {
         let mut app = configure_open_on(Tab::Issues);
         app.gitlab_client = Some(client());
-        app.refreshed_tabs
-            .extend([Tab::Issues, Tab::MergeRequests, Tab::Dashboard]);
+        app.tab_fetches
+            .mark_refreshed([Tab::Issues, Tab::MergeRequests, Tab::Dashboard]);
 
         enter_page_size(&mut app, "200");
 
-        assert!(app.refreshed_tabs.is_empty());
-        assert!(app.loading_tabs.contains(&Tab::Issues));
+        for tab in [Tab::Issues, Tab::MergeRequests, Tab::Dashboard] {
+            assert!(!app.tab_fetches.is_refreshed(tab));
+        }
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
     #[test]

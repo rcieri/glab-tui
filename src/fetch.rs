@@ -456,7 +456,8 @@ pub fn dispatch_state_query_refetch(
     }
 }
 
-/// Begins a new request for `tab`'s list and fetches it in the background.
+/// Marks `tab` loading, begins a new request for its list and fetches it in
+/// the background.
 /// A tab the client cannot list begins no request, so the one in flight
 /// stays current.
 pub fn spawn_tab_refresh(
@@ -470,7 +471,7 @@ pub fn spawn_tab_refresh(
         return;
     }
     let states = app.requested_state_queries();
-    let tab_tx = app.tab_sender(tab, tx.clone());
+    let tab_tx = app.start_tab_fetch(tab, tx.clone());
     spawn_refresh_active_tab(fx, client, &app.scope, states, tab_tx);
 }
 
@@ -540,14 +541,14 @@ pub fn spawn_refresh_dashboard(
     }
     if plan.fetches_nothing() {
         // No task, so the cards never flash `Loading` for a refresh that reads nothing.
-        app.complete_loading_tab(app::Tab::Dashboard, "Success");
+        app.tab_fetches.complete(app::Tab::Dashboard);
         return;
     }
     app.start_loading_tab(app::Tab::Dashboard);
     for tab in &plan.sources {
         app.start_loading_tab(*tab);
         if refresh == crate::dashboard::DashboardRefresh::Full {
-            app.fetch_failures.remove(tab);
+            app.tab_fetches.clear_failure_reason(*tab);
         }
     }
     let sources: Vec<TabSender> = plan

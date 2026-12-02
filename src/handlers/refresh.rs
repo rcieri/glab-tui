@@ -36,7 +36,6 @@ pub fn handle_refresh(
                 if shown_tab == crate::app::Tab::Milestones {
                     app.milestone_prefetch = None;
                 }
-                app.start_loading_tab(shown_tab);
                 spawn_refresh_shown_tab(
                     fx,
                     &client,
@@ -59,4 +58,26 @@ pub fn handle_refresh(
         return true;
     }
     false
+}
+
+/// Changes the page size to `size` and refetches the shown tab. A pipeline
+/// opening in flight begins again with the new page size and stays the only
+/// Jobs request, so a shown Jobs tab is not refetched beside it.
+pub fn change_page_size(app: &mut App, size: usize, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let opening = app.change_page_size(size);
+    let shown_tab = app.shown_tab();
+    if let Some(client) = app.gitlab_client.clone()
+        && !(opening.is_some() && shown_tab == crate::app::Tab::Jobs)
+    {
+        spawn_refresh_shown_tab(
+            fx,
+            &client,
+            app,
+            crate::dashboard::DashboardRefresh::Full,
+            tx,
+        );
+    }
+    if let Some(opening) = opening {
+        crate::handlers::tabs::restart_pipeline_opening(app, tx, opening, fx);
+    }
 }

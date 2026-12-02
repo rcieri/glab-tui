@@ -424,7 +424,7 @@ fn list_availability(app: &App, tab: Tab) -> ListAvailability<'_> {
     if app.tab_fetches.is_loading(tab) || app.tab_fetches.is_loading(Tab::Dashboard) {
         return ListAvailability::Loading;
     }
-    if let Some(reason) = app.fetch_failures.get(&tab) {
+    if let Some(reason) = app.tab_fetches.failure_reason(tab) {
         return ListAvailability::Failed(reason);
     }
     if app.tab_fetches.is_loaded(tab) {
@@ -500,7 +500,7 @@ fn card_title(ctx: &Context, card: DashboardCard) -> Line<'static> {
             header,
         )],
     };
-    if let Some(stale) = card.tab().and_then(|tab| ctx.app.stale_tabs.get(&tab)) {
+    if let Some(stale) = card.tab().and_then(|tab| ctx.app.tab_fetches.stale(tab)) {
         title.push(Span::styled(
             match stale {
                 StaleData::FromCache => " cached ",
@@ -1753,8 +1753,13 @@ mod tests {
         assert_eq!(contributors_availability(&app), ListAvailability::Loading);
 
         app.tab_fetches.stop_loading(Tab::MergeRequests);
-        app.fetch_failures
-            .insert(Tab::Issues, "HTTP 500".to_string());
+        app.tab_fetches.fail(
+            Tab::Issues,
+            crate::tab_fetches::Kept::Nothing {
+                reason: "HTTP 500".to_string(),
+            },
+            std::time::Instant::now(),
+        );
         assert_eq!(
             contributors_availability(&app),
             ListAvailability::Failed("HTTP 500")

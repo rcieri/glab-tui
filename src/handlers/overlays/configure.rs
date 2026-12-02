@@ -80,13 +80,7 @@ pub fn handle_key(
                 if let Ok(new_size) = app.page_size_input.trim().parse::<usize>()
                     && new_size > 0
                 {
-                    app.page_size = new_size;
-                    app.config.page_size = new_size;
-                    if let Some(ref mut client) = app.gitlab_client {
-                        client.page_size = new_size;
-                    }
-                    app.tab_fetches.invalidate_refreshed();
-                    refresh_active_tab(app, tx, fx);
+                    crate::handlers::refresh::change_page_size(app, new_size, tx, fx);
                 }
                 if let Some(c) = app.configure_mut() {
                     c.editing_page_size = false;
@@ -289,7 +283,6 @@ fn previous_section_start(rows: &[ConfigureRow], cursor: usize) -> usize {
 
 fn refresh_active_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     if let Some(client) = app.gitlab_client.clone() {
-        app.start_loading_tab(app.shown_tab());
         spawn_refresh_shown_tab(
             fx,
             &client,

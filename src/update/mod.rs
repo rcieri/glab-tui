@@ -27,7 +27,7 @@ pub fn update(app: &mut App, event: Event) -> Vec<Effect> {
     let tx = app.tx.clone();
     let may_move_highlight = may_move_highlight(&event);
     match event {
-        Event::Tick => tick::tick(app, &tx, &mut fx),
+        Event::Tick(now) => tick::tick(app, now, &tx, &mut fx),
         Event::KeyPress(key_event) => keys::handle_key(app, &key_event, &tx, &mut fx),
         event => events::apply(app, event, &tx, &mut fx),
     }
@@ -45,7 +45,7 @@ pub fn update(app: &mut App, event: Event) -> Vec<Effect> {
 fn may_move_highlight(event: &Event) -> bool {
     !matches!(
         event,
-        Event::Tick
+        Event::Tick(_)
             | Event::Resize(..)
             | Event::CommandStarted(_)
             | Event::Notice(_)
@@ -62,6 +62,7 @@ mod tests {
     use crate::effect::{EditPurpose, ForegroundJob};
     use crate::event::CommandOutcome;
     use crate::keybinding::KeyPress;
+    use crate::tab_fetches::minutes;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     fn app_with_client() -> App {
@@ -730,7 +731,7 @@ mod tests {
         ];
         app.pipelines.state.select(Some(0));
 
-        let effects = update(&mut app, Event::Tick);
+        let effects = update(&mut app, Event::Tick(std::time::Instant::now()));
 
         assert_eq!(spawned(&effects), 0);
         assert!(app.fetching_pipelines.is_empty());
@@ -1190,7 +1191,7 @@ mod tests {
     fn esc_back_to_the_pipelines_tab_ends_the_opened_pipeline() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
-        app.complete_loading_tab(Tab::Jobs, "Success");
+        app.tab_fetches.succeed(Tab::Jobs);
         app.job_trace = None;
         app.detail_visible = false;
         app.details_zoomed = false;
@@ -1210,7 +1211,7 @@ mod tests {
     fn pipeline_7_closed_while_its_refresh_runs() -> (App, crate::tab_fetches::RequestId) {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
-        app.complete_loading_tab(Tab::Jobs, "Success");
+        app.tab_fetches.succeed(Tab::Jobs);
         app.job_trace = None;
         app.detail_visible = false;
         app.details_zoomed = false;
@@ -1490,6 +1491,23 @@ mod tests {
         app
     }
 
+    #[test]
+    fn a_dashboard_card_counts_rows_a_later_failed_refresh_kept() {
+        let mut app = dashboard_with_failing_issues();
+        update(&mut app, Event::IssueFetched(1, Ok(Box::new(issue(1)))));
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Issues, "HTTP 502".to_string()),
+        );
+
+        assert_eq!(app.tab_fetches.failure_reason(Tab::Issues), None);
+        assert_eq!(
+            app.tab_fetches.stale(Tab::Issues),
+            Some(crate::app::StaleData::RefreshFailed)
+        );
+    }
+
     fn toast_text(app: &App) -> Option<&str> {
         app.toast_notice().map(|notice| notice.text())
     }
@@ -1586,9 +1604,240 @@ mod tests {
         );
 
         assert_eq!(toast_text(&app), None);
-        assert!(app.fetch_failures.is_empty());
-        assert!(app.stale_tabs.is_empty());
+        assert_eq!(app.tab_fetches.failure_reason(Tab::Issues), None);
+        assert_eq!(app.tab_fetches.stale(Tab::Issues), None);
         assert!(app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn a_list_fetched_with_the_old_page_size_is_dropped_and_read_again_on_the_next_visit() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::MergeRequests;
+        let prefetch = app.start_tab_fetch(Tab::Issues, app.tx.clone()).request();
+        let listed = app.requested_state_queries().issues;
+        app.open_configure();
+        if let Some(configure) = app.configure_mut() {
+            configure.editing_page_size = true;
+        }
+        app.page_size_input = "200".to_string();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                prefetch,
+                Event::IssuesFetched(listed, vec![issue(1)]),
+            ),
+        );
+
+        assert!(app.issues.items.is_empty());
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
+        assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
+        assert!(app.tab_fetches.is_due(
+            Tab::Issues,
+            app.last_tick,
+            crate::tab_fetches::Trigger::Unrefreshed
+        ));
+        assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
+    }
+
+    /// Refreshes the shown Issues tab with F5 and fails the refresh.
+    fn fail_issues_refresh(app: &mut App) {
+        update(app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let refresh = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the refresh is a request");
+        update(
+            app,
+            reply(
+                Tab::Issues,
+                refresh,
+                Event::FetchFailed(Tab::Issues, "HTTP 502".to_string()),
+            ),
+        );
+    }
+
+    /// The Issues tab showing one cached issue, whose F5 refresh failed at
+    /// the returned time.
+    fn issues_tab_whose_refresh_failed_over_cached_rows() -> (App, std::time::Instant) {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Issues;
+        app.issues.items = vec![issue(1)];
+        app.mark_cached_tabs_restored();
+        let base = std::time::Instant::now();
+        update(&mut app, Event::Tick(base));
+        fail_issues_refresh(&mut app);
+        (app, base)
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_cached_rows_stale_and_the_tab_unrefreshed() {
+        let (app, _) = issues_tab_whose_refresh_failed_over_cached_rows();
+
+        assert_eq!(app.issues.items.len(), 1);
+        assert_eq!(
+            app.tab_fetches.stale(Tab::Issues),
+            Some(crate::app::StaleData::RefreshFailed)
+        );
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
+        assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
+        assert_eq!(toast_text(&app), None);
+    }
+
+    #[test]
+    fn entering_a_failed_tab_retries_only_once_its_backoff_passed() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+        let next_tab = press(KeyCode::Char('l'), KeyModifiers::NONE);
+        let prev_tab = press(KeyCode::Char('h'), KeyModifiers::NONE);
+
+        update(&mut app, Event::Tick(base + minutes(1) / 2));
+        update(&mut app, next_tab.clone());
+        update(&mut app, prev_tab.clone());
+        assert_eq!(app.active_tab, Tab::Issues);
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), failed);
+
+        update(&mut app, next_tab);
+        update(&mut app, Event::Tick(base + minutes(1)));
+        update(&mut app, prev_tab);
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+    }
+
+    #[test]
+    fn the_tick_leaves_the_retry_that_entering_a_failed_tab_started() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        update(&mut app, press(KeyCode::Char('l'), KeyModifiers::NONE));
+        update(&mut app, Event::Tick(base + minutes(1)));
+        update(&mut app, press(KeyCode::Char('h'), KeyModifiers::NONE));
+        let retry = app.tab_fetches.current_request(Tab::Issues);
+
+        update(&mut app, Event::Tick(base + minutes(1)));
+        update(
+            &mut app,
+            Event::Tick(base + minutes(1) + std::time::Duration::from_millis(250)),
+        );
+
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), retry);
+    }
+
+    #[test]
+    fn entering_a_failed_tab_after_a_page_size_change_refetches_it_at_once() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+        update(&mut app, press(KeyCode::Char('l'), KeyModifiers::NONE));
+        app.open_text_input(TextInput::new(
+            " Page Size ",
+            "50".to_string(),
+            TextInputAction::EditPageSize,
+        ));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        update(&mut app, Event::Tick(base + minutes(1) / 2));
+        update(&mut app, press(KeyCode::Char('h'), KeyModifiers::NONE));
+
+        assert_eq!(app.active_tab, Tab::Issues);
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+    }
+
+    #[test]
+    fn the_tick_retries_a_failed_tab_once_its_backoff_passed() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+
+        update(&mut app, Event::Tick(base + minutes(1) / 2));
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), failed);
+
+        update(&mut app, Event::Tick(base + minutes(1)));
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn a_second_failure_in_a_row_doubles_the_wait() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        update(&mut app, Event::Tick(base + minutes(1)));
+        let retry = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the tick retried");
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                retry,
+                Event::FetchFailed(Tab::Issues, "HTTP 502".to_string()),
+            ),
+        );
+
+        update(&mut app, Event::Tick(base + minutes(2)));
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), Some(retry));
+
+        update(&mut app, Event::Tick(base + minutes(3)));
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), Some(retry));
+    }
+
+    #[test]
+    fn f5_retries_a_failed_tab_at_once() {
+        let (mut app, _) = issues_tab_whose_refresh_failed_over_cached_rows();
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn a_success_resets_the_backoff() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let refresh = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the refresh is a request");
+        let listed = app.requested_state_queries().issues;
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                refresh,
+                Event::IssuesFetched(listed, vec![issue(1)]),
+            ),
+        );
+        fail_issues_refresh(&mut app);
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+
+        update(&mut app, Event::Tick(base + minutes(1)));
+
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+    }
+
+    #[test]
+    fn the_dashboard_refetches_a_failed_source_only_once_its_backoff_passed() {
+        let mut app = dashboard_with_failing_issues();
+        let failed_at = app.last_tick;
+        let missing = crate::dashboard::DashboardRefresh::Missing;
+        assert!(
+            !app.dashboard_fetch_plan(missing)
+                .sources
+                .contains(&Tab::Issues)
+        );
+
+        update(&mut app, Event::Tick(failed_at + minutes(1)));
+
+        assert!(
+            app.dashboard_fetch_plan(missing)
+                .sources
+                .contains(&Tab::Issues)
+        );
+        assert!(
+            app.dashboard_fetch_plan(crate::dashboard::DashboardRefresh::Full)
+                .sources
+                .contains(&Tab::Issues)
+        );
     }
 
     #[test]
@@ -1631,10 +1880,8 @@ mod tests {
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
         app.refresh_timer_tab = Tab::Pipelines;
-        app.last_list_refresh = std::time::Instant::now()
-            .checked_sub(std::time::Duration::from_secs(600))
-            .expect("ten minutes ago");
-        update(&mut app, Event::Tick);
+        let base = std::time::Instant::now();
+        update(&mut app, Event::Tick(base + minutes(10)));
         let periodic = app
             .tab_fetches
             .current_request(Tab::Pipelines)
@@ -1844,6 +2091,63 @@ mod tests {
 
         let ids: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(ids, vec![70, 72]);
+    }
+
+    #[test]
+    fn a_page_size_change_begins_a_pipeline_opening_in_flight_again() {
+        let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let old = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("opening the pipeline is a request");
+        update(
+            &mut app,
+            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+        );
+
+        app.open_configure();
+        if let Some(configure) = app.configure_mut() {
+            configure.editing_page_size = true;
+        }
+        app.page_size_input = "200".to_string();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        let restarted = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the opening begins again");
+        assert_ne!(restarted, old);
+        assert_eq!(
+            app.opening_pipeline.as_ref().map(|opening| opening.request),
+            Some(restarted)
+        );
+        assert!(
+            app.opening_pipeline
+                .as_ref()
+                .is_some_and(|opening| opening.refetch_jobs)
+        );
+        assert!(
+            app.opening_pipeline
+                .as_ref()
+                .is_some_and(|opening| opening.superseded_jobs_fetch),
+            "the restarted opening keeps the branch fetch it superseded"
+        );
+        let opened = || Event::PipelineOpened {
+            pipeline_id: 7,
+            opening: crate::handlers::tabs::PipelineOpening::Descend,
+            result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
+        };
+
+        update(&mut app, reply(Tab::Jobs, old, opened()));
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        assert!(app.opening_pipeline.is_some());
+
+        update(&mut app, reply(Tab::Jobs, restarted, opened()));
+        assert_eq!(opened_pipeline_id(&app), Some(7));
+        assert_eq!(app.active_tab, Tab::Jobs);
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
     }
 
     #[test]
@@ -2108,11 +2412,9 @@ mod tests {
         let in_flight = app.tab_fetches.current_request(Tab::Pipelines);
         assert!(in_flight.is_some());
         app.refresh_timer_tab = Tab::Pipelines;
-        app.last_list_refresh = std::time::Instant::now()
-            .checked_sub(std::time::Duration::from_secs(600))
-            .expect("ten minutes ago");
+        let base = std::time::Instant::now();
 
-        let effects = update(&mut app, Event::Tick);
+        let effects = update(&mut app, Event::Tick(base + minutes(2)));
 
         assert_eq!(spawned(&effects), 0);
         assert_eq!(app.tab_fetches.current_request(Tab::Pipelines), in_flight);
@@ -2145,7 +2447,7 @@ mod tests {
     fn a_failed_refresh_of_a_pipeline_closed_meanwhile_leaves_the_jobs_tab_unloaded() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
-        app.complete_loading_tab(Tab::Jobs, "Success");
+        app.tab_fetches.succeed(Tab::Jobs);
         app.job_trace = None;
         app.detail_visible = false;
         app.details_zoomed = false;

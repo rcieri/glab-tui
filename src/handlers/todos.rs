@@ -208,7 +208,6 @@ pub fn toggle_show_read(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
     let Some(client) = app.gitlab_client.clone() else {
         return;
     };
-    app.start_loading_tab(Tab::Todos);
     crate::fetch::spawn_tab_refresh(fx, &client, app, Tab::Todos, tx);
 }
 

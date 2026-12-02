@@ -52,22 +52,7 @@ pub fn handle_key(
                     if let Ok(new_size) = value.trim().parse::<usize>()
                         && new_size > 0
                     {
-                        app.config.page_size = new_size;
-                        app.page_size = new_size;
-                        if let Some(ref mut client) = app.gitlab_client {
-                            client.page_size = new_size;
-                        }
-                        app.tab_fetches.invalidate_refreshed();
-                        if let Some(client) = app.gitlab_client.clone() {
-                            app.start_loading_tab(app.shown_tab());
-                            crate::fetch::spawn_refresh_shown_tab(
-                                fx,
-                                &client,
-                                app,
-                                crate::dashboard::DashboardRefresh::Full,
-                                tx,
-                            );
-                        }
+                        handlers::refresh::change_page_size(app, new_size, tx, fx);
                     }
                 }
                 crate::app::TextInputAction::EditField {

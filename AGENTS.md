@@ -40,7 +40,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 
 **Group scope is partial on both hosts, and `Capabilities` says how.** `Backend::capabilities(scope)` (or `BackendKind::capabilities(scope)` without a client, read by `App::capabilities()`) returns the `Capabilities` bitflags ([src/backend/capabilities.rs](src/backend/capabilities.rs), see its module doc for the per-host/tab breakdown). `Tab::is_listable_with(caps)` gates fetching, placeholder rendering, and tab actions (`App::offers` keeps only `keymap::UNLISTED_TAB_ACTIONS` on unlisted tabs). A new capability check always goes through the capability table, never a host or scope test at the call site.
 
-**Rule:** Never use `glab api` or `gh api` when a native subcommand exists. Prefer native subcommands — they use built-in pagination, auth, and output formatting. Only fall back to raw API calls for endpoints with no native CLI equivalent.
+**Rule:** Each `glab` / `gh` call chooses between the raw API (`glab api` / `gh api`) and a CLI subcommand on its own needs, and the API is the default: the request checks (`tests/e2e/api_requests.rs`, `api_graphql.rs`) verify an API call's endpoint, parameters, body and response against the pinned API descriptions, a subcommand call only its flags, and a subcommand's `--json` can lack fields the API returns. Take a subcommand when it does work glab-tui would otherwise rebuild, such as several calls in one (a merge) or resolving a name to an id. The call's row in [docs/cli-mapping.md](docs/cli-mapping.md) says why.
 
 ## 2. Directory Structure
 
@@ -376,7 +376,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 If asked to add a new Tab (e.g., "Deployments"):
 1.  **Update State:** Add the tab to the `Tab` enum in [src/app.rs](src/app.rs) (include it in `ALL`, `title()`, `columns()`, and `default_columns()`). Add a `ListTab<YourColumn>` to `App` with a `ColumnDef` enum in [src/ui/list_tab/](src/ui/list_tab/), and add it to `sync_list_views` / `list_navigation(_mut)`.
 2.  **Define Domain Logic:** Create [src/domain/deployments.rs](src/domain/deployments.rs). Define the `Deployment` struct with `serde` traits. Write a `list_deployments` function that delegates to the backend.
-3.  **Add Backend Methods:** Add the relevant method to the area sub-trait of `Backend` in [src/backend/mod.rs](src/backend/mod.rs) (`DeploymentOps` here) and implement it in that trait's `impl` block in both [glab.rs](src/backend/glab.rs) and [gh.rs](src/backend/gh.rs). If a host or scope cannot serve it, add a `Capabilities` flag, set it in both backends' `capabilities` tables and have the tab or handler read it. Use native subcommands where available, and fall back to `self.cli.raw_api()` only if no native command exists. A raw call URL-encodes every path parameter that holds a name the user chose (branch, tag). A parameter that takes the rest of the path, slashes included (GitHub's `git/refs/{ref}`), needs its template in `REST_OF_PATH_TEMPLATES` in [tests/e2e/api_requests.rs](tests/e2e/api_requests.rs), or the request check reports the call as an unknown endpoint.
+3.  **Add Backend Methods:** Add the relevant method to the area sub-trait of `Backend` in [src/backend/mod.rs](src/backend/mod.rs) (`DeploymentOps` here) and implement it in that trait's `impl` block in both [glab.rs](src/backend/glab.rs) and [gh.rs](src/backend/gh.rs). If a host or scope cannot serve it, add a `Capabilities` flag, set it in both backends' `capabilities` tables and have the tab or handler read it. Choose `self.cli.raw_api()` or a subcommand by the rule under Dual-Engine Architecture. A raw call URL-encodes every path parameter that holds a name the user chose (branch, tag). A parameter that takes the rest of the path, slashes included (GitHub's `git/refs/{ref}`), needs its template in `REST_OF_PATH_TEMPLATES` in [tests/e2e/api_requests.rs](tests/e2e/api_requests.rs), or the request check reports the call as an unknown endpoint.
 4.  **Create Events:** Add `DeploymentsFetched(Vec<Deployment>)` to the `Event` enum in [src/event.rs](src/event.rs).
 5.  **Handle Data Fetching:** Update `refresh_tab` in [src/fetch.rs](src/fetch.rs) to fetch data for the new tab.
 6.  **Handle UI Updates:** In `events::apply` ([src/update/events.rs](src/update/events.rs)), handle `Event::DeploymentsFetched` with `app.deployments.set_items(..)`, call `app.update_filter_selection()`, copy `app.deployments.items()` into `app.project_cache` and save the cache.
@@ -385,7 +385,7 @@ If asked to add a new Tab (e.g., "Deployments"):
 
 ## 6. CLI Command Mapping
 
-Every `glab` / `gh` call glab-tui makes is listed per backend and operation in [docs/cli-mapping.md](docs/cli-mapping.md), each raw API call with its reason; read it before adding or changing a call, and keep it in step with the code.
+Every `glab` / `gh` call glab-tui makes is listed per backend and operation in [docs/cli-mapping.md](docs/cli-mapping.md), with why a call uses the API or a subcommand; read it before adding or changing a call, and keep it in step with the code.
 
 ## 7. Development & Quality Standards
 

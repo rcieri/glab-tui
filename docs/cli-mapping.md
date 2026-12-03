@@ -49,7 +49,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
 | Resolve/reopen review thread | `glab mr note resolve\|reopen <discussion-id> <iid> -R <repo>` |
 
-### Data Fetching — Raw API (no native subcommand exists)
+### Data Fetching — Raw API
 
 | Operation | Endpoint | Why raw API |
 |---|---|---|
@@ -115,7 +115,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Rebase PR | `gh pr update-branch <iid> -R <repo> --rebase` |
 | Resolve review thread | not supported — `Backend::set_thread_resolved` errors on GitHub |
 
-### Data Fetching — Raw API (no native subcommand exists)
+### Data Fetching — Raw API
 
 | Operation | Endpoint | Why raw API |
 |---|---|---|
@@ -180,4 +180,4 @@ Key handlers in [src/handlers/](../src/handlers/) (`tabs.rs`, `overlays/`, `diff
 
 ## CLI Command & Flag Reference
 
-The `glab` and `gh` subcommands and flags (`glab v1.122.0` / `gh v2.102.0`) are listed in [cli-reference.md](cli-reference.md). Check it before adding a call, to confirm a native subcommand or flag exists before falling back to `glab api` / `gh api`. `scripts/gen-cli-reference.sh` regenerates it from the `--help` of the versions pinned at its top. The e2e harness checks every call the CLI mocks record against it (`tests/e2e/cli_contract.rs`, on `Sandbox` drop), so a call to a subcommand or flag the pinned CLI lacks fails the test that made it. After upgrading a CLI, bump the pin and rerun the script.
+The `glab` and `gh` subcommands and flags (`glab v1.122.0` / `gh v2.102.0`) are listed in [cli-reference.md](cli-reference.md). It shows which subcommands and flags exist and what they take. `scripts/gen-cli-reference.sh` regenerates it from the `--help` of the versions pinned at its top. The e2e harness checks every call the CLI mocks record against it (`tests/e2e/cli_contract.rs`, on `Sandbox` drop), so a call to a subcommand or flag the pinned CLI lacks fails the test that made it. After upgrading a CLI, bump the pin and rerun the script.

@@ -8,13 +8,12 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 
 | Operation | Command | Pagination |
 |---|---|---|
-| List issues | `glab issue list --output json -R <repo> --state <s> --page N --per-page <api_per_page>` | Loops up to `page_size/api_per_page` pages |
+| List issues | `glab issue list --output json -R <repo> [--all] --page N --per-page <api_per_page>` (`--all` unless only open issues are requested) | Loops up to `page_size/api_per_page` pages |
 | Get single issue | `glab issue view <iid> --output json -R <repo>` | N/A |
-| List MRs | `glab mr list --output json -R <repo> --state <s> --page N --per-page <api_per_page>` | Loops up to `page_size/api_per_page` pages |
+| List MRs | `glab mr list --output json -R <repo> [--all] --page N --per-page <api_per_page>` (`--all` unless only open MRs are requested) | Loops up to `page_size/api_per_page` pages |
 | Get single MR | `glab mr view <iid> --output json -R <repo>` | N/A |
 | Get MR diff | `glab mr diff <iid> -R <repo>` | N/A |
 | List MR notes | `glab mr note list <iid> --output json -R <repo>` (prints discussions `{id, notes: [...]}`, which `parse_mr_discussions` flattens into notes tagged with their discussion id) | glab fetches every page itself |
-| List pipelines | `glab ci list --output json -R <repo> --page N --per-page <api_per_page>` | Loops up to `page_size/api_per_page` pages |
 | Current branch's pipeline (Jobs tab) | `glab ci list --output json -R <repo> --ref <branch> --per-page 1` and `glab mr list --output json -R <repo> --source-branch <branch> --per-page 1`, then `glab ci list … --ref refs/merge-requests/<iid>/head --per-page 1` when the branch has an open MR. Newest id wins | Single targeted calls, never a full MR or pipeline listing |
 | List runners | `glab runner list --output json -R <repo> --per-page <N>` | Single call (then one GraphQL query fills tags, version, last contact and IP — see Runner details below) |
 | List releases | `glab release list --output json -R <repo> --per-page <N>` | Single call |
@@ -38,7 +37,6 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Retry job | `glab ci retry <job_id> -R <repo>` |
 | Retry failed jobs (`R`) | `glab ci retry <job_id> -R <repo>` for each job the failed-jobs listing below returns, paced with `pace_bulk_operation()` |
 | Cancel job | `glab ci cancel job <id> -R <repo>` |
-| Start manual job | `glab ci retry <job_id> -R <repo>` |
 | Roll back deployment | `glab ci retry <deployment job id> -R <repo>` (re-runs the selected deployment's `deployable` job) |
 | Run pipeline (variables/inputs) | `glab ci run [--branch <ref>] [--mr] [--variables k:v ...] [--input k:v ...]` |
 | Mark todo done | `glab todo done <id>` |
@@ -55,6 +53,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 
 | Operation | Endpoint | Why raw API |
 |---|---|---|
+| List pipelines | `GET /projects/{}/pipelines?per_page=<api_per_page>&page=<P>`, up to `page_size/api_per_page` pages | None recorded: `glab ci list --output json` prints the same fields and takes `--page` / `--per-page` |
 | List pipeline jobs | `GET /projects/{}/pipelines/{}/jobs?per_page=<N>` (reads `failure_reason` and `commit`) | `glab ci view` is interactive TUI; `glab ci get` returns nested pipeline object with different structure |
 | List a pipeline's failed jobs (`R`) | `GET /projects/{}/pipelines/{}/jobs?scope[]=failed&per_page=100&page=<P>` | Same as above. Returns the latest attempt of each failed job. Pages are read until a short one, all before the first retry, since a retried job leaves the listing |
 | Get job trace | `GET /projects/{}/jobs/{}/trace` (read up to `JOB_TRACE_MAX_BYTES`) | `glab ci trace` is interactive/streaming; we need programmatic text output |
@@ -71,8 +70,9 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List members | `GET /projects/{}/members/all?per_page=100` | `glab repo members` only has add/remove |
 | Runner details (tags, version, last contact, IP) | `glab api graphql` over `project(fullPath:).runners { id tagList contactedAt managers { version ipAddress contactedAt } }`, one query after `glab runner list` | `glab runner list` returns none of these fields and `glab runner` has no view subcommand. GitLab deprecated the runner's own `version` and stopped returning its `ip_address` in 17.0 in favour of the runner managers. A runner the query does not return (a group or project runner the token cannot read) still lists, with those fields unknown |
 | Retry pipeline | `POST /projects/{}/pipelines/{}/retry` | `glab ci retry` is job-only; no pipeline retry subcommand |
+| Start manual job | `POST /projects/{}/jobs/{}/play` | None recorded: `glab ci trigger <job-id>` plays that job directly |
 | Pipeline duration and user (repository scope) | `glab api graphql` over `project(fullPath:) { p0: pipelines(ids: [...]) { nodes { id duration user { username name } } } … }`, after the pipeline list pages: up to 5 aliases of at most 20 global ids each, so one query covers 100 pipelines, batched past that | `GET /projects/{}/pipelines` returns `PipelineBasicWithMetadata`, which has neither field, and `glab ci list` prints the same list. GitLab refuses more than 20 ids per `pipelines(ids:)`. A failed query leaves its pipelines' Duration and Actor unknown |
-| MR approval/mergeability state | `glab api graphql` over `mergeRequests(iids: [...])` | `glab mr list` exposes neither axis; one bulk query fills the Approval/Mergeable columns (batched by `api_per_page`) |
+| MR approval/mergeability state | `glab api graphql` over `mergeRequests(iids: [...])` | `glab mr list` exposes neither axis; one bulk query fills the Approval/Mergeable columns (batches of `MR_STATE_QUERY_BATCH_SIZE`, 100 iids) |
 | List group issues | `GET /groups/{}/issues?state=...&per_page=<N>&page=<P>` | `glab issue list -g` spans each project via separate requests; a single group endpoint aggregates across the whole group. Group path is `%2F` URL-encoded. |
 | List group MRs | `GET /groups/{}/merge_requests?state=...&per_page=<N>&page=<P>` | Same rationale as group issues |
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
@@ -92,11 +92,9 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
 | Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
 | PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
-| List actions/runs | `gh run list --json databaseId,status,... -R <repo> --limit <N>` | Single `--limit` call |
 | Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId` | Single call. PR runs carry the head branch |
 | List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |
 | Get job trace | `gh run view --job <id> --log -R <repo>` | N/A |
-| List releases | `gh release list --json name,tagName,... -R <repo> --limit <N>` | Single call |
 | List milestone issues | `gh issue list --milestone <id> --state all --json ... -R <repo> --limit <N>` | Single call |
 | List labels | `gh label list --json name,color -R <repo> --limit 100` | Single call (label colors feed the Labels column) |
 | Merge settings (merge dialog) | `gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod -- <repo>` | Single call per repository, once per session |
@@ -128,6 +126,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | PR stack positions (Stack column) | `gh api graphql` with one aliased `pullRequest(number: N) { stack stackEntry }` per listed PR | `gh pr list --json` has no stack fields. Runs once per PR-list fetch, only while `App::is_stack_column_needed()` (Stack column shown or grouped by), via `spawn_fetch_pr_stack_summaries` after `MrsFetched` |
 | One PR's stack | `gh api graphql` over `pullRequest(number:N) { stackEntry stack { entries(first:50) } }` | No native command. On demand only: the inspector (`dispatch_inspected_pr_stack_fetch`, debounced), `Y` (`view_stack`) and `m` (`merge_mr`), the last two through `with_pr_stack` in `handlers/tabs.rs`, which waits on `App::pending_stack_action`. Results live in `App::pr_stacks` for the session and are re-applied after every list refresh by `App::apply_pr_stacks` |
 | Merge a stacked PR (`Backend::merge_pr_stack`) | `PUT /repos/{}/pulls/{}/merge-async` with `merge_method`, then `GET .../merge-async/{uuid}` every 2 s while `pending` | `gh pr merge` calls the GraphQL `mergePullRequest` mutation, which refuses stacked PRs. Merges the PR with every open PR below it, all or nothing (a merge-queue base enqueues them). Single merges of a stacked PR open `ConfirmAction::MergeStack`. Bulk merges look the selection up with `list_pr_stack_summaries` and route stacked PRs here |
+| List actions/runs | `GET repos/{}/actions/runs?per_page=<min(N, 100)>&page=<P>`, until N runs or a short page | `gh run list --json` has no actor, repository or head commit (Actor column, project path, triggering commit) |
+| List releases | `GET repos/{}/releases?per_page=<N>` | `gh release list --json` has no body or author (the release preview's description and author) |
 | Cancel job | `POST /repos/{}/actions/jobs/{}/cancel` | No per-job cancel in `gh` |
 | List runners | `GET /repos/{}/actions/runners?per_page=<N>` (labels become the runner's tags) | No native command |
 | List milestones | `GET /repos/{}/milestones?state=all&per_page=<N>` | No `gh milestone` command |
@@ -159,21 +159,21 @@ Key handlers in [src/handlers/](../src/handlers/) (`tabs.rs`, `overlays/`, `diff
 
 | Action | Command |
 |---|---|
-| Create issue | `gh issue create -e` / `glab issue create -y --title <t>` |
-| Edit issue/MR | `gh issue edit` / `glab issue update` (with field flags; people as `--assignee=+user` / `--assignee=!user`, `--reviewer=+user` / `--reviewer=!user` on GitLab) |
+| Create issue | `gh issue create -R <repo> --title <t>` (plus `--body`, `--label`, `--assignee`, `--milestone` when set; the GitHub create form has no due date or weight) / `glab issue create -y --title <t>` |
+| Edit issue/MR | `gh issue edit` / `gh pr edit` / `glab issue update` / `glab mr update` (with field flags; people as `--add-assignee` / `--remove-assignee`, `--add-reviewer` / `--remove-reviewer` on GitHub, `--assignee=+user` / `--assignee=!user`, `--reviewer=+user` / `--reviewer=!user` on GitLab) |
 | Close issue/MR | `gh issue\|pr close <iid>` / `glab issue\|mr close <iid>` |
 | Reopen issue/MR | `gh issue\|pr reopen <iid>` / `glab issue\|mr reopen <iid>` |
 | Delete issue (Glab) | `glab issue delete <iid> -R <repo>` |
 | Delete MR (Glab) | `glab mr delete <iid> -R <repo>` |
 | Delete issue (GH) | `gh issue delete <iid> -R <repo> --yes` |
 | Approve MR | `gh pr review <iid> --approve` / `glab mr approve <iid>` |
-| Merge MR | `gh pr merge <iid> --delete-branch --squash` / `glab mr merge <iid> --squash --remove-source-branch --yes` (the `--yes` flag skips the CLI's interactive confirmation; multiple selected MRs are merged in sequence through `Backend::merge_mr`). A GitLab merge other than Squash, on a project that does not squash every merge, first reads the MR's own squash flag (`glab mr view <iid> --output json -R <repo>`) and, when it is set, clears it with `glab mr update <iid> --squash-before-merge -R <repo>`: GitLab follows that flag whatever `glab mr merge` is asked, and `--squash-before-merge` flips the flag rather than setting it. When the merge then fails, the same call sets the flag again |
+| Merge MR | `gh pr merge <iid> -R <repo> --merge\|--squash\|--rebase [--delete-branch] [--auto]` / `glab mr merge <iid> -R <repo> [--squash\|--rebase] [--remove-source-branch] [--auto-merge=true] [--sha=<sha>] --yes` (the `--yes` flag skips the CLI's interactive confirmation; multiple selected MRs are merged in sequence through `Backend::merge_mr`). A GitLab merge other than Squash, on a project that does not squash every merge, first reads the MR's own squash flag (`glab mr view <iid> --output json -R <repo>`) and, when it is set, clears it with `glab mr update <iid> --squash-before-merge -R <repo>`: GitLab follows that flag whatever `glab mr merge` is asked, and `--squash-before-merge` flips the flag rather than setting it. When the merge then fails, the same call sets the flag again |
 | Toggle draft (→ ready) | `gh pr ready <iid>` / `glab mr update <iid> --ready` |
 | Toggle draft (→ draft) | `gh pr ready <iid> --undo` / `glab mr update <iid> --draft` |
-| Create milestone | `gh api POST repos/{}/milestones -f title=...` / `glab api POST projects/{}/milestones -f title=...` |
+| Create milestone | `gh api repos/{}/milestones -f title=...` (POST, since fields are given) / `glab api -X POST --input - projects/{}/milestones` (JSON body: `title`, plus `description`, `start_date`, `due_date` when set) |
 | Create branch | `glab api POST ...repository/branches` / `gh api POST ...git/refs` |
 | Delete branch | `glab api DELETE ...repository/branches/{}` / `gh api DELETE ...git/refs/heads/{}` |
-| Run pipeline | `gh workflow run` / `glab ci run --mr` |
+| Run pipeline | `gh workflow run` / `glab ci run [--mr]` |
 | Open in browser | `gh issue\|pr\|run view --web` / `glab issue\|mr view -w`. GitLab pipelines open by URL through `git web--browse`, since `glab ci view` refuses to run without a terminal, even with `-w` |
 
 > `glab ci run` notes: variables/inputs are passed via the plural `--variables k:v` / `--input k:v` flags (not `--variable`), and `--mr` is only passed when no variables or `workflow_dispatch` inputs are set.

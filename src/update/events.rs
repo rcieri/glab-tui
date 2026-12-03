@@ -1,7 +1,6 @@
 use crate::app::App;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
-use crate::fetch::spawn_refresh_active_tab;
 use crate::{app, handlers};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -13,7 +12,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             opening,
             result,
         } => {
-            handlers::tabs::apply_opened_pipeline(app, pipeline_id, opening, result);
+            let waiting = app.opening_pipeline.take();
+            let shows_jobs =
+                handlers::tabs::apply_opened_pipeline(app, pipeline_id, opening, result);
+            if waiting.is_some_and(|waiting| {
+                waiting.refetch_jobs || (waiting.superseded_jobs_fetch && !shows_jobs)
+            }) && let Some(client) = app.gitlab_client.clone()
+            {
+                refetch_tab(app, &client.muted(), app::Tab::Jobs, tx, fx);
+            }
         }
         Event::ClientReady { scope, result } => {
             handlers::scope::apply_client_ready(app, scope, result, tx, fx);
@@ -45,19 +52,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
-        Event::JobsTabFetched(source, pipeline_id, jobs) => {
-            // The reply is for another pipeline than the requested one.
-            // Checked before the loading flag is cleared, since that flag
-            // belongs to the current request.
-            let current = app
-                .gitlab_client
-                .as_ref()
-                .map(|client| client.jobs_source());
-            if current != Some(source) {
-                return;
-            }
-            app.complete_loading_tab(app::Tab::Jobs, "Success");
-            app.loaded_tabs.insert(app::Tab::Jobs);
+        Event::JobsTabFetched(pipeline_id, jobs) => {
+            app.tab_fetches.succeed(app::Tab::Jobs);
             if app.active_pipeline_id == Some(pipeline_id) {
                 let selected = app.selected_job().map(|job| {
                     (
@@ -155,17 +151,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
         }
-        // Listed before the State filter widened: showing these rows
-        // would pass a narrower list off as the wider view. The
-        // refetch the filter change started replaces them.
-        Event::IssuesFetched(listed, _) if !app.covers_state_filter(app::Tab::Issues, listed) => {}
-        Event::MrsFetched(listed, _)
-            if !app.covers_state_filter(app::Tab::MergeRequests, listed) => {}
         Event::IssuesFetched(listed, issues) => {
-            app.complete_loading_tab(app::Tab::Issues, "Success");
-            app.loaded_tabs.insert(app::Tab::Issues);
-            app.refreshed_tabs.insert(app::Tab::Issues);
-            app.stale_tabs.remove(&app::Tab::Issues);
+            app.tab_fetches.succeed(app::Tab::Issues);
             app.issues.items = issues;
             crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
             if let Some(target_iid) = app.pending_issue_select.take() {
@@ -179,10 +166,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::MrsFetched(listed, mrs) => {
-            app.complete_loading_tab(app::Tab::MergeRequests, "Success");
-            app.loaded_tabs.insert(app::Tab::MergeRequests);
-            app.refreshed_tabs.insert(app::Tab::MergeRequests);
-            app.stale_tabs.remove(&app::Tab::MergeRequests);
+            app.tab_fetches.succeed(app::Tab::MergeRequests);
             app.mrs.items = mrs;
             app.apply_pr_stacks();
             crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
@@ -290,10 +274,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.update_filter_selection();
         }
         Event::PipelinesFetched(pipelines) => {
-            app.complete_loading_tab(app::Tab::Pipelines, "Success");
-            app.loaded_tabs.insert(app::Tab::Pipelines);
-            app.refreshed_tabs.insert(app::Tab::Pipelines);
-            app.stale_tabs.remove(&app::Tab::Pipelines);
+            app.tab_fetches.succeed(app::Tab::Pipelines);
             app.drop_jobs_of_changed_pipelines(&pipelines);
             if app.nav_depth() > 0 {
                 // Inside a descent the visible list belongs to a child
@@ -318,12 +299,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
-        Event::TodosFetched { show_read, .. } if show_read != app.shows_read_todos() => {}
-        Event::TodosFetched { notifications, .. } => {
-            app.complete_loading_tab(app::Tab::Todos, "Success");
-            app.loaded_tabs.insert(app::Tab::Todos);
-            app.refreshed_tabs.insert(app::Tab::Todos);
-            app.stale_tabs.remove(&app::Tab::Todos);
+        Event::TodosFetched { notifications } => {
+            app.tab_fetches.succeed(app::Tab::Todos);
             app.set_todos(notifications);
             app.update_filter_selection();
             app.project_cache.data.todos = app.todos.items.clone();
@@ -345,30 +322,21 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.apply_todo_detail(&id, &detail_api_path, result);
         }
         Event::RunnersFetched(runners) => {
-            app.complete_loading_tab(app::Tab::Runners, "Success");
-            app.loaded_tabs.insert(app::Tab::Runners);
-            app.refreshed_tabs.insert(app::Tab::Runners);
-            app.stale_tabs.remove(&app::Tab::Runners);
+            app.tab_fetches.succeed(app::Tab::Runners);
             app.runners.set_items(runners);
             app.update_filter_selection();
             app.project_cache.data.runners = app.runners.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::ReleasesFetched(releases) => {
-            app.complete_loading_tab(app::Tab::Releases, "Success");
-            app.loaded_tabs.insert(app::Tab::Releases);
-            app.refreshed_tabs.insert(app::Tab::Releases);
-            app.stale_tabs.remove(&app::Tab::Releases);
+            app.tab_fetches.succeed(app::Tab::Releases);
             app.releases.set_items(releases);
             app.update_filter_selection();
             app.project_cache.data.releases = app.releases.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::MilestonesFetched(milestones) => {
-            app.complete_loading_tab(app::Tab::Milestones, "Success");
-            app.loaded_tabs.insert(app::Tab::Milestones);
-            app.refreshed_tabs.insert(app::Tab::Milestones);
-            app.stale_tabs.remove(&app::Tab::Milestones);
+            app.tab_fetches.succeed(app::Tab::Milestones);
             app.milestones.items = milestones;
             app.update_filter_selection();
             app.project_cache.data.milestones = app.milestones.items.clone();
@@ -456,7 +424,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::MilestoneDeleted => {
-            app.complete_loading_tab(app::Tab::Milestones, "Success");
+            app.tab_fetches.complete(app::Tab::Milestones);
             if let Some((project_path, iid)) = app.pending_delete_milestone.take() {
                 if let Some(pos) = app.milestone_index(&project_path, iid) {
                     app.milestones.items.remove(pos);
@@ -477,7 +445,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::ReleaseDeleted => {
-            app.complete_loading_tab(app::Tab::Releases, "Success");
+            app.tab_fetches.complete(app::Tab::Releases);
             if let Some((project, tag)) = app.pending_delete_release.take() {
                 app.releases
                     .retain(|r| r.tag_name != tag || r.project_or(&app.scope) != project);
@@ -485,56 +453,24 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.project_cache.data.releases = app.releases.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        // The delete task in `handlers/overlays/submit_dialog.rs` sends
+        // `CommandCompleted` before this event, and that refetches the list.
         Event::IssueDeleted => {
-            app.complete_loading_tab(app::Tab::Issues, "Success");
             app.issues.items.clear();
             app.milestone_progress_cache.clear();
-            if let Some(client) = app.gitlab_client.clone() {
-                if !app.loading_tabs.contains(&app::Tab::Issues) {
-                    app.start_loading_tab(app::Tab::Issues);
-                }
-                spawn_refresh_active_tab(
-                    fx,
-                    &client.muted(),
-                    &app.scope,
-                    app.requested_state_queries(),
-                    app::Tab::Issues,
-                    app.scoped_sender(tx.clone()),
-                );
-            }
         }
         Event::MrDeleted => {
-            app.complete_loading_tab(app::Tab::MergeRequests, "Success");
             app.mrs.items.clear();
-            if let Some(client) = app.gitlab_client.clone() {
-                if !app.loading_tabs.contains(&app::Tab::MergeRequests) {
-                    app.start_loading_tab(app::Tab::MergeRequests);
-                }
-                spawn_refresh_active_tab(
-                    fx,
-                    &client.muted(),
-                    &app.scope,
-                    app.requested_state_queries(),
-                    app::Tab::MergeRequests,
-                    app.scoped_sender(tx.clone()),
-                );
-            }
         }
         Event::BranchesFetched(branches) => {
-            app.complete_loading_tab(app::Tab::Branches, "Success");
-            app.loaded_tabs.insert(app::Tab::Branches);
-            app.refreshed_tabs.insert(app::Tab::Branches);
-            app.stale_tabs.remove(&app::Tab::Branches);
+            app.tab_fetches.succeed(app::Tab::Branches);
             app.branches.set_items(branches);
             app.update_filter_selection();
             app.project_cache.data.branches = app.branches.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::EnvironmentsFetched(envs) => {
-            app.complete_loading_tab(app::Tab::Environments, "Success");
-            app.loaded_tabs.insert(app::Tab::Environments);
-            app.refreshed_tabs.insert(app::Tab::Environments);
-            app.stale_tabs.remove(&app::Tab::Environments);
+            app.tab_fetches.succeed(app::Tab::Environments);
             app.environments.set_items(envs);
             app.update_filter_selection();
             app.project_cache
@@ -543,7 +479,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::DashboardRefreshed => {
-            app.complete_loading_tab(app::Tab::Dashboard, "Success");
+            app.tab_fetches.complete(app::Tab::Dashboard);
         }
         Event::ContributionsFetched(result) => app.apply_contributions(result),
         Event::SelectorItemsFetched { request, items } => {
@@ -738,13 +674,18 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             }
         }
         Event::FetchFailed(tab, err_msg) => {
-            // Read before `complete_loading_tab` forgets the previous failure.
+            // Read before `fail` replaces the previous failure.
             let is_on_a_card = app.dashboard_card_shows_failure(tab, &err_msg);
-            app.complete_loading_tab(tab, &format!("Failed: {err_msg}"));
             if app.has_rows(tab) {
-                app.stale_tabs.insert(tab, app::StaleData::RefreshFailed);
+                app.tab_fetches
+                    .fail(tab, crate::tab_fetches::Kept::Rows, app.last_tick);
             } else {
-                app.fetch_failures.insert(tab, err_msg.clone());
+                let reason = err_msg.clone();
+                app.tab_fetches.fail(
+                    tab,
+                    crate::tab_fetches::Kept::Nothing { reason },
+                    app.last_tick,
+                );
                 if !is_on_a_card {
                     app.show_cli_error(err_msg);
                 }
@@ -938,6 +879,11 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::CommandCompleted(_, Err(err)) => {
             app.show_cli_error(err);
         }
+        Event::RefreshAfterMutation(tab) => {
+            if let Some(client) = app.gitlab_client.clone() {
+                refetch_tab(app, &client, tab, tx, fx);
+            }
+        }
         Event::Notice(msg) => {
             app.show_notice(msg);
         }
@@ -964,6 +910,25 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
     }
 }
 
+/// Refetches `tab` after a mutation. A Jobs refetch that waits for the
+/// pipeline opening in flight is marked in `App::opening_pipeline`
+/// instead, and begins once the opening's reply is applied.
+fn refetch_tab(
+    app: &mut App,
+    client: &crate::domain::client::GitlabClient,
+    tab: app::Tab,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    if app.waits_for_pipeline_opening(tab) {
+        if let Some(opening) = app.opening_pipeline.as_mut() {
+            opening.refetch_jobs = true;
+        }
+        return;
+    }
+    crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);
+}
+
 /// Refetches `tab`, and the open diff, which a successful mutation may have
 /// changed.
 fn refetch_after_mutation(
@@ -973,15 +938,7 @@ fn refetch_after_mutation(
     fx: &mut Effects,
 ) {
     if let Some(client) = app.gitlab_client.clone() {
-        app.start_loading_tab(tab);
-        spawn_refresh_active_tab(
-            fx,
-            &client.muted(),
-            &app.scope,
-            app.requested_state_queries(),
-            tab,
-            app.scoped_sender(tx.clone()),
-        );
+        refetch_tab(app, &client.muted(), tab, tx, fx);
     }
     let (Some((project_context, mr_iid)), Some(client)) = (
         app.diff_view().map(|d| (d.project_path.clone(), d.mr_iid)),

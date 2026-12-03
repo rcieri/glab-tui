@@ -8,6 +8,8 @@
 //! * `raw_api` (`<program> api [-X <method>] [--input -] <endpoint>`) runs
 //!   through `subprocess::output`.
 //! * `open_url` runs `git web--browse` (logged, no timeout or rate-limit slot).
+//! * `open_with_cli` has the CLI open a page itself, with the backend's web
+//!   flag (`-w` for glab, `--web` for gh).
 //! * `CliRunner::git()` builds the runner for `git`; each backend holds one in
 //!   its `cli` field.
 
@@ -235,6 +237,23 @@ impl CliRunner {
                 Err(e)
             }
         }
+    }
+
+    /// `<subcommand> [-R <project>] <web_flag>`, logged under `label`. An
+    /// empty `project` leaves out `-R`.
+    pub(crate) async fn open_with_cli(
+        &self,
+        subcommand: &[&str],
+        project: &str,
+        web_flag: &str,
+        label: &str,
+    ) -> Result<()> {
+        let mut args = subcommand.to_vec();
+        if !project.is_empty() {
+            args.extend(["-R", project]);
+        }
+        args.push(web_flag);
+        self.run(&args, label).await.map(|_| ())
     }
 
     /// Opens `url` in the user's browser via `git web--browse`, logged under

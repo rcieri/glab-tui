@@ -735,16 +735,6 @@ impl GhBackend {
             .with_context(|| format!("parsing the commit ids of PR #{pr_number}"))?;
         diff_pr_in_checkout(self.cli.tx(), &checkout, pr_number, &commits).await
     }
-
-    /// `gh <subcommand> [-R <project>] --web`.
-    async fn open_with_gh(&self, subcommand: &[&str], project: &str, label: &str) -> Result<()> {
-        let mut args = subcommand.to_vec();
-        if !project.is_empty() {
-            args.extend(["-R", project]);
-        }
-        args.push("--web");
-        self.cli.run(&args, label).await.map(|_| ())
-    }
 }
 
 /// Marker GitHub puts in the error when a PR's diff exceeds the 20,000 lines
@@ -4655,17 +4645,20 @@ impl Backend for GhBackend {
                 id,
             } => {
                 return self
-                    .open_with_gh(&[view_subcommand(entity), "view", id], project, label)
+                    .cli
+                    .open_with_cli(&[view_subcommand(entity), "view", id], project, label)
                     .await;
             }
             WebTarget::Pipeline { project, id } => {
                 return self
-                    .open_with_gh(&["run", "view", id], project, label)
+                    .cli
+                    .open_with_cli(&["run", "view", id], project, label)
                     .await;
             }
             WebTarget::Workflow { project, workflow } => {
                 return self
-                    .open_with_gh(&["workflow", "view", workflow], project, label)
+                    .cli
+                    .open_with_cli(&["workflow", "view", workflow], project, label)
                     .await;
             }
             WebTarget::Milestone { project, milestone } => {

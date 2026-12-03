@@ -3672,12 +3672,10 @@ impl Backend for GlabBackend {
                 entity,
                 id,
             } => {
-                let mut args = vec![view_subcommand(entity), "view", id];
-                if !project.is_empty() {
-                    args.extend(["-R", project]);
-                }
-                args.push("-w");
-                return self.cli.run(&args, label).await.map(|_| ());
+                return self
+                    .cli
+                    .open_with_cli(&[view_subcommand(entity), "view", id], project, label)
+                    .await;
             }
             // Opened by URL: `glab ci view` refuses to run without a
             // terminal, even with `-w`.
@@ -3693,9 +3691,8 @@ impl Backend for GlabBackend {
             WebTarget::Workflow { project, workflow } => {
                 return self
                     .cli
-                    .run(&["ci", "view", workflow, "-R", project, "-w"], label)
-                    .await
-                    .map(|_| ());
+                    .open_with_cli(&["ci", "view", workflow], project, label)
+                    .await;
             }
             WebTarget::Milestone { milestone, .. } => milestone
                 .web_url

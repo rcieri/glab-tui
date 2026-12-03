@@ -1,4 +1,5 @@
 use super::bounded_output::{CapturedStdout, output_bounded};
+use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::logged_command::LoggedCommand;
 use super::{
@@ -32,19 +33,6 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
-
-fn strip_ats(s: &str) -> String {
-    if s.is_empty() {
-        return s.to_string();
-    }
-    s.split(',')
-        .map(|a| a.trim().trim_start_matches('@').to_string())
-        .collect::<Vec<_>>()
-        .join(",")
-}
-fn normalize_labels(s: &str) -> String {
-    s.replace(", ", ",")
-}
 
 #[derive(Deserialize)]
 struct GhRepo {
@@ -5362,15 +5350,6 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_ats() {
-        assert_eq!(strip_ats(""), "");
-        assert_eq!(strip_ats("@user1"), "user1");
-        assert_eq!(strip_ats("@user1, @user2"), "user1,user2");
-        assert_eq!(strip_ats("user1, @user2, @user3"), "user1,user2,user3");
-        assert_eq!(strip_ats("user1"), "user1");
-    }
-
-    #[test]
     fn head_ref_stays_bare_when_target_is_the_local_project() {
         assert_eq!(
             qualify_head_ref("seflue/glab-tui", "seflue/glab-tui", "my-branch"),
@@ -5404,14 +5383,6 @@ mod tests {
             qualify_head_ref("seflue/glab-tui", "rcieri/glab-tui", "seflue:my-branch"),
             "seflue:my-branch"
         );
-    }
-
-    #[test]
-    fn test_normalize_labels() {
-        assert_eq!(normalize_labels(""), "");
-        assert_eq!(normalize_labels("bug, feature"), "bug,feature");
-        assert_eq!(normalize_labels("bug,feature"), "bug,feature");
-        assert_eq!(normalize_labels("bug"), "bug");
     }
 
     #[test]

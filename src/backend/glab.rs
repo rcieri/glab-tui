@@ -1,4 +1,5 @@
 use super::bounded_output::CapturedStdout;
+use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
@@ -37,19 +38,6 @@ const GITLAB_TRACE_RANGE_MAX_BYTES: usize = 500 * 1024;
 
 /// GitLab caps `per_page` at 100.
 const GITLAB_MAX_PER_PAGE: usize = 100;
-
-fn strip_ats(s: &str) -> String {
-    if s.is_empty() {
-        return s.to_string();
-    }
-    s.split(',')
-        .map(|a| a.trim().trim_start_matches('@').to_string())
-        .collect::<Vec<_>>()
-        .join(",")
-}
-fn normalize_labels(s: &str) -> String {
-    s.replace(", ", ",")
-}
 
 fn parse_glab_issue(raw: &str) -> Result<Issue> {
     Ok(serde_json::from_str(raw)?)
@@ -3684,12 +3672,15 @@ impl Backend for GlabBackend {
                 entity,
                 id,
             } => {
-                let mut args = vec![view_subcommand(entity), "view", id];
-                if !project.is_empty() {
-                    args.extend(["-R", project]);
-                }
-                args.push("-w");
-                return self.cli.run(&args, label).await.map(|_| ());
+                return self
+                    .cli
+                    .open_with_cli(
+                        &[view_subcommand(entity), "view", id],
+                        project,
+                        WEB_FLAG,
+                        label,
+                    )
+                    .await;
             }
             // Opened by URL: `glab ci view` refuses to run without a
             // terminal, even with `-w`.
@@ -3705,9 +3696,8 @@ impl Backend for GlabBackend {
             WebTarget::Workflow { project, workflow } => {
                 return self
                     .cli
-                    .run(&["ci", "view", workflow, "-R", project, "-w"], label)
-                    .await
-                    .map(|_| ());
+                    .open_with_cli(&["ci", "view", workflow], project, WEB_FLAG, label)
+                    .await;
             }
             WebTarget::Milestone { milestone, .. } => milestone
                 .web_url
@@ -3744,6 +3734,9 @@ impl Backend for GlabBackend {
         self.cli.open_url(&url, label).await
     }
 }
+
+/// The flag that has a `glab … view` subcommand open the page in the browser.
+const WEB_FLAG: &str = "-w";
 
 fn view_subcommand(entity: ViewEntity) -> &'static str {
     match entity {
@@ -4382,23 +4375,6 @@ mod tests {
             .collect();
 
         assert_eq!(merged, vec![1, 2, 3, 4]);
-    }
-
-    #[test]
-    fn test_strip_ats() {
-        assert_eq!(strip_ats(""), "");
-        assert_eq!(strip_ats("@user1"), "user1");
-        assert_eq!(strip_ats("@user1, @user2"), "user1,user2");
-        assert_eq!(strip_ats("user1, @user2, @user3"), "user1,user2,user3");
-        assert_eq!(strip_ats("user1"), "user1");
-    }
-
-    #[test]
-    fn test_normalize_labels() {
-        assert_eq!(normalize_labels(""), "");
-        assert_eq!(normalize_labels("bug, feature"), "bug,feature");
-        assert_eq!(normalize_labels("bug,feature"), "bug,feature");
-        assert_eq!(normalize_labels("bug"), "bug");
     }
 
     #[test]

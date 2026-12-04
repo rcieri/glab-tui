@@ -1,4 +1,5 @@
 use super::bounded_output::{CapturedStdout, output_bounded};
+use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::logged_command::LoggedCommand;
 use super::{
@@ -32,19 +33,6 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
-
-fn strip_ats(s: &str) -> String {
-    if s.is_empty() {
-        return s.to_string();
-    }
-    s.split(',')
-        .map(|a| a.trim().trim_start_matches('@').to_string())
-        .collect::<Vec<_>>()
-        .join(",")
-}
-fn normalize_labels(s: &str) -> String {
-    s.replace(", ", ",")
-}
 
 #[derive(Deserialize)]
 struct GhRepo {
@@ -746,16 +734,6 @@ impl GhBackend {
         let commits: PrDiffCommits = serde_json::from_str(&raw)
             .with_context(|| format!("parsing the commit ids of PR #{pr_number}"))?;
         diff_pr_in_checkout(self.cli.tx(), &checkout, pr_number, &commits).await
-    }
-
-    /// `gh <subcommand> [-R <project>] --web`.
-    async fn open_with_gh(&self, subcommand: &[&str], project: &str, label: &str) -> Result<()> {
-        let mut args = subcommand.to_vec();
-        if !project.is_empty() {
-            args.extend(["-R", project]);
-        }
-        args.push("--web");
-        self.cli.run(&args, label).await.map(|_| ())
     }
 }
 
@@ -4667,17 +4645,25 @@ impl Backend for GhBackend {
                 id,
             } => {
                 return self
-                    .open_with_gh(&[view_subcommand(entity), "view", id], project, label)
+                    .cli
+                    .open_with_cli(
+                        &[view_subcommand(entity), "view", id],
+                        project,
+                        WEB_FLAG,
+                        label,
+                    )
                     .await;
             }
             WebTarget::Pipeline { project, id } => {
                 return self
-                    .open_with_gh(&["run", "view", id], project, label)
+                    .cli
+                    .open_with_cli(&["run", "view", id], project, WEB_FLAG, label)
                     .await;
             }
             WebTarget::Workflow { project, workflow } => {
                 return self
-                    .open_with_gh(&["workflow", "view", workflow], project, label)
+                    .cli
+                    .open_with_cli(&["workflow", "view", workflow], project, WEB_FLAG, label)
                     .await;
             }
             WebTarget::Milestone { project, milestone } => {
@@ -4696,6 +4682,9 @@ impl Backend for GhBackend {
         self.cli.open_url(&url, label).await
     }
 }
+
+/// The flag that has a `gh … view` subcommand open the page in the browser.
+const WEB_FLAG: &str = "--web";
 
 fn view_subcommand(entity: ViewEntity) -> &'static str {
     match entity {
@@ -5362,15 +5351,6 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_ats() {
-        assert_eq!(strip_ats(""), "");
-        assert_eq!(strip_ats("@user1"), "user1");
-        assert_eq!(strip_ats("@user1, @user2"), "user1,user2");
-        assert_eq!(strip_ats("user1, @user2, @user3"), "user1,user2,user3");
-        assert_eq!(strip_ats("user1"), "user1");
-    }
-
-    #[test]
     fn head_ref_stays_bare_when_target_is_the_local_project() {
         assert_eq!(
             qualify_head_ref("seflue/glab-tui", "seflue/glab-tui", "my-branch"),
@@ -5404,14 +5384,6 @@ mod tests {
             qualify_head_ref("seflue/glab-tui", "rcieri/glab-tui", "seflue:my-branch"),
             "seflue:my-branch"
         );
-    }
-
-    #[test]
-    fn test_normalize_labels() {
-        assert_eq!(normalize_labels(""), "");
-        assert_eq!(normalize_labels("bug, feature"), "bug,feature");
-        assert_eq!(normalize_labels("bug,feature"), "bug,feature");
-        assert_eq!(normalize_labels("bug"), "bug");
     }
 
     #[test]

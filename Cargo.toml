@@ -89,3 +89,12 @@ assets = [
     ["target/release/glab-tui", "usr/bin/", "755"],
     ["README.md", "usr/share/doc/glab-tui/README.md", "644"],
 ]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/glab-tui", dest = "/usr/bin/glab-tui", mode = "755" },
+    { source = "README.md", dest = "/usr/share/doc/glab-tui/README.md", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+git = "*"

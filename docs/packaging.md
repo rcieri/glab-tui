@@ -52,3 +52,68 @@ package() {
   install -Dm755 "${srcdir}/glab-tui" "${pkgdir}/usr/bin/glab-tui"
 }
 ```
+
+### Reference: Alpine Linux `APKBUILD`
+
+```sh
+pkgname=glab-tui
+pkgver=0.9.5
+pkgrel=0
+pkgdesc="Terminal user interface for GitLab and GitHub"
+url="https://github.com/rcieri/glab-tui"
+arch="all"
+license="MIT"
+depends="git"
+makedepends="cargo cargo-auditable"
+source="$pkgname-$pkgver.tar.gz::https://github.com/rcieri/glab-tui/archive/refs/tags/v$pkgver.tar.gz"
+
+prepare() {
+	default_prepare
+	cargo fetch --target="$CTARGET" --locked
+}
+
+build() {
+	cargo auditable build --release --frozen
+}
+
+check() {
+	cargo test --lib --frozen
+}
+
+package() {
+	install -Dm755 target/release/glab-tui "$pkgdir"/usr/bin/glab-tui
+}
+```
+
+### Reference: Chocolatey (`glab-tui.nuspec` + `tools/chocolateyinstall.ps1`)
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>glab-tui</id>
+    <version>0.9.5</version>
+    <title>glab-tui</title>
+    <authors>rcieri</authors>
+    <projectUrl>https://github.com/rcieri/glab-tui</projectUrl>
+    <licenseUrl>https://github.com/rcieri/glab-tui/blob/main/LICENSE</licenseUrl>
+    <tags>git gitlab github tui cli</tags>
+    <summary>A terminal user interface for GitLab and GitHub</summary>
+    <description>A terminal user interface for managing GitLab and GitHub repositories.</description>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>
+```
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$toolsDir = "$(Split-Path -Parent $MyInvocation.MyCommand.Definition)"
+Install-ChocolateyZipPackage `
+  -PackageName 'glab-tui' `
+  -Url64bit 'https://github.com/rcieri/glab-tui/releases/download/v0.9.5/glab-tui-windows-amd64.zip' `
+  -Checksum64 '44bb07f7de485266e5b4a71d58547951a59ac54c429c6810bb7a2dfa65c150e7' `
+  -ChecksumType64 'sha256' `
+  -UnzipLocation $toolsDir
+```

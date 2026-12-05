@@ -27,6 +27,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
   - [Package Manager](#package-manager)
   - [From source](#from-source)
   - [With cargo install (from crates.io)](#with-cargo-install-from-cratesio)
+  - [With cargo binstall (prebuilt binaries)](#with-cargo-binstall-prebuilt-binaries)
   - [Install script (Linux / macOS)](#install-script-linux--macos)
   - [Install script (Windows)](#install-script-windows)
   - [Docker](#docker)
@@ -148,6 +149,7 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 | Package Manager / Channel | Installation Command |
 |---|---|
 | **Crates.io** | `cargo install glab-tui-crate` |
+| **cargo-binstall** | `cargo binstall glab-tui-crate` |
 | **GitHub Releases (Binaries)** | Manual / Self-update (`glab-tui -u`) |
 | **Homebrew** | `brew install rcieri/glab-tui/glab-tui` |
 | **Scoop (Windows)** | `scoop install glab-tui` |
@@ -184,6 +186,14 @@ cargo install glab-tui-crate
 ```sh
 cargo install --path .
 ```
+
+### With `cargo binstall` (prebuilt binaries)
+
+```sh
+cargo binstall glab-tui-crate
+```
+
+Downloads the prebuilt release binary for your target from GitHub Releases (Linux GNU/musl `x86_64`/`aarch64`, macOS `x86_64`/`arm64`, Windows `x86_64`) without compiling from source, falling back to `cargo install` on other targets.
 
 ### Install script (Linux / macOS)
 

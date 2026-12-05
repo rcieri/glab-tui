@@ -447,6 +447,17 @@ pub trait MrOps: Send + Sync {
     async fn get_mr(&self, project: &str, iid: u64) -> Result<MergeRequest>;
 
     async fn get_mr_diff(&self, project: &str, iid: u64) -> Result<String>;
+    /// Adds a worktree at `worktree` with the head commit of MR/PR `iid`
+    /// checked out detached, fetching that commit into `checkout` first when
+    /// it lacks it. Leaves the branch, index and working tree of `checkout`
+    /// alone.
+    async fn add_mr_worktree(
+        &self,
+        project: &str,
+        iid: u64,
+        checkout: &str,
+        worktree: &str,
+    ) -> Result<()>;
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn reopen_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn delete_mr(&self, project: &str, iid: u64) -> Result<()>;

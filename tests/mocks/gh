@@ -225,7 +225,7 @@ fi
 
 # Pull requests. MOCK_GH_PR_DIFF_ERROR makes `pr diff` fail the way GitHub
 # does: `too_large` for a diff over 20,000 lines, `not_found` otherwise.
-# MOCK_GH_BASE_OID / MOCK_GH_HEAD_OID answer the commit-id lookup.
+# MOCK_GH_BASE_OID / MOCK_GH_HEAD_OID answer the commit-id lookups.
 if [[ "$1" == "pr" && "$2" == "diff" ]]; then
     case "$MOCK_GH_PR_DIFF_ERROR" in
         too_large)
@@ -243,6 +243,10 @@ if [[ "$1" == "pr" && "$2" == "diff" ]]; then
 fi
 if [[ "$1" == "pr" && "$2" == "view" && "$*" == *"baseRefOid,headRefOid"* ]]; then
     printf '{"baseRefOid":"%s","headRefOid":"%s"}\n' "$MOCK_GH_BASE_OID" "$MOCK_GH_HEAD_OID"
+    exit 0
+fi
+if [[ "$1" == "pr" && "$2" == "view" && "$*" == *" --json headRefOid" ]]; then
+    printf '{"headRefOid":"%s"}\n' "$MOCK_GH_HEAD_OID"
     exit 0
 fi
 

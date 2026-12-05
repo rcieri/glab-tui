@@ -44,7 +44,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Unsubscribe from a todo's issue/MR | `glab issue\|mr unsubscribe <iid> -R <project>` |
 | Revoke MR approval | `glab mr revoke <iid> -R <repo>` |
 | Rebase MR | `glab mr rebase <iid> -R <repo>` |
-| MR diff refs (review anchors) | `glab mr view <iid> --output json -R <repo>` (`diff_refs`) |
+| MR diff refs (review anchors, MR worktree head) | `glab mr view <iid> --output json -R <repo>` (`diff_refs`) |
 | Review summary note | `glab mr note create <iid> -R <repo> -m <body>` |
 | Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
 | Resolve/reopen review thread | `glab mr note resolve\|reopen <discussion-id> <iid> -R <repo>` |
@@ -91,6 +91,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Get single PR | `gh pr view <iid> --json ... -R <repo>` | N/A |
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
 | Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
+| Add MR/PR worktree | `gh pr view <iid> -R <repo> --json headRefOid` (GitLab: `diff_refs`), then `git fetch --no-tags origin pull/<iid>/head` (`refs/merge-requests/<iid>/head`) when missing and `git worktree add --detach` | N/A |
 | PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
 | Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId` | Single call. PR runs carry the head branch |
 | List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |

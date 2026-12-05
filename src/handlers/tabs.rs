@@ -1437,6 +1437,20 @@ pub fn handle_active_tab_key(
                         _ if app
                             .config
                             .keybindings
+                            .matches(Action::MrsAddWorktree, key_event) =>
+                        {
+                            let project = if !mr.project_path.is_empty() {
+                                mr.project_path.clone()
+                            } else {
+                                app.scope.as_str().to_string()
+                            };
+                            crate::handlers::diff_view::spawn_add_mr_worktree(
+                                app, project, mr_iid, tx, fx,
+                            );
+                        }
+                        _ if app
+                            .config
+                            .keybindings
                             .matches(Action::MrsViewRelatedPipelines, key_event) =>
                         {
                             let pipe_id = mr.head_pipeline.as_ref().map(|p| p.id()).or_else(|| {

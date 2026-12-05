@@ -6,6 +6,7 @@ use crate::keybinding::{KeyPress, is_shortcut};
 use crate::keymap::{Action, KeyContext};
 use crate::{app, handlers};
 use crossterm::event::KeyCode;
+use std::path::{Path, PathBuf};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// Runs a review mutation in the background and reports its outcome on the
@@ -48,6 +49,78 @@ pub(crate) fn post_review_comment(
                 std::slice::from_ref(&comment),
             )
             .await
+    });
+}
+
+/// The local file under the diff cursor and the line to open it at: in the
+/// MR/PR's worktree once one was added, else in the project's checkout.
+fn local_file_at_cursor(
+    app: &App,
+    diff_view: &crate::app::DiffView,
+) -> Result<(PathBuf, Option<u32>), String> {
+    let (file, line) = diff_view
+        .cursor_file_position()
+        .ok_or_else(|| "there is no file under the cursor".to_string())?;
+    let checkout = crate::local_checkout::for_project(&app.scope, &diff_view.project_path)?;
+    let root =
+        crate::local_checkout::mr_files_root(Path::new(&checkout), app.kind(), diff_view.mr_iid);
+    let path = root.join(&file);
+    if !path.is_file() {
+        return Err(format!("{file} is not in {}", root.display()));
+    }
+    Ok((path, line))
+}
+
+/// Adds a worktree with the head of MR/PR `iid` of `project` beside the
+/// project's checkout, in the background. Refuses at once when there is no
+/// checkout or the worktree's path is taken.
+pub(crate) fn spawn_add_mr_worktree(
+    app: &mut App,
+    project: String,
+    iid: u64,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let kind = app.kind();
+    let reference = format!(
+        "{} {}{iid}",
+        kind.term("mr_short"),
+        kind.mr_reference_prefix()
+    );
+    let paths = crate::local_checkout::for_project(&app.scope, &project).and_then(|checkout| {
+        let worktree = crate::local_checkout::mr_worktree_path(Path::new(&checkout), kind, iid)
+            .ok_or_else(|| format!("{checkout} has no directory name to name a worktree after"))?;
+        if worktree.exists() {
+            return Err(format!("{} already exists", worktree.display()));
+        }
+        Ok((checkout, worktree.to_string_lossy().into_owned()))
+    });
+    let (checkout, worktree) = match paths {
+        Ok(paths) => paths,
+        Err(reason) => {
+            app.show_error(format!("Cannot add a worktree for {reference}: {reason}"));
+            return;
+        }
+    };
+    app.show_notice(format!("Adding a worktree for {reference}..."));
+    let tx = tx.clone();
+    fx.spawn(async move {
+        let event = match client
+            .add_mr_worktree(&project, iid, &checkout, &worktree)
+            .await
+        {
+            Ok(()) => Event::Notice(format!("Checked out {reference} in {worktree}")),
+            Err(error) => Event::CommandCompleted(
+                app::Tab::MergeRequests,
+                Err(format!(
+                    "Could not add a worktree for {reference}: {error:#}"
+                )),
+            ),
+        };
+        let _ = tx.send(event);
     });
 }
 
@@ -608,6 +681,23 @@ pub fn handle_key(
                 diff_view.selection_end = None;
             }
             app.push_modal(crate::app::Modal::Diff(diff_view));
+        }
+        Some(Action::DiffOpenInEditor) => {
+            let file = local_file_at_cursor(app, &diff_view);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+            match file {
+                Ok((path, line)) => {
+                    app.show_notice(format!("Opening {} in $EDITOR...", path.display()));
+                    fx.suspend(ForegroundJob::OpenFile { path, line });
+                }
+                Err(reason) => app.show_error(format!("Cannot open the file: {reason}")),
+            }
+        }
+        Some(Action::DiffAddWorktree) => {
+            let project = diff_view.project_path.clone();
+            let mr_iid = diff_view.mr_iid;
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+            spawn_add_mr_worktree(app, project, mr_iid, tx, fx);
         }
         _ => {
             app.push_modal(crate::app::Modal::Diff(diff_view));

@@ -52,6 +52,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 * [src/config.rs](src/config.rs): Config, theme, and icons system. Defines `Config`, `Theme`, `ThemeOverrides`, `Icons`. `Config::keybindings` is a `keymap::Keymap`.
     * [config/layout.rs](src/config/layout.rs): `LayoutConfig` (`[layout]`: ordered `tabs`, navigation, preview placement/size, terminal pane and their thresholds), `PreviewPlacement`, `PaneSize` (`"auto"`, cells or `"35%"`), `LayoutConfig::tab_order` / `set_tab_order` / `diff_from`, and `migrate_legacy_keys`, which moves the deprecated `disabled_tabs` and `[ui]` keys of one file into its `[layout]` before the files are merged. A bad `[layout]` value is never an error: `drop_invalid_values` removes each value its key cannot hold (checked one key at a time, so that key keeps its default) and each `tabs` name that is no tab from one file before the merge, `Config::load` keeps the `ConfigProblem`s in `LayoutConfig::problems`, and `App::report_config_problems` logs them in the Terminal tab.
 * [src/keymap.rs](src/keymap.rs): The action registry (`Action`, `ActionSpec`, `ACTIONS`, `KeyContext`, `Support`) and `Keymap`, the per-action keys read from `[keybindings.<table>]`. See Keybinding System below.
+* [src/local_checkout.rs](src/local_checkout.rs): where a project's files are on disk; see its module doc.
 * [src/column_order.rs](src/column_order.rs): the user's column order; see its module doc.
 * [src/configure_view.rs](src/configure_view.rs): `ConfigureRow` / `ConfigureSection` / `configure_rows`, the Configure View's rows in display order, plus `LayoutSetting` (the LAYOUT section's values and steps) and `toggle_tab` / `move_tab` for the TABS section.
 * [src/event.rs](src/event.rs): Defines the `Event` enum and the async `EventHandler` using `tokio::sync::mpsc`.
@@ -64,7 +65,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
     * [cli_runner.rs](src/backend/cli_runner.rs): `CliRunner`, the shared `glab`/`gh`/`git` command runner with Terminal logging and rate-limit retry; see its module doc.
     * [cli_args.rs](src/backend/cli_args.rs): `strip_ats` and `normalize_labels`, the list values both backends pass to their CLI.
     * [capabilities.rs](src/backend/capabilities.rs): `Capabilities`, the bitflags of what a backend can do in a scope; see its module doc.
-    * [local_git.rs](src/backend/local_git.rs): `list_branches` / `list_tags` of the working checkout, behind `RepoOps::list_local_branches` / `list_local_tags` (the edit menu's branch and tag selectors).
+    * [local_git.rs](src/backend/local_git.rs): `list_branches` / `list_tags` of the working checkout (the edit menu's branch and tag selectors), and the `git -C` calls in a clone (`run_git_command`, `add_detached_worktree` behind `MrOps::add_mr_worktree`).
     * [glab.rs](src/backend/glab.rs): `GlabBackend` — shells out to `glab` CLI.
     * [gh.rs](src/backend/gh.rs): `GhBackend` — shells out to `gh` CLI.
 * [src/domain/](src/domain/): Domain models and top-level API functions.

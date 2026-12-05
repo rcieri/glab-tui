@@ -1,8 +1,16 @@
-//! Reads of the checkout glab-tui runs in, shared by both backends.
+//! Local `git` calls shared by both backends: reads of the checkout glab-tui
+//! runs in, and calls in another checkout (`git -C`) that never prompt and
+//! are logged to the Terminal tab like every `glab`/`gh` call.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use tokio::process::Command;
+use tokio::sync::mpsc::UnboundedSender;
 
+use super::bounded_output::{CapturedStdout, output_bounded};
 use super::cli_runner::CliRunner;
+use super::logged_command::LoggedCommand;
+use crate::command_log::{Invocation, Program};
+use crate::event::Event;
 
 pub(crate) async fn list_branches(cli: &CliRunner) -> Result<Vec<String>> {
     let raw = cli
@@ -35,6 +43,96 @@ fn distinct_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     names
 }
 
+/// A full SHA-1 or SHA-256 object name. Anything else is refused before it
+/// reaches a git command line, where it could be read as an option.
+pub(crate) fn is_object_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// `git -C <checkout>` that can never prompt: the TUI owns the terminal.
+fn git_in(checkout: &str) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(checkout)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null());
+    command
+}
+
+pub(crate) async fn has_commit(checkout: &str, oid: &str) -> bool {
+    git_in(checkout)
+        .args(["cat-file", "-e", &format!("{oid}^{{commit}}")])
+        .output()
+        .await
+        .is_ok_and(|output| output.status.success())
+}
+
+pub(crate) async fn run_git_command(
+    tx: Option<&UnboundedSender<Event>>,
+    checkout: &str,
+    args: &[&str],
+    desc: &str,
+    max_stdout_bytes: Option<usize>,
+) -> Result<CapturedStdout> {
+    let git_args: Vec<&str> = ["-C", checkout]
+        .into_iter()
+        .chain(args.iter().copied())
+        .collect();
+    let logged = LoggedCommand::start(desc, Invocation::new(Program::Git, &git_args));
+    let output = output_bounded(git_in(checkout).args(args), max_stdout_bytes)
+        .await
+        .with_context(|| format!("Failed to execute: {}", logged.command_line()))?;
+    if output.succeeded() {
+        logged.finish(tx, "Success".to_string(), output.child_output());
+        Ok(output.stdout)
+    } else {
+        let child_output = output.child_output();
+        let reason = logged.failure_reason(&child_output);
+        logged.finish(tx, format!("Failed: {reason}"), child_output);
+        anyhow::bail!("git command failed: {reason}")
+    }
+}
+
+/// Adds a worktree at `worktree` with `head`, an MR/PR head commit, checked
+/// out detached. The commit is fetched from `origin`'s `head_ref` only when
+/// `checkout` lacks it. A fetch without a destination ref writes nothing but
+/// `FETCH_HEAD`, and the new worktree has its own `HEAD` and index, so the
+/// branches, index and working tree of `checkout` are left as they were.
+pub(crate) async fn add_detached_worktree(
+    tx: Option<&UnboundedSender<Event>>,
+    checkout: &str,
+    head_ref: &str,
+    head: &str,
+    worktree: &str,
+) -> Result<()> {
+    if !is_object_id(head) {
+        anyhow::bail!("unexpected head commit id {head:?}");
+    }
+    if !has_commit(checkout, head).await {
+        run_git_command(
+            tx,
+            checkout,
+            &["fetch", "--no-tags", "origin", head_ref],
+            "Fetching Head Commit",
+            None,
+        )
+        .await?;
+        if !has_commit(checkout, head).await {
+            anyhow::bail!("origin's {head_ref} has moved past {head}; refresh and retry");
+        }
+    }
+    run_git_command(
+        tx,
+        checkout,
+        &["worktree", "add", "--detach", "--", worktree, head],
+        "Adding Worktree",
+        None,
+    )
+    .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,5 +143,143 @@ mod tests {
                    refs/remotes/origin/HEAD\nrefs/remotes/origin/main\n\
                    refs/remotes/origin/release\nrefs/remotes/upstream/other\n";
         assert_eq!(branch_names(raw), ["main", "feature/x"]);
+    }
+
+    /// Runs git in `dir` with an identity and no signing, so the developer's
+    /// global config cannot break commit creation.
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=glab-tui",
+                "-c",
+                "user.email=glab-tui@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Everything adding a worktree promises not to touch in the clone.
+    fn clone_state(clone: &std::path::Path) -> [String; 5] {
+        [
+            git(clone, &["symbolic-ref", "HEAD"]),
+            git(clone, &["for-each-ref"]),
+            git(clone, &["status", "--porcelain=v1"]),
+            git(clone, &["diff", "--cached"]),
+            git(clone, &["diff"]),
+        ]
+    }
+
+    /// A bare `origin` holding `main` and one head commit under `head_ref`,
+    /// and a clone of it with a staged and an unstaged edit, which lacks
+    /// that commit. Returns the clone and the head commit id.
+    fn clone_without_head(root: &std::path::Path, head_ref: &str) -> (std::path::PathBuf, String) {
+        let origin = root.join("origin.git");
+        let author = root.join("author");
+        let clone = root.join("clone");
+        std::fs::create_dir_all(&author).unwrap();
+        git(
+            root,
+            &[
+                "init",
+                "-q",
+                "--bare",
+                "-b",
+                "main",
+                origin.to_str().unwrap(),
+            ],
+        );
+        git(&author, &["init", "-q", "-b", "main"]);
+        git(
+            &author,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        std::fs::write(author.join("kept.txt"), "base\n").unwrap();
+        git(&author, &["add", "."]);
+        git(&author, &["commit", "-q", "-m", "base"]);
+        git(&author, &["push", "-q", "origin", "main"]);
+        std::fs::write(author.join("kept.txt"), "head\n").unwrap();
+        git(&author, &["commit", "-q", "-am", "head"]);
+        let head = git(&author, &["rev-parse", "HEAD"]).trim().to_string();
+        git(
+            &author,
+            &["push", "-q", "origin", &format!("HEAD:{head_ref}")],
+        );
+
+        git(
+            root,
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(clone.join("kept.txt"), "staged local edit\n").unwrap();
+        git(&clone, &["add", "kept.txt"]);
+        std::fs::write(clone.join("kept.txt"), "unstaged local edit\n").unwrap();
+        (clone, head)
+    }
+
+    #[tokio::test]
+    async fn worktree_of_a_github_or_gitlab_head_leaves_the_clone_untouched() {
+        for head_ref in ["refs/pull/7/head", "refs/merge-requests/7/head"] {
+            let root = tempfile::tempdir().unwrap();
+            let (clone, head) = clone_without_head(root.path(), head_ref);
+            let before = clone_state(&clone);
+            let worktree = root.path().join("clone-review-7");
+
+            add_detached_worktree(
+                None,
+                clone.to_str().unwrap(),
+                head_ref,
+                &head,
+                worktree.to_str().unwrap(),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), head);
+            assert_eq!(
+                std::fs::read_to_string(worktree.join("kept.txt")).unwrap(),
+                "head\n"
+            );
+            assert_eq!(clone_state(&clone), before, "{head_ref}");
+        }
+    }
+
+    #[tokio::test]
+    async fn worktree_is_refused_when_origin_no_longer_has_the_head() {
+        let root = tempfile::tempdir().unwrap();
+        let (clone, _head) = clone_without_head(root.path(), "refs/pull/7/head");
+        let stale = "0123456789abcdef0123456789abcdef01234567";
+        let worktree = root.path().join("clone-pr-7");
+
+        let error = add_detached_worktree(
+            None,
+            clone.to_str().unwrap(),
+            "refs/pull/7/head",
+            stale,
+            worktree.to_str().unwrap(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            format!("origin's refs/pull/7/head has moved past {stale}; refresh and retry")
+        );
+        assert!(!worktree.exists());
     }
 }

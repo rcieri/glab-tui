@@ -1,0 +1,77 @@
+//! Where a project's files are on disk. Custom commands (`RepoPath`), the
+//! diff view's open-in-editor key and the MR/PR worktree action all resolve
+//! the checkout through [`for_project`], and the worktree beside it through
+//! [`mr_worktree_path`], so they always agree on both.
+
+use crate::backend::BackendKind;
+use crate::scope::Scope;
+use std::path::{Path, PathBuf};
+
+/// Local checkout of `project`. In repository scope that is the checkout
+/// glab-tui runs in, even when `gh` points it at an upstream of the fork;
+/// in group scope it is the recently used checkout whose remote matches.
+/// Only local `git` reads, so it may run on the UI thread.
+pub fn for_project(scope: &Scope, project: &str) -> Result<String, String> {
+    if scope.is_repository() {
+        return crate::git_helpers::repo_root()
+            .ok_or_else(|| "the working directory is not inside a git checkout".to_string());
+    }
+    crate::utils::cache::find_local_checkout(project).ok_or_else(|| {
+        format!(
+            "no local checkout of {project} is known; open it once with the repository switcher"
+        )
+    })
+}
+
+/// The worktree of MR/PR `iid` beside `checkout`: `<checkout>-pr-<iid>` on
+/// GitHub, `<checkout>-mr-<iid>` on GitLab. `None` when `checkout` has no
+/// directory name to derive it from.
+pub fn mr_worktree_path(checkout: &Path, kind: BackendKind, iid: u64) -> Option<PathBuf> {
+    let name = checkout.file_name()?.to_string_lossy();
+    let short = kind.term("mr_short").to_ascii_lowercase();
+    Some(checkout.with_file_name(format!("{name}-{short}-{iid}")))
+}
+
+/// Where the files of MR/PR `iid` are opened from: its worktree once one was
+/// added (it sits at the MR/PR head), else `checkout`.
+pub fn mr_files_root(checkout: &Path, kind: BackendKind, iid: u64) -> PathBuf {
+    mr_worktree_path(checkout, kind, iid)
+        .filter(|worktree| worktree.is_dir())
+        .unwrap_or_else(|| checkout.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mr_worktree_sits_beside_the_checkout_named_after_the_host_term() {
+        let checkout = Path::new("/src/glab-tui");
+        assert_eq!(
+            mr_worktree_path(checkout, BackendKind::GitHub, 602),
+            Some(PathBuf::from("/src/glab-tui-pr-602"))
+        );
+        assert_eq!(
+            mr_worktree_path(checkout, BackendKind::GitLab, 7),
+            Some(PathBuf::from("/src/glab-tui-mr-7"))
+        );
+        assert_eq!(
+            mr_worktree_path(Path::new("/"), BackendKind::GitLab, 7),
+            None
+        );
+    }
+
+    #[test]
+    fn mr_files_come_from_the_worktree_only_once_it_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let checkout = root.path().join("repo");
+        std::fs::create_dir(&checkout).unwrap();
+
+        assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), checkout);
+
+        let worktree = root.path().join("repo-pr-3");
+        std::fs::create_dir(&worktree).unwrap();
+        assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), worktree);
+        assert_eq!(mr_files_root(&checkout, BackendKind::GitLab, 3), checkout);
+    }
+}

@@ -458,13 +458,13 @@ A commented set of ready-to-copy bindings (worktrees with `lazyworktree`, Neovim
 | `custom_keybindings.diff` (diff view) | `RepoName`, `RepoPath`, `PrNumber`, `HeadRefName`, `BaseRefName`, `Author`, `FilePath`, `LineNumber` |
 
 - The command runs through `$SHELL -c` (falling back to `sh`, or `cmd /C` on Windows) with the terminal handed over until it exits, then the TUI comes back. Every run is logged in the Terminal tab; a non-zero exit also raises an error toast. While a command has the terminal, Ctrl+C stops the command, not glab-tui.
-- `diff` bindings run from the MR/PR diff view (`D`). `FilePath` is repo-relative and `LineNumber` is the new-side line under the cursor; a removed line maps to where it was, a file-tree row to the file's first changed line. For example, to open that spot in a worktree of the PR branch:
+- `diff` bindings run from the MR/PR diff view (`D`). `FilePath` is repo-relative and `LineNumber` is the new-side line under the cursor; a removed line maps to where it was, a file-tree row to the file's first changed line. Opening that spot in `$EDITOR` is built in (`o`, see [Diff View](#diff-view)). Structural diffs are left to [difftastic](https://difftastic.wilfred.me.uk/): this binding shows the file under the cursor through `difft`, in a pager (both branches must be on `origin`, so not for an MR/PR from a fork):
 
   ```toml
   [[custom_keybindings.diff]]
-  key = "o"
-  name = "open in nvim (worktree)"
-  command = "lazyworktree create --from-pr {{.PrNumber}} --update-on-existing --exec 'nvim +{{.LineNumber}} {{.FilePath}}'"
+  key = "S"
+  name = "structural diff (difftastic)"
+  command = "cd {{.RepoPath}} && git fetch --quiet origin {{.BaseRefName}} {{.HeadRefName}} && DFT_COLOR=always GIT_PAGER='less -R' git -c diff.external=difft diff --ext-diff origin/{{.BaseRefName}}...origin/{{.HeadRefName}} -- {{.FilePath}}"
   ```
 - `background = true` runs the command without handing over the terminal: the TUI stays on screen, the command gets no input, its output is not shown, and the Terminal tab logs it when it finishes; a failure toasts its last stderr line (e.g. `lazyworktree` refusing a closed issue). Use it for commands that open their own window or pane, such as `tmux new-window` or `herdr pane split`. Background commands run in their own session without a controlling terminal, so tools that query the terminal through `/dev/tty` (lazyworktree, gh) cannot inject the reply into glab-tui as keypresses. Place new herdr panes with `--pane "$HERDR_PANE_ID"` (glab-tui's own pane): `--current` follows whichever pane is focused in the herdr UI.
 - **Bulk runs:** with issues, MRs/PRs, pipelines, jobs, or branches selected (`Space`, or `v` select mode), an `issues`/`mrs`/`pipelines`/`jobs`/`branches` binding runs once per selected item, in number/name order, within a single terminal handoff — e.g. one worktree per selected issue. A failing or refused item does not stop the others; each run is logged and one toast summarises the failures.
@@ -719,6 +719,7 @@ These two sections apply to every tab.
 | `d` | Delete selected MR (with confirmation) *(GitLab only)* | `delete_entity` |
 | `J` | Scroll description panel down | `scroll_down` |
 | `K` | Scroll description panel up | `scroll_up` |
+| *(unbound)* | Check out the selected MR/PR's head into a git worktree beside the checkout (see [Worktrees](#worktrees)) | `add_worktree` |
 
 **MR edit menu fields**
 
@@ -764,6 +765,8 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 | `c` | Add comment on current line / selection | `comment` |
 | `C` | Add comment via external `$EDITOR` | `comment_in_editor` |
 | `e` | Add code suggestion via `$EDITOR` | `suggest` |
+| `o` | Open the file under the cursor in `$EDITOR` at the cursor's line, from the MR/PR's worktree once one was added, else from the local checkout | `open_in_editor` |
+| *(unbound)* | Check out the MR/PR's head into a git worktree beside the checkout (see [Worktrees](#worktrees)) | `add_worktree` |
 | `a` | Open comment actions menu (reply, resolve, edit, delete) | `comment_actions` |
 | `T` | Review threads overview: every thread, including general and outdated ones | `review_threads` |
 | `r` | Submit review: pick Comment / Approve / Request changes / Keep as draft with `j`/`k`, move into the summary with `j` past the last verdict or `Tab`, type it (or `Ctrl+E` for `$EDITOR`) and submit. A failed submission shows its error in the dialog and keeps the drafts. On GitLab, a failure after the comments are published (the approval or the summary) leaves them posted: do not resubmit them | `submit_review` |
@@ -777,6 +780,20 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 **GitHub "Viewed" sync.** On GitHub, marks are your pull request's "Viewed" checkboxes: opening a diff loads their state alongside the diff and the comments, `m` updates GitHub in the background (rapid toggles are batched, a directory goes out in batches of up to 50 files), and a failed update reverts the mark with an error toast. Files GitHub reports as changed since you viewed them show the "changed since review" indicator and stay visible under `M`. Local marks are never uploaded on their own. When GitHub's viewed state can't be loaded (an SSO-protected organization, a token missing a scope), an error toast says so and the local marks apply. Marks made then stay local, and the next open that does load GitHub's state replaces them with it. Set `sync_viewed_files = false` to keep marks local. GitLab has no API for its "Viewed" checkboxes (they live in the browser's storage), so marks there are always local.
 
 **Review threads overview.** Inline comments only appear under a line that is still in the diff, so plain MR/PR comments and threads whose line was rebased away are otherwise invisible. Press `T` to list every thread with its status (`UNRESOLVED` / `RESOLVED`), its location (`file:line`, `GENERAL`, or `OUTDATED`), the author, an excerpt, its age and the reply count; the lower pane shows the full thread. `j`/`k` move and wrap around at either end like the other lists, `Ctrl+d`/`Ctrl+u` move half a page, `g`/`G` jump to the first/last thread, `u` narrows the list to unresolved threads, `J`/`K` scroll the thread, `Enter` jumps the diff cursor to the thread's line (or to its file when the line is gone), `a` opens the usual reply / resolve / edit / delete actions, and `Esc` closes it. Jumping to a file you marked as reviewed unfolds its directory, and if `M` was hiding it, reviewed files are shown again. On GitHub the overview also lists the PR's conversation comments and the summary of every review submitted with a body, as `GENERAL` threads ordered by creation time. A review summary carries its verdict as a badge (`APPROVED`, `CHANGES REQUESTED`, `COMMENTED`, `DISMISSED`). Neither can be replied to or resolved: `a` offers edit and delete for a conversation comment, and nothing for a review summary.
+
+**Opening a line in your editor.** `o` opens the file under the cursor at the new-side line (a removed line at the line where it was), in the editor named by `$EDITOR` / `$VISUAL`, with the terminal handed over until it exits. The line goes on the command line the way the editor reads it: `hx`, `helix`, `subl` and `zed` take `file:line`, VS Code and its forks (`code`, `codium`, `cursor`, `windsurf`) `--goto file:line`, and every other editor `+line file` (vi, Vim, Neovim, Emacs, nano, Kakoune, micro). The file comes from the local checkout (the repository glab-tui runs in, or in group scope the recently used checkout of the MR/PR's project), so its lines match the diff only when that checkout is at the MR/PR head. A file the checkout lacks is refused with a toast.
+
+<a id="worktrees"></a>**Worktrees.** Bind `add_worktree` under `[keybindings.diff]` and/or `[keybindings.mrs]` (it has no default key) to check an MR/PR's head out for other tools:
+
+```toml
+[keybindings.diff]
+add_worktree = "W"
+
+[keybindings.mrs]
+add_worktree = "W"
+```
+
+It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub or `<checkout>-mr-<number>` on GitLab, with the head commit checked out detached (`git worktree add --detach`). The commit is fetched from `origin` (`pull/<number>/head` or `refs/merge-requests/<number>/head`, forks included) only when the checkout lacks it, and the fetch writes no ref but `FETCH_HEAD`, so your current branch, index and working tree are left alone. When the path already exists the action refuses: remove the old worktree with `git worktree remove <path>` to check out a newer head. Once the worktree exists, `o` opens files from it, whose lines match the diff until the MR/PR gets new commits.
 
 ---
 
@@ -1052,6 +1069,7 @@ src/
 ├── fetch.rs         # Per-tab data-fetching dispatch
 ├── git_helpers.rs   # Git remote parsing, current branch, workflow file detection
 ├── editor.rs        # External editor integration ($EDITOR)
+├── local_checkout.rs # Where a project's files are on disk: checkout, MR/PR worktree
 ├── entity_editor.rs # Edit-menu field change logic
 ├── dashboard.rs     # Dashboard selection, person scope and what each row lists
 ├── templates.rs     # Default issue/MR/PR description templates

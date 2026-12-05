@@ -1,5 +1,7 @@
+pub(crate) mod filter_presets;
 pub(crate) mod layout;
 
+pub use filter_presets::{FilterPreset, FilterPresets, Upsert};
 pub use layout::{
     DEFAULT_PREVIEW_MIN_WIDTH, LayoutConfig, NavPosition, PaneSize, PreviewPlacement,
 };
@@ -1547,6 +1549,7 @@ pub struct Config {
     pub branches: PaneConfig,
     pub environments: PaneConfig,
     pub terminal: PaneConfig,
+    pub filter_presets: FilterPresets,
 }
 
 impl Default for Config {
@@ -1582,6 +1585,7 @@ impl Default for Config {
             branches: PaneConfig::default(),
             environments: PaneConfig::default(),
             terminal: PaneConfig::default(),
+            filter_presets: FilterPresets::default(),
         }
     }
 }
@@ -1736,6 +1740,16 @@ issue_idle_days = 14
 
 # [mrs]
 # columns = ["ID", "State", "Status", "Title", "Labels"]
+
+# Named views of a tab: search text, column filters and grouping. `F`
+# (filter_presets) switches to one, or saves the current view under a name.
+# [[filter_presets.mrs]]
+# name = "open, mine"
+# search = "fix"
+# group_by_column = "Status"
+# group_ascending = true
+# [filter_presets.mrs.column_filters]
+# State = ["opened"]
 
 # Bind keys to your own shell commands, run through $SHELL -c (gh-dash compatible;
 # `prs` is accepted for `mrs`). Template arguments per table:

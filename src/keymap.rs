@@ -210,6 +210,7 @@ registry! {
     GlobalLeaveScope => ActionSpec::new(Global, "leave_scope", &["Esc"], "Return from a project narrowed with G to its group");
     GlobalToggleNav => ActionSpec::new(Global, "toggle_nav", &["Alt+n"], "Show / hide the navigation sidebar");
     GlobalToggleTerminalPane => ActionSpec::new(Global, "toggle_terminal_pane", &["Alt+t"], "Show / hide the terminal pane");
+    GlobalFilterPresets => ActionSpec::new(Global, "filter_presets", &["F"], "Filter presets: switch the tab to a saved search, column filters and grouping, or save the current ones under a name");
     EditMenuSubmit => ActionSpec::new(EditMenu, "submit_edit", &["Ctrl+x"], "Submit active edit form");
 
     ListNextRow => ActionSpec::new(ListView, "next_row", &["j", "Down"], "Select the next row (scroll a zoomed pane)");

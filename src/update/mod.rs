@@ -1721,4 +1721,118 @@ mod tests {
         assert!(app.job_trace.is_some());
         assert!(app.job_trace_follow);
     }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            update(app, press(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+    }
+
+    fn issues_view(app: &App) -> (String, Option<Vec<String>>, Option<String>, bool) {
+        let mut states: Option<Vec<String>> = app
+            .get_column_filter(Tab::Issues, "State")
+            .map(|values| values.iter().cloned().collect());
+        if let Some(states) = states.as_mut() {
+            states.sort();
+        }
+        (
+            app.search_query.clone(),
+            states,
+            app.group_by_column.get(&Tab::Issues).cloned().flatten(),
+            app.group_ascending
+                .get(&Tab::Issues)
+                .copied()
+                .unwrap_or(true),
+        )
+    }
+
+    #[test]
+    fn a_view_saved_as_a_filter_preset_is_switched_back_to_after_a_restart() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.search_query = "crash".to_string();
+        app.set_column_filter(
+            Tab::Issues,
+            "State",
+            ["OPEN".to_string(), "CLOSED".to_string()].into(),
+        );
+        app.group_by_column
+            .insert(Tab::Issues, Some("Labels".to_string()));
+        app.group_ascending.insert(Tab::Issues, false);
+        let saved_view = issues_view(&app);
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        type_text(&mut app, "my bugs");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.has_modal());
+
+        let mut restarted = App::default();
+        restarted.config = crate::config::Config::load();
+        restarted.apply_config();
+        restarted.active_tab = Tab::Issues;
+        assert_eq!(issues_view(&restarted), (String::new(), None, None, true));
+
+        update(
+            &mut restarted,
+            press(KeyCode::Char('F'), KeyModifiers::SHIFT),
+        );
+        assert_eq!(
+            restarted.selector().map(|s| s.all_items.clone()),
+            Some(vec![
+                crate::app::SAVE_FILTER_PRESET_ITEM.to_string(),
+                "my bugs".to_string()
+            ])
+        );
+        update(&mut restarted, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut restarted, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert!(!restarted.has_modal());
+        assert_eq!(issues_view(&restarted), saved_view);
+    }
+
+    #[test]
+    fn a_name_typed_into_the_preset_filter_saves_the_view_under_it() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.search_query = "old".to_string();
+        app.save_filter_preset(Tab::Issues, "mine");
+        app.search_query = "new".to_string();
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Char('/'), KeyModifiers::NONE));
+        type_text(&mut app, "fresh");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.selector().map(|s| s.get_filtered_items()),
+            Some(vec!["+ Create \"fresh\"".to_string()])
+        );
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        let saved: Vec<(String, String)> = crate::config::Config::load()
+            .filter_presets
+            .for_tab(Tab::Issues)
+            .iter()
+            .map(|preset| (preset.name.clone(), preset.search.clone()))
+            .collect();
+        assert_eq!(
+            saved,
+            vec![
+                ("mine".to_string(), "old".to_string()),
+                ("fresh".to_string(), "new".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn the_filter_preset_key_on_a_tab_without_filters_opens_nothing() {
+        let mut app = App::default();
+        app.active_tab = Tab::Terminal;
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+
+        assert!(!app.has_modal());
+    }
 }

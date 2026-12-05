@@ -370,6 +370,19 @@ search_previous = "Ctrl+p"
 # columns = ["ID", "State", "Status", "Title", "Labels"]
 # [mrs.column_filters]
 # State = ["opened"]
+
+# Named filter presets per tab (gh-dash's prSections / issuesSections): `F`
+# switches the tab to one, or saves the current view under a name. Saving
+# writes the tab's whole list back to the file it came from (the global file
+# when no file sets it). Tabs: issues, mrs, pipelines, jobs, runners,
+# releases, todos, milestones, branches, environments.
+# [[filter_presets.mrs]]
+# name = "open, needs review"
+# search = "fix"
+# group_by_column = "Status"
+# group_ascending = true
+# [filter_presets.mrs.column_filters]
+# State = ["opened"]
 ```
 
 ### Layout
@@ -604,6 +617,7 @@ These two sections apply to every tab.
 | `Tab` / `,` | Open the Configure View (`Space` toggle, `Enter` filter by column values, `J`/`K` reorder columns and tabs) | `configure` |
 | `Alt+n` | Show / hide the navigation bar | `toggle_nav` |
 | `Alt+t` | Show / hide the terminal pane | `toggle_terminal_pane` |
+| `F` | Filter presets: switch the tab to a saved search, column filters and grouping, or save the current ones under a name (`+ Save current view as…`, or type a new name into the filter) | `filter_presets` |
 | `Esc` | Close configure popup / overlay | — |
 | `j` / `↓` | Move selection down | `list.next_row` |
 | `k` / `↑` | Move selection up | `list.previous_row` |

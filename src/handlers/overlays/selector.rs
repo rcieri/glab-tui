@@ -705,6 +705,23 @@ pub fn handle_key(
                         }
                     }
 
+                    app::SelectorPurpose::FilterPresets { tab } => {
+                        match filtered_items.get(selector.cursor_idx).map(String::as_str) {
+                            None => {}
+                            Some(app::SAVE_FILTER_PRESET_ITEM) => {
+                                app.open_text_input(app::TextInput::new(
+                                    " Save Filter Preset As ",
+                                    String::new(),
+                                    app::TextInputAction::SaveFilterPreset { tab },
+                                ));
+                            }
+                            Some(item) if item.starts_with("+ Create \"") => {
+                                app.save_filter_preset(tab, &selector.search_query);
+                            }
+                            Some(name) => app.switch_to_filter_preset(tab, name),
+                        }
+                    }
+
                     app::SelectorPurpose::CommentActions { comment_id, mr_iid } => {
                         let filtered_items = selector.get_filtered_items();
                         let mut selected_val = selector.selected_items.iter().next().cloned();

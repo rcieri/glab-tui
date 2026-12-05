@@ -65,10 +65,19 @@ fn request_bodies(session: &TestSession) -> Vec<String> {
     session.sandbox.request_bodies()
 }
 
+/// Waits for `text` and then for the frame holding it to be complete: on
+/// macOS a frame reaches the PTY in several small reads, so another cell of
+/// the same screen may not be drawn yet when `text` shows. `wait_for_screen_without`
+/// returns once a string that is never drawn is absent and the output has
+/// been quiet.
 fn wait_for_preview(session: &mut TestSession, text: &str) {
+    const NEVER_DRAWN: &str = "\u{1}";
     session
         .wait_for_screen_contains(text, 15_000)
         .unwrap_or_else(|error| panic!("the preview shows {text:?}: {error}"));
+    session
+        .wait_for_screen_without(NEVER_DRAWN, 15_000)
+        .unwrap_or_else(|error| panic!("the frame with {text:?} settles: {error}"));
 }
 
 fn row_containing(session: &TestSession, text: &str) -> String {
@@ -478,6 +487,9 @@ fn github_gists_have_neither_a_project_source_nor_a_visibility_to_change() {
     session
         .wait_for_screen_contains("Open the gist in browser", 5_000)
         .expect("the help lists the gist keys");
+    session
+        .wait_for_screen_without("\u{1}", 5_000)
+        .expect("the help frame settles");
     let help = session.emulator.get_text();
     assert!(!help.contains("repository's snippets"), "{help}");
     assert!(!help.contains("visibility"), "{help}");

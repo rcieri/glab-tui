@@ -608,7 +608,10 @@
           "html_url": {},
           "repository_url": {},
           "pull_request": {},
-          "draft": {}
+          "draft": {},
+          "type": {
+            "name": {}
+          }
         }
       }
     },
@@ -636,6 +639,11 @@
   ],
   "graphql": {
     "repository": {
+      "issueTypes": {
+        "nodes": {
+          "name": {}
+        }
+      },
       "deployments": {
         "nodes": {
           "databaseId": {},

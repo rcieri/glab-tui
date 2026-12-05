@@ -246,7 +246,22 @@ impl Tab {
                 if is_group {
                     cols.push("Project");
                 }
-                cols.extend(["ID", "State", "Title", "Assignees", "Labels", "Milestone"]);
+                cols.extend([
+                    "ID",
+                    "State",
+                    "Type",
+                    "Severity",
+                    "Title",
+                    "Assignees",
+                    "Labels",
+                    "Milestone",
+                ]);
+                if offers_epics(kind, is_group) {
+                    cols.push("Epic");
+                }
+                if !kind.is_github() {
+                    cols.push("Weight");
+                }
                 if kind.is_github() {
                     cols.push("PRs");
                 } else {
@@ -323,7 +338,11 @@ impl Tab {
                 if is_group {
                     cols.push("Project");
                 }
-                cols.extend(["ID", "State", "Title", "Labels"]);
+                cols.extend(["ID", "State"]);
+                if !kind.is_github() {
+                    cols.extend(["Type", "Severity"]);
+                }
+                cols.extend(["Title", "Labels"]);
                 if !kind.is_github() {
                     cols.push("Due Date");
                 }
@@ -664,6 +683,17 @@ pub enum SelectorPurpose {
 }
 
 impl SelectorPurpose {
+    /// Whether a search with no match offers to create the value typed. The
+    /// type, severity and epic of an issue are picked from what exists.
+    pub fn offers_new_values(&self) -> bool {
+        !matches!(
+            self,
+            SelectorPurpose::Field(
+                SelectorField::IssueType | SelectorField::Severity | SelectorField::Epic
+            )
+        )
+    }
+
     /// Whether the selector shows a filter box. A short fixed list does not.
     pub fn has_filter_bar(&self) -> bool {
         !matches!(
@@ -692,12 +722,15 @@ pub enum SelectorField {
     Tag,
     CreateFrom,
     Project,
+    IssueType,
+    Severity,
+    Epic,
     WorkflowInput(String),
 }
 
 impl SelectorField {
     /// Every variant without a payload.
-    pub const FIXED: [SelectorField; 14] = [
+    pub const FIXED: [SelectorField; 17] = [
         SelectorField::Labels,
         SelectorField::Assignees,
         SelectorField::Reviewers,
@@ -712,6 +745,9 @@ impl SelectorField {
         SelectorField::Tag,
         SelectorField::CreateFrom,
         SelectorField::Project,
+        SelectorField::IssueType,
+        SelectorField::Severity,
+        SelectorField::Epic,
     ];
 
     pub fn label(&self) -> String {
@@ -730,6 +766,9 @@ impl SelectorField {
             SelectorField::Tag => "Tag".to_string(),
             SelectorField::CreateFrom => "Create From".to_string(),
             SelectorField::Project => "Project".to_string(),
+            SelectorField::IssueType => "Type".to_string(),
+            SelectorField::Severity => "Severity".to_string(),
+            SelectorField::Epic => "Epic".to_string(),
             SelectorField::WorkflowInput(name) => format!("Input: {name}"),
         }
     }
@@ -812,7 +851,7 @@ impl Selector {
                         items.push((format!("+ Fetch {label} from API"), None));
                     }
                 }
-            } else {
+            } else if self.purpose.offers_new_values() {
                 items.push((format!("+ Create \"{query}\""), None));
             }
         }
@@ -944,6 +983,14 @@ impl Selector {
 }
 
 const COMMENT_EXCERPT_CHARS: usize = 40;
+
+/// What the column filters of the Issues tab offer for an issue without a
+/// type, a severity or an epic.
+const NO_TYPE: &str = "No Type";
+const NO_SEVERITY: &str = "None";
+const NO_EPIC: &str = "No Epic";
+/// Sorts an issue without a severity after S1 to S4 when sorting on Severity.
+const ISSUE_WITHOUT_SEVERITY_RANK: &str = "9";
 
 /// The Terminal tab's detail modal over one log entry. It follows `row`, so
 /// it keeps showing the same entry while newer ones are logged, and closes
@@ -1600,6 +1647,18 @@ pub struct DiffView {
 /// Narrowest line-number column, and what any diff under 10 000 lines gets —
 /// the width the gutter always had before it was computed at all.
 pub const MIN_LINE_NUMBER_WIDTH: usize = 4;
+
+/// Whether `kind` lists an epic for each issue in a repository or, with
+/// `is_group`, in a group or organization.
+fn offers_epics(kind: BackendKind, is_group: bool) -> bool {
+    let scope = if is_group {
+        crate::scope::Scope::Group(String::new())
+    } else {
+        crate::scope::Scope::Repository(String::new())
+    };
+    kind.capabilities(&scope)
+        .contains(Capabilities::ISSUE_EPICS)
+}
 
 /// Cells needed to print the widest line number in `lines` without pushing the
 /// separator that follows it out of column.
@@ -4605,6 +4664,13 @@ pub struct App {
     /// from `Issue::related_mrs == None` (genuinely not fetched) — only set
     /// once a `spawn_fetch_related_mrs` task is in flight.
     pub fetching_related_mrs: std::collections::HashSet<u64>,
+    /// The epics (GitHub: parent issues) the last Epic selector listed, kept
+    /// to turn the picked line back into the epic it names.
+    pub epic_choices: Vec<crate::domain::issues::EpicRef>,
+    /// Whether the Issues tab draws its issues grouped under their epics.
+    pub epic_tree: bool,
+    /// First row the epic tree drew, so scrolling survives a redraw.
+    pub epic_tree_offset: usize,
     /// Issue iid whose related-MRs fetch has been *requested* by a keypress
     /// but not yet dispatched. Set by `maybe_fetch_related_mrs`; cleared by
     /// `dispatch_pending_related_mrs_fetch` once the debounce elapses. Lets
@@ -4863,6 +4929,9 @@ impl App {
             pending_triggers: Vec::new(),
             fetching_pipelines: std::collections::HashSet::new(),
             fetching_related_mrs: std::collections::HashSet::new(),
+            epic_choices: Vec::new(),
+            epic_tree: false,
+            epic_tree_offset: 0,
             pending_related_mrs_iid: None,
             pending_related_mrs_since: None,
             fetching_mr_related_issues: std::collections::HashSet::new(),
@@ -5433,6 +5502,8 @@ impl App {
         self.pipeline_jobs.clear();
         self.fetching_pipelines.clear();
         self.fetching_related_mrs.clear();
+        self.epic_choices.clear();
+        self.epic_tree_offset = 0;
         self.pending_related_mrs_iid = None;
         self.pending_related_mrs_since = None;
         self.fetching_mr_related_issues.clear();
@@ -6829,8 +6900,8 @@ impl App {
     }
 
     /// Whether `action` can act in the current scope: a tab action needs its
-    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits need
-    /// `MANAGE_RUNNERS`.
+    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), runner edits need
+    /// `MANAGE_RUNNERS` and the epic tree needs `ISSUE_EPICS`.
     pub fn offers(&self, action: crate::keymap::Action) -> bool {
         use crate::keymap::{Action, KeyContext, UNLISTED_TAB_ACTIONS};
         let capabilities = self.capabilities();
@@ -6844,7 +6915,34 @@ impl App {
             action,
             Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription
         );
+        if action == Action::IssuesToggleEpicTree {
+            return capabilities.contains(Capabilities::ISSUE_EPICS);
+        }
         !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
+    }
+
+    /// Whether the Issues tab draws its issues under their epics: the user
+    /// turned the tree on and this host and scope have epics.
+    pub fn is_epic_tree_shown(&self) -> bool {
+        self.epic_tree && self.capabilities().contains(Capabilities::ISSUE_EPICS)
+    }
+
+    /// Switches the Issues tab between the flat table and the epic tree,
+    /// keeping the highlighted issue highlighted.
+    pub fn toggle_epic_tree(&mut self) {
+        let highlighted = self.issues.state.selected().and_then(|idx| {
+            self.filtered_issues()
+                .get(idx)
+                .map(|i| (i.project_path.clone(), i.iid))
+        });
+        self.epic_tree = !self.epic_tree;
+        self.epic_tree_offset = 0;
+        let moved_to = highlighted.and_then(|(project, iid)| {
+            self.filtered_issues()
+                .iter()
+                .position(|i| i.iid == iid && i.project_path == project)
+        });
+        self.issues.state.select(moved_to.or(Some(0)));
     }
 
     /// Table state of a tab not yet backed by a `ListTab`.
@@ -6975,7 +7073,18 @@ impl App {
     /// Mouse click on the `row`-th drawn line of the active table.
     pub fn click_active_table_row(&mut self, row: usize) {
         let job = self.selected_job().map(|job| job.id);
-        if let Some(list) = self.list_navigation_mut(self.active_tab) {
+        if self.active_tab == Tab::Issues && self.is_epic_tree_shown() {
+            let clicked = {
+                let issues = self.filtered_issues();
+                match crate::domain::issues::tree_rows(&issues).get(self.epic_tree_offset + row) {
+                    Some(crate::domain::issues::TreeRow::Issue(idx)) => Some(*idx),
+                    _ => None,
+                }
+            };
+            if clicked.is_some() {
+                self.issues.state.select(clicked);
+            }
+        } else if let Some(list) = self.list_navigation_mut(self.active_tab) {
             list.select_visible_row(row);
         } else if let Some(state) = self.legacy_table_state_mut() {
             state.select(Some(row));
@@ -7938,13 +8047,15 @@ impl App {
         query: &str,
         enabled_cols: &std::collections::HashSet<String>,
     ) -> Vec<&'a crate::domain::issues::Issue> {
-        if query.trim().is_empty() {
-            return items.iter().collect();
+        let parsed = crate::domain::issue_query::IssueQuery::parse(query);
+        let q = parsed.text.as_str();
+        if q.is_empty() {
+            return items.iter().filter(|item| parsed.accepts(item)).collect();
         }
         let matcher = &*FUZZY_MATCHER;
-        let q = query.trim();
         items
             .iter()
+            .filter(|item| parsed.accepts(item))
             .filter(|item| {
                 let mut matches = false;
                 let mut check_match = |text: &str| {
@@ -7954,6 +8065,23 @@ impl App {
                 };
                 if enabled_cols.contains("Project") && !item.project_path.is_empty() {
                     check_match(&item.project_path);
+                }
+                if enabled_cols.contains("Type")
+                    && let Some(issue_type) = &item.issue_type
+                {
+                    check_match(issue_type.name());
+                }
+                if enabled_cols.contains("Severity")
+                    && let Some(severity) = item.severity
+                {
+                    check_match(severity.label());
+                    check_match(severity.api_value());
+                }
+                if enabled_cols.contains("Epic")
+                    && let Some(epic) = &item.epic
+                {
+                    check_match(&epic.title);
+                    check_match(&epic.label('&'));
                 }
                 if enabled_cols.contains("ID") {
                     check_match(&format!("#{}", item.iid));
@@ -8016,60 +8144,8 @@ impl App {
         let mut list = Self::filter_issues_list(items, query, enabled_cols);
         if let Some(col) = group_by_column {
             list.sort_by(|a, b| {
-                let val_a = match col.as_str() {
-                    "Project" => a.project_path.clone(),
-                    "State" => a.state.clone(),
-                    "Author" => a.author.username.clone(),
-                    "Labels" => a.labels.first().cloned().unwrap_or_default(),
-                    "Milestone" => a
-                        .milestone
-                        .as_ref()
-                        .map(|m| m.title.clone())
-                        .unwrap_or_default(),
-                    "Assignees" => a
-                        .assignees
-                        .first()
-                        .map(|asg| asg.username.clone())
-                        .unwrap_or_default(),
-                    "ID" => a.iid.to_string(),
-                    "Title" => a.title.clone(),
-                    "PRs" | "MRs" | "Related PRs" | "Related MRs" => match &a.related_mrs {
-                        Some(crate::domain::issues::RelatedMrsState::Items(items))
-                            if !items.is_empty() =>
-                        {
-                            format!("{:05}", items.first().map(|r| r.iid).unwrap_or(0))
-                        }
-                        _ => String::new(),
-                    },
-                    _ => String::new(),
-                };
-                let val_b = match col.as_str() {
-                    "Project" => b.project_path.clone(),
-                    "State" => b.state.clone(),
-                    "Author" => b.author.username.clone(),
-                    "Labels" => b.labels.first().cloned().unwrap_or_default(),
-                    "Milestone" => b
-                        .milestone
-                        .as_ref()
-                        .map(|m| m.title.clone())
-                        .unwrap_or_default(),
-                    "Assignees" => b
-                        .assignees
-                        .first()
-                        .map(|asg| asg.username.clone())
-                        .unwrap_or_default(),
-                    "ID" => b.iid.to_string(),
-                    "Title" => b.title.clone(),
-                    "PRs" | "MRs" | "Related PRs" | "Related MRs" => match &b.related_mrs {
-                        Some(crate::domain::issues::RelatedMrsState::Items(items))
-                            if !items.is_empty() =>
-                        {
-                            format!("{:05}", items.first().map(|r| r.iid).unwrap_or(0))
-                        }
-                        _ => String::new(),
-                    },
-                    _ => String::new(),
-                };
+                let val_a = Self::issue_sort_key(a, col);
+                let val_b = Self::issue_sort_key(b, col);
                 let cmp = match (val_a.parse::<u64>(), val_b.parse::<u64>()) {
                     (Ok(a), Ok(b)) => a.cmp(&b),
                     _ => val_a.cmp(&val_b),
@@ -8078,6 +8154,50 @@ impl App {
             });
         }
         list
+    }
+
+    /// What the Issues tab orders `issue` by when sorted on `col`.
+    fn issue_sort_key(issue: &crate::domain::issues::Issue, col: &str) -> String {
+        match col {
+            "Project" => issue.project_path.clone(),
+            "State" => issue.state.clone(),
+            "Author" => issue.author.username.clone(),
+            "Labels" => issue.labels.first().cloned().unwrap_or_default(),
+            "Milestone" => issue
+                .milestone
+                .as_ref()
+                .map(|m| m.title.clone())
+                .unwrap_or_default(),
+            "Assignees" => issue
+                .assignees
+                .first()
+                .map(|asg| asg.username.clone())
+                .unwrap_or_default(),
+            "ID" => issue.iid.to_string(),
+            "Title" => issue.title.clone(),
+            "Type" => issue
+                .issue_type
+                .as_ref()
+                .map(|t| t.name().to_lowercase())
+                .unwrap_or_default(),
+            "Severity" => issue.severity.map_or_else(
+                || ISSUE_WITHOUT_SEVERITY_RANK.to_string(),
+                |severity| severity.label()[1..].to_string(),
+            ),
+            "Weight" => issue.weight.map(|w| w.to_string()).unwrap_or_default(),
+            "Epic" => issue
+                .epic
+                .as_ref()
+                .map(|epic| epic.title.to_lowercase())
+                .unwrap_or_default(),
+            "PRs" | "MRs" | "Related PRs" | "Related MRs" => match &issue.related_mrs {
+                Some(crate::domain::issues::RelatedMrsState::Items(items)) if !items.is_empty() => {
+                    format!("{:05}", items.first().map(|r| r.iid).unwrap_or(0))
+                }
+                _ => String::new(),
+            },
+            _ => String::new(),
+        }
     }
 
     pub fn issue_filter_values(item: &crate::domain::issues::Issue, col: &str) -> Vec<String> {
@@ -8103,6 +8223,26 @@ impl App {
             } else {
                 "CLOSED".to_string()
             }],
+            "Type" => vec![
+                item.issue_type
+                    .as_ref()
+                    .map_or_else(|| NO_TYPE.to_string(), |t| t.name().to_string()),
+            ],
+            "Severity" => vec![
+                item.severity
+                    .map_or_else(|| NO_SEVERITY.to_string(), |s| s.label().to_string()),
+            ],
+            "Weight" => item.weight.map(|w| w.to_string()).into_iter().collect(),
+            "Epic" => vec![item.epic.as_ref().map_or_else(
+                || NO_EPIC.to_string(),
+                |epic| {
+                    if epic.title.is_empty() {
+                        epic.label('&')
+                    } else {
+                        epic.title.clone()
+                    }
+                },
+            )],
             "ID" => vec![item.iid.to_string()],
             "Title" => vec![item.title.clone()],
             "Due Date" => item
@@ -8133,6 +8273,19 @@ impl App {
         }
     }
 
+    /// `list` as the Issues tab draws it: grouped under their epics while
+    /// the epic tree is shown, else as given.
+    pub fn in_view_order<'a>(
+        &self,
+        list: Vec<&'a crate::domain::issues::Issue>,
+    ) -> Vec<&'a crate::domain::issues::Issue> {
+        if self.is_epic_tree_shown() {
+            crate::domain::issues::order_by_epic(list)
+        } else {
+            list
+        }
+    }
+
     pub fn filtered_issues(&self) -> Vec<&crate::domain::issues::Issue> {
         let mut list = Self::filtered_issues_list(
             &self.issues.items,
@@ -8151,7 +8304,7 @@ impl App {
             Self::issue_filter_values,
         );
         self.retain_queue_issues(self.dashboard.queue_table, &mut list);
-        list
+        self.in_view_order(list)
     }
 
     pub fn filter_mrs_list<'a>(
@@ -8978,6 +9131,17 @@ impl App {
             selector.all_items.dedup();
         } else {
             selector.all_items = items;
+        }
+        if matches!(
+            purpose,
+            SelectorPurpose::Field(SelectorField::IssueType | SelectorField::Epic)
+        ) && let Some(current) = selector
+            .all_items
+            .iter()
+            .position(|item| selector.selected_items.contains(item))
+        {
+            selector.cursor_idx = current;
+            selector.state.select(Some(current));
         }
         selector.is_loading = false;
         true
@@ -10937,6 +11101,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         }
     }
 
@@ -10959,6 +11127,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         }
     }
 
@@ -11430,6 +11602,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         app.issues.items = vec![
             mk_issue(3, "Third"),
@@ -11471,6 +11647,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         app.issues.items = vec![mk_issue(1), mk_issue(2)];
         app.selected_issues
@@ -11574,6 +11754,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         app.issues.items = vec![mk_issue(1), mk_issue(2), mk_issue(3)];
         app.active_tab = Tab::Issues;
@@ -11604,6 +11788,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         app.issues.items = vec![
             mk(1, "Fix parser"),
@@ -11643,6 +11831,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         app.issues.items = vec![mk_issue(1), mk_issue(2)];
         app.active_tab = Tab::Issues;
@@ -15075,6 +15267,10 @@ index 123456..789012 100644
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         let i_closed = crate::domain::issues::Issue {
             iid: 2,
@@ -15094,6 +15290,10 @@ index 123456..789012 100644
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         app.issues.items = vec![i_open, i_closed];
 
@@ -15838,6 +16038,10 @@ index 123456..789012 100644
             web_url: "".to_string(),
             project_path: "group/repo-a".to_string(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
 
         let issue2 = crate::domain::issues::Issue {
@@ -15858,6 +16062,10 @@ index 123456..789012 100644
             web_url: "".to_string(),
             project_path: "group/repo-b".to_string(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
 
         app.issues.items = vec![issue1, issue2];
@@ -16132,6 +16340,10 @@ index 123456..789012 100644
                 web_url: "".to_string(),
                 project_path: "owner/repo".to_string(),
                 related_mrs: None,
+                issue_type: None,
+                severity: None,
+                weight: None,
+                epic: None,
             })
             .collect();
         app.issues.state.select(Some(0));
@@ -16567,8 +16779,9 @@ index 123456..789012 100644
                 .into_iter()
                 .collect(),
         );
-        assert!(app.move_column(Tab::Issues, "Title", false));
-        assert!(app.move_column(Tab::Issues, "Title", false));
+        for _ in 0..4 {
+            assert!(app.move_column(Tab::Issues, "Title", false));
+        }
 
         let saved = app.saved_columns(Tab::Issues).unwrap();
         assert_eq!(saved, ["Title", "ID", "State"].map(String::from));
@@ -17095,6 +17308,10 @@ index 123456..789012 100644
                 state: "opened".into(),
                 project_path: None,
             }])),
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         let issue_without_pr = Issue {
             iid: 2,
@@ -17114,6 +17331,10 @@ index 123456..789012 100644
             assignees: vec![],
             due_date: None,
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
 
         let values_with_pr = App::issue_filter_values(&issue_with_pr, "PRs");
@@ -18030,6 +18251,200 @@ index 123456..789012 100644
         assert_eq!(
             app.collect_unique_column_values(Tab::Issues, "State"),
             vec!["CLOSED".to_string(), "OPEN".to_string()]
+        );
+    }
+
+    fn classified_issue(iid: u64, extra: &str) -> Issue {
+        serde_json::from_str(&format!(
+            r#"{{"iid": {iid}, "title": "Issue {iid}", "state": "opened",
+                "updated_at": "2026-07-03T00:00:00Z", "author": {{"username": "a"}}{extra}}}"#
+        ))
+        .unwrap()
+    }
+
+    fn classified_issues() -> Vec<Issue> {
+        vec![
+            classified_issue(
+                118,
+                r#", "issue_type": "incident", "severity": "CRITICAL",
+                    "epic": {"id": 33, "iid": 12, "title": "Auth"}"#,
+            ),
+            classified_issue(
+                124,
+                r#", "issue_type": "task", "epic": {"id": 40, "iid": 15, "title": "Docs"}"#,
+            ),
+            classified_issue(125, r#", "issue_type": "issue""#),
+            classified_issue(
+                127,
+                r#", "issue_type": "issue", "epic": {"id": 33, "iid": 12, "title": "Auth"}"#,
+            ),
+        ]
+    }
+
+    fn all_columns(is_group: bool) -> std::collections::HashSet<String> {
+        Tab::Issues
+            .columns(BackendKind::GitLab, is_group)
+            .into_iter()
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn issues_offer_type_and_severity_everywhere_and_weight_on_gitlab_only() {
+        let columns = |kind, is_group| Tab::Issues.columns(kind, is_group);
+
+        for (kind, is_group) in [
+            (BackendKind::GitLab, false),
+            (BackendKind::GitLab, true),
+            (BackendKind::GitHub, false),
+            (BackendKind::GitHub, true),
+        ] {
+            assert!(columns(kind, is_group).contains(&"Type"));
+            assert!(columns(kind, is_group).contains(&"Severity"));
+        }
+        assert!(columns(BackendKind::GitLab, false).contains(&"Weight"));
+        assert!(!columns(BackendKind::GitHub, false).contains(&"Weight"));
+    }
+
+    #[test]
+    fn the_epic_column_is_absent_where_the_host_lists_no_epics() {
+        let has_epic = |kind, is_group| Tab::Issues.columns(kind, is_group).contains(&"Epic");
+
+        assert!(has_epic(BackendKind::GitLab, false));
+        assert!(has_epic(BackendKind::GitLab, true));
+        assert!(has_epic(BackendKind::GitHub, false));
+        assert!(!has_epic(BackendKind::GitHub, true));
+    }
+
+    #[test]
+    fn gitlab_shows_type_and_severity_by_default_and_github_leaves_them_to_the_popup() {
+        let gitlab = Tab::Issues.default_columns(BackendKind::GitLab, false);
+        let github = Tab::Issues.default_columns(BackendKind::GitHub, false);
+
+        assert_eq!(
+            gitlab,
+            [
+                "ID", "State", "Type", "Severity", "Title", "Labels", "Due Date"
+            ]
+        );
+        assert_eq!(github, ["ID", "State", "Title", "Labels"]);
+    }
+
+    #[test]
+    fn column_filters_offer_the_type_severity_and_epic_values() {
+        let issues = classified_issues();
+
+        let values = |col: &str| -> Vec<Vec<String>> {
+            issues
+                .iter()
+                .map(|issue| App::issue_filter_values(issue, col))
+                .collect()
+        };
+
+        assert_eq!(
+            values("Type"),
+            [["incident"], ["task"], ["issue"], ["issue"]]
+        );
+        assert_eq!(values("Severity"), [["S1"], ["None"], ["None"], ["None"]]);
+        assert_eq!(values("Epic"), [["Auth"], ["Docs"], ["No Epic"], ["Auth"]]);
+    }
+
+    #[test]
+    fn the_search_takes_type_sev_and_epic_qualifiers() {
+        let issues = classified_issues();
+        let columns = all_columns(false);
+        let found = |query: &str| -> Vec<u64> {
+            App::filter_issues_list(&issues, query, &columns)
+                .iter()
+                .map(|issue| issue.iid)
+                .collect()
+        };
+
+        assert_eq!(found("type:incident"), [118]);
+        assert_eq!(found("sev:s1"), [118]);
+        assert_eq!(found("epic:auth"), [118, 127]);
+        assert_eq!(found("epic:auth type:issue"), [127]);
+        assert_eq!(found("epic:none"), [125]);
+        assert_eq!(found("type:issue 127"), [127]);
+    }
+
+    #[test]
+    fn plain_search_words_match_the_type_severity_and_epic_columns() {
+        let issues = classified_issues();
+        let columns = all_columns(false);
+        let found = |query: &str| -> Vec<u64> {
+            App::filter_issues_list(&issues, query, &columns)
+                .iter()
+                .map(|issue| issue.iid)
+                .collect()
+        };
+
+        assert_eq!(found("incident"), [118]);
+        assert_eq!(found("critical"), [118]);
+        assert_eq!(found("Docs"), [124]);
+    }
+
+    #[test]
+    fn issues_sort_by_severity_with_the_unrated_last() {
+        let mut issues = classified_issues();
+        issues[1].severity = Some(crate::domain::issues::Severity::S3);
+        let columns = std::collections::HashMap::from([(Tab::Issues, all_columns(false))]);
+
+        let sorted: Vec<u64> =
+            App::filtered_issues_list(&issues, "", &columns, true, &Some("Severity".to_string()))
+                .iter()
+                .map(|issue| issue.iid)
+                .collect();
+
+        assert_eq!(sorted, [118, 124, 125, 127]);
+    }
+
+    #[test]
+    fn the_epic_tree_groups_the_listed_issues_and_keeps_the_highlighted_one() {
+        let mut app = App::default();
+        app.issues.items = classified_issues();
+        app.issues.state.select(Some(3));
+        let order = |app: &App| -> Vec<u64> {
+            app.filtered_issues()
+                .iter()
+                .map(|issue| issue.iid)
+                .collect()
+        };
+        assert_eq!(order(&app), [118, 124, 125, 127]);
+
+        app.toggle_epic_tree();
+
+        assert_eq!(order(&app), [118, 127, 124, 125]);
+        assert_eq!(app.issues.state.selected(), Some(1));
+        app.toggle_epic_tree();
+        assert_eq!(order(&app), [118, 124, 125, 127]);
+        assert_eq!(app.issues.state.selected(), Some(3));
+    }
+
+    #[test]
+    fn a_github_org_has_no_epic_tree() {
+        let mut app = App::default();
+        app.issues.items = classified_issues();
+        app.scope = crate::scope::Scope::Group("acme".to_string());
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.epic_tree = true;
+
+        assert!(!app.is_epic_tree_shown());
+        assert!(!app.offers(crate::keymap::Action::IssuesToggleEpicTree));
+        assert_eq!(
+            app.filtered_issues()
+                .iter()
+                .map(|i| i.iid)
+                .collect::<Vec<_>>(),
+            [118, 124, 125, 127]
         );
     }
 }

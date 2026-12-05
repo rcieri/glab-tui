@@ -14,7 +14,7 @@ pub use capabilities::Capabilities;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
-use crate::domain::issues::{Issue, RelatedMrRef};
+use crate::domain::issues::{EpicRef, Issue, IssueType, RelatedMrRef, Severity};
 use crate::domain::job_trace::{JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::{DiscussionNote, MergeRequest};
@@ -45,6 +45,12 @@ impl BackendKind {
 
     pub fn is_gitlab(self) -> bool {
         matches!(self, BackendKind::GitLab)
+    }
+
+    /// How an epic is written: `&12` on GitLab, and on GitHub the parent
+    /// issue's `#12`.
+    pub fn epic_reference_prefix(self) -> char {
+        if self.is_github() { '#' } else { '&' }
     }
 
     pub fn mr_reference_prefix(self) -> &'static str {
@@ -127,6 +133,22 @@ pub struct MergeOptions<'a> {
     pub squashes_every_merge: bool,
 }
 
+/// A change of one classification of an issue (type, severity or epic).
+/// `from` is what the issue has now, which a host that keeps the value in a
+/// label has to take off. `to` is `None` to clear it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reassign<T> {
+    pub from: Option<T>,
+    pub to: Option<T>,
+}
+
+impl<T: PartialEq> Reassign<T> {
+    /// `None` when `from` and `to` are the same, so nothing is sent.
+    pub fn between(from: Option<T>, to: Option<T>) -> Option<Self> {
+        (from != to).then_some(Self { from, to })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IssueUpdate {
     pub title: Option<String>,
@@ -139,6 +161,9 @@ pub struct IssueUpdate {
     pub due_date: Option<String>,
     pub weight: Option<String>,
     pub confidential: Option<bool>,
+    pub issue_type: Option<Reassign<IssueType>>,
+    pub severity: Option<Reassign<Severity>>,
+    pub epic: Option<Reassign<EpicRef>>,
 }
 
 impl IssueUpdate {
@@ -153,6 +178,9 @@ impl IssueUpdate {
             && self.due_date.is_none()
             && self.weight.is_none()
             && self.confidential.is_none()
+            && self.issue_type.is_none()
+            && self.severity.is_none()
+            && self.epic.is_none()
     }
 }
 
@@ -303,6 +331,12 @@ pub trait IssueOps: Send + Sync {
         per_request: usize,
     ) -> Result<Vec<Issue>>;
     async fn get_issue(&self, project: &str, iid: u64) -> Result<Issue>;
+    /// The epics `project`'s issues can join (GitLab: those of its group and
+    /// the groups above), or on GitHub the open issues that can be a parent.
+    async fn list_epics(&self, project: &str) -> Result<Vec<EpicRef>>;
+    /// The types an issue of `project` can have. On GitHub those of the
+    /// repository's Issue Types, else the standard ones kept as labels.
+    async fn list_issue_types(&self, project: &str) -> Result<Vec<IssueType>>;
 
     async fn close_issue(&self, project: &str, iid: u64) -> Result<()>;
     async fn reopen_issue(&self, project: &str, iid: u64) -> Result<()>;

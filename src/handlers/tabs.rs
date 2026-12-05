@@ -818,6 +818,50 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
     true
 }
 
+/// Opens the edit menu of the `selected_idx`-th listed issue, on the row
+/// labelled `focus` when it has one.
+fn open_issue_editor(app: &mut App, selected_idx: usize, focus: Option<&str>) {
+    let doc = {
+        let filtered = app.filtered_issues();
+        let Some(issue) = filtered.get(selected_idx) else {
+            return;
+        };
+        (
+            issue.iid,
+            issue.project_path.clone(),
+            crate::entity_editor::build_issue_edit_document(
+                issue,
+                app.is_github(),
+                app.capabilities(),
+                app.fetching_related_mrs.contains(&issue.iid),
+            ),
+        )
+    };
+    let (iid, project, doc) = doc;
+    let focused_idx = focus
+        .and_then(|label| doc.fields.iter().position(|field| field.label == label))
+        .unwrap_or(0);
+    app.open_edit_menu(crate::app::EditMenu {
+        title: format!("Edit Issue #{iid}"),
+        entity_project: project,
+        fields: doc.fields,
+        initial_fields: std::collections::HashMap::new(),
+        selected_idx: focused_idx,
+        entity_iid: iid,
+        entity_kind: crate::app::EditEntityKind::EditIssue,
+        state: {
+            let mut s = ListState::default();
+            s.select(Some(focused_idx));
+            s
+        },
+        workflow_inputs: vec![],
+        cursor_pos: 0,
+        editing: false,
+        desc_scroll: 0,
+        source_on_forge: false,
+    });
+}
+
 pub fn handle_active_tab_key(
     app: &mut App,
     key_event: &KeyPress,
@@ -930,39 +974,24 @@ pub fn handle_active_tab_key(
                         source_on_forge: false,
                     });
                 } else if let Some(selected_idx) = app.issues.state.selected() {
-                    let filtered = app.filtered_issues();
-                    if let Some(issue) = filtered.get(selected_idx) {
-                        let is_github = app.is_github();
-                        let mut doc = crate::entity_editor::build_issue_document(
-                            issue,
-                            is_github,
-                            app.fetching_related_mrs.contains(&issue.iid),
-                        );
-                        doc.fields.push(crate::app::Field::text(
-                            "Description",
-                            issue.description.clone().unwrap_or_default(),
-                        ));
-                        app.open_edit_menu(crate::app::EditMenu {
-                            title: format!("Edit Issue #{}", issue.iid),
-                            entity_project: issue.project_path.clone(),
-                            fields: doc.fields,
-                            initial_fields: std::collections::HashMap::new(),
-                            selected_idx: 0,
-                            entity_iid: issue.iid,
-                            entity_kind: crate::app::EditEntityKind::EditIssue,
-                            state: {
-                                let mut s = ListState::default();
-                                s.select(Some(0));
-                                s
-                            },
-                            workflow_inputs: vec![],
-                            cursor_pos: 0,
-                            editing: false,
-                            desc_scroll: 0,
-                            source_on_forge: false,
-                        });
-                    }
+                    open_issue_editor(app, selected_idx, None);
                 }
+            }
+            _ if app
+                .config
+                .keybindings
+                .matches(Action::IssuesEditClassification, key_event) =>
+            {
+                if let Some(selected_idx) = app.issues.state.selected() {
+                    open_issue_editor(app, selected_idx, Some("Type"));
+                }
+            }
+            _ if app
+                .config
+                .keybindings
+                .matches(Action::IssuesToggleEpicTree, key_event) =>
+            {
+                app.toggle_epic_tree();
             }
             _ if app
                 .config
@@ -2951,39 +2980,7 @@ pub fn handle_active_tab_key(
                             match app.active_tab {
                                 crate::app::Tab::Issues => {
                                     if let Some(selected_idx) = app.issues.state.selected() {
-                                        let filtered = app.filtered_issues();
-                                        if let Some(issue) = filtered.get(selected_idx) {
-                                            let is_github = app.is_github();
-                                            let mut doc =
-                                                crate::entity_editor::build_issue_document(
-                                                    issue,
-                                                    is_github,
-                                                    app.fetching_related_mrs.contains(&issue.iid),
-                                                );
-                                            doc.fields.push(crate::app::Field::text(
-                                                "Description",
-                                                issue.description.clone().unwrap_or_default(),
-                                            ));
-                                            app.open_edit_menu(crate::app::EditMenu {
-                                                title: format!("Edit Issue #{}", issue.iid),
-                                                entity_project: issue.project_path.clone(),
-                                                fields: doc.fields,
-                                                initial_fields: std::collections::HashMap::new(),
-                                                selected_idx: 0,
-                                                entity_iid: issue.iid,
-                                                entity_kind: crate::app::EditEntityKind::EditIssue,
-                                                state: {
-                                                    let mut s = ListState::default();
-                                                    s.select(Some(0));
-                                                    s
-                                                },
-                                                workflow_inputs: vec![],
-                                                cursor_pos: 0,
-                                                editing: false,
-                                                desc_scroll: 0,
-                                                source_on_forge: false,
-                                            });
-                                        }
+                                        open_issue_editor(app, selected_idx, None);
                                     }
                                 }
                                 crate::app::Tab::MergeRequests => {
@@ -3905,6 +3902,10 @@ pub(crate) mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
 
         app.issues.items = vec![mk_issue(1), mk_issue(2), mk_issue(3), mk_issue(4)];
@@ -4051,6 +4052,10 @@ pub(crate) mod tests {
                 web_url: String::new(),
                 project_path: String::new(),
                 related_mrs: None,
+                issue_type: None,
+                severity: None,
+                weight: None,
+                epic: None,
             })
             .collect();
         app.issues.state.select(Some(0));
@@ -5373,6 +5378,10 @@ pub(crate) mod tests {
                     web_url: String::new(),
                     project_path: "acme/a".to_string(),
                     related_mrs: None,
+                    issue_type: None,
+                    severity: None,
+                    weight: None,
+                    epic: None,
                 }];
                 app.issues.state.select(Some(0));
                 app

@@ -571,6 +571,9 @@ pub fn handle_key(
                         due_date: None,
                         weight: None,
                         confidential: None,
+                        issue_type: None,
+                        severity: None,
+                        epic: None,
                     };
 
                     if update.is_empty() {
@@ -1107,6 +1110,42 @@ pub fn handle_key(
                         .map(|f| f.value.trim().to_string())
                         .unwrap_or_default();
 
+                    let listed_issue = app
+                        .issues
+                        .items
+                        .iter()
+                        .find(|i| i.iid == entity_iid)
+                        .cloned();
+                    let classification = match listed_issue.as_ref().map(|issue| {
+                        crate::entity_editor::classification_edit(
+                            issue,
+                            &menu.fields,
+                            &menu.initial_fields,
+                            &app.epic_choices,
+                            app.is_github(),
+                        )
+                    }) {
+                        Some(Err(reason)) => {
+                            app.show_error(reason);
+                            app.push_modal(crate::app::Modal::EditMenu(menu));
+                            return;
+                        }
+                        Some(Ok(edit)) => edit,
+                        None => crate::entity_editor::ClassificationEdit::default(),
+                    };
+                    let initial_weight = menu
+                        .initial_fields
+                        .get("Weight")
+                        .map(|s| s.trim())
+                        .unwrap_or_default();
+                    let weight_changed =
+                        weight != initial_weight && weight != crate::entity_editor::NO_VALUE;
+                    if weight_changed && weight.parse::<u64>().is_err() {
+                        app.show_error(format!("Weight must be a whole number, not {weight}"));
+                        app.push_modal(crate::app::Modal::EditMenu(menu));
+                        return;
+                    }
+
                     app.close_edit_menu();
                     let new_milestone = if milestone.is_empty() || milestone == "--" {
                         None
@@ -1116,6 +1155,18 @@ pub fn handle_key(
                     if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == entity_iid) {
                         if !title.is_empty() {
                             item.title = title.clone();
+                        }
+                        if let Some(change) = &classification.issue_type {
+                            item.issue_type = change.to.clone();
+                        }
+                        if let Some(change) = &classification.severity {
+                            item.severity = change.to;
+                        }
+                        if let Some(change) = &classification.epic {
+                            item.epic = change.to.clone();
+                        }
+                        if weight_changed {
+                            item.weight = weight.parse().ok();
                         }
                         item.description = Some(description.clone());
                         item.milestone =
@@ -1148,11 +1199,6 @@ pub fn handle_key(
                     let initial_due_date = menu
                         .initial_fields
                         .get("Due Date")
-                        .map(|s| s.trim())
-                        .unwrap_or_default();
-                    let initial_weight = menu
-                        .initial_fields
-                        .get("Weight")
                         .map(|s| s.trim())
                         .unwrap_or_default();
                     let initial_confidential = menu
@@ -1233,11 +1279,7 @@ pub fn handle_key(
                         } else {
                             None
                         },
-                        weight: if !weight.is_empty() && weight != initial_weight {
-                            Some(weight.clone())
-                        } else {
-                            None
-                        },
+                        weight: weight_changed.then(|| weight.clone()),
                         confidential: if !confidential.is_empty()
                             && confidential != initial_confidential
                         {
@@ -1248,6 +1290,9 @@ pub fn handle_key(
                         } else {
                             None
                         },
+                        issue_type: classification.issue_type,
+                        severity: classification.severity,
+                        epic: classification.epic,
                     };
 
                     app.close_edit_menu();
@@ -1737,6 +1782,13 @@ pub fn handle_key(
                 if field == Some(crate::app::SelectorField::Confidential) {
                     all_items = vec!["Public".to_string(), "Confidential".to_string()];
                     is_loading = false;
+                } else if field == Some(crate::app::SelectorField::Severity) {
+                    all_items = crate::domain::issues::Severity::ALL
+                        .iter()
+                        .map(|severity| severity.label().to_string())
+                        .chain(std::iter::once(crate::entity_editor::NO_VALUE.to_string()))
+                        .collect();
+                    is_loading = false;
                 } else if field == Some(crate::app::SelectorField::DraftStatus) {
                     all_items = vec!["Draft".to_string(), "Ready".to_string()];
                     is_loading = false;
@@ -1968,6 +2020,23 @@ pub fn handle_key(
                 } else if entity_type == "issue" {
                     if let Some(issue) = app.issues.items.iter().find(|i| i.iid == entity_iid) {
                         match field {
+                            Some(crate::app::SelectorField::IssueType) => {
+                                if let Some(issue_type) = &issue.issue_type {
+                                    current_set.insert(issue_type.name().to_string());
+                                }
+                            }
+                            Some(crate::app::SelectorField::Severity) => {
+                                current_set.insert(issue.severity.map_or_else(
+                                    || crate::entity_editor::NO_VALUE.to_string(),
+                                    |severity| severity.label().to_string(),
+                                ));
+                            }
+                            Some(crate::app::SelectorField::Epic) => {
+                                current_set.insert(issue.epic.as_ref().map_or_else(
+                                    || crate::entity_editor::NO_VALUE.to_string(),
+                                    |epic| epic.label(app.kind().epic_reference_prefix()),
+                                ));
+                            }
                             Some(crate::app::SelectorField::Labels) => {
                                 for l in &issue.labels {
                                     current_set.insert(l.clone());
@@ -2055,9 +2124,26 @@ pub fn handle_key(
                 if let (Some(request), Some(client)) = (request, &app.gitlab_client) {
                     let client = client.clone();
                     let scope = target_scope;
+                    let issue_project = if target_project.is_empty() {
+                        app.scope.as_str().to_string()
+                    } else {
+                        target_project.clone()
+                    };
                     let tx = app.scoped_sender(tx.clone());
                     fx.spawn(async move {
+                        if field == Some(crate::app::SelectorField::Epic) {
+                            let epics = client
+                                .list_epics(&issue_project)
+                                .await
+                                .map_err(|e| e.to_string());
+                            let _ = tx.send(Event::EpicsFetched { request, epics });
+                            return;
+                        }
                         let res = match field {
+                            Some(crate::app::SelectorField::IssueType) => client
+                                .list_issue_types(&issue_project)
+                                .await
+                                .map(|types| types.iter().map(|t| t.name().to_string()).collect()),
                             Some(crate::app::SelectorField::Labels) => client
                                 .fetch_labels(&scope)
                                 .await
@@ -2235,7 +2321,14 @@ pub fn handle_key(
                             .find(|m| m.iid == entity_iid)
                             .map(|m| m.target_branch.clone())
                             .unwrap_or_default(),
-                        "weight" => "0".to_string(),
+                        "weight" => app
+                            .issues
+                            .items
+                            .iter()
+                            .find(|i| i.iid == entity_iid)
+                            .and_then(|i| i.weight)
+                            .map(|weight| weight.to_string())
+                            .unwrap_or_default(),
                         _ => String::new(),
                     }
                 };

@@ -590,6 +590,11 @@ pub(crate) fn build_log_line(
     Line::from(spans)
 }
 
+/// A cell of one styled line of `text`, which may come from the forge.
+pub(crate) fn sanitized_cell(text: &str, style: Style) -> Cell<'static> {
+    Cell::from(Span::styled(sanitize_untrusted(text).into_owned(), style))
+}
+
 pub(crate) fn render_fuzzy_cell(
     text: &str,
     query: &str,

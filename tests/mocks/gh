@@ -99,6 +99,9 @@ EOF
 elif [[ "$*" == "issue list"* ]]; then
     cat "$FIXTURES_DIR/gh_issues.json"
     exit 0
+elif [[ "$*" == "issue view "*" --json comments" ]]; then
+    cat "$FIXTURES_DIR/gh_issue_comments.json"
+    exit 0
 elif [[ "$*" == "label list"* ]]; then
     echo "[]"
     exit 0
@@ -109,7 +112,8 @@ elif [[ "$*" == "auth status"* ]]; then
         exit 1
     fi
     exit 0
-elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* ]]; then
+elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* \
+        || "$*" == "pr comment "* || "$*" == "issue comment "* ]]; then
     # Mutations whose output glab-tui does not read.
     exit 0
 fi

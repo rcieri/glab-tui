@@ -60,6 +60,7 @@ pub(crate) fn render_overlays(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App,
 
     // Below every other overlay: its comment actions and reply prompts open on top.
     super::review_threads::render_review_threads(f, ctx, app, size);
+    super::comments_panel::render_comments_panel(f, ctx, app);
     // Below the re-run confirmation it opens.
     super::terminal_inspector::render_terminal_inspector(f, ctx, app, size);
 
@@ -852,6 +853,7 @@ fn help_category(context: KeyContext, is_github: bool) -> &'static str {
         KeyContext::DiffView => "Diff View",
         KeyContext::Selector => "Selector / Filter",
         KeyContext::Dialog => "Confirm Dialog",
+        KeyContext::Comments => "Comments Panel",
         KeyContext::Tab(tab) => match tab {
             Tab::Issues => "Issues",
             Tab::MergeRequests if is_github => "Pull Requests",

@@ -1,0 +1,32 @@
+{
+  "comments": [
+    {
+      "id": "IC_issue_first",
+      "author": {
+        "login": "reviewer-user"
+      },
+      "authorAssociation": "MEMBER",
+      "body": "Can we reproduce this on main?",
+      "createdAt": "2026-07-06T09:00:00Z",
+      "includesCreatedEdit": false,
+      "isMinimized": false,
+      "minimizedReason": "",
+      "viewerDidAuthor": false,
+      "url": "https://github.com/test-owner/test-repo/issues/7#issuecomment-801"
+    },
+    {
+      "id": "IC_issue_second",
+      "author": {
+        "login": "test-user"
+      },
+      "authorAssociation": "OWNER",
+      "body": "Reproduced, bisecting now.",
+      "createdAt": "2026-07-06T09:30:00Z",
+      "includesCreatedEdit": false,
+      "isMinimized": false,
+      "minimizedReason": "",
+      "viewerDidAuthor": true,
+      "url": "https://github.com/test-owner/test-repo/issues/7#issuecomment-802"
+    }
+  ]
+}

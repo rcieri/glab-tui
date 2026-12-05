@@ -131,6 +131,16 @@ pub fn handle_mouse_event(
                         }
                         return;
                     }
+                    OverlayKind::Comments => {
+                        if let Some(panel) = app.comments_panel_mut() {
+                            if scroll_down {
+                                panel.next();
+                            } else {
+                                panel.previous();
+                            }
+                        }
+                        return;
+                    }
                     OverlayKind::TerminalInspector => {
                         if let Some(inspector) = &mut app.terminal_inspector {
                             inspector.scroll = if scroll_down {
@@ -219,6 +229,20 @@ pub fn handle_mouse_event(
                         {
                             let clicked = overview.state.offset() + (row - list.y) as usize;
                             overview.select(clicked);
+                        }
+                        return;
+                    }
+                    OverlayKind::Comments => {
+                        if let Some(panel) = app.comments_panel_mut() {
+                            let clicked = panel
+                                .geometry
+                                .threads
+                                .iter()
+                                .find(|(rect, _)| rect_contains(*rect, row, col))
+                                .map(|(_, index)| *index);
+                            if let Some(index) = clicked {
+                                panel.select(index);
+                            }
                         }
                         return;
                     }

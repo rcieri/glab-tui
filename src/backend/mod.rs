@@ -429,6 +429,21 @@ pub trait IssueOps: Send + Sync {
         )
         .await
     }
+    /// The conversation of an issue as notes, oldest first. GitLab notes keep
+    /// their discussion id and take replies, GitHub's are flat
+    /// `NoteKind::Conversation` comments.
+    async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>>;
+    /// Posts a new comment on an issue.
+    async fn add_issue_comment(&self, project: &str, iid: u64, body: &str) -> Result<()>;
+    /// Answers a GitLab issue discussion. GitHub issue comments are not
+    /// threads, so there it fails: a reply is a new comment.
+    async fn reply_to_issue_thread(
+        &self,
+        project: &str,
+        iid: u64,
+        thread_id: &str,
+        body: &str,
+    ) -> Result<()>;
 }
 
 #[async_trait]
@@ -682,6 +697,9 @@ pub trait ReviewOps: Send + Sync {
         mr_iid: u64,
         comment: &DiscussionNote,
     ) -> Result<()>;
+    /// Posts a new general comment on MR/PR `iid`, one that belongs to no
+    /// review and no line.
+    async fn add_mr_comment(&self, project: &str, iid: u64, body: &str) -> Result<()>;
 }
 
 #[async_trait]

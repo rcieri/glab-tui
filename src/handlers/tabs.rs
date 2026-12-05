@@ -1060,6 +1060,16 @@ pub fn handle_active_tab_key(
             _ if app
                 .config
                 .keybindings
+                .matches(Action::IssuesToggleLock, key_event) =>
+            {
+                crate::handlers::thread_lock::open_dialog(
+                    app,
+                    crate::domain::thread_lock::ThreadKind::Issue,
+                );
+            }
+            _ if app
+                .config
+                .keybindings
                 .matches(Action::IssuesCopyReference, key_event) =>
             {
                 if let Err(error) = app.copy_selected_issue_reference() {
@@ -1461,6 +1471,16 @@ pub fn handle_active_tab_key(
                                     app.scoped_sender(tx.clone()),
                                 );
                             }
+                        }
+                        _ if app
+                            .config
+                            .keybindings
+                            .matches(Action::MrsToggleLock, key_event) =>
+                        {
+                            crate::handlers::thread_lock::open_dialog(
+                                app,
+                                crate::domain::thread_lock::ThreadKind::MergeRequest,
+                            );
                         }
                         _ if app
                             .config
@@ -3835,6 +3855,7 @@ pub(crate) mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
 
         app.issues.items = vec![mk_issue(1), mk_issue(2), mk_issue(3), mk_issue(4)];
@@ -3981,6 +4002,7 @@ pub(crate) mod tests {
                 web_url: String::new(),
                 project_path: String::new(),
                 related_mrs: None,
+                is_locked: None,
             })
             .collect();
         app.issues.state.select(Some(0));
@@ -5277,6 +5299,7 @@ pub(crate) mod tests {
                     web_url: String::new(),
                     project_path: "acme/a".to_string(),
                     related_mrs: None,
+                    is_locked: None,
                 }];
                 app.issues.state.select(Some(0));
                 app

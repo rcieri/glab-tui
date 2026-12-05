@@ -2976,6 +2976,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         }];
         app.issues.state.select(Some(0));
         app.detail_scroll = 999;
@@ -3347,6 +3348,7 @@ mod tests {
             web_url: "".to_string(),
             project_path: "owner/repo".to_string(),
             related_mrs: None,
+            is_locked: None,
         }];
         app.issues.state.select(Some(0));
         app.selected_issues.insert(("owner/repo".to_string(), 1));
@@ -3713,6 +3715,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         }];
         app.group_by_column
             .insert(Tab::Issues, Some("Title".to_string()));

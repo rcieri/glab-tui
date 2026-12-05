@@ -19,6 +19,24 @@ const WORK_FINGERPRINT_ABBREVIATED: &str = "SHA256:Lh3yz…wvj0";
 const HOME_FINGERPRINT: &str = "SHA256:NsSenJJQgNFdsSPsBvfFZV7TPFmGQUaNpBCDF61tQD8";
 const LOCAL_LINE: &str = "Local: id_new.pub missing · id_work.pub = work-laptop · gpg AAAABBBB…7BD2 present · gpg 12345678…0F0F missing";
 
+/// Waits until one screen holds every string of `needles`. A frame reaches
+/// the PTY in several reads on some platforms, so waiting for one string and
+/// then reading another cell of the same frame can find it undrawn.
+fn wait_for_all(session: &mut TestSession, needles: &[&str]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let screen = session.emulator.get_text();
+        if needles.iter().all(|needle| screen.contains(needle)) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the screen never held {needles:?}:\n{screen}"
+        );
+        session.settle(10);
+    }
+}
+
 fn keys_session(is_github: bool) -> TestSession {
     let sandbox = Sandbox::new(is_github).unwrap();
     let ssh_dir = sandbox.home_dir.join(".ssh");
@@ -31,12 +49,10 @@ fn keys_session(is_github: bool) -> TestSession {
     )
     .unwrap();
     let mut session = TestSession::launch_with_args(sandbox, 44, 200, &["--tab", "keys"], &[]);
-    session
-        .wait_for_screen_contains("home-desktop", 30_000)
-        .expect("the Keys tab lists the account's SSH keys");
-    session
-        .wait_for_screen_contains("Local:", 5_000)
-        .expect("the Local line is drawn");
+    wait_for_all(
+        &mut session,
+        &["home-desktop", "ci-", LOCAL_LINE, "valid", "Enter show key"],
+    );
     session
 }
 
@@ -47,10 +63,9 @@ fn line_with<'a>(screen: &'a str, needle: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no line contains {needle:?}:\n{screen}"))
 }
 
-fn confirm_dialog(session: &mut TestSession, title: &str) {
-    session
-        .wait_for_screen_contains(title, 5_000)
-        .expect("the delete asks for confirmation");
+/// Waits for the delete dialog, whole: its title and the fingerprint line.
+fn confirm_dialog(session: &mut TestSession, title: &str, fingerprint: &str) {
+    wait_for_all(session, &[title, "Fingerprint:", fingerprint, "[ Cancel ]"]);
 }
 
 /// Checks what both hosts show alike and returns the screen for the checks
@@ -113,9 +128,14 @@ fn adds_a_key_of_ssh_dir_with_the_comment_as_title(is_github: bool, host_cli: &s
     let key_path = session.sandbox.home_dir.join(".ssh").join("id_new.pub");
 
     session.press_keys(b"a");
-    session
-        .wait_for_screen_contains("Add SSH key from file", 5_000)
-        .expect("a offers the keys of ~/.ssh");
+    wait_for_all(
+        &mut session,
+        &[
+            "Add SSH key from file",
+            "id_new.pub",
+            "(on the server as work-laptop)",
+        ],
+    );
     let screen = session.emulator.get_text();
     assert!(
         line_with(&screen, "id_work.pub").contains("(on the server as work-laptop)"),
@@ -127,12 +147,15 @@ fn adds_a_key_of_ssh_dir_with_the_comment_as_title(is_github: bool, host_cli: &s
     );
 
     session.press_keys(b"\r");
-    session
-        .wait_for_screen_contains("SSH key title", 5_000)
-        .expect("the title is asked for");
+    wait_for_all(&mut session, &["SSH key title"]);
+    let screen = session.emulator.get_text();
+    let title_line = screen
+        .lines()
+        .skip_while(|line| !line.contains("SSH key title"))
+        .find(|line| line.contains("rc@example.com"));
     assert!(
-        session.emulator.get_text().contains("rc@example.com"),
-        "the title is prefilled from the key comment"
+        title_line.is_some(),
+        "the title is prefilled from the key comment:\n{screen}"
     );
     session.press_keys(b"\r");
 
@@ -183,11 +206,10 @@ fn deletes_after_a_confirmation_showing_the_fingerprint(is_github: bool, delete_
     let mut session = keys_session(is_github);
 
     session.press_keys(b"jd");
-    confirm_dialog(&mut session, "Delete SSH key 'home-desktop'");
-    let screen = session.emulator.get_text();
-    assert!(
-        screen.contains("Fingerprint:") && screen.contains(HOME_FINGERPRINT),
-        "{screen}"
+    confirm_dialog(
+        &mut session,
+        "Delete SSH key 'home-desktop'",
+        HOME_FINGERPRINT,
     );
 
     session.press_keys(b"\x1b");
@@ -199,7 +221,11 @@ fn deletes_after_a_confirmation_showing_the_fingerprint(is_github: bool, delete_
     );
 
     session.press_keys(b"d");
-    confirm_dialog(&mut session, "Delete SSH key 'home-desktop'");
+    confirm_dialog(
+        &mut session,
+        "Delete SSH key 'home-desktop'",
+        HOME_FINGERPRINT,
+    );
     session.press_keys(b"h\r");
     session
         .wait_for_cli_call(delete_call, 10_000)
@@ -222,7 +248,7 @@ fn github_deletes_a_signing_key_through_its_own_endpoint() {
     let mut session = keys_session(true);
 
     session.press_keys(b"jjd");
-    confirm_dialog(&mut session, "Delete SSH key 'ci-signing'");
+    confirm_dialog(&mut session, "Delete SSH key 'ci-signing'", "SHA256:TopYQ");
     session.press_keys(b"h\r");
 
     session
@@ -234,9 +260,14 @@ fn adds_a_key_of_the_keyring_through_a_file(is_github: bool) {
     let mut session = keys_session(is_github);
 
     session.press_keys(b"Ja");
-    session
-        .wait_for_screen_contains("Add GPG key from keyring", 5_000)
-        .expect("a offers the keys of the keyring");
+    wait_for_all(
+        &mut session,
+        &[
+            "Add GPG key from keyring",
+            "0F0F0F0F0F0F0F0F",
+            "(on the server)",
+        ],
+    );
     let screen = session.emulator.get_text();
     assert!(
         line_with(&screen, "3AA5C34371567BD2").contains("(on the server)"),
@@ -279,11 +310,10 @@ fn github_deletes_a_gpg_key_after_a_confirmation_showing_its_key_id() {
     let mut session = keys_session(true);
 
     session.press_keys(b"Jd");
-    confirm_dialog(&mut session, "Delete GPG key '3AA5C34371567BD2'");
-    let screen = session.emulator.get_text();
-    assert!(
-        screen.contains("Fingerprint:") && screen.contains("3AA5C34371567BD2"),
-        "{screen}"
+    confirm_dialog(
+        &mut session,
+        "Delete GPG key '3AA5C34371567BD2'",
+        "3AA5C34371567BD2",
     );
     session.press_keys(b"h\r");
 
@@ -297,11 +327,10 @@ fn gitlab_deletes_a_gpg_key_after_a_confirmation_showing_its_fingerprint() {
     let mut session = keys_session(false);
 
     session.press_keys(b"Jd");
-    confirm_dialog(&mut session, "Delete GPG key '3AA5C34371567BD2'");
-    let screen = session.emulator.get_text();
-    assert!(
-        screen.contains("Fingerprint:") && screen.contains("AAAABBBBCCCCDDDDEEEE3AA5C34371567BD2"),
-        "{screen}"
+    confirm_dialog(
+        &mut session,
+        "Delete GPG key '3AA5C34371567BD2'",
+        "AAAABBBBCCCCDDDDEEEE3AA5C34371567BD2",
     );
     session.press_keys(b"h\r");
 

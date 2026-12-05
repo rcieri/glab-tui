@@ -20,6 +20,10 @@
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
 //! * `MANAGE_RUNNERS` (pause, resume, rename) is GitLab repository scope only.
+//! * The Cache tab is listable when either `LIST_CACHES` (GitHub repository
+//!   scope: list and delete single caches) or `CLEAR_RUNNER_CACHES` (GitLab
+//!   repository scope: one clear-everything action) is set, and neither is in
+//!   a group or org.
 //! * Backend methods still return `Err` outside their capabilities, so a new
 //!   capability check goes through the table, never a host or scope test at the
 //!   call site.
@@ -39,5 +43,9 @@ bitflags::bitflags! {
         const LIST_BRANCHES = 1 << 5;
         /// Environments and their deployments.
         const LIST_ENVIRONMENTS = 1 << 6;
+        /// Listing and deleting single CI caches.
+        const LIST_CACHES = 1 << 7;
+        /// Clearing every runner cache of a project in one action.
+        const CLEAR_RUNNER_CACHES = 1 << 8;
     }
 }

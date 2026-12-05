@@ -153,6 +153,9 @@ pub enum Event {
     MrDeleted,
     BranchesFetched(Vec<crate::domain::branches::Branch>),
     EnvironmentsFetched(Vec<crate::domain::deployments::Environment>),
+    /// The Cache tab's caches and usage. GitLab has no caches to list, so its
+    /// refresh reports an empty listing.
+    CiCachesFetched(crate::domain::ci_caches::CacheListing),
     /// The lists a Dashboard refresh fetched have all reported through their
     /// own events.
     DashboardRefreshed,

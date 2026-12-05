@@ -17,6 +17,7 @@ use crate::form::{
 use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::templates::TemplateKind;
 use crate::ui::list_tab::branches::BranchColumn;
+use crate::ui::list_tab::cache::CacheColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::jobs::JobColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
@@ -80,11 +81,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Cache,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -96,6 +98,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Cache,
         Tab::Terminal,
     ];
 
@@ -112,6 +115,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Cache => "cache",
             Tab::Terminal => "terminal",
         }
     }
@@ -133,6 +137,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Cache
             | Tab::Terminal => false,
         }
     }
@@ -147,6 +152,7 @@ impl Tab {
             Tab::Milestones => Capabilities::LIST_MILESTONES,
             Tab::Branches => Capabilities::LIST_BRANCHES,
             Tab::Environments => Capabilities::LIST_ENVIRONMENTS,
+            Tab::Cache => Capabilities::LIST_CACHES | Capabilities::CLEAR_RUNNER_CACHES,
             Tab::Issues
             | Tab::MergeRequests
             | Tab::Jobs
@@ -156,9 +162,12 @@ impl Tab {
         }
     }
 
-    /// Whether a backend with `capabilities` can list this tab's rows.
+    /// Whether a backend with `capabilities` can list this tab's rows. A tab
+    /// naming several flags is listable with any one of them: the Cache tab
+    /// lists caches on GitHub and offers one clear action on GitLab.
     pub fn is_listable_with(&self, capabilities: Capabilities) -> bool {
-        capabilities.contains(self.listing_capability())
+        let needed = self.listing_capability();
+        needed.is_empty() || capabilities.intersects(needed)
     }
 
     /// The tabs whose lists the Dashboard tab summarizes, and refreshes when
@@ -199,6 +208,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "cache" | "caches" => Some(Tab::Cache),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -235,6 +245,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Cache => format!("{} Cache", icons.tab_cache),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -312,6 +323,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => column_labels::<BranchColumn>(kind),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind),
+            Tab::Cache => column_labels::<CacheColumn>(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -366,6 +378,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => default_column_labels::<BranchColumn>(kind),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
+            Tab::Cache => default_column_labels::<CacheColumn>(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -3701,6 +3714,14 @@ pub enum StackAction {
     Merge,
 }
 
+/// The sorts `s` steps through on the Cache tab: the column and whether it
+/// sorts ascending.
+const CACHE_SORT_CYCLE: [(&str, bool); 3] = [("Size", false), ("Used", false), ("Key", true)];
+
+/// Columns the key and the size take in the cache delete confirmation.
+const CACHE_KEY_WIDTH: usize = 34;
+const CACHE_SIZE_WIDTH: usize = 9;
+
 #[derive(Clone, Debug)]
 pub enum ConfirmAction {
     DeleteMilestone(crate::domain::milestones::Milestone),
@@ -3729,6 +3750,8 @@ pub enum ConfirmAction {
     },
     RerunCommand(Invocation),
     StopEnvironment(Box<crate::domain::deployments::Environment>),
+    DeleteCaches(Vec<crate::domain::ci_caches::CiCache>),
+    ClearRunnerCaches,
     RollbackDeployment {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
@@ -3756,6 +3779,8 @@ impl ConfirmAction {
                 | Self::CancelPipeline(_)
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
+                | Self::DeleteCaches(_)
+                | Self::ClearRunnerCaches
                 | Self::RollbackDeployment { .. }
         )
     }
@@ -4279,6 +4304,28 @@ impl SubmitDialog {
                     vec![],
                 )
             }
+            ConfirmAction::DeleteCaches(caches) => {
+                let count = caches.len();
+                let noun = if count == 1 { "cache" } else { "caches" };
+                (
+                    format!("Delete {count} {noun}"),
+                    String::new(),
+                    if count == 1 {
+                        "Delete".to_string()
+                    } else {
+                        format!("Delete {count}")
+                    },
+                    Self::cache_deletion_groups(caches),
+                )
+            }
+            ConfirmAction::ClearRunnerCaches => (
+                "Clear Runner Caches".to_string(),
+                "Clear every runner cache of this project? GitLab cannot clear them one by \
+                 one: the next job of each pipeline starts with an empty cache."
+                    .to_string(),
+                "Clear".to_string(),
+                vec![],
+            ),
             ConfirmAction::RollbackDeployment {
                 environment,
                 deployment,
@@ -4366,6 +4413,29 @@ impl SubmitDialog {
         };
         dialog.refresh_merge_methods(&app.merge_methods);
         dialog
+    }
+
+    /// The caches a delete targets with their sizes, then what it frees. The
+    /// key is cut and padded so the sizes line up in one column.
+    fn cache_deletion_groups(caches: &[crate::domain::ci_caches::CiCache]) -> Vec<Group> {
+        use crate::domain::ci_caches::{deletion_summary, format_bytes};
+        let entries = caches
+            .iter()
+            .map(|cache| {
+                let key = crate::utils::format::truncate(
+                    &cache.key,
+                    CACHE_KEY_WIDTH - crate::utils::format::ELLIPSIS.len(),
+                );
+                ListEntry::queued(format!(
+                    "{key:<CACHE_KEY_WIDTH$} {:>CACHE_SIZE_WIDTH$}",
+                    format_bytes(cache.size_in_bytes)
+                ))
+            })
+            .collect();
+        vec![
+            Group::new(GroupKind::ItemList(ItemList { entries })),
+            Group::note(NoteLevel::Info, deletion_summary(caches)),
+        ]
     }
 
     /// The method radio, empty and loading until the projects' merge
@@ -4764,6 +4834,12 @@ pub struct App {
     pub dashboard: crate::dashboard::DashboardState,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub ci_caches: ListTab<CacheColumn>,
+    /// Ids of the CI caches picked on the Cache tab for one delete.
+    pub selected_caches: std::collections::HashSet<u64>,
+    /// The repository's cache usage against its limit; `None` until the
+    /// host reported it.
+    pub cache_quota: Option<crate::domain::ci_caches::CacheQuota>,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -4935,6 +5011,9 @@ impl App {
             dashboard: crate::dashboard::DashboardState::default(),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            ci_caches: ListTab::default(),
+            selected_caches: std::collections::HashSet::new(),
+            cache_quota: None,
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5375,6 +5454,9 @@ impl App {
         self.selected_issues.clear();
         self.selected_mrs.clear();
         self.selected_branches.clear();
+        self.selected_caches.clear();
+        self.ci_caches.set_items(Vec::new());
+        self.cache_quota = None;
         self.selected_todos.clear();
         self.fetching_todo_details.clear();
         self.failed_todo_details.clear();
@@ -5881,6 +5963,12 @@ impl App {
                 }
                 self.selected_branches.len().saturating_sub(before)
             }
+            Tab::Cache => {
+                let keys: Vec<u64> = self.ci_caches.view_rows().map(|c| c.id).collect();
+                let before = self.selected_caches.len();
+                self.selected_caches.extend(keys);
+                self.selected_caches.len().saturating_sub(before)
+            }
             Tab::Todos => {
                 let keys: Vec<String> = self
                     .filtered_todos()
@@ -5895,6 +5983,47 @@ impl App {
         }
     }
 
+    /// Shows a Cache tab refresh. The selection keeps only the caches still
+    /// listed, so a cache another run evicted never reaches a delete.
+    pub fn apply_ci_caches(&mut self, listing: crate::domain::ci_caches::CacheListing) {
+        self.complete_loading_tab(Tab::Cache, "Success");
+        self.stale_tabs.remove(&Tab::Cache);
+        let listed: HashSet<u64> = listing.caches.iter().map(|cache| cache.id).collect();
+        self.selected_caches.retain(|id| listed.contains(id));
+        self.ci_caches.set_items(listing.caches);
+        self.cache_quota = listing.quota;
+        self.update_filter_selection();
+    }
+
+    /// Selects the caches idle for more than `UNUSED_DAYS`, replacing the
+    /// selection. Returns how many that is.
+    pub fn select_unused_caches(&mut self) -> usize {
+        let threshold = chrono::Duration::days(crate::domain::ci_caches::UNUSED_DAYS);
+        self.selected_caches = crate::domain::ci_caches::unused_cache_ids(
+            self.ci_caches.items(),
+            chrono::Utc::now(),
+            threshold,
+        )
+        .into_iter()
+        .collect();
+        self.selected_caches.len()
+    }
+
+    /// Steps the Cache tab's sort through `CACHE_SORT_CYCLE`, in the
+    /// direction that suits each column: biggest, longest idle, then A to Z.
+    pub fn cycle_cache_sort(&mut self) {
+        let current = self.sort_for(Tab::Cache).map(|(column, _)| column);
+        let next = CACHE_SORT_CYCLE
+            .iter()
+            .position(|(column, _)| Some(*column) == current)
+            .map_or(0, |position| (position + 1) % CACHE_SORT_CYCLE.len());
+        let (column, is_ascending) = CACHE_SORT_CYCLE[next];
+        self.group_by_column
+            .insert(Tab::Cache, Some(column.to_string()));
+        self.group_ascending.insert(Tab::Cache, is_ascending);
+        self.update_filter_selection();
+    }
+
     /// Drop every bulk-selected entity across all supported tabs and exit
     /// select mode. Mirrors the behaviour of `Esc` in the main key handler.
     /// Returns `true` when there was at least one selection to clear.
@@ -5904,12 +6033,14 @@ impl App {
             || !self.selected_pipelines.is_empty()
             || !self.selected_jobs.is_empty()
             || !self.selected_branches.is_empty()
+            || !self.selected_caches.is_empty()
             || !self.selected_todos.is_empty();
         self.selected_issues.clear();
         self.selected_mrs.clear();
         self.selected_pipelines.clear();
         self.selected_jobs.clear();
         self.selected_branches.clear();
+        self.selected_caches.clear();
         self.selected_todos.clear();
         self.select_mode = false;
         self.select_anchor = None;
@@ -5927,6 +6058,7 @@ impl App {
                 Tab::Pipelines => self.pipelines.state.selected(),
                 Tab::Jobs => self.jobs.cursor_pos(),
                 Tab::Branches => self.branches.cursor_pos(),
+                Tab::Cache => self.ci_caches.cursor_pos(),
                 Tab::Todos => self.todos.state.selected(),
                 _ => None,
             };
@@ -6014,6 +6146,19 @@ impl App {
                         if start <= end {
                             self.selected_branches =
                                 rows[start..=end].iter().map(|b| b.name.clone()).collect();
+                        }
+                    }
+                }
+            }
+            Tab::Cache => {
+                if let Some(curr) = self.ci_caches.cursor_pos() {
+                    let rows: Vec<&crate::domain::ci_caches::CiCache> =
+                        self.ci_caches.view_rows().collect();
+                    if !rows.is_empty() {
+                        let start = anchor.min(curr);
+                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
+                        if start <= end {
+                            self.selected_caches = rows[start..=end].iter().map(|c| c.id).collect();
                         }
                     }
                 }
@@ -6759,10 +6904,10 @@ impl App {
     }
 
     /// Whether `action` can act in the current scope: a tab action needs its
-    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits need
-    /// `MANAGE_RUNNERS`.
+    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits and cache
+    /// actions need the flag of the host that has them.
     pub fn offers(&self, action: crate::keymap::Action) -> bool {
-        use crate::keymap::{Action, KeyContext, UNLISTED_TAB_ACTIONS};
+        use crate::keymap::{KeyContext, UNLISTED_TAB_ACTIONS};
         let capabilities = self.capabilities();
         let KeyContext::Tab(tab) = action.context() else {
             return true;
@@ -6770,11 +6915,25 @@ impl App {
         if !tab.is_listable_with(capabilities) {
             return UNLISTED_TAB_ACTIONS.contains(&action);
         }
-        let edits_runner = matches!(
-            action,
-            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription
-        );
-        !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
+        capabilities.contains(Self::capability_for(action))
+    }
+
+    /// What `action` needs beyond its tab being listable.
+    fn capability_for(action: crate::keymap::Action) -> Capabilities {
+        use crate::keymap::Action;
+        match action {
+            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription => {
+                Capabilities::MANAGE_RUNNERS
+            }
+            Action::CacheSelectCache
+            | Action::CacheSelectionToggle
+            | Action::CacheSelectAll
+            | Action::CacheSelectUnused
+            | Action::CacheDeleteCaches
+            | Action::CacheCycleSort => Capabilities::LIST_CACHES,
+            Action::CacheClearRunnerCaches => Capabilities::CLEAR_RUNNER_CACHES,
+            _ => Capabilities::empty(),
+        }
     }
 
     /// Table state of a tab not yet backed by a `ListTab`.
@@ -6791,6 +6950,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Cache
             | Tab::Terminal => None,
         }
     }
@@ -6805,6 +6965,7 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Cache => Some(&mut self.ci_caches),
             _ => None,
         }
     }
@@ -6816,6 +6977,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Cache => Some(&self.ci_caches),
             _ => None,
         }
     }
@@ -6855,6 +7017,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut ci_caches,
             ref search_query,
             ref enabled_columns,
             ref column_order,
@@ -6882,6 +7045,7 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Cache => ci_caches.refresh(inputs),
             _ => {}
         }
     }
@@ -6961,6 +7125,7 @@ impl App {
             Tab::Milestones => !self.milestones.items.is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Cache => !self.ci_caches.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7401,6 +7566,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Cache => &self.config.cache,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -7782,6 +7948,7 @@ impl App {
         self.selected_issues.clear();
         self.selected_mrs.clear();
         self.selected_branches.clear();
+        self.selected_caches.clear();
         self.selected_todos.clear();
         self.select_mode = false;
         self.select_anchor = None;
@@ -9517,6 +9684,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Cache
             | Tab::Terminal => {}
         }
         values.into_iter().collect()
@@ -9877,6 +10045,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Cache
             | Tab::Terminal => {}
         }
         self.rebuild_group_map();
@@ -9896,6 +10065,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Cache => &mut cfg.cache,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);

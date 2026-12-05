@@ -458,6 +458,38 @@ fn handle_environments_key(
     true
 }
 
+/// The Cache tab's non-destructive keys. Deleting and clearing are
+/// destructive registry rows, so `handle_active_tab_key` sends them to the
+/// confirmation before this runs.
+fn handle_cache_key(app: &mut App, key_event: &KeyPress) -> bool {
+    let keys = &app.config.keybindings;
+    if keys.matches(Action::CacheSelectionToggle, key_event) {
+        app.toggle_select_mode();
+    } else if keys.matches(Action::CacheSelectAll, key_event) {
+        let added = app.select_all_filtered();
+        show_selected_all_notice(app, added);
+    } else if keys.matches(Action::CacheSelectCache, key_event) {
+        if let Some(id) = app.ci_caches.cursor_row().map(|cache| cache.id)
+            && !app.selected_caches.remove(&id)
+        {
+            app.selected_caches.insert(id);
+        }
+    } else if keys.matches(Action::CacheSelectUnused, key_event) {
+        let count = app.select_unused_caches();
+        let days = crate::domain::ci_caches::UNUSED_DAYS;
+        app.show_notice(match count {
+            0 => format!("No cache has been unused for more than {days} days"),
+            1 => format!("Selected 1 cache unused for more than {days} days"),
+            _ => format!("Selected {count} caches unused for more than {days} days"),
+        });
+    } else if keys.matches(Action::CacheCycleSort, key_event) {
+        app.cycle_cache_sort();
+    } else {
+        return false;
+    }
+    true
+}
+
 /// Fetches the log of the selected deployment's job for the editor.
 fn spawn_deployment_log_fetch(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     let Some(deployment) = app.selected_deployment() else {
@@ -2780,6 +2812,9 @@ pub fn handle_active_tab_key(
         crate::app::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::app::Tab::Cache => {
+            handled = handle_cache_key(app, key_event);
+        }
         crate::app::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -2925,6 +2960,7 @@ pub fn handle_active_tab_key(
             _ if app.config.keybindings.matches(Action::ListOpen, key_event) => {
                 match app.active_tab {
                     crate::app::Tab::Dashboard => open_from_dashboard(app, tx, fx),
+                    crate::app::Tab::Cache => {}
                     crate::app::Tab::Pipelines => {
                         if let Some(idx) = app.pipelines.state.selected() {
                             let pipe_info = app.filtered_pipelines().get(idx).map(|p| {
@@ -3133,7 +3169,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Cache => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.next();
                             }
@@ -3184,7 +3221,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Cache => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.previous();
                             }
@@ -3235,7 +3273,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Cache => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.first();
                             }
@@ -3289,7 +3328,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Cache => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.last();
                             }
@@ -4954,6 +4994,172 @@ pub(crate) mod tests {
         assert_eq!(listed, vec![8]);
     }
 
+    /// The Cache tab with three caches: `a` (2000 bytes) and `b` (9000) used
+    /// long ago, `c` (500) touched in the far future. GitHub lists them,
+    /// GitLab has nothing to list.
+    fn app_with_caches(is_github: bool) -> App {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github,
+            backend: crate::backend::create_backend(is_github),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.scope = crate::scope::Scope::Repository("acme/app".to_string());
+        app.active_tab = crate::app::Tab::Cache;
+        app.apply_config();
+        if is_github {
+            app.apply_ci_caches(crate::domain::ci_caches::CacheListing {
+                caches: serde_json::from_value(serde_json::json!([
+                    {"id": 1, "key": "a", "ref": "refs/heads/main", "sizeInBytes": 2000,
+                     "createdAt": "2020-01-01T00:00:00Z", "lastAccessedAt": "2020-01-02T00:00:00Z"},
+                    {"id": 2, "key": "b", "ref": "refs/heads/main", "sizeInBytes": 9000,
+                     "createdAt": "2020-01-01T00:00:00Z", "lastAccessedAt": "2020-01-03T00:00:00Z"},
+                    {"id": 3, "key": "c", "ref": "refs/pull/7/merge", "sizeInBytes": 500,
+                     "createdAt": "2020-01-01T00:00:00Z", "lastAccessedAt": "2999-01-01T00:00:00Z"}
+                ]))
+                .expect("cache fixture"),
+                quota: None,
+            });
+        }
+        app
+    }
+
+    fn press_char(app: &mut App, c: char) {
+        let modifiers = if c.is_ascii_uppercase() {
+            KeyModifiers::SHIFT
+        } else {
+            KeyModifiers::NONE
+        };
+        dispatch(app, &KeyEvent::new(KeyCode::Char(c), modifiers));
+    }
+
+    #[tokio::test]
+    async fn space_toggles_the_cursor_cache_and_delete_lists_the_selection_largest_first() {
+        let mut app = app_with_caches(true);
+        // Size descending: b (9000), a (2000), c (500).
+        press_char(&mut app, ' ');
+        press_char(&mut app, 'j');
+        press_char(&mut app, 'j');
+        press_char(&mut app, ' ');
+        assert_eq!(app.selected_caches, HashSet::from([2, 3]));
+
+        press_char(&mut app, 'd');
+
+        let dialog = app.submit_dialog().expect("the delete confirmation opens");
+        assert_eq!(dialog.form.title, "Delete 2 caches");
+        assert!(
+            dialog.is_on_cancel(),
+            "a destructive dialog starts on Cancel"
+        );
+        let crate::app::ConfirmAction::DeleteCaches(caches) = &dialog.action else {
+            panic!("expected DeleteCaches, got {:?}", dialog.action);
+        };
+        let ids: Vec<u64> = caches.iter().map(|cache| cache.id).collect();
+        assert_eq!(ids, [2, 3]);
+    }
+
+    #[tokio::test]
+    async fn delete_without_a_selection_targets_the_highlighted_cache() {
+        let mut app = app_with_caches(true);
+        press_char(&mut app, 'j');
+
+        press_char(&mut app, 'd');
+
+        let dialog = app.submit_dialog().expect("the delete confirmation opens");
+        assert_eq!(dialog.form.title, "Delete 1 cache");
+        let crate::app::ConfirmAction::DeleteCaches(caches) = &dialog.action else {
+            panic!("expected DeleteCaches, got {:?}", dialog.action);
+        };
+        assert_eq!(caches.iter().map(|c| c.id).collect::<Vec<_>>(), [1]);
+    }
+
+    #[tokio::test]
+    async fn shift_d_preselects_only_the_caches_unused_for_a_week() {
+        let mut app = app_with_caches(true);
+        press_char(&mut app, ' ');
+        assert_eq!(app.selected_caches, HashSet::from([2]));
+
+        press_char(&mut app, 'D');
+
+        assert_eq!(app.selected_caches, HashSet::from([1, 2]));
+        assert!(app.submit_dialog().is_none(), "D only selects");
+    }
+
+    #[tokio::test]
+    async fn s_steps_the_cache_sort_through_size_used_and_key_from_the_default_size_sort() {
+        let mut app = app_with_caches(true);
+        let sort = |app: &App| {
+            app.sort_for(crate::app::Tab::Cache)
+                .map(|(column, ascending)| (column.to_string(), ascending))
+        };
+        assert_eq!(sort(&app), Some(("Size".to_string(), false)));
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            press_char(&mut app, 's');
+            seen.push(sort(&app));
+        }
+        assert_eq!(
+            seen,
+            [
+                Some(("Used".to_string(), false)),
+                Some(("Key".to_string(), true)),
+                Some(("Size".to_string(), false)),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn gitlab_offers_clearing_runner_caches_and_no_per_cache_keys() {
+        let mut app = app_with_caches(false);
+        press_char(&mut app, 'd');
+        press_char(&mut app, ' ');
+        assert!(
+            app.submit_dialog().is_none(),
+            "GitLab has no per-cache delete"
+        );
+        assert!(app.selected_caches.is_empty());
+
+        press_char(&mut app, 'C');
+
+        let dialog = app.submit_dialog().expect("the clear confirmation opens");
+        assert_eq!(dialog.form.title, "Clear Runner Caches");
+        assert!(dialog.is_on_cancel());
+        assert!(matches!(
+            dialog.action,
+            crate::app::ConfirmAction::ClearRunnerCaches
+        ));
+    }
+
+    #[tokio::test]
+    async fn github_has_no_runner_cache_to_clear() {
+        let mut app = app_with_caches(true);
+        press_char(&mut app, 'C');
+        assert!(app.submit_dialog().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_refresh_drops_selected_caches_that_are_no_longer_listed() {
+        let mut app = app_with_caches(true);
+        app.selected_caches.extend([1, 3]);
+
+        app.apply_ci_caches(crate::domain::ci_caches::CacheListing {
+            caches: app
+                .ci_caches
+                .items()
+                .iter()
+                .filter(|c| c.id != 3)
+                .cloned()
+                .collect(),
+            quota: None,
+        });
+
+        assert_eq!(app.selected_caches, HashSet::from([1]));
+    }
+
     #[tokio::test]
     async fn branches_tab_create_mr_prefills_source_branch() {
         let mut app = app_with_branches(2);
@@ -5338,6 +5544,8 @@ pub(crate) mod tests {
                 app
             }
             Action::BranchesDeleteBranch => app_with_branches(1),
+            Action::CacheDeleteCaches => app_with_caches(true),
+            Action::CacheClearRunnerCaches => app_with_caches(false),
             Action::EnvironmentsStopEnvironment => {
                 let mut app = App::default();
                 app.active_tab = Tab::Environments;

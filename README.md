@@ -74,6 +74,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Milestones** — progress bar column, inline editing, and milestone issue caching
 - **Branches** — browse branches with commit details, ahead/behind status, and default/protected markers; switch/checkout (`C`), create MR/PR from branch (`m`), visual and bulk selection (`Space`, `v`, `Ctrl+a`), create and bulk delete branches inline
 - **Environments & Deployments** — browse environments and their deployment status, walk an environment's deployment history with `Enter`, inspect each deployment's commit, deployer, job and notes, roll back with `R`, stop an environment with `d` and copy its URL with `y`
+- **CI Cache** — on GitHub, list the repository's Actions caches by size or idle time under a usage bar (warning above 80%, danger above 95%), select caches with `Space`, preselect the ones unused for a week with `D` and delete them with `d`. GitLab has no per-cache API, so there the tab offers one action, clearing the project's runner caches
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
 - **Real label colors** — the Labels column renders each label with its actual color from the API (`glab label list` / `gh label list`), falling back to the theme palette for light GitHub-style background-fill colors; toggle with `fetch_label_colors` in `config.toml`
 - **Columns Config Modal** — press `Tab` / `,` to open a centered popup overlay to toggle column visibility (`Space`), reorder columns (`J`/`K`), group by any column, set sort order, page size and theme, and arrange the tabs and panes for every tab
@@ -279,7 +280,8 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # appearance = "light"   # dark | light
 
 # Tab to open on launch. Valid: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, cache, terminal.
+# Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -492,7 +494,7 @@ glab-tui --tab pipelines
 | `-g`, `--group` | `group` | Launch glab-tui for a GitLab group or GitHub organization context |
 | `-d`, `--dir` | `/path/to/dir` | Launch glab-tui in a custom repository directory |
 | `-c`, `--config` | `/path/to/config.toml` | Use this config file instead of `~/.config/glab-tui/config.toml` (a repo-local `.glab-tui/config.toml` still applies on top); `Save View → Global` rewrites that file without its comments |
-| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
+| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|cache\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
 | `-u`, `--update` | | Check for and install updates |
 | `-h`, `--help` | | Print usage help details |
 | `-V`, `--version` | | Print version information |
@@ -550,7 +552,7 @@ glab-tui review resolve 42 --thread <id> [--unresolve]         # GitLab only
 
 ## Filtering, Grouping & Columns
 
-Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Milestones, Branches, Environments) can be tailored with column visibility, value-based filters, grouping, and sort order — all from a single **Configure View** popup.
+Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Milestones, Branches, Environments, Cache) can be tailored with column visibility, value-based filters, grouping, and sort order — all from a single **Configure View** popup.
 
 ### Column configuration & value-based filtering
 
@@ -940,6 +942,28 @@ Select items with `Space`, or with `v` and the cursor (yazi-style), then press `
 | `d` | Stop the environment (with confirmation). GitLab runs its stop action. GitHub, which has no stop, marks its live deployment (the newest whose latest status is success) inactive | `stop_environment` |
 | `y` | Copy the environment's external URL | `copy_url` |
 | `o` | Open environment in browser | `open_in_browser` |
+
+---
+
+### Cache tab
+
+Lists the repository's GitHub Actions caches with the usage header `Actions caches 38 · 8.4 GB of 10 GB ████████░░ 84%`: the bar turns yellow above 80% of the limit and red above 95%. The limit is the repository's cache storage limit when your token may read it (`admin:repository`), else GitHub's default 10 GB. The table is sorted by size, biggest first, and `s` steps through Size, Used (longest idle first) and Key. A `Used` age of five days or more is yellow, since GitHub evicts a cache a week after its last use. Rows select with `Space` (or `v` to paint a range, `Ctrl+a` for all), and the status row totals the selection. There is no preview pane, so the table takes the width. The tab is repository scope only.
+
+`d` asks before deleting the selected caches, or the highlighted one when nothing is selected, listing them with their sizes and what the delete frees. The confirmation starts on Cancel. `D` selects every cache unused for more than 7 days, replacing the selection. The caches are deleted one by one with `gh cache delete <id>`.
+
+GitLab has no API to list or delete a single cache, so the tab shows one action instead of a table: `C` asks before clearing every runner cache of the project (the `runnerCacheClear` GraphQL mutation, the same as the CI/CD settings button).
+
+> Remappable via `[keybindings.cache]` in `config.toml`.
+
+| Key | Action | Config |
+|---|---|---|
+| `Space` | Select / unselect the highlighted cache (GitHub) | `select_cache` |
+| `v` | Toggle select mode: moving paints the selection (GitHub) | `selection_toggle` |
+| `Ctrl+a` | Select every cache in view (GitHub) | `select_all` |
+| `D` | Select the caches unused for more than 7 days (GitHub) | `select_unused` |
+| `d` | Delete the selected caches, or the highlighted one, with confirmation (GitHub) | `delete_caches` |
+| `s` | Cycle the sort: Size, Used, Key (GitHub) | `cycle_sort` |
+| `C` | Clear every runner cache of the project, with confirmation (GitLab) | `clear_runner_caches` |
 
 ---
 

@@ -610,12 +610,18 @@ impl App {
     }
 
     /// Where the active tab's table was last drawn: below the cards while a
-    /// queue table is open, else the whole content area.
+    /// queue table is open, else the whole content area (the Cache tab's list
+    /// sits between two one-row strips).
     pub fn table_area(&self) -> Option<Rect> {
-        self.dashboard
+        let area = self
+            .dashboard
             .queue_table_area
             .or(self.content_rect)
-            .or_else(|| self.layout.as_ref().map(|l| l.content_area))
+            .or_else(|| self.layout.as_ref().map(|l| l.content_area));
+        match self.active_tab {
+            crate::app::Tab::Cache => area.map(crate::ui::cache_table_area),
+            _ => area,
+        }
     }
 
     /// The Dashboard's cards in the current scope, in order, without the

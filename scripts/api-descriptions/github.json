@@ -89,6 +89,27 @@
       }
     },
     {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/actions/cache/storage-limit",
+      "code": [
+        "GhBackend::ci_cache_quota, parse_cache_quota"
+      ],
+      "read": {
+        "max_cache_size_gb": {}
+      }
+    },
+    {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/actions/cache/usage",
+      "code": [
+        "GhBackend::ci_cache_quota, parse_cache_quota"
+      ],
+      "read": {
+        "active_caches_size_in_bytes": {},
+        "active_caches_count": {}
+      }
+    },
+    {
       "method": "post",
       "path": "/repos/{owner}/{repo}/actions/jobs/{job_id}/cancel",
       "code": [

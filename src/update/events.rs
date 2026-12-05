@@ -542,6 +542,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .set_environments(app.environments.items());
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        Event::CiCachesFetched(listing) => app.apply_ci_caches(listing),
         Event::DashboardRefreshed => {
             app.complete_loading_tab(app::Tab::Dashboard, "Success");
         }

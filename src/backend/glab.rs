@@ -7,6 +7,7 @@ use super::{
 };
 use crate::command_log::Program;
 use crate::domain::branches::Branch;
+use crate::domain::ci_caches::{CacheQuota, CiCache};
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{Issue, RelatedMrRef};
@@ -2716,6 +2717,42 @@ impl CiOps for GlabBackend {
         self.cli.run(&args_refs, "DOWNLOADING ARTIFACT").await?;
         Ok(())
     }
+
+    async fn list_ci_caches(&self, _project: &str, _limit: usize) -> Result<Vec<CiCache>> {
+        anyhow::bail!("GitLab has no per-cache API: runner caches can only be cleared together")
+    }
+
+    async fn ci_cache_quota(&self, _project: &str) -> Result<CacheQuota> {
+        anyhow::bail!("GitLab reports no cache usage")
+    }
+
+    async fn delete_ci_cache(&self, _project: &str, _cache_id: u64) -> Result<()> {
+        anyhow::bail!("GitLab has no per-cache API: runner caches can only be cleared together")
+    }
+
+    async fn clear_runner_caches(&self, project: &str) -> Result<()> {
+        validate_project_path(project)?;
+        let lookup = format!("query {{ project(fullPath: \"{project}\") {{ id }} }}");
+        let raw = self
+            .cli
+            .run(
+                &["api", "graphql", "-f", &format!("query={lookup}")],
+                "Finding Project",
+            )
+            .await?;
+        let project_id = parse_project_gid(&raw)?;
+        let mutation = format!(
+            "mutation {{ runnerCacheClear(input: {{ projectId: \"{project_id}\" }}) {{ errors }} }}"
+        );
+        let raw = self
+            .cli
+            .run(
+                &["api", "graphql", "-f", &format!("query={mutation}")],
+                "Clearing Runner Caches",
+            )
+            .await?;
+        check_runner_cache_clear(&raw)
+    }
 }
 
 #[async_trait]
@@ -3758,9 +3795,67 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 /// group endpoint for the other lists glab-tui shows.
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
-        Scope::Repository(_) => Capabilities::all(),
+        Scope::Repository(_) => Capabilities::all() - Capabilities::LIST_CACHES,
         Scope::Group(_) => Capabilities::LIST_MILESTONES,
     }
+}
+
+/// The global id of the project from the `project(fullPath:) { id }` reply.
+/// It is interpolated into the clear mutation, so only the shape GitLab
+/// issues (`gid://gitlab/Project/<digits>`) passes.
+fn parse_project_gid(raw: &str) -> Result<String> {
+    let root = parse_graphql_reply(raw)?;
+    let gid = root
+        .pointer("/data/project/id")
+        .and_then(|id| id.as_str())
+        .ok_or_else(|| anyhow::anyhow!("GitLab found no project to clear the runner caches of"))?;
+    let digits = gid.strip_prefix("gid://gitlab/Project/");
+    if digits.is_none_or(|digits| digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()))
+    {
+        anyhow::bail!("unexpected project id from GitLab: {gid}");
+    }
+    Ok(gid.to_string())
+}
+
+/// Succeeds only when the `runnerCacheClear` reply carries no GraphQL error
+/// and no payload error.
+fn check_runner_cache_clear(raw: &str) -> Result<()> {
+    let root = parse_graphql_reply(raw)?;
+    let payload = root
+        .pointer("/data/runnerCacheClear")
+        .ok_or_else(|| anyhow::anyhow!("GitLab's reply has no runnerCacheClear result"))?;
+    let errors: Vec<&str> = payload
+        .get("errors")
+        .and_then(|errors| errors.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|error| error.as_str())
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        anyhow::bail!(
+            "GitLab refused to clear the runner caches: {}",
+            errors.join(", ")
+        )
+    }
+}
+
+/// A GraphQL reply as JSON, or the first of its top-level errors.
+fn parse_graphql_reply(raw: &str) -> Result<serde_json::Value> {
+    let root: serde_json::Value = serde_json::from_str(raw)?;
+    if let Some(first) = root
+        .get("errors")
+        .and_then(|errors| errors.as_array())
+        .and_then(|errors| errors.first())
+    {
+        let message = first
+            .get("message")
+            .and_then(|message| message.as_str())
+            .unwrap_or("unknown GraphQL error");
+        anyhow::bail!("GraphQL error: {message}");
+    }
+    Ok(root)
 }
 
 /// The REST path of a comment on MR `mr_iid`.
@@ -5002,5 +5097,63 @@ mod tests {
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
         );
+    }
+
+    #[test]
+    fn the_project_gid_is_read_from_the_lookup_reply() {
+        let reply = r#"{"data":{"project":{"id":"gid://gitlab/Project/42"}}}"#;
+        assert_eq!(parse_project_gid(reply).unwrap(), "gid://gitlab/Project/42");
+    }
+
+    #[test]
+    fn a_project_gid_that_could_break_out_of_the_mutation_is_refused() {
+        for id in [
+            "gid://gitlab/Project/42\\\") { x } #",
+            "gid://gitlab/Group/42",
+            "gid://gitlab/Project/",
+            "42",
+        ] {
+            let reply = serde_json::json!({"data": {"project": {"id": id}}}).to_string();
+            assert!(parse_project_gid(&reply).is_err(), "accepted {id:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_project_or_graphql_error_is_not_a_project_id() {
+        assert_eq!(
+            parse_project_gid(r#"{"data":{"project":null}}"#)
+                .unwrap_err()
+                .to_string(),
+            "GitLab found no project to clear the runner caches of"
+        );
+        assert_eq!(
+            parse_project_gid(r#"{"errors":[{"message":"nope"}]}"#)
+                .unwrap_err()
+                .to_string(),
+            "GraphQL error: nope"
+        );
+    }
+
+    #[test]
+    fn clearing_runner_caches_succeeds_only_without_errors() {
+        assert!(check_runner_cache_clear(r#"{"data":{"runnerCacheClear":{"errors":[]}}}"#).is_ok());
+        assert_eq!(
+            check_runner_cache_clear(
+                r#"{"data":{"runnerCacheClear":{"errors":["not allowed","again"]}}}"#
+            )
+            .unwrap_err()
+            .to_string(),
+            "GitLab refused to clear the runner caches: not allowed, again"
+        );
+        assert!(check_runner_cache_clear(r#"{"data":{}}"#).is_err());
+    }
+
+    #[test]
+    fn gitlab_clears_runner_caches_in_a_project_only_and_lists_no_caches() {
+        let project = capabilities(&Scope::Repository("o/r".to_string()));
+        assert!(project.contains(Capabilities::CLEAR_RUNNER_CACHES));
+        assert!(!project.contains(Capabilities::LIST_CACHES));
+        let group = capabilities(&Scope::Group("acme".to_string()));
+        assert!(!group.intersects(Capabilities::LIST_CACHES | Capabilities::CLEAR_RUNNER_CACHES));
     }
 }

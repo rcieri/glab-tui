@@ -272,11 +272,13 @@ pub fn handle_key(
                 format!("{} files", paths.len())
             };
             if let Some((_, marked)) = diff_view.toggle_reviewed() {
-                app.store_review_marks(
-                    &diff_view.project_path,
-                    diff_view.mr_iid,
-                    diff_view.review_marks(),
-                );
+                if diff_view.persists_review_marks() {
+                    app.store_review_marks(
+                        &diff_view.project_path,
+                        diff_view.mr_iid,
+                        diff_view.review_marks(),
+                    );
+                }
                 if let Some(pull_request_id) = diff_view.pull_request_id.clone()
                     && app.queue_viewed_sync(&pull_request_id, &paths, marked)
                 {
@@ -292,6 +294,35 @@ pub fn handle_key(
                 ));
             }
             app.push_modal(crate::app::Modal::Diff(diff_view));
+        }
+        Some(Action::DiffToggleHunkReviewed) => {
+            toggle_hunk_reviewed(app, &mut diff_view);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+        }
+        Some(Action::DiffToggleFold) => {
+            if !diff_view.focus_on_files {
+                diff_view.update_selected_file_from_cursor();
+            }
+            if let Some((paths, folded)) = diff_view.toggle_fold() {
+                app.remember_fold_choice(&diff_view.project_path, diff_view.mr_iid, &paths, folded);
+                let target = match paths.as_slice() {
+                    [path] => path.clone(),
+                    _ => format!("{} files", paths.len()),
+                };
+                let verb = if folded { "Folded" } else { "Unfolded" };
+                app.show_notice(format!("{verb} {target}"));
+            }
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+        }
+        Some(Action::DiffExportReview) => {
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+            match app.copy_review_markdown() {
+                Ok((drafts, threads)) => app.show_notice(format!(
+                    "Copied {} and {threads} open thread(s) as Markdown",
+                    crate::domain::review::draft_comments_phrase(drafts)
+                )),
+                Err(err) => app.show_error(format!("Could not copy the review: {err:#}")),
+            }
         }
         Some(Action::DiffToggleHideReviewed) => {
             let hidden = diff_view.toggle_hide_reviewed();
@@ -540,42 +571,10 @@ pub fn handle_key(
             app.open_review_threads(overview);
         }
         Some(Action::DiffComment) => {
-            let input_to_open = diff_view.get_comment_range().map(|range| {
-                crate::app::TextInput::new(
-                    format!(" Add Comment to {} ", range.file_path),
-                    String::new(),
-                    crate::app::TextInputAction::AddReviewComment {
-                        file_path: range.file_path,
-                        line_num: range.line_num,
-                        old_line_num: range.old_line_num,
-                        end_line_num: range.end_line_num,
-                        end_old_line_num: range.end_old_line_num,
-                    },
-                )
-            });
-            if input_to_open.is_some() {
-                diff_view.selection_start = None;
-                diff_view.selection_end = None;
-            }
-            app.push_modal(crate::app::Modal::Diff(diff_view));
-            if let Some(input) = input_to_open {
-                app.open_text_input(input);
-            }
+            begin_diff_comment(app, diff_view, crate::app::CommentEntry::TextBox, fx);
         }
         Some(Action::DiffCommentInEditor) => {
-            if let Some(range) = diff_view.get_comment_range() {
-                app.show_notice("Opening editor for comment...");
-                fx.suspend(ForegroundJob::Edit {
-                    text: String::new(),
-                    file_suffix: ".md".to_string(),
-                    purpose: EditPurpose::DiffComment {
-                        draft: draft_at(&range),
-                    },
-                });
-                diff_view.selection_start = None;
-                diff_view.selection_end = None;
-            }
-            app.push_modal(crate::app::Modal::Diff(diff_view));
+            begin_diff_comment(app, diff_view, crate::app::CommentEntry::Editor, fx);
         }
         Some(Action::DiffSubmitReview) => {
             let mr_iid = diff_view.mr_iid;
@@ -584,30 +583,26 @@ pub fn handle_key(
             crate::handlers::review_submit::open(app, mr_iid, project_path);
         }
         Some(Action::DiffSuggest) => {
-            if let Some(range) = diff_view.get_comment_range() {
-                let content = range
+            let entry = diff_view.get_comment_range().map(|range| {
+                let code = range
                     .lines
                     .iter()
                     .map(|l| crate::app::strip_diff_marker(&l.content))
                     .collect::<Vec<_>>()
                     .join("\n");
-
-                app.show_notice("Opening editor for code suggestion...");
-                let ext = std::path::Path::new(&range.file_path)
+                let extension = std::path::Path::new(&range.file_path)
                     .extension()
                     .and_then(|s| s.to_str())
                     .unwrap_or("md");
-                fx.suspend(ForegroundJob::Edit {
-                    text: content,
-                    file_suffix: format!(".{ext}"),
-                    purpose: EditPurpose::DiffSuggestion {
-                        draft: draft_at(&range),
-                    },
-                });
-                diff_view.selection_start = None;
-                diff_view.selection_end = None;
+                crate::app::CommentEntry::Suggestion {
+                    code,
+                    file_suffix: format!(".{extension}"),
+                }
+            });
+            match entry {
+                Some(entry) => begin_diff_comment(app, diff_view, entry, fx),
+                None => app.push_modal(crate::app::Modal::Diff(diff_view)),
             }
-            app.push_modal(crate::app::Modal::Diff(diff_view));
         }
         _ => {
             app.push_modal(crate::app::Modal::Diff(diff_view));
@@ -673,6 +668,137 @@ pub(crate) fn add_diff_comment(
     } else {
         post_review_comment(app, mr_iid, comment, tx, fx);
     }
+}
+
+/// Starts a comment on the cursor line or the selection, asking for its type
+/// first when `[review] comment_types` lists any. A since-last-review diff
+/// refuses removed lines: their numbers belong to the reviewed commit, not to
+/// the base the MR/PR's comments are anchored on.
+fn begin_diff_comment(
+    app: &mut App,
+    mut diff_view: Box<app::DiffView>,
+    entry: app::CommentEntry,
+    fx: &mut Effects,
+) {
+    let Some(range) = diff_view.get_comment_range() else {
+        app.push_modal(app::Modal::Diff(diff_view));
+        return;
+    };
+    if diff_view.since_review.is_some() && range.line_num.is_none() {
+        app.push_modal(app::Modal::Diff(diff_view));
+        app.show_error(
+            "Removed lines cannot be commented on in a since-last-review diff. Open the whole \
+             diff to comment on them."
+                .to_string(),
+        );
+        return;
+    }
+    diff_view.selection_start = None;
+    diff_view.selection_end = None;
+    let draft = draft_at(&range);
+    app.push_modal(app::Modal::Diff(diff_view));
+    let comment_types = &app.config.review.comment_types;
+    if comment_types.iter().any(|tag| !tag.trim().is_empty()) {
+        let selector = app::Selector::comment_type(comment_types, draft, entry);
+        app.open_selector(selector);
+    } else {
+        start_diff_comment(app, draft, entry, None, fx);
+    }
+}
+
+/// Opens where the comment anchored like `draft` gets written.
+pub(crate) fn start_diff_comment(
+    app: &mut App,
+    draft: DraftComment,
+    entry: app::CommentEntry,
+    comment_type: Option<String>,
+    fx: &mut Effects,
+) {
+    match entry {
+        app::CommentEntry::TextBox => {
+            let tag = comment_type
+                .as_deref()
+                .map(|tag| format!("[{tag}] "))
+                .unwrap_or_default();
+            let title = format!(" Add {tag}Comment to {} ", draft.file_path);
+            app.open_text_input(app::TextInput::new(
+                title,
+                String::new(),
+                app::TextInputAction::AddReviewComment {
+                    draft,
+                    comment_type,
+                },
+            ));
+        }
+        app::CommentEntry::Editor => {
+            app.show_notice("Opening editor for comment...");
+            fx.suspend(ForegroundJob::Edit {
+                text: String::new(),
+                file_suffix: ".md".to_string(),
+                purpose: EditPurpose::DiffComment {
+                    draft: Box::new(draft),
+                    comment_type,
+                },
+            });
+        }
+        app::CommentEntry::Suggestion { code, file_suffix } => {
+            app.show_notice("Opening editor for code suggestion...");
+            fx.suspend(ForegroundJob::Edit {
+                text: code,
+                file_suffix,
+                purpose: EditPurpose::DiffSuggestion {
+                    draft: Box::new(draft),
+                    comment_type,
+                },
+            });
+        }
+    }
+}
+
+/// `body` prefixed with the `[type]` tag picked for it. A body opening with a
+/// code fence (a suggestion) gets the tag on a line of its own, since a fence
+/// only opens at the start of a line.
+pub(crate) fn typed_comment_body(comment_type: Option<&str>, body: &str) -> String {
+    match comment_type {
+        None => body.to_string(),
+        Some(tag) if body.starts_with("```") => format!("[{tag}]\n{body}"),
+        Some(tag) => format!("[{tag}] {body}"),
+    }
+}
+
+/// Marks or unmarks the hunk under the diff cursor and saves the marks.
+fn toggle_hunk_reviewed(app: &mut App, diff_view: &mut app::DiffView) {
+    if diff_view.focus_on_files {
+        let keys = &app.config.keybindings;
+        let error = format!(
+            "Press `{}` or `{}` to focus the diff before pressing `{}` in a hunk.",
+            keys.display(Action::DiffFocusDiff),
+            keys.display(Action::DiffToggleFocus),
+            keys.display(Action::DiffToggleHunkReviewed),
+        );
+        app.show_error(error);
+        return;
+    }
+    let Some(toggle) = diff_view.toggle_hunk_reviewed() else {
+        app.show_error("The cursor is not inside a hunk.".to_string());
+        return;
+    };
+    if diff_view.persists_review_marks() {
+        app.store_hunk_marks(
+            &diff_view.project_path,
+            diff_view.mr_iid,
+            diff_view.hunk_marks(),
+        );
+    }
+    let verb = if toggle.is_reviewed {
+        "Reviewed"
+    } else {
+        "Unmarked"
+    };
+    app.show_notice(format!(
+        "{verb} hunk in {} ({}/{} hunks of the file reviewed)",
+        toggle.file_path, toggle.reviewed_in_file, toggle.hunks_in_file
+    ));
 }
 
 #[cfg(test)]
@@ -822,5 +948,128 @@ mod tests {
         assert_eq!(view.search_query, "n");
         assert_eq!(view.search_cursor, 1);
         assert_eq!(view.cursor_idx, view.search_matches[1]);
+    }
+
+    #[test]
+    fn a_comment_type_prefixes_the_body_and_sits_above_a_suggestion_fence() {
+        assert_eq!(typed_comment_body(None, "looks off"), "looks off");
+        assert_eq!(
+            typed_comment_body(Some("nit"), "looks off"),
+            "[nit] looks off"
+        );
+        assert_eq!(
+            typed_comment_body(Some("nit"), "```suggestion\nnew\n```"),
+            "[nit]\n```suggestion\nnew\n```"
+        );
+    }
+
+    fn send(app: &mut App, code: KeyCode) {
+        crate::update::update(
+            app,
+            crate::event::Event::KeyPress(KeyEvent::new(code, KeyModifiers::NONE).into()),
+        );
+    }
+
+    fn diff_with_cursor_on(app: &mut App, content: &str) {
+        open_diff(app);
+        let view = app.diff_view_mut().unwrap();
+        view.cursor_idx = view
+            .lines
+            .iter()
+            .position(|line| line.content == content)
+            .expect("line in the diff");
+    }
+
+    #[test]
+    fn a_configured_comment_type_is_asked_first_and_tags_the_draft() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.config.review.comment_types = vec!["nit".to_string(), "question".to_string()];
+        app.in_review_mode = true;
+        diff_with_cursor_on(&mut app, "+new");
+
+        send(&mut app, KeyCode::Char('c'));
+        let selector = app.selector().expect("c asks for the comment type");
+        assert_eq!(
+            selector.all_items,
+            ["nit", "question", app::NO_COMMENT_TYPE]
+        );
+
+        send(&mut app, KeyCode::Enter);
+        assert_eq!(
+            app.text_input().map(|input| input.title.as_str()),
+            Some(" Add [nit] Comment to b ")
+        );
+        for c in "ok".chars() {
+            send(&mut app, KeyCode::Char(c));
+        }
+        send(&mut app, KeyCode::Enter);
+        crate::utils::cache::flush_cache_writes();
+
+        assert_eq!(
+            app.draft_comments,
+            [DraftComment {
+                file_path: "b".to_string(),
+                line_num: Some(1),
+                old_line_num: None,
+                end_line_num: None,
+                end_old_line_num: None,
+                body: "[nit] ok".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn no_type_leaves_the_comment_untagged() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.config.review.comment_types = vec!["nit".to_string()];
+        app.in_review_mode = true;
+        diff_with_cursor_on(&mut app, "+new");
+
+        send(&mut app, KeyCode::Char('c'));
+        send(&mut app, KeyCode::Down);
+        send(&mut app, KeyCode::Enter);
+        send(&mut app, KeyCode::Char('k'));
+        send(&mut app, KeyCode::Enter);
+        crate::utils::cache::flush_cache_writes();
+
+        let bodies: Vec<&str> = app.draft_comments.iter().map(|d| d.body.as_str()).collect();
+        assert_eq!(bodies, ["k"]);
+    }
+
+    #[test]
+    fn without_comment_types_the_comment_box_opens_at_once() {
+        let mut app = App::default();
+        diff_with_cursor_on(&mut app, "+new");
+
+        send(&mut app, KeyCode::Char('c'));
+
+        assert!(app.selector().is_none());
+        assert_eq!(
+            app.text_input().map(|input| input.title.as_str()),
+            Some(" Add Comment to b ")
+        );
+    }
+
+    #[test]
+    fn a_since_last_review_diff_refuses_comments_on_removed_lines() {
+        let mut app = App::default();
+        diff_with_cursor_on(&mut app, "-old");
+        app.diff_view_mut().unwrap().since_review = Some(crate::domain::review::ReviewedRange {
+            reviewed_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+        });
+
+        send(&mut app, KeyCode::Char('c'));
+
+        assert!(app.text_input().is_none());
+        assert_eq!(
+            app.toast_notice().map(|notice| notice.text()),
+            Some(
+                "Removed lines cannot be commented on in a since-last-review diff. Open the \
+                 whole diff to comment on them."
+            )
+        );
     }
 }

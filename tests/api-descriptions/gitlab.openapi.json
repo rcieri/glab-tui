@@ -1919,6 +1919,68 @@
         },
         "type": "object"
       },
+      "APIEntitiesMergeRequestDiff": {
+        "additionalProperties": false,
+        "properties": {
+          "base_commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "head_commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "merge_request_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "patch_id_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "real_size": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "APIEntitiesMilestone": {
         "additionalProperties": false,
         "properties": {
@@ -6855,6 +6917,68 @@
         },
         "x-read-at": [
           "GlabBackend::delete_draft_notes (response not parsed)"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/merge_requests/{merge_request_iid}/versions": {
+      "get": {
+        "operationId": "GetApiV4ProjectsIdMergeRequestsMergeRequestIidVersions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "in": "path",
+            "name": "merge_request_iid",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/APIEntitiesMergeRequestDiff"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::find_reviewed_range, GiMrVersion"
         ]
       }
     },

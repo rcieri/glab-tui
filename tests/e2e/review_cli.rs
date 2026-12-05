@@ -506,3 +506,155 @@ fn hung_gh_call_fails_the_review_after_the_command_timeout() {
 
     assert_failed_quietly(&output, "timed out after 1s and was killed");
 }
+
+fn seed_drafts(sandbox: &Sandbox, project: &str, drafts: &Value) {
+    let cache_dir = sandbox.home_dir.join(".cache").join("glab-tui");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    let cache = serde_json::json!({
+        "schema_version": 1,
+        "prefs": { "draft_comments": { project: { "2": drafts } } },
+        "data": {},
+    });
+    std::fs::write(
+        cache_dir.join(format!("{}.json", project.replace('/', "_"))),
+        cache.to_string(),
+    )
+    .unwrap();
+}
+
+fn stdout_text(output: &Output) -> String {
+    assert!(
+        output.status.success(),
+        "review should succeed, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout.clone()).expect("stdout should be UTF-8")
+}
+
+fn two_drafts() -> Value {
+    serde_json::json!([
+        { "file_path": "src/lib.rs", "line_num": 3, "old_line_num": null,
+          "end_line_num": 4, "end_old_line_num": null, "body": "Name this after the page fetch." },
+        { "file_path": "src/lib.rs", "line_num": null, "old_line_num": 2,
+          "end_line_num": null, "end_old_line_num": null, "body": "Was old_fetch still needed?" }
+    ])
+}
+
+#[test]
+fn test_review_export_on_gitlab_prints_cached_drafts_and_open_threads_as_markdown() {
+    let sandbox = Sandbox::new(false).unwrap();
+    seed_drafts(&sandbox, "test-owner/test-repo", &two_drafts());
+
+    let output = run_review(&sandbox, &["export", "2"], "", &[]);
+
+    assert_eq!(
+        stdout_text(&output),
+        "\
+# Review of !2
+
+## Draft comments (2)
+
+### `src/lib.rs:3-4`
+
+Name this after the page fetch.
+
+### `src/lib.rs:2` (old)
+
+Was old_fetch still needed?
+
+## Open threads (2)
+
+### `src/lib.rs:3`
+
+> **@reviewer-user**: Anchored question on this call.
+
+> **@test-user**: Answered in the next push.
+
+### `src/lib.rs:90` (outdated)
+
+> **@reviewer-user**: Outdated remark on a rebased line.
+"
+    );
+}
+
+#[test]
+fn test_review_export_on_gitlab_reads_drafts_from_the_cache_of_a_group_above_the_project() {
+    let sandbox = Sandbox::new(false).unwrap();
+    seed_drafts(&sandbox, "test-owner", &two_drafts());
+    let cache_path = sandbox
+        .home_dir
+        .join(".cache")
+        .join("glab-tui")
+        .join("test-owner.json");
+    let cache = std::fs::read_to_string(&cache_path)
+        .unwrap()
+        .replace("\"test-owner\":{\"2\"", "\"test-owner/test-repo\":{\"2\"");
+    std::fs::write(&cache_path, cache).unwrap();
+
+    let markdown = stdout_text(&run_review(&sandbox, &["export", "2"], "", &[]));
+
+    assert!(
+        markdown.contains("## Draft comments (2)"),
+        "drafts saved under the group scope are found: {markdown}"
+    );
+}
+
+#[test]
+fn test_review_export_without_drafts_lists_only_the_open_threads_and_writes_no_cache() {
+    let sandbox = Sandbox::new(false).unwrap();
+
+    let markdown = stdout_text(&run_review(&sandbox, &["export", "2"], "", &[]));
+
+    assert!(markdown.starts_with("# Review of !2\n\n## Open threads (2)\n"));
+    assert!(!markdown.contains("Draft comments"));
+    assert!(
+        !sandbox
+            .home_dir
+            .join(".cache")
+            .join("glab-tui")
+            .join("test-owner_test-repo.json")
+            .exists(),
+        "export only reads the cache"
+    );
+}
+
+#[test]
+fn test_review_export_on_github_names_the_pull_request_with_a_hash_and_skips_resolved_threads() {
+    let sandbox = Sandbox::new(true).unwrap();
+    seed_drafts(&sandbox, "test-owner/test-repo", &two_drafts());
+
+    let markdown = stdout_text(&run_review(&sandbox, &["export", "2"], "", &[]));
+
+    assert_eq!(
+        markdown,
+        "\
+# Review of #2
+
+## Draft comments (2)
+
+### `src/lib.rs:3-4`
+
+Name this after the page fetch.
+
+### `src/lib.rs:2` (old)
+
+Was old_fetch still needed?
+
+## Open threads (3)
+
+### `src/lib.rs:3`
+
+> **@reviewer-user**: Anchored question on this call.
+
+> **@test-user**: Answered in the next push.
+
+### `src/lib.rs:90` (outdated)
+
+> **@reviewer-user**: Outdated remark on a rebased line.
+
+### `src/lib.rs:3`
+
+> **@reviewer-user**: Open thread on the second page.
+"
+    );
+}

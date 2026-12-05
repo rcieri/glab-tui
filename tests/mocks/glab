@@ -125,6 +125,15 @@ if [[ "$*" == *"api"* ]]; then
         echo '{"data": {"currentUser": {"username": "test-user"}, "project": {"mergeRequests": {"nodes": []}}}}'
         exit 0
     fi
+    if [[ "$2" == "graphql" && "$*" == *"query { currentUser { username } }"* ]]; then
+        echo '{"data": {"currentUser": {"username": "test-user"}}}'
+        exit 0
+    fi
+    if [[ "$*" == *"/merge_requests/"*"/versions?"* ]]; then
+        # Must precede the /merge_requests list case.
+        cat "$FIXTURES_DIR/mr_versions.json"
+        exit 0
+    fi
     if [[ "$2" == runners/* ]]; then
         cat "$FIXTURES_DIR/runner_${2#runners/}.json"
     elif [[ "$*" =~ /events\?(.*\&)?page=1([^0-9]|$) ]]; then

@@ -21,7 +21,7 @@ use crate::domain::mr::{DiscussionNote, MergeRequest};
 use crate::domain::notifications::{Notification, NotificationDetail};
 use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
-use crate::domain::review::{DraftComment, ReviewEvent};
+use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
 use crate::event::Event;
@@ -447,6 +447,14 @@ pub trait MrOps: Send + Sync {
     async fn get_mr(&self, project: &str, iid: u64) -> Result<MergeRequest>;
 
     async fn get_mr_diff(&self, project: &str, iid: u64) -> Result<String>;
+    /// The unified diff from the reviewed commit to the head commit, built
+    /// with git in a local clone of `project`.
+    async fn get_mr_diff_between(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String>;
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn reopen_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn delete_mr(&self, project: &str, iid: u64) -> Result<()>;
@@ -628,6 +636,10 @@ pub trait MrOps: Send + Sync {
 #[async_trait]
 pub trait ReviewOps: Send + Sync {
     async fn list_mr_notes(&self, project: &str, mr_iid: u64) -> Result<Vec<DiscussionNote>>;
+    /// The head commit the viewer last reviewed and the current head commit.
+    /// `None` when the viewer never reviewed it. On GitLab, which has no
+    /// review object, the viewer's latest note counts as the review.
+    async fn find_reviewed_range(&self, project: &str, iid: u64) -> Result<Option<ReviewedRange>>;
     /// The viewer's "Viewed" state of every file of a pull request. GitHub
     /// only: GitLab keeps it in browser storage, out of reach of the API.
     async fn list_viewed_files(

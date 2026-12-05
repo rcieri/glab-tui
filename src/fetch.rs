@@ -5,23 +5,38 @@ use crate::effect::Effects;
 use crate::event::{Event, ScopedSender, TabSender};
 use crate::git_helpers::get_current_branch;
 
+/// Which changes of an MR/PR the diff view shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiffScope {
+    Whole,
+    /// The commits pushed since the viewer's last submitted review.
+    SinceLastReview,
+    /// A range resolved earlier, kept when an open since-last-review diff is
+    /// fetched again after a mutation (a review just submitted would
+    /// otherwise leave nothing to show).
+    Range(domain::review::ReviewedRange),
+}
+
 /// Fetches an MR/PR diff with its review comments and, when `sync_viewed`,
 /// GitHub's viewed state of its files, all concurrently so syncing does not
 /// make opening the diff slower. Only the diff itself is required: comments
 /// and viewed state that fail to load come back as their error beside the
 /// diff. The `DiffView` is built on a blocking thread, so the event loop keeps
 /// drawing (and the loading overlay stays up) while a large diff is parsed and
-/// highlighted.
+/// highlighted. A since-last-review diff never syncs the viewed state: its
+/// marks stay in the session.
 pub async fn fetch_diff_view(
     client: &domain::client::GitlabClient,
     project_path: &str,
     mr_iid: u64,
+    scope: DiffScope,
     sync_viewed: bool,
 ) -> anyhow::Result<(
     Box<app::DiffView>,
     Result<Vec<domain::mr::DiscussionNote>, String>,
     Option<Result<Box<domain::viewed_files::PrViewedFiles>, String>>,
 )> {
+    let sync_viewed = sync_viewed && scope == DiffScope::Whole;
     let viewed_files = async {
         if sync_viewed {
             Some(client.list_viewed_files(project_path, mr_iid).await)
@@ -29,15 +44,35 @@ pub async fn fetch_diff_view(
             None
         }
     };
+    let diff = async {
+        match scope {
+            DiffScope::Whole => anyhow::Ok((client.get_mr_diff(project_path, mr_iid).await?, None)),
+            DiffScope::SinceLastReview => {
+                let range = find_range_since_last_review(client, project_path, mr_iid).await?;
+                let raw_diff = client
+                    .get_mr_diff_between(project_path, mr_iid, &range)
+                    .await?;
+                Ok((raw_diff, Some(range)))
+            }
+            DiffScope::Range(range) => {
+                let raw_diff = client
+                    .get_mr_diff_between(project_path, mr_iid, &range)
+                    .await?;
+                Ok((raw_diff, Some(range)))
+            }
+        }
+    };
     let (diff_res, comments_res, viewed_files) = tokio::join!(
-        client.get_mr_diff(project_path, mr_iid),
+        diff,
         client.list_mr_notes(project_path, mr_iid),
         viewed_files,
     );
-    let raw_diff = diff_res?;
+    let (raw_diff, since_review) = diff_res?;
     let project_path = project_path.to_string();
     let diff_view = tokio::task::spawn_blocking(move || {
-        Box::new(app::DiffView::new(mr_iid, project_path, raw_diff))
+        let mut view = app::DiffView::new(mr_iid, project_path, raw_diff);
+        view.since_review = since_review;
+        Box::new(view)
     })
     .await?;
     Ok((
@@ -45,6 +80,29 @@ pub async fn fetch_diff_view(
         comments_res.map_err(|err| format!("{err:#}")),
         viewed_files.map(|result| result.map(Box::new).map_err(|err| format!("{err:#}"))),
     ))
+}
+
+/// The commits since the viewer's last review, or why there is nothing to show.
+async fn find_range_since_last_review(
+    client: &domain::client::GitlabClient,
+    project_path: &str,
+    mr_iid: u64,
+) -> anyhow::Result<domain::review::ReviewedRange> {
+    let reference = match client.kind() {
+        crate::backend::BackendKind::GitLab => format!("!{mr_iid}"),
+        crate::backend::BackendKind::GitHub => format!("#{mr_iid}"),
+    };
+    let range = client
+        .find_reviewed_range(project_path, mr_iid)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("you have not reviewed {reference} yet"))?;
+    if range.reviewed_sha == range.head_sha {
+        anyhow::bail!(
+            "no commits were pushed to {reference} since your last review at {}",
+            domain::review::short_sha(&range.reviewed_sha)
+        );
+    }
+    Ok(range)
 }
 
 /// Derive `workflow` for every MR in place.

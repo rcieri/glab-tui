@@ -1,6 +1,7 @@
 use super::bounded_output::CapturedStdout;
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
+use super::local_git;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
     NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
@@ -21,7 +22,7 @@ use crate::domain::mr::{
 use crate::domain::notifications::{Notification, NotificationDetail, NotificationTarget};
 use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
-use crate::domain::review::{DraftComment, ReviewEvent};
+use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
 use crate::domain::runners::{Runner, RunnerType};
 use crate::domain::state_query::StateQuery;
 use crate::event::Event;
@@ -1881,6 +1882,34 @@ impl MrOps for GlabBackend {
         Ok(String::from_utf8(diff.bytes)?)
     }
 
+    async fn get_mr_diff_between(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = local_git::find_checkout(project).await?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "the diff of MR !{iid} since your last review needs a local clone of \
+                 {project}; run glab-tui in a clone of {project} once, then retry"
+            )
+        })?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.reviewed_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::Between,
+                head_ref: &format!("refs/merge-requests/{iid}/head"),
+                subject: &format!("MR !{iid} since your last review"),
+                fetch_label: "Fetching MR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+    }
+
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()> {
         self.cli
             .run(
@@ -2177,8 +2206,89 @@ impl MrOps for GlabBackend {
     }
 }
 
+/// One entry of `GET /projects/:id/merge_requests/:iid/versions`: the head
+/// commit the MR had after a push.
+#[derive(Deserialize)]
+struct GiMrVersion {
+    head_commit_sha: String,
+    created_at: String,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUserReply {
+    data: GiCurrentUserData,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUserData {
+    #[serde(rename = "currentUser")]
+    current_user: Option<GiCurrentUser>,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUser {
+    username: String,
+}
+
+const CURRENT_USER_QUERY: &str = "query { currentUser { username } }";
+
+fn parse_current_username(raw: &str) -> Result<Option<String>> {
+    let reply: GiCurrentUserReply =
+        serde_json::from_str(raw).context("parsing the current GitLab user")?;
+    Ok(reply.data.current_user.map(|user| user.username))
+}
+
+/// GitLab has no review object, so the viewer's latest note stands for one:
+/// the reviewed commit is the head the MR had when that note was written.
+fn viewer_reviewed_range(
+    viewer: &str,
+    notes: &[DiscussionNote],
+    versions: &[GiMrVersion],
+) -> Option<ReviewedRange> {
+    use crate::utils::format::parse_rfc3339;
+    let reviewed_at = notes
+        .iter()
+        .filter(|note| !note.system && note.author.username.eq_ignore_ascii_case(viewer))
+        .filter_map(|note| parse_rfc3339(&note.created_at))
+        .max()?;
+    let dated: Vec<_> = versions
+        .iter()
+        .filter_map(|version| Some((parse_rfc3339(&version.created_at)?, version)))
+        .collect();
+    let (_, newest) = dated.iter().max_by_key(|(created_at, _)| *created_at)?;
+    let (_, reviewed) = dated
+        .iter()
+        .filter(|(created_at, _)| *created_at <= reviewed_at)
+        .max_by_key(|(created_at, _)| *created_at)?;
+    Some(ReviewedRange {
+        reviewed_sha: reviewed.head_commit_sha.clone(),
+        head_sha: newest.head_commit_sha.clone(),
+    })
+}
+
 #[async_trait]
 impl ReviewOps for GlabBackend {
+    async fn find_reviewed_range(&self, project: &str, iid: u64) -> Result<Option<ReviewedRange>> {
+        let versions_endpoint = format!(
+            "/projects/{}/merge_requests/{iid}/versions?per_page=100",
+            Self::encode_path(project)
+        );
+        let user_query = format!("query={CURRENT_USER_QUERY}");
+        let user_args = ["api", "graphql", "-f", user_query.as_str()];
+        let (notes, viewer_reply, versions_reply) = tokio::try_join!(
+            self.list_mr_notes(project, iid),
+            self.cli.run(&user_args, "Fetching GitLab User"),
+            self.cli
+                .raw_api(&versions_endpoint, "GET", None, "Fetching MR Versions"),
+        )?;
+        let Some(viewer) = parse_current_username(&viewer_reply)? else {
+            return Ok(None);
+        };
+        let versions: Vec<GiMrVersion> = serde_json::from_str(&versions_reply)
+            .with_context(|| format!("parsing the versions of MR !{iid}"))?;
+        Ok(viewer_reviewed_range(&viewer, &notes, &versions))
+    }
+
     async fn list_mr_notes(&self, project: &str, mr_iid: u64) -> Result<Vec<DiscussionNote>> {
         let raw = self
             .cli
@@ -4969,6 +5079,90 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
+        );
+    }
+
+    fn reviewed_note(author: &str, system: bool, created_at: &str) -> DiscussionNote {
+        serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "body": "note",
+            "author": { "username": author },
+            "created_at": created_at,
+            "system": system,
+        }))
+        .expect("valid note")
+    }
+
+    fn mr_versions(json: &str) -> Vec<GiMrVersion> {
+        serde_json::from_str(json).expect("valid versions")
+    }
+
+    const MR_VERSIONS: &str = r#"[
+        {"head_commit_sha": "cccc", "created_at": "2026-07-03T09:00:00.000Z"},
+        {"head_commit_sha": "bbbb", "created_at": "2026-07-02T09:00:00.000Z"},
+        {"head_commit_sha": "aaaa", "created_at": "2026-07-01T09:00:00.000Z"}
+    ]"#;
+
+    #[test]
+    fn viewer_reviewed_range_pairs_the_version_current_at_the_latest_note_with_the_newest() {
+        let notes = [
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+            reviewed_note("test-user", false, "2026-07-02T10:00:00Z"),
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)),
+            Some(ReviewedRange {
+                reviewed_sha: "bbbb".to_string(),
+                head_sha: "cccc".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_ignores_system_notes_and_other_authors() {
+        let notes = [
+            reviewed_note("test-user", true, "2026-07-03T10:00:00Z"),
+            reviewed_note("reviewer-user", false, "2026-07-03T10:00:00Z"),
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
+                .map(|range| range.reviewed_sha),
+            Some("aaaa".to_string())
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_is_none_without_a_note_of_the_viewer() {
+        let notes = [reviewed_note(
+            "reviewer-user",
+            false,
+            "2026-07-02T10:00:00Z",
+        )];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)),
+            None
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_is_none_when_no_version_predates_the_note() {
+        let notes = [reviewed_note("test-user", false, "2026-06-30T10:00:00Z")];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_current_username_reads_the_graphql_reply() {
+        assert_eq!(
+            parse_current_username(r#"{"data":{"currentUser":{"username":"test-user"}}}"#).unwrap(),
+            Some("test-user".to_string())
+        );
+        assert_eq!(
+            parse_current_username(r#"{"data":{"currentUser":null}}"#).unwrap(),
+            None
         );
     }
 }

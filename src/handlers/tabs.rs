@@ -15,6 +15,7 @@ fn spawn_open_diff(
     tx: &UnboundedSender<Event>,
     mr_iid: u64,
     project_context: String,
+    scope: crate::fetch::DiffScope,
     fx: &mut Effects,
 ) {
     if app.diff_loading {
@@ -29,18 +30,23 @@ fn spawn_open_diff(
     let fetched_at = app.viewed_settles;
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        let event =
-            match crate::fetch::fetch_diff_view(&client, &project_context, mr_iid, sync_viewed)
-                .await
-            {
-                Ok((diff_view, comments, viewed_files)) => Event::DiffFetched {
-                    diff_view,
-                    comments,
-                    viewed_files,
-                    fetched_at,
-                },
-                Err(err) => Event::DiffFetchFailed(format!("Failed to fetch diff: {err}")),
-            };
+        let event = match crate::fetch::fetch_diff_view(
+            &client,
+            &project_context,
+            mr_iid,
+            scope,
+            sync_viewed,
+        )
+        .await
+        {
+            Ok((diff_view, comments, viewed_files)) => Event::DiffFetched {
+                diff_view,
+                comments,
+                viewed_files,
+                fetched_at,
+            },
+            Err(err) => Event::DiffFetchFailed(format!("Failed to fetch diff: {err}")),
+        };
         let _ = tx.send(event);
     });
 }
@@ -1425,14 +1431,27 @@ pub fn handle_active_tab_key(
                         _ if app
                             .config
                             .keybindings
-                            .matches(Action::MrsViewDiff, key_event) =>
+                            .matches(Action::MrsViewDiff, key_event)
+                            || app
+                                .config
+                                .keybindings
+                                .matches(Action::MrsViewDiffSinceReview, key_event) =>
                         {
+                            let scope = if app
+                                .config
+                                .keybindings
+                                .matches(Action::MrsViewDiffSinceReview, key_event)
+                            {
+                                crate::fetch::DiffScope::SinceLastReview
+                            } else {
+                                crate::fetch::DiffScope::Whole
+                            };
                             let project_context = if !mr.project_path.is_empty() {
                                 mr.project_path.clone()
                             } else {
                                 app.scope.as_str().to_string()
                             };
-                            spawn_open_diff(app, tx, mr_iid, project_context, fx);
+                            spawn_open_diff(app, tx, mr_iid, project_context, scope, fx);
                         }
                         _ if app
                             .config

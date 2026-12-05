@@ -1,12 +1,14 @@
-//! End-to-end coverage for building a GitHub PR diff from a local clone when
-//! `gh pr diff` fails with GitHub's 20,000-line `too_large` error.
+//! End-to-end coverage for the PR diffs built from a local clone: the one
+//! GitHub refuses to serve (`gh pr diff` fails with its 20,000-line
+//! `too_large` error) and the changes since the viewer's last review.
 //!
 //! The mock `gh` serves `tests/fixtures/gh_prs.json` for `pr list`,
 //! `gh_pr_comments.json` for the review comments, fails `pr diff` as
 //! `MOCK_GH_PR_DIFF_ERROR` says, and answers the commit-id lookup with
-//! `MOCK_GH_BASE_OID` / `MOCK_GH_HEAD_OID`. The sandbox repository is the
-//! local clone: glab-tui registers it on startup, and its `origin` names the
-//! PR's repository.
+//! `MOCK_GH_BASE_OID` / `MOCK_GH_HEAD_OID`, and the review lookup
+//! (`gh_pr_reviews.json`) with `MOCK_GH_REVIEWED_OID` / `MOCK_GH_HEAD_OID`.
+//! The sandbox repository is the local clone: glab-tui registers it on
+//! startup, and its `origin` names the PR's repository.
 
 use crate::{Sandbox, TestSession};
 use std::path::Path;
@@ -297,4 +299,80 @@ fn pressing_d_again_while_the_diff_loads_fetches_it_once() {
         .filter(|line| line.starts_with("gh pr diff "))
         .count();
     assert_eq!(diff_calls, 1);
+}
+
+/// Commits the PR's base on `main`, then on `rewrite-build` the commit the
+/// viewer reviewed and one pushed after the review. Returns the reviewed and
+/// head commit ids.
+fn commit_pr_reviewed_then_pushed(repo: &Path) -> (String, String) {
+    git(repo, &["checkout", "-q", "-b", "main"]);
+    write(repo, "src/app.rs", "fn main() {}\n");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "base"]);
+
+    git(repo, &["checkout", "-q", "-b", "rewrite-build"]);
+    write(
+        repo,
+        "src/app.rs",
+        "fn main() {\n    reviewed_marker();\n}\n",
+    );
+    git(repo, &["commit", "-q", "-am", "reviewed"]);
+    let reviewed = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
+
+    write(repo, "src/later.rs", "pub fn later_marker() {}\n");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-q", "-m", "pushed after the review"]);
+    let head = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
+    git(repo, &["checkout", "-q", "main"]);
+    (reviewed, head)
+}
+
+#[test]
+fn alt_d_opens_only_the_changes_since_the_last_review() {
+    let sandbox = Sandbox::new(true).unwrap();
+    let repo = sandbox.repo_dir.clone();
+    let (reviewed, head) = commit_pr_reviewed_then_pushed(&repo);
+    let before = clone_state(&repo);
+    let mut session = TestSession::launch(
+        sandbox,
+        40,
+        140,
+        &[
+            ("MOCK_GH_REVIEWED_OID", &reviewed),
+            ("MOCK_GH_HEAD_OID", &head),
+            ("GIT_SSH_COMMAND", "false"),
+        ],
+    );
+    session
+        .wait_for_screen_contains("Issues", 30000)
+        .expect("app should reach the Issues tab");
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains(PR_TITLE, 15000)
+        .expect("PRs tab should list the fixture PR");
+    press_keys(&mut session, ROWS_ABOVE_PR);
+
+    session.send_input(b"\x1bd");
+    let range = format!("since your last review {}..{}", &reviewed[..8], &head[..8]);
+    session
+        .wait_for_screen_contains(&range, 15000)
+        .expect("Alt+d should open the diff since the last review");
+    session
+        .wait_for_screen_contains("later_marker", 5000)
+        .expect("the commit pushed after the review should be in the diff");
+    let screen = session.emulator.get_text();
+    assert!(
+        !screen.contains("reviewed_marker"),
+        "the reviewed commit's own change must stay out of the diff:\n{screen}"
+    );
+    assert_eq!(clone_state(&repo), before);
+    let calls = session.get_cli_calls();
+    assert!(
+        calls.contains("gh pr view 1 -R test-owner/test-repo --json reviews,headRefOid"),
+        "the review lookup should run: {calls}"
+    );
+    assert!(
+        !calls.lines().any(|line| line.starts_with("gh pr diff ")),
+        "the whole PR diff should not be fetched: {calls}"
+    );
 }

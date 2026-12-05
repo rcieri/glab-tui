@@ -5,7 +5,7 @@
 //! ```
 //!
 //! `prefs` holds what the user made and the hosts cannot give back (reviewed
-//! file marks, unsent review drafts). `data` holds API results, which the next
+//! file and hunk marks, unsent review drafts). `data` holds API results, which the next
 //! fetch replaces. The two are read independently, so a change to the shape of
 //! any data field costs that data, never the prefs.
 
@@ -47,6 +47,10 @@ pub struct CachePrefs {
     /// same iid recurs across them.
     #[serde(deserialize_with = "or_default")]
     pub review_marks: HashMap<String, HashMap<u64, HashMap<String, String>>>,
+    /// Hunks marked as reviewed in the diff view, by project path, then MR/PR
+    /// iid, then file path, listing the keys of the reviewed hunks.
+    #[serde(deserialize_with = "or_default")]
+    pub hunk_marks: HashMap<String, HashMap<u64, HashMap<String, Vec<String>>>>,
     /// Draft review comments not yet submitted, by project path, then MR/PR
     /// iid. A group-scope cache is shared by every project in the group, and
     /// the same iid recurs across them.

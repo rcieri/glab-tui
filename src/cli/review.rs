@@ -2,11 +2,13 @@ use crate::app::{DiffLine, DiffView};
 use crate::domain::client::GitlabClient;
 use crate::domain::mr::{ReviewState, get_mr_diff, list_mr_notes};
 use crate::domain::review::{DraftComment, ReviewEvent};
+use crate::domain::review_export::review_markdown;
 use crate::domain::review_threads::{ReviewThread, ThreadAnchor, group_threads};
 use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::fmt;
 
 #[derive(Subcommand)]
 pub enum ReviewCommand {
@@ -56,6 +58,14 @@ pub enum ReviewCommand {
         thread: String,
         /// Reply text
         body: String,
+    },
+    /// Print the pending draft comments and open review threads as Markdown
+    ///
+    /// The one subcommand that prints Markdown instead of JSON. Drafts are the
+    /// ones saved by the TUI in its offline cache.
+    Export {
+        /// MR/PR number
+        iid: u64,
     },
     /// Resolve a review thread (GitLab only)
     Resolve {
@@ -234,8 +244,30 @@ impl From<&ReviewThread> for ThreadOutput {
     }
 }
 
-/// Runs one review subcommand and returns the JSON document it prints.
-pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<serde_json::Value> {
+/// What a review subcommand prints: a JSON document, or Markdown for `export`.
+/// `Display` ignores the alternate flag: JSON is always pretty-printed.
+pub enum ReviewOutput {
+    Json(serde_json::Value),
+    Markdown(String),
+}
+
+impl From<serde_json::Value> for ReviewOutput {
+    fn from(value: serde_json::Value) -> Self {
+        Self::Json(value)
+    }
+}
+
+impl fmt::Display for ReviewOutput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Json(value) => write!(f, "{value:#}"),
+            Self::Markdown(markdown) => f.write_str(markdown),
+        }
+    }
+}
+
+/// Runs one review subcommand and returns the document it prints.
+pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<ReviewOutput> {
     let project = match repo {
         Some(repo) => repo,
         None => crate::domain::client::get_project_context()?,
@@ -256,7 +288,7 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<serde_j
                 .iter()
                 .map(ThreadOutput::from)
                 .collect();
-            Ok(serde_json::to_value(threads)?)
+            Ok(serde_json::to_value(threads)?.into())
         }
         ReviewCommand::Comment {
             iid,
@@ -277,7 +309,7 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<serde_j
             client
                 .submit_review(&project, iid, ReviewEvent::Comment, "", &comments)
                 .await?;
-            Ok(json!({ "iid": iid, "comments": comments.len() }))
+            Ok(json!({ "iid": iid, "comments": comments.len() }).into())
         }
         ReviewCommand::Submit {
             iid,
@@ -300,7 +332,7 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<serde_j
             client
                 .submit_review(&project, iid, event, &body, &comments)
                 .await?;
-            Ok(json!({ "iid": iid, "event": event, "comments": comments.len() }))
+            Ok(json!({ "iid": iid, "event": event, "comments": comments.len() }).into())
         }
         ReviewCommand::Reply { iid, thread, body } => {
             if body.trim().is_empty() {
@@ -309,7 +341,7 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<serde_j
             client
                 .reply_to_thread(&project, iid, &thread, &body)
                 .await?;
-            Ok(json!({ "iid": iid, "thread": thread }))
+            Ok(json!({ "iid": iid, "thread": thread }).into())
         }
         ReviewCommand::Resolve {
             iid,
@@ -319,9 +351,46 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<serde_j
             client
                 .set_thread_resolved(&project, iid, &thread, !unresolve)
                 .await?;
-            Ok(json!({ "iid": iid, "thread": thread, "resolved": !unresolve }))
+            Ok(json!({ "iid": iid, "thread": thread, "resolved": !unresolve }).into())
+        }
+        ReviewCommand::Export { iid } => {
+            let (raw_diff, notes) = tokio::try_join!(
+                get_mr_diff(&client, &project, iid),
+                list_mr_notes(&client, &project, iid),
+            )?;
+            let diff = DiffView::without_highlighting(iid, project.clone(), raw_diff);
+            let threads = group_threads(&notes, |p| diff.contains_anchor(p));
+            let drafts = load_saved_drafts(&project, iid);
+            let marker = if client.is_github { '#' } else { '!' };
+            Ok(ReviewOutput::Markdown(review_markdown(
+                &format!("{marker}{iid}"),
+                &drafts,
+                &threads,
+            )))
         }
     }
+}
+
+/// The drafts the TUI saved for the MR/PR. It keeps them in the cache of the
+/// scope it was opened on: the repository, or any group above it.
+fn load_saved_drafts(project: &str, iid: u64) -> Vec<DraftComment> {
+    cache_scopes(project)
+        .find_map(|scope| {
+            crate::utils::cache::load_cache(scope)
+                .prefs
+                .draft_comments
+                .remove(project)
+                .and_then(|mut by_iid| by_iid.remove(&iid))
+                .filter(|drafts| !drafts.is_empty())
+        })
+        .unwrap_or_default()
+}
+
+/// `a/b/c`, `a/b`, `a`: the project and each group path above it.
+fn cache_scopes(project: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(project), |path| {
+        path.rsplit_once('/').map(|(parent, _)| parent)
+    })
 }
 
 async fn anchor_comments(
@@ -372,6 +441,23 @@ diff --git a/src/lib.rs b/src/lib.rs
 
     fn diff() -> DiffView {
         DiffView::without_highlighting(7, "group/project".to_string(), DIFF.to_string())
+    }
+
+    #[test]
+    fn cache_scopes_walk_from_the_project_up_to_its_top_group() {
+        assert_eq!(
+            cache_scopes("group/subgroup/project").collect::<Vec<_>>(),
+            ["group/subgroup/project", "group/subgroup", "group"]
+        );
+    }
+
+    #[test]
+    fn json_output_is_pretty_printed_and_markdown_is_verbatim() {
+        let json = ReviewOutput::from(json!({ "iid": 1 }));
+        let markdown = ReviewOutput::Markdown("# Review of !1".to_string());
+
+        assert_eq!(format!("{json}"), "{\n  \"iid\": 1\n}");
+        assert_eq!(format!("{markdown:#}"), "# Review of !1");
     }
 
     #[test]

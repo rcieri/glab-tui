@@ -257,6 +257,16 @@ EOF
     exit 0
 fi
 
+# The viewer's reviews and the head commit, read to find what changed since
+# the viewer last reviewed (test-user reviewed 2222..., the head is 3333...).
+# MOCK_GH_REVIEWED_OID / MOCK_GH_HEAD_OID put real commits in their place.
+if [[ "$1" == "pr" && "$2" == "view" && "$*" == *"--json reviews,headRefOid"* ]]; then
+    sed -e "s/2222222222222222222222222222222222222222/${MOCK_GH_REVIEWED_OID:-2222222222222222222222222222222222222222}/g" \
+        -e "s/3333333333333333333333333333333333333333/${MOCK_GH_HEAD_OID:-3333333333333333333333333333333333333333}/g" \
+        "$FIXTURES_DIR/gh_pr_reviews.json"
+    exit 0
+fi
+
 # The PR's conversation: two comments, a review summary and a review approved
 # without a body.
 if [[ "$1" == "pr" && "$2" == "view" && "$*" == *"comments,reviews"* ]]; then

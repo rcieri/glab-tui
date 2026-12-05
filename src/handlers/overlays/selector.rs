@@ -594,6 +594,22 @@ pub fn handle_key(
                         }
                     }
 
+                    app::SelectorPurpose::CommentType { draft, entry } => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = filtered_items.get(selector.cursor_idx).cloned();
+                        app.close_selector();
+                        if let Some(picked) = picked {
+                            let comment_type = (picked != app::NO_COMMENT_TYPE).then_some(picked);
+                            handlers::diff_view::start_diff_comment(
+                                app,
+                                draft,
+                                entry,
+                                comment_type,
+                                fx,
+                            );
+                        }
+                    }
+
                     app::SelectorPurpose::CommentActions { comment_id, mr_iid } => {
                         let filtered_items = selector.get_filtered_items();
                         let mut selected_val = selector.selected_items.iter().next().cloned();

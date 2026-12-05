@@ -228,7 +228,13 @@ EOF
             cat "$FIXTURES_DIR/pipeline_jobs.json"
         fi
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
-        cat "$FIXTURES_DIR/pipelines.json"
+        # TEST_GLAB_PIPELINE_RUNNING lists the fixture pipeline as running,
+        # for tests that watch it.
+        if [[ -n "$TEST_GLAB_PIPELINE_RUNNING" ]]; then
+            sed 's/"status": "success"/"status": "running"/' "$FIXTURES_DIR/pipelines.json"
+        else
+            cat "$FIXTURES_DIR/pipelines.json"
+        fi
     elif [[ "$*" == *"/runners"* ]] || [[ "$*" == *"/actions/runners"* ]]; then
         cat "$FIXTURES_DIR/runners.json"
     elif [[ "$*" == *"todos?state=done"* ]]; then
@@ -242,6 +248,9 @@ EOF
     else
         unhandled "$@"
     fi
+elif [[ "$*" == "ci get --pipeline-id "* ]]; then
+    # A watched pipeline that has finished since it was listed.
+    echo "{\"id\": $4, \"status\": \"success\", \"jobs\": [], \"variables\": null}"
 elif [[ "$*" == *"ci list"* && "$*" == *"--ref refs/merge-requests/"* ]]; then
     # Newer than every pipelines.json id, so the Jobs tab must pick it.
     echo '[{"id": 99999, "status": "success", "ref": "refs/merge-requests/2/head"}]'

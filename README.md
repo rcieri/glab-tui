@@ -296,6 +296,17 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # Raise it for a slow self-hosted instance.
 # command_timeout_seconds = 120
 
+# Seconds between refreshes of the shown tab's list (Dashboard, Issues, MRs,
+# Pipelines, Jobs, Todos). Each refresh runs gh/glab; 0 turns it off.
+# refresh_interval_seconds = 60
+
+# A pipeline watched with `w` on the Pipelines tab is polled every
+# watch_interval_seconds until it stops running, then announced with the
+# terminal bell, a desktop notification (notify-send on Linux, osascript on
+# macOS, skipped where neither exists) or both.
+# watch_interval_seconds = 15
+# watch_notification = "both"   # bell | desktop | both
+
 # Label colors: use the real colors from `label list` (GitLab/GitHub) when
 # available, falling back to the theme palette. Set to false to always use the
 # theme palette.
@@ -795,6 +806,7 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 | `R` | Retry only the failed jobs of the selected pipeline (or all checked pipelines) | `retry_failed` |
 | `s` | Filter by status: All → Running → Failed → Success → All | `cycle_status_filter` |
 | `i` | Show / hide the inspector: triggering commit, who triggered it, and each failed job with its failure reason | `toggle_preview` |
+| `w` | Watch / unwatch the selected pipeline: it is polled every `watch_interval_seconds` (one `glab ci get` / `gh run view` per poll) and announced with the bell and a desktop notification (`watch_notification`) once it stops running. Watched rows show an eye (`@` in ASCII mode) in the Status column, and watches survive a repository switch | `toggle_watch` |
 | `d` | Cancel selected pipeline | `cancel` |
 | `y` | Copy selected pipeline URL | `copy_url` |
 | `Y` | Copy selected pipeline ID (`#123`) | `copy_id` |

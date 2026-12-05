@@ -702,6 +702,10 @@ pub trait CiOps: Send + Sync {
     /// MR whose source branch it is. `Ok(None)` when no pipeline exists.
     async fn find_branch_pipeline_id(&self, project: &str, branch: &str) -> Result<Option<u64>>;
 
+    /// The status of one pipeline, in GitLab's vocabulary (`running`,
+    /// `success`, `canceled`, ...) like `list_pipelines` reports it.
+    async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String>;
+
     async fn list_pipeline_jobs(
         &self,
         project: &str,

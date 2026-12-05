@@ -15,6 +15,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Get MR diff | `glab mr diff <iid> -R <repo>` | N/A |
 | List MR notes | `glab mr note list <iid> --output json -R <repo>` (prints discussions `{id, notes: [...]}`, which `parse_mr_discussions` flattens into notes tagged with their discussion id) | glab fetches every page itself |
 | Current branch's pipeline (Jobs tab) | `glab ci list --output json -R <repo> --ref <branch> --per-page 1` and `glab mr list --output json -R <repo> --source-branch <branch> --per-page 1`, then `glab ci list … --ref refs/merge-requests/<iid>/head --per-page 1` when the branch has an open MR. Newest id wins | Single targeted calls, never a full MR or pipeline listing |
+| Watched pipeline status | `glab ci get --pipeline-id <id> --output json -R <repo>` | One call per poll |
 | List runners | `glab runner list --output json -R <repo> --per-page <N>` | Single call (then one GraphQL query fills tags, version, last contact and IP — see Runner details below) |
 | List releases | `glab release list --output json -R <repo> --per-page <N>` | Single call |
 | List milestones | `glab milestone list --output json --project <repo> --per-page <N>` | Single call (`milestone list` requires `--project`/`--group`, not `-R`) |
@@ -93,6 +94,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
 | PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
 | Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId` | Single call. PR runs carry the head branch |
+| Watched run status | `gh run view <id> --json status,conclusion -R <repo>` | One call per poll |
 | List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |
 | Get job trace | `gh run view --job <id> --log -R <repo>` | N/A |
 | List milestone issues | `gh issue list --milestone <id> --state all --json ... -R <repo> --limit <N>` | Single call |

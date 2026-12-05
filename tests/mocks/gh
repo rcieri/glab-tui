@@ -90,6 +90,10 @@ if [[ "$*" == "pr list"* && " $* " == *" --state merged "* ]]; then
 elif [[ "$*" == "run list"* ]]; then
     echo '[{"databaseId": 12345}]'
     exit 0
+elif [[ "$*" == "run view "*"--json status,conclusion"* ]]; then
+    # A watched run that has finished since it was listed.
+    echo '{"conclusion": "failure", "status": "completed"}'
+    exit 0
 elif [[ "$*" == "run view "*"--json jobs"* ]]; then
     cat <<'EOF'
 [{"databaseId": 54321, "name": "rspec", "status": "completed", "conclusion": "success",
@@ -338,7 +342,13 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/deployments"* ]]; then
         cat "$FIXTURES_DIR/gh_deployments.json"
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
-        cat "$FIXTURES_DIR/gh_workflow_runs.json"
+        # TEST_GH_RUN_IN_PROGRESS lists the fixture run as in progress, for
+        # tests that watch it.
+        if [[ -n "$TEST_GH_RUN_IN_PROGRESS" ]]; then
+            sed 's/"status": "completed"/"status": "in_progress"/' "$FIXTURES_DIR/gh_workflow_runs.json"
+        else
+            cat "$FIXTURES_DIR/gh_workflow_runs.json"
+        fi
     elif [[ "$*" == *"/runners"* ]] || [[ "$*" == *"/actions/runners"* ]]; then
         cat "$FIXTURES_DIR/gh_runners.json"
     elif [[ "$*" == *"notifications"* && " $* " == *" -X "* ]]; then

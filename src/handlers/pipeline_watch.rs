@@ -1,0 +1,264 @@
+//! The `w` key on the Pipelines tab, the polls of the watched pipelines and
+//! the announcement of one that stopped running. The watch state and its
+//! rules live in `crate::pipeline_watch`.
+
+use crate::app::App;
+use crate::effect::Effects;
+use crate::event::Event;
+use crate::pipeline_watch::{PollVerdict, WatchTarget, is_running, watch_label};
+use std::time::Instant;
+use tokio::sync::mpsc::UnboundedSender;
+
+/// Watches the listed pipeline `pipeline_id`, or stops watching it.
+pub fn toggle(app: &mut App, pipeline_id: u64) {
+    if let Some(label) = app.pipeline_watches.unwatch(pipeline_id) {
+        app.show_notice(format!("Stopped watching {label}"));
+        return;
+    }
+    let Some(pipeline) = app.pipelines.items.iter().find(|p| p.id() == pipeline_id) else {
+        return;
+    };
+    let label = watch_label(
+        app.kind().term("pipeline"),
+        pipeline_id,
+        pipeline.ref_branch(),
+    );
+    if !is_running(pipeline.status()) {
+        let status = crate::domain::pipelines::status_display(pipeline.status());
+        app.show_notice(format!("{label} is not running ({status})"));
+        return;
+    }
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    app.show_notice(format!("Watching {label}: notifies when it stops running"));
+    let project = app.project_path_for_pipeline(pipeline_id);
+    app.pipeline_watches.watch(
+        pipeline_id,
+        WatchTarget {
+            project,
+            label,
+            client: client.muted(),
+        },
+    );
+}
+
+/// Starts the polls of the watched pipelines that are due.
+pub fn spawn_due_polls(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let interval = app.config.watch_interval();
+    for poll in app
+        .pipeline_watches
+        .take_due_polls(Instant::now(), interval)
+    {
+        let tx = tx.clone();
+        fx.spawn(async move {
+            let result = crate::domain::pipelines::get_pipeline_status(
+                &poll.client,
+                &poll.project,
+                poll.pipeline_id,
+            )
+            .await;
+            let _ = tx.send(Event::WatchedPipelinePolled {
+                pipeline_id: poll.pipeline_id,
+                result: result.map_err(|e| e.to_string()),
+            });
+        });
+    }
+}
+
+/// Applies an `Event::WatchedPipelinePolled` reply.
+pub fn apply_poll(
+    app: &mut App,
+    pipeline_id: u64,
+    result: Result<String, String>,
+    fx: &mut Effects,
+) {
+    match app.pipeline_watches.settle(pipeline_id, result) {
+        PollVerdict::KeepWatching | PollVerdict::NotWatched => {}
+        PollVerdict::GaveUp { message } => app.raise_error_toast(message),
+        PollVerdict::Finished(finished) => {
+            if app.project_path_for_pipeline(pipeline_id) == finished.project
+                && let Some(listed) = app
+                    .pipelines
+                    .items
+                    .iter_mut()
+                    .find(|p| p.id() == pipeline_id)
+            {
+                listed.status = finished.status;
+                app.pipeline_jobs.remove(&pipeline_id);
+            }
+            let notification = app.config.watch_notification;
+            if notification.rings_bell() {
+                fx.ring_bell();
+            }
+            if notification.shows_desktop_notification()
+                && let Some(mut command) =
+                    crate::desktop_notification::command(&finished.message, &finished.project)
+            {
+                // Without a notifier installed the spawn fails, and the bell
+                // and the notice below still announce it.
+                fx.spawn(async move {
+                    let _ = command.status().await;
+                });
+            }
+            app.show_notice(finished.message);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Tab;
+    use crate::config::WatchNotification;
+    use crate::domain::pipelines::Pipeline;
+    use crate::effect::Effect;
+
+    fn client() -> crate::domain::client::GitlabClient {
+        crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        }
+    }
+
+    fn pipeline(id: u64, status: &str) -> Pipeline {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "status": status,
+            "ref": "main",
+            "updated_at": "2026-07-06T12:00:00Z",
+            "project_path": "group/project",
+        }))
+        .expect("a valid pipeline")
+    }
+
+    fn app_listing(pipelines: Vec<Pipeline>) -> App {
+        let mut app = App::default();
+        app.gitlab_client = Some(client());
+        app.active_tab = Tab::Pipelines;
+        app.pipelines.items = pipelines;
+        app
+    }
+
+    fn notice(app: &App) -> Option<&str> {
+        app.header_notice().map(crate::notice::Notice::text)
+    }
+
+    #[test]
+    fn w_watches_a_running_pipeline_and_again_stops_watching_it() {
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+
+        toggle(&mut app, 7);
+        assert!(app.pipeline_watches.is_watched(7));
+        assert_eq!(
+            notice(&app),
+            Some("Watching Pipeline #7 on main: notifies when it stops running")
+        );
+
+        toggle(&mut app, 7);
+        assert!(!app.pipeline_watches.is_watched(7));
+        assert_eq!(notice(&app), Some("Stopped watching Pipeline #7 on main"));
+    }
+
+    #[test]
+    fn a_finished_pipeline_is_not_watched() {
+        let mut app = app_listing(vec![pipeline(7, "success")]);
+
+        toggle(&mut app, 7);
+
+        assert!(!app.pipeline_watches.is_watched(7));
+        assert_eq!(
+            notice(&app),
+            Some("Pipeline #7 on main is not running (SUCCESS)")
+        );
+    }
+
+    #[test]
+    fn only_a_watch_due_for_its_poll_spawns_one() {
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+        toggle(&mut app, 7);
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+
+        spawn_due_polls(&mut app, &tx, &mut fx);
+        spawn_due_polls(&mut app, &tx, &mut fx);
+
+        let spawned = fx
+            .into_vec()
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Spawn(_)))
+            .count();
+        assert_eq!(spawned, 1);
+    }
+
+    fn finish(app: &mut App, notification: WatchNotification) -> Vec<Effect> {
+        app.config.watch_notification = notification;
+        toggle(app, 7);
+        let tx = app.tx.clone();
+        spawn_due_polls(app, &tx, &mut Effects::default());
+        let mut fx = Effects::default();
+        apply_poll(app, 7, Ok("failed".to_string()), &mut fx);
+        fx.into_vec()
+    }
+
+    #[test]
+    fn a_watched_pipeline_that_failed_is_announced_and_its_row_updated() {
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+        app.pipeline_jobs.insert(7, Vec::new());
+
+        let effects = finish(&mut app, WatchNotification::Both);
+
+        if cfg!(unix) {
+            assert!(matches!(
+                effects.as_slice(),
+                [Effect::RingBell, Effect::Spawn(_)]
+            ));
+        } else {
+            assert!(matches!(effects.as_slice(), [Effect::RingBell]));
+        }
+        assert_eq!(notice(&app), Some("Pipeline #7 on main failed"));
+        assert_eq!(app.pipelines.items[0].status, "failed");
+        assert!(!app.pipeline_jobs.contains_key(&7));
+        assert!(!app.pipeline_watches.is_watched(7));
+    }
+
+    #[test]
+    fn the_configured_notification_decides_between_bell_and_desktop() {
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+        let effects = finish(&mut app, WatchNotification::Bell);
+        assert!(matches!(effects.as_slice(), [Effect::RingBell]));
+
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+        let effects = finish(&mut app, WatchNotification::Desktop);
+        if cfg!(unix) {
+            assert!(matches!(effects.as_slice(), [Effect::Spawn(_)]));
+        } else {
+            assert!(effects.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_watch_that_keeps_failing_raises_one_error() {
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+        toggle(&mut app, 7);
+        for _ in 0..3 {
+            apply_poll(
+                &mut app,
+                7,
+                Err("HTTP 404".to_string()),
+                &mut Effects::default(),
+            );
+        }
+
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some("Stopped watching Pipeline #7 on main: HTTP 404")
+        );
+        assert!(!app.pipeline_watches.is_watched(7));
+    }
+}

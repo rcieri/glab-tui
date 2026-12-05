@@ -903,6 +903,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::JobStatusRevert { job_id, status } => {
             app.jobs.update(&job_id, |job| job.status = status);
         }
+        Event::WatchedPipelinePolled {
+            pipeline_id,
+            result,
+        } => {
+            handlers::pipeline_watch::apply_poll(app, pipeline_id, result, fx);
+        }
         Event::Mouse(mouse_event) => {
             handlers::mouse::handle_mouse_event(app, &mouse_event, tx, fx);
         }

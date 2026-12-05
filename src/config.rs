@@ -259,6 +259,26 @@ pub enum Appearance {
     Light,
 }
 
+/// How a watched pipeline announces that it stopped running.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WatchNotification {
+    Bell,
+    Desktop,
+    #[default]
+    Both,
+}
+
+impl WatchNotification {
+    pub fn rings_bell(self) -> bool {
+        matches!(self, Self::Bell | Self::Both)
+    }
+
+    pub fn shows_desktop_notification(self) -> bool {
+        matches!(self, Self::Desktop | Self::Both)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Icons {
     pub tab_dashboard: String,
@@ -382,6 +402,7 @@ pub struct Icons {
     pub progress_filled: String,
     pub progress_empty: String,
     pub input_cursor: String,
+    pub watching: String,
 }
 
 impl Icons {
@@ -508,6 +529,7 @@ impl Icons {
             progress_filled: "█".to_string(),
             progress_empty: "░".to_string(),
             input_cursor: "▋".to_string(),
+            watching: "\u{f441}".to_string(),
         }
     }
 
@@ -636,6 +658,7 @@ impl Icons {
             progress_filled: "#".to_string(),
             progress_empty: "-".to_string(),
             input_cursor: "_".to_string(),
+            watching: "@".to_string(),
         }
     }
 }
@@ -1456,6 +1479,14 @@ fn def_command_timeout_seconds() -> u64 {
     120
 }
 
+fn def_refresh_interval_seconds() -> u64 {
+    60
+}
+
+fn def_watch_interval_seconds() -> u64 {
+    15
+}
+
 /// The `[dashboard]` table.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -1532,6 +1563,15 @@ pub struct Config {
     /// as an error. Zero is read as one second.
     #[serde(default = "def_command_timeout_seconds")]
     pub command_timeout_seconds: u64,
+    /// Seconds between refreshes of the shown tab's list, on the tabs whose
+    /// data changes often. Zero turns the periodic refresh off.
+    #[serde(default = "def_refresh_interval_seconds")]
+    pub refresh_interval_seconds: u64,
+    /// Seconds between the polls of a pipeline watched with `w`. Zero is
+    /// read as one second.
+    #[serde(default = "def_watch_interval_seconds")]
+    pub watch_interval_seconds: u64,
+    pub watch_notification: WatchNotification,
     /// `ascii` for terminals without a Nerd Font installed.
     pub icons: IconSet,
     pub layout: LayoutConfig,
@@ -1568,6 +1608,9 @@ impl Default for Config {
             prefetch_tabs: def_prefetch_tabs(),
             sync_viewed_files: def_sync_viewed_files(),
             command_timeout_seconds: def_command_timeout_seconds(),
+            refresh_interval_seconds: def_refresh_interval_seconds(),
+            watch_interval_seconds: def_watch_interval_seconds(),
+            watch_notification: WatchNotification::default(),
             icons: IconSet::default(),
             layout: LayoutConfig::default(),
             dashboard: DashboardConfig::default(),
@@ -1615,6 +1658,16 @@ impl Config {
         Duration::from_secs(self.command_timeout_seconds.max(1))
     }
 
+    /// `None` when `refresh_interval_seconds` turns the periodic refresh off.
+    pub fn list_refresh_interval(&self) -> Option<Duration> {
+        (self.refresh_interval_seconds > 0)
+            .then(|| Duration::from_secs(self.refresh_interval_seconds))
+    }
+
+    pub fn watch_interval(&self) -> Duration {
+        Duration::from_secs(self.watch_interval_seconds.max(1))
+    }
+
     fn generate_default_toml() -> String {
         let theme = Theme::default();
         format!(
@@ -1659,6 +1712,17 @@ page_size = 100
 
 # Seconds one gh/glab call may run before it is killed and shown as an error.
 # command_timeout_seconds = 120
+
+# Seconds between refreshes of the shown tab's list (Dashboard, Issues, MRs,
+# Pipelines, Jobs, Todos). Each refresh runs gh/glab; 0 turns it off.
+# refresh_interval_seconds = 60
+
+# A pipeline watched with `w` on the Pipelines tab is polled every
+# watch_interval_seconds until it stops running, then announced with a
+# terminal bell, a desktop notification (notify-send on Linux, osascript on
+# macOS, skipped when neither exists) or both.
+# watch_interval_seconds = 15
+# watch_notification = "both"   # bell | desktop | both
 
 # Icon glyphs: "nerd" needs a Nerd Font (https://www.nerdfonts.com) in the terminal.
 # Use "ascii" when boxes and columns are misaligned because no Nerd Font is installed.
@@ -2421,6 +2485,33 @@ page_size = 250
         "#;
         let config_false: Config = toml::from_str(toml_false).unwrap();
         assert!(!config_false.prefetch_tabs);
+    }
+
+    #[test]
+    fn an_empty_config_keeps_the_minute_refresh_and_announces_watches_both_ways() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(
+            config.list_refresh_interval(),
+            Some(Duration::from_secs(60))
+        );
+        assert_eq!(config.watch_interval(), Duration::from_secs(15));
+        assert_eq!(config.watch_notification, WatchNotification::Both);
+    }
+
+    #[test]
+    fn refresh_and_watch_settings_parse_from_toml() {
+        let config: Config = toml::from_str(
+            r#"
+            refresh_interval_seconds = 0
+            watch_interval_seconds = 0
+            watch_notification = "bell"
+        "#,
+        )
+        .unwrap();
+        assert_eq!(config.list_refresh_interval(), None);
+        assert_eq!(config.watch_interval(), Duration::from_secs(1));
+        assert!(config.watch_notification.rings_bell());
+        assert!(!config.watch_notification.shows_desktop_notification());
     }
 
     #[test]

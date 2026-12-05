@@ -1205,7 +1205,7 @@ command = "true"
         assert_eq!(
             problems(&config),
             vec![
-                "does not run on the jobs, terminal tab(s): keybindings.jobs.toggle_trace_wrap, keybindings.terminal.toggle_wrap takes the key first"
+                "does not run on the pipelines, jobs, terminal tab(s): keybindings.pipelines.toggle_watch, keybindings.jobs.toggle_trace_wrap, keybindings.terminal.toggle_wrap takes the key first"
                     .to_string()
             ]
         );
@@ -1214,7 +1214,7 @@ command = "true"
         assert_eq!(
             problems(&config),
             vec![
-                "does not run on the dashboard, jobs, terminal tab(s): keybindings.dashboard.cycle_window, keybindings.jobs.toggle_trace_wrap, keybindings.terminal.toggle_wrap takes the key first"
+                "does not run on the dashboard, pipelines, jobs, terminal tab(s): keybindings.dashboard.cycle_window, keybindings.pipelines.toggle_watch, keybindings.jobs.toggle_trace_wrap, keybindings.terminal.toggle_wrap takes the key first"
                     .to_string()
             ]
         );

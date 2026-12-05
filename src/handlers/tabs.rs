@@ -1888,6 +1888,13 @@ pub fn handle_active_tab_key(
                                 app.show_error(format!("Failed to copy commit SHA: {error}"));
                             }
                         }
+                        _ if app
+                            .config
+                            .keybindings
+                            .matches(Action::PipelinesToggleWatch, key_event) =>
+                        {
+                            crate::handlers::pipeline_watch::toggle(app, pipe_id);
+                        }
                         _ => handled = false,
                     }
                 } else {

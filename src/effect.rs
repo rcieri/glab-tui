@@ -1,7 +1,8 @@
 //! What `update::update` asks the event loop to do once it has applied an
-//! event: start background work, hand the terminal to a child process or
-//! stop. `update` never awaits or spawns anything itself, so every task,
-//! thread and terminal handoff it starts is in the list it returns.
+//! event: start background work, hand the terminal to a child process, ring
+//! the bell or stop. `update` never awaits or spawns anything itself, so
+//! every task, thread and terminal handoff it starts is in the list it
+//! returns.
 
 use crate::AppTerminal;
 use crate::app::App;
@@ -24,6 +25,8 @@ pub enum Effect {
     Suspend(Box<ForegroundJob>),
     /// Leaves the event loop.
     Quit,
+    /// Rings the terminal bell, between two frames.
+    RingBell,
 }
 
 impl std::fmt::Debug for Effect {
@@ -33,6 +36,7 @@ impl std::fmt::Debug for Effect {
             Effect::SpawnThread(_) => f.write_str("SpawnThread"),
             Effect::Suspend(job) => f.debug_tuple("Suspend").field(job).finish(),
             Effect::Quit => f.write_str("Quit"),
+            Effect::RingBell => f.write_str("RingBell"),
         }
     }
 }
@@ -74,6 +78,10 @@ impl Effects {
 
     pub fn quit(&mut self) {
         self.0.push(Effect::Quit);
+    }
+
+    pub fn ring_bell(&mut self) {
+        self.0.push(Effect::RingBell);
     }
 
     pub fn into_vec(self) -> Vec<Effect> {

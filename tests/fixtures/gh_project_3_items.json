@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "id": "PVTI3_88",
+      "content": {"type": "Issue", "number": 88, "title": "Crash on startup", "body": "", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/88"},
+      "title": "Crash on startup",
+      "status": "New"
+    },
+    {
+      "id": "PVTI3_91",
+      "content": {"type": "DraftIssue", "title": "Flaky test", "body": "draft"},
+      "title": "Flaky test",
+      "status": "Fixed"
+    }
+  ],
+  "totalCount": 2
+}

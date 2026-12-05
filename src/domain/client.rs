@@ -20,6 +20,8 @@ pub struct GitlabClient {
     /// The pipeline the Jobs tab shows instead of the checked-out branch's
     /// newest one, opened from the Pipelines tab or picked on the Jobs tab.
     pub opened_pipeline: Option<Box<OpenedPipeline>>,
+    /// The project the Projects tab shows instead of the owner's first one.
+    pub project_pick: Option<Box<crate::domain::projects::ProjectPick>>,
 }
 
 /// A pipeline the user opened, and the project its jobs are fetched from.
@@ -65,6 +67,7 @@ impl GitlabClient {
             api_per_page: config.api_per_page_clamped(),
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         })
     }
 
@@ -753,6 +756,7 @@ impl Clone for GitlabClient {
             api_per_page: self.api_per_page,
             show_read_notifications: self.show_read_notifications,
             opened_pipeline: self.opened_pipeline.clone(),
+            project_pick: self.project_pick.clone(),
         }
     }
 }
@@ -806,6 +810,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         };
 
         let _ = client.clone().muted().list_local_tags().await;

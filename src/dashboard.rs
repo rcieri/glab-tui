@@ -1590,6 +1590,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         assert_eq!(
             app.dashboard_fetch_plan(DashboardRefresh::Periodic).sources,
@@ -1614,6 +1615,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         let mr_rows = |app: &App| -> Vec<MrQueue> {
             app.dashboard_rows(app.dashboard_now())
@@ -1654,6 +1656,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         assert_eq!(
             app.contributor_stats(&ada, now),
@@ -1858,6 +1861,7 @@ mod tests {
             api_per_page: page_size,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app
     }
@@ -1955,6 +1959,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         }
     }
 

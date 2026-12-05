@@ -9,7 +9,7 @@ use crate::handlers::tabs::{
 use crate::keybinding::KeyPress;
 use tokio::sync::mpsc::UnboundedSender;
 
-/// Reached only if `merge_blocker` let Submit through without a picked
+/// Reached only if `submit_blocker` let Submit through without a picked
 /// method, which the dialog has already been popped for.
 const NO_MERGE_METHOD: &str = "No merge method is picked";
 
@@ -80,7 +80,7 @@ fn apply_form_action(
         }
         FormAction::Activate(button) => {
             if button == SubmitDialog::SUBMIT_BUTTON_INDEX
-                && let Some(blocker) = app.submit_dialog().and_then(SubmitDialog::merge_blocker)
+                && let Some(blocker) = app.submit_dialog().and_then(SubmitDialog::submit_blocker)
             {
                 app.show_error(blocker);
                 return;
@@ -90,11 +90,15 @@ fn apply_form_action(
             };
             if button == SubmitDialog::SUBMIT_BUTTON_INDEX {
                 let merge = dialog.merge_choices();
+                let project_edit = dialog.project_item_edit().and_then(Result::ok);
                 run_submit_action(
                     app,
                     dialog.action,
                     dialog.project_path,
-                    merge,
+                    SubmittedChoices {
+                        merge,
+                        project_edit,
+                    },
                     tx.clone(),
                     fx,
                 );
@@ -176,14 +180,24 @@ async fn stacked_prs(
 /// Runs the dialog's action against its `project_path`, the project the
 /// dialog was opened for, never one re-resolved from the iid. `merge` is
 /// `None` for actions that do not merge.
+/// What the dialog's form held when Submit was pressed.
+struct SubmittedChoices {
+    merge: Option<MergeChoices>,
+    project_edit: Option<crate::domain::projects::ProjectItemEdit>,
+}
+
 fn run_submit_action(
     app: &mut App,
     confirm_action: crate::app::ConfirmAction,
     project_path: String,
-    merge: Option<MergeChoices>,
+    choices: SubmittedChoices,
     tx: UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    let SubmittedChoices {
+        merge,
+        project_edit,
+    } = choices;
     match confirm_action {
         crate::app::ConfirmAction::DeleteMilestone(milestone) => {
             app.pending_delete_milestone = Some((project_path.clone(), milestone.iid));
@@ -695,6 +709,26 @@ fn run_submit_action(
                     result
                         .map_err(|e| {
                             format!("Failed to stop environment {}: {e}", environment.name)
+                        })
+                        .map(|()| CommandOutcome::Mutated),
+                ));
+            });
+        }
+        crate::app::ConfirmAction::EditProjectField(field_edit) => {
+            let (Some(edit), Some(client)) = (project_edit, app.gitlab_client.clone()) else {
+                return;
+            };
+            let tx = app.scoped_sender(tx);
+            fx.spawn(async move {
+                let result = crate::domain::projects::edit_item(&client, &edit).await;
+                let _ = tx.send(Event::CommandCompleted(
+                    crate::app::Tab::Projects,
+                    result
+                        .map_err(|e| {
+                            format!(
+                                "Failed to set {} of {}: {e}",
+                                field_edit.field.name, field_edit.item_label
+                            )
                         })
                         .map(|()| CommandOutcome::Mutated),
                 ));

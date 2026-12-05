@@ -478,6 +478,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .set_environments(app.environments.items());
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        Event::ProjectBoardFetched(board) => app.apply_project_board(*board),
+        Event::ProjectListFetched(projects) => app.apply_project_list(projects),
         Event::DashboardRefreshed => {
             app.tab_fetches.complete(app::Tab::Dashboard);
         }

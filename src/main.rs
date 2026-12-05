@@ -144,7 +144,7 @@ async fn main() -> Result<()> {
             }
             None => {
                 eprintln!(
-                    "Error: --tab '{tab_str}' is not a recognised tab.\nValid values: dashboard, issues, mrs, pr, pipelines, jobs, runners, releases, todos, milestones, branches, environments, terminal."
+                    "Error: --tab '{tab_str}' is not a recognised tab.\nValid values: dashboard, issues, mrs, pr, pipelines, jobs, runners, releases, todos, milestones, branches, environments, projects, terminal."
                 );
                 std::process::exit(2);
             }
@@ -180,6 +180,8 @@ async fn main() -> Result<()> {
         client.api_per_page = app.config.api_per_page_clamped();
         client.tx = Some(events.sender());
         app.gitlab_client = Some(client.clone());
+        // Only now is the host known, and with it which tabs it has.
+        app.land_on_available_tab();
         // Remember the group implied by the current repo scope so the
         // Switch view accumulates every group worked in, not just explicit
         // group switches. GitLab groups and GitHub orgs both qualify.

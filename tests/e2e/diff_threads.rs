@@ -11,6 +11,7 @@
 //! id the `reviewThreads` query printed (`gh_review_threads.json`).
 
 use crate::TestSession;
+use std::time::{Duration, Instant};
 
 const CURSOR_MARKER: &str = "❯";
 const MR_TITLE: &str = "Feature: Add pagination support";
@@ -46,29 +47,44 @@ fn github_diff(extra: &[(&str, &str)]) -> TestSession {
     )
 }
 
+/// Feeds pending output to the emulator until a screen row satisfies
+/// `matches`: a frame reaches the PTY in several reads, so the cells of one
+/// row may land after those of another.
+fn wait_for_row(
+    session: &mut TestSession,
+    matches: impl Fn(&str) -> bool,
+    timeout_ms: u64,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        session.settle(10);
+        let screen = session.emulator.get_text();
+        if screen.lines().any(&matches) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("no matching row. Current screen:\n{screen}"));
+        }
+    }
+}
+
 /// Steps to the anchored GitLab thread, which is the only one in the diff.
 fn step_to_gitlab_thread(session: &mut TestSession) {
     session.press_keys(b"}");
-    session
-        .wait_for_screen_contains("· unresolved", 5000)
-        .expect("} should open the diff on the unresolved thread");
-    let screen = session.emulator.get_text();
-    let cursor_row = screen
-        .lines()
-        .find(|row| row.contains(CURSOR_MARKER))
-        .unwrap_or_default();
-    assert!(
-        cursor_row.contains("anchored_call();"),
-        "the cursor should sit on the thread's line: {screen}"
-    );
+    wait_for_row(
+        session,
+        |row| row.contains(CURSOR_MARKER) && row.contains("anchored_call();"),
+        5000,
+    )
+    .expect("} should put the cursor on the thread's line");
     for open in [
+        "· unresolved",
         "Anchored question on this call.",
         "x resolve  R reply  t collapse",
     ] {
-        assert!(
-            screen.contains(open),
-            "an unresolved thread shows {open:?}:\n{screen}"
-        );
+        session
+            .wait_for_screen_contains(open, 5000)
+            .unwrap_or_else(|e| panic!("an unresolved thread shows {open:?}: {e}"));
     }
 }
 
@@ -87,13 +103,9 @@ fn test_x_resolves_the_thread_and_x_reopens_it_on_gitlab() {
     session
         .wait_for_screen_contains("· resolved · 2 notes · X reopen  t expand", 5000)
         .expect("a resolved thread collapses to one line that names its reopen key");
-    assert!(
-        !session
-            .emulator
-            .get_text()
-            .contains("Anchored question on this call."),
-        "the collapsed thread hides its notes"
-    );
+    session
+        .wait_for_screen_without("Anchored question on this call.", 5000)
+        .expect("the collapsed thread hides its notes");
 
     session.press_keys(b"X");
     session
@@ -151,11 +163,12 @@ fn test_a_failed_resolve_puts_the_thread_back_and_raises_one_error() {
     session
         .wait_for_screen_contains("x resolve  R reply  t collapse", 5000)
         .expect("the thread is open again");
-    let screen = session.emulator.get_text();
-    assert!(
-        screen.contains("· unresolved") && !screen.contains("· resolved ·"),
-        "the thread is back in its prior state:\n{screen}"
-    );
+    session
+        .wait_for_screen_without("· resolved ·", 5000)
+        .expect("the thread is no longer shown resolved");
+    session
+        .wait_for_screen_contains("· unresolved", 5000)
+        .expect("the thread is back in its prior state");
 }
 
 #[test]

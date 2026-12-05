@@ -22,6 +22,7 @@ mod list_tab;
 mod merge_dialog;
 mod modal_notices;
 mod open_cli;
+mod packages;
 mod pagination;
 mod pipelines;
 mod pr_diff_fallback;

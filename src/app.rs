@@ -14,11 +14,13 @@ use crate::form::{
     Button, ButtonRow, ButtonTone, Form, Group, GroupId, GroupKind, ItemList, ListEntry, Note,
     NoteLevel, Radio, Toggle, Toggles,
 };
+use crate::package_download::PackageDownloadStatus;
 use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::templates::TemplateKind;
 use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::jobs::JobColumn;
+use crate::ui::list_tab::packages::{PackageColumn, PackageList};
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::{
@@ -34,6 +36,9 @@ use ratatui::widgets::ListState;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
+
+/// The column the Packages type filter and its title read.
+const PACKAGE_TYPE_COLUMN: &str = "Type";
 
 /// Single shared fuzzy matcher. Reusing one instance avoids allocating a
 /// `SkimMatcherV2` on every filter keystroke (the search bar filters on each
@@ -80,11 +85,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Packages,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -96,6 +102,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Packages,
         Tab::Terminal,
     ];
 
@@ -112,6 +119,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Packages => "packages",
             Tab::Terminal => "terminal",
         }
     }
@@ -133,6 +141,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Packages
             | Tab::Terminal => false,
         }
     }
@@ -147,6 +156,7 @@ impl Tab {
             Tab::Milestones => Capabilities::LIST_MILESTONES,
             Tab::Branches => Capabilities::LIST_BRANCHES,
             Tab::Environments => Capabilities::LIST_ENVIRONMENTS,
+            Tab::Packages => Capabilities::LIST_PACKAGES,
             Tab::Issues
             | Tab::MergeRequests
             | Tab::Jobs
@@ -199,6 +209,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "packages" => Some(Tab::Packages),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -235,6 +246,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Packages => format!("{} Packages", icons.tab_package),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -312,6 +324,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => column_labels::<BranchColumn>(kind),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind),
+            Tab::Packages => column_labels::<PackageColumn>(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -366,6 +379,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => default_column_labels::<BranchColumn>(kind),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
+            Tab::Packages => default_column_labels::<PackageColumn>(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -3735,6 +3749,10 @@ pub enum ConfirmAction {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
     },
+    DeletePackageVersion {
+        package: Box<crate::domain::packages::Package>,
+        version: Box<crate::domain::packages::PackageVersion>,
+    },
 }
 
 impl ConfirmAction {
@@ -3759,6 +3777,7 @@ impl ConfirmAction {
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
                 | Self::RollbackDeployment { .. }
+                | Self::DeletePackageVersion { .. }
         )
     }
 }
@@ -4308,6 +4327,26 @@ impl SubmitDialog {
                     vec![],
                 )
             }
+            ConfirmAction::DeletePackageVersion { package, version } => {
+                let name = crate::utils::format::sanitize_untrusted(&package.name);
+                let version_name = crate::utils::format::sanitize_untrusted(&version.name);
+                let kind = package.kind.label();
+                let (noun, extra) = match package.kind {
+                    crate::domain::packages::PackageKind::Container
+                    | crate::domain::packages::PackageKind::Docker => ("tag", ""),
+                    crate::domain::packages::PackageKind::Generic => ("version", " and its files"),
+                    _ => ("version", ""),
+                };
+                (
+                    format!("Delete {noun} {version_name} of '{name}'"),
+                    format!(
+                        "Delete {noun} {version_name} of the {kind} package '{name}'{extra}? \
+                         This is permanent."
+                    ),
+                    "Delete".to_string(),
+                    vec![],
+                )
+            }
         };
         let merge_projects: Vec<String> = match &action {
             ConfirmAction::MergeMr(_) | ConfirmAction::MergeStack(_) => vec![project_path.clone()],
@@ -4782,6 +4821,8 @@ pub struct App {
     pub dashboard: crate::dashboard::DashboardState,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub packages: PackageList,
+    pub package_download: Option<PackageDownloadStatus>,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -4953,6 +4994,8 @@ impl App {
             dashboard: crate::dashboard::DashboardState::default(),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            packages: PackageList::default(),
+            package_download: None,
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5464,6 +5507,7 @@ impl App {
         self.milestones.state.select(Some(0));
         self.branches.reset_cursor();
         self.environments.reset_cursor();
+        self.packages.rows.reset_cursor();
     }
 
     pub fn drill_into(&mut self, repo: String) {
@@ -6370,6 +6414,86 @@ impl App {
             .filter(|url| !url.is_empty())
     }
 
+    /// The command that installs the version the Packages cursor is on, or
+    /// the package's latest when it is on the package itself.
+    pub fn selected_install_command(&self) -> anyhow::Result<String> {
+        use crate::domain::packages::{InstallTarget, install_command};
+        use crate::ui::list_tab::packages::SelectedLine;
+        let line = self
+            .packages
+            .selected_line()
+            .ok_or_else(|| anyhow::anyhow!("no package selected"))?;
+        let package = line.package();
+        let (version, file) = match line {
+            SelectedLine::Version { version, file, .. } => (version, file),
+            SelectedLine::Package(_) | SelectedLine::MoreVersions(_) => {
+                let latest = package
+                    .latest_version()
+                    .ok_or_else(|| anyhow::anyhow!("{} has no versions", package.name))?;
+                (latest, latest.files.first())
+            }
+        };
+        let command = install_command(&InstallTarget {
+            package,
+            version,
+            file,
+            project: self.scope.as_str(),
+        })
+        .ok_or_else(|| {
+            anyhow::anyhow!("no install command for {} packages", package.kind.label())
+        })?;
+        Ok(crate::utils::format::sanitize_untrusted(&command).into_owned())
+    }
+
+    pub fn copy_to_clipboard(&mut self, text: String) -> anyhow::Result<()> {
+        self.clipboard.set_text(text)
+    }
+
+    /// What the Packages title says after the tab name: how many packages
+    /// the view shows, and the type filter.
+    pub fn packages_breadcrumb(&self) -> String {
+        let shown = self.packages.rows.view_rows().count();
+        let types = self
+            .get_column_filter(Tab::Packages, PACKAGE_TYPE_COLUMN)
+            .filter(|selected| !selected.is_empty())
+            .map(|selected| {
+                let mut types: Vec<&str> = selected.iter().map(String::as_str).collect();
+                types.sort_unstable();
+                types.join(", ")
+            })
+            .unwrap_or_else(|| "all types".to_string());
+        format!("{shown} \u{b7} {types}")
+    }
+
+    /// Steps the Packages Type filter through the types the list holds,
+    /// then back to every type. A filter that is not exactly one listed type
+    /// restarts at the first.
+    pub fn cycle_package_type_filter(&mut self) {
+        let types = self
+            .packages
+            .rows
+            .distinct_filter_values(PACKAGE_TYPE_COLUMN, self.kind());
+        let position = self
+            .get_column_filter(Tab::Packages, PACKAGE_TYPE_COLUMN)
+            .filter(|selected| selected.len() == 1)
+            .and_then(|selected| types.iter().position(|kind| selected.contains(kind)));
+        let next = match position {
+            None => types.first(),
+            Some(index) => types.get(index + 1),
+        };
+        match next {
+            Some(kind) => {
+                self.set_column_filter(Tab::Packages, PACKAGE_TYPE_COLUMN, [kind.clone()].into());
+                self.show_notice(format!("Packages: {kind} only"));
+            }
+            None => {
+                self.remove_column_filter(Tab::Packages, PACKAGE_TYPE_COLUMN);
+                self.show_notice("Packages: all types");
+            }
+        }
+        self.update_filter_selection();
+    }
+
     pub fn copy_selected_environment_url(&mut self) -> anyhow::Result<()> {
         let url = self
             .selected_environment_url()
@@ -6861,6 +6985,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Packages
             | Tab::Terminal => None,
         }
     }
@@ -6875,6 +7000,7 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Packages => Some(&mut self.packages),
             _ => None,
         }
     }
@@ -6886,6 +7012,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Packages => Some(&self.packages),
             _ => None,
         }
     }
@@ -6925,6 +7052,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut packages,
             ref search_query,
             ref enabled_columns,
             ref column_order,
@@ -6952,6 +7080,7 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Packages => packages.rows.refresh(inputs),
             _ => {}
         }
     }
@@ -7024,6 +7153,7 @@ impl App {
             Tab::Milestones => !self.milestones.items.is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Packages => !self.packages.rows.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7048,6 +7178,7 @@ impl App {
         self.pipeline_jobs = data.pipeline_jobs;
         self.branches.set_items(data.branches);
         self.environments.set_items(data.environments);
+        self.packages.set_items(data.packages);
         self.milestone_issues_cache = data.milestone_issues;
         self.rebuild_milestone_progress_cache();
         self.cached_labels = data.labels;
@@ -7500,6 +7631,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Packages => &self.config.packages,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -9616,6 +9748,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Packages
             | Tab::Terminal => {}
         }
         values.into_iter().collect()
@@ -9976,6 +10109,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Packages
             | Tab::Terminal => {}
         }
         self.rebuild_group_map();
@@ -9995,6 +10129,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Packages => &mut cfg.packages,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);

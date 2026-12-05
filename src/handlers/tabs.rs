@@ -2776,6 +2776,9 @@ pub fn handle_active_tab_key(
         crate::app::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::app::Tab::Packages => {
+            handled = crate::handlers::packages::handle_tab_key(app, key_event, tx, fx);
+        }
         crate::app::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -3129,7 +3132,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Packages => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.next();
                             }
@@ -3180,7 +3184,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Packages => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.previous();
                             }
@@ -3231,7 +3236,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Packages => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.first();
                             }
@@ -3285,7 +3291,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Packages => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.last();
                             }
@@ -5202,7 +5209,7 @@ pub(crate) mod tests {
         ])
     }
 
-    fn key(code: KeyCode) -> KeyEvent {
+    pub(crate) fn key(code: KeyCode) -> KeyEvent {
         let modifiers = match code {
             KeyCode::Char(c) if c.is_ascii_uppercase() => KeyModifiers::SHIFT,
             _ => KeyModifiers::NONE,
@@ -5452,6 +5459,24 @@ pub(crate) mod tests {
             Action::TodosMarkAllAsRead => {
                 let mut app = App::default();
                 app.active_tab = Tab::Todos;
+                app
+            }
+            Action::PackagesDeleteVersion => {
+                let mut app = App::default();
+                app.active_tab = Tab::Packages;
+                app.packages.set_items(
+                    serde_json::from_value(serde_json::json!([
+                        {"kind": "Npm", "name": "tool", "source": "GitLabRegistry",
+                         "versions": [{"id": 1, "name": "1.0.0", "created_at": "",
+                                       "files": [], "files_loaded": false}],
+                         "version_count": 1, "updated_at": "", "location": null,
+                         "web_url": null}
+                    ]))
+                    .expect("package fixture parses"),
+                );
+                app.sync_list_views();
+                app.packages.toggle_expanded();
+                crate::ui::list_tab::ListNavigation::next(&mut app.packages);
                 app
             }
             other => panic!("no fixture for destructive action {other:?}"),

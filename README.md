@@ -74,6 +74,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Milestones** — progress bar column, inline editing, and milestone issue caching
 - **Branches** — browse branches with commit details, ahead/behind status, and default/protected markers; switch/checkout (`C`), create MR/PR from branch (`m`), visual and bulk selection (`Space`, `v`, `Ctrl+a`), create and bulk delete branches inline
 - **Environments & Deployments** — browse environments and their deployment status, walk an environment's deployment history with `Enter`, inspect each deployment's commit, deployer, job and notes, roll back with `R`, stop an environment with `d` and copy its URL with `y`
+- **Packages** — one row per package of the repository (name, type, latest version, version count, updated), with `Enter` opening its versions inline (the files of a generic package, the tags of a container image), `y` copying the install command for the package type, `D` downloading a generic version's files to the working directory with progress in the header bar (GitLab) and `d` deleting a version after a confirmation
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
 - **Real label colors** — the Labels column renders each label with its actual color from the API (`glab label list` / `gh label list`), falling back to the theme palette for light GitHub-style background-fill colors; toggle with `fetch_label_colors` in `config.toml`
 - **Columns Config Modal** — press `Tab` / `,` to open a centered popup overlay to toggle column visibility (`Space`), reorder columns (`J`/`K`), group by any column, set sort order, page size and theme, and arrange the tabs and panes for every tab
@@ -284,7 +285,8 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # appearance = "light"   # dark | light
 
 # Tab to open on launch. Valid: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, packages, terminal.
+# Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -497,7 +499,7 @@ glab-tui --tab pipelines
 | `-g`, `--group` | `group` | Launch glab-tui for a GitLab group or GitHub organization context |
 | `-d`, `--dir` | `/path/to/dir` | Launch glab-tui in a custom repository directory |
 | `-c`, `--config` | `/path/to/config.toml` | Use this config file instead of `~/.config/glab-tui/config.toml` (a repo-local `.glab-tui/config.toml` still applies on top); `Save View → Global` rewrites that file without its comments |
-| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
+| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|packages\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
 | `-u`, `--update` | | Check for and install updates |
 | `-h`, `--help` | | Print usage help details |
 | `-V`, `--version` | | Print version information |
@@ -555,7 +557,7 @@ glab-tui review resolve 42 --thread <id> [--unresolve]         # GitLab only
 
 ## Filtering, Grouping & Columns
 
-Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Milestones, Branches, Environments) can be tailored with column visibility, value-based filters, grouping, and sort order — all from a single **Configure View** popup.
+Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Milestones, Branches, Environments, Packages) can be tailored with column visibility, value-based filters, grouping, and sort order — all from a single **Configure View** popup.
 
 ### Column configuration & value-based filtering
 
@@ -945,6 +947,26 @@ Select items with `Space`, or with `v` and the cursor (yazi-style), then press `
 | `d` | Stop the environment (with confirmation). GitLab runs its stop action. GitHub, which has no stop, marks its live deployment (the newest whose latest status is success) inactive | `stop_environment` |
 | `y` | Copy the environment's external URL | `copy_url` |
 | `o` | Open environment in browser | `open_in_browser` |
+
+---
+
+### Packages tab
+
+One row per package of the repository, newest first: GitLab's package registry (one package per name, folded from its per-version listing, plus the project's container repositories) and GitHub's packages linked to the repository, of the types npm, maven, rubygems, docker, nuget and container. The tab is not available in group scope. `Enter` opens a package's versions under its row, the newest three, a generic version with one line per file, and a `more versions` line that shows the rest. `j`/`k` walk those lines like rows. Container repositories show their tags as versions. A version line, and nothing else, is what `d` deletes.
+
+`y` copies the install command of the selected version (the package's latest on the package row): `npm install`, `mvn dependency:get`, `pip install`, `dotnet add package`, `gem install`, `composer require`, `conan install`, `apt-get install`, `go get`, `docker pull` for a container, and `glab packages download` for a generic file. Helm, Terraform modules and other types have no one-line install, and `y` says so.
+
+`D` saves the files of a generic version, or the one file selected, in the working directory with `glab packages download`, one file after the other, and the header bar shows which file it is on. GitHub has no package download in its API, so `D` says so there. `glab` downloads generic packages only.
+
+> Remappable via `[keybindings.packages]` in `config.toml`.
+
+| Key | Action | Config |
+|---|---|---|
+| `Enter` | Open the package's versions, close them from a version line, or show every version from the `more versions` line | `toggle_versions` |
+| `y` | Copy the install command of the selected version | `copy_install_command` |
+| `D` | Download the selected generic version's files to the working directory. GitLab only: hidden on GitHub | `download` |
+| `d` | Delete the selected version (with confirmation). A container tag is deleted by name, a generic version with all its files | `delete_version` |
+| `t` | Cycle the type filter through the types listed, then back to all | `cycle_type` |
 
 ---
 

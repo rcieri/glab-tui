@@ -760,6 +760,17 @@ async fn refresh_list(
                 }
             }
         }
+        app::Tab::Packages => match domain::packages::list_packages(&client, &scope).await {
+            Ok(packages) => {
+                let _ = tx.send(Event::PackagesFetched(packages));
+            }
+            Err(e) => {
+                let _ = tx.send(Event::FetchFailed(
+                    tab,
+                    format!("Failed to fetch packages: {e}"),
+                ));
+            }
+        },
         app::Tab::Terminal => {}
     }
 }

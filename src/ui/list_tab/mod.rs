@@ -10,6 +10,7 @@
 pub mod branches;
 pub mod environments;
 pub mod jobs;
+pub mod packages;
 pub mod releases;
 pub mod runners;
 
@@ -53,6 +54,27 @@ pub struct CellContext<'a> {
     pub is_highlighted: bool,
     /// The style of the whole row: the highlight style on the cursor row.
     pub row_style: Style,
+    /// Whether the row is open, for a tab that expands its rows; `None` for
+    /// a tab that does not.
+    pub is_expanded: Option<bool>,
+}
+
+/// The cells of each line drawn under a row, one `Vec` per line.
+pub type ExpansionLines = Vec<Vec<Cell<'static>>>;
+
+/// What gives the lines under a row, from the row, the columns drawn and the
+/// row's cell context.
+pub type ExpansionLinesFn<'a, C> =
+    dyn Fn(&<C as ColumnDef>::Row, &[C], &CellContext) -> ExpansionLines + 'a;
+
+/// Lines a tab draws under a row it expands, one table row each.
+pub struct Expansion<'a, C: ColumnDef> {
+    pub is_expanded: &'a dyn Fn(&C::Row) -> bool,
+    /// The cells of each line under an expanded row, one per column drawn.
+    pub lines: &'a ExpansionLinesFn<'a, C>,
+    /// The line of the cursor row that is selected, counted from 1 under the
+    /// row. 0 selects the row itself.
+    pub selected_line: usize,
 }
 
 /// Values a column filter offers and matches for a cell showing `text`; an
@@ -286,6 +308,11 @@ impl<C: ColumnDef> ListTab<C> {
         }
     }
 
+    /// Put the cursor on the row at `position` in the view.
+    pub fn select_position(&mut self, position: usize) {
+        self.move_cursor_to(position);
+    }
+
     /// Forget the selection; the next refresh selects the first row.
     pub fn reset_cursor(&mut self) {
         self.cursor = None;
@@ -349,24 +376,52 @@ impl<C: ColumnDef> ListTab<C> {
         values.into_iter().collect()
     }
 
+    /// The first row the last drawn table showed, which a click on a drawn
+    /// line counts from.
+    pub fn scroll_offset(&self) -> usize {
+        self.table_state.offset()
+    }
+
     pub fn render(&mut self, f: &mut Frame, area: Rect, table: TableContext<'_, C::Row>) {
+        self.render_expanded(f, area, table, None);
+    }
+
+    /// `render`, drawing the lines `expansion` gives under each expanded row.
+    pub fn render_expanded(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        table: TableContext<'_, C::Row>,
+        expansion: Option<&Expansion<'_, C>>,
+    ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
-        let rows = self.view.iter().enumerate().map(|(pos, &idx)| {
+        let mut selected_line_index = None;
+        let mut rows: Vec<TableRow> = Vec::with_capacity(self.view.len());
+        for (pos, &idx) in self.view.iter().enumerate() {
             let is_highlighted = self.cursor_pos == Some(pos);
-            let row_style = if is_highlighted {
+            let selected_line = match expansion {
+                Some(expansion) if is_highlighted => expansion.selected_line,
+                _ => 0,
+            };
+            if is_highlighted {
+                selected_line_index = Some(rows.len() + selected_line);
+            }
+            let is_row_selected = is_highlighted && selected_line == 0;
+            let row_style = if is_row_selected {
                 table.highlight_style
             } else {
                 Style::default()
             };
+            let row = &self.items[idx];
             let ctx = CellContext {
                 theme: table.theme,
                 icons: table.icons,
                 query: table.query,
-                is_highlighted,
+                is_highlighted: is_row_selected,
                 row_style,
+                is_expanded: expansion.map(|expansion| (expansion.is_expanded)(row)),
             };
-            let row = &self.items[idx];
             let mut cells: Vec<Cell> = columns.iter().map(|col| col.cell(row, &ctx)).collect();
             if let Some(is_checked_fn) = table.is_checked {
                 let is_checked = is_checked_fn(row);
@@ -380,8 +435,25 @@ impl<C: ColumnDef> ListTab<C> {
                 ));
                 cells.insert(0, bar_cell);
             }
-            TableRow::new(cells).style(row_style).height(1)
-        });
+            rows.push(TableRow::new(cells).style(row_style).height(1));
+            let Some(expansion) = expansion.filter(|_| ctx.is_expanded == Some(true)) else {
+                continue;
+            };
+            for (line, mut cells) in (expansion.lines)(row, &columns, &ctx)
+                .into_iter()
+                .enumerate()
+            {
+                if show_checked_column {
+                    cells.insert(0, Cell::from(""));
+                }
+                let line_style = if is_highlighted && selected_line == line + 1 {
+                    table.highlight_style
+                } else {
+                    Style::default()
+                };
+                rows.push(TableRow::new(cells).style(line_style).height(1));
+            }
+        }
         let sort = self
             .spec
             .as_ref()
@@ -410,7 +482,7 @@ impl<C: ColumnDef> ListTab<C> {
             .block(table.block)
             .row_highlight_style(Style::default())
             .highlight_symbol(format!(" {} ", table.icons.highlight_arrow));
-        self.table_state.select(self.cursor_pos);
+        self.table_state.select(selected_line_index);
         f.render_stateful_widget(widget, area, &mut self.table_state);
     }
 }

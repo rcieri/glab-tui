@@ -19,6 +19,7 @@ use crate::domain::job_trace::{JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::{DiscussionNote, MergeRequest};
 use crate::domain::notifications::{Notification, NotificationDetail};
+use crate::domain::packages::{Package, PackageFile, PackageVersion};
 use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
@@ -260,6 +261,7 @@ pub trait Backend:
     + ReviewOps
     + CiOps
     + DeploymentOps
+    + PackageOps
     + RunnerOps
     + ReleaseOps
     + MilestoneOps
@@ -856,6 +858,32 @@ pub trait DeploymentOps: Send + Sync {
         project: &str,
         environment: &str,
         deployment: &Deployment,
+    ) -> Result<()>;
+}
+
+#[async_trait]
+pub trait PackageOps: Send + Sync {
+    /// The repository's packages, one per name, newest version first. Needs
+    /// `Capabilities::LIST_PACKAGES`.
+    async fn list_packages(&self, scope: &Scope, page_size: usize) -> Result<Vec<Package>>;
+    /// The files of the generic package version `package_id`, which GitLab
+    /// lists on its own.
+    async fn list_package_files(&self, project: &str, package_id: u64) -> Result<Vec<PackageFile>>;
+    /// Removes one version, with all its files, from the registry.
+    async fn delete_package_version(
+        &self,
+        project: &str,
+        package: &Package,
+        version: &PackageVersion,
+    ) -> Result<()>;
+    /// Saves one file of a generic package version in the working directory.
+    /// Needs `Capabilities::DOWNLOAD_PACKAGES`.
+    async fn download_package_file(
+        &self,
+        project: &str,
+        package: &Package,
+        version: &PackageVersion,
+        file: &PackageFile,
     ) -> Result<()>;
 }
 

@@ -1,0 +1,784 @@
+//! The Packages tab's rows and the versions that open under them.
+//!
+//! `PackageList` wraps the tab's `ListTab` with which packages are open and
+//! which show every version. An open package draws its newest versions as
+//! lines under its row, a generic version one line per file, and a last line
+//! that opens the rest. The cursor walks those lines like rows: the
+//! `ListTab` cursor stays on the package and `ChildCursor` counts the line
+//! under it, so everything that moves the highlight through
+//! `ListNavigation` (keys, wheel, clicks) reaches version lines too.
+//! `selected_line` says what the cursor is on, which every Packages key reads.
+
+use std::borrow::Cow;
+use std::collections::HashSet;
+
+use ratatui::Frame;
+use ratatui::layout::{Alignment, Constraint, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Cell;
+
+use super::{
+    CellContext, ColumnDef, Expansion, ListNavigation, ListTab, Row, SortKey, TableContext,
+};
+use crate::backend::BackendKind;
+use crate::domain::packages::{Package, PackageFile, PackageKey, PackageVersion};
+use crate::ui::helpers::render_fuzzy_cell;
+use crate::utils::format::{format_size, sanitize_untrusted, time_ago};
+
+/// Versions an open package shows before its "more versions" line.
+const COLLAPSED_VERSION_LIMIT: usize = 3;
+/// Versions one pass lists the files of: each version takes a call.
+const FILES_REQUEST_LIMIT: usize = 20;
+const INDENT: &str = "  ";
+
+impl Row for Package {
+    type Key = PackageKey;
+
+    fn key(&self) -> PackageKey {
+        Package::key(self)
+    }
+
+    fn has_key(&self, key: &PackageKey) -> bool {
+        Package::has_key(self, key)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageColumn {
+    Name,
+    Type,
+    Latest,
+    Versions,
+    Size,
+    Updated,
+}
+
+impl ColumnDef for PackageColumn {
+    type Row = Package;
+
+    const ALL: &'static [Self] = &[
+        Self::Name,
+        Self::Type,
+        Self::Latest,
+        Self::Versions,
+        Self::Size,
+        Self::Updated,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Type => "Type",
+            Self::Latest => "Latest",
+            Self::Versions => "Versions",
+            Self::Size => "Size",
+            Self::Updated => "Updated",
+        }
+    }
+
+    fn is_default(self) -> bool {
+        true
+    }
+
+    fn only_on(self) -> Option<BackendKind> {
+        match self {
+            Self::Size => Some(BackendKind::GitLab),
+            Self::Name | Self::Type | Self::Latest | Self::Versions | Self::Updated => None,
+        }
+    }
+
+    fn width(self) -> Constraint {
+        match self {
+            Self::Name => Constraint::Fill(1),
+            Self::Type => Constraint::Length(10),
+            Self::Latest => Constraint::Length(14),
+            Self::Versions => Constraint::Length(8),
+            Self::Size => Constraint::Length(9),
+            Self::Updated => Constraint::Length(14),
+        }
+    }
+
+    fn text(self, row: &Package) -> Cow<'_, str> {
+        match self {
+            Self::Name => Cow::Borrowed(&row.name),
+            Self::Type => Cow::Borrowed(row.kind.label()),
+            Self::Latest => Cow::Borrowed(row.latest_version().map_or("", |v| v.name.as_str())),
+            Self::Versions => Cow::Owned(row.version_count.to_string()),
+            Self::Size => match row.total_size_bytes() {
+                0 => Cow::Borrowed(""),
+                bytes => Cow::Owned(format_size(bytes)),
+            },
+            Self::Updated => Cow::Owned(time_ago(&row.updated_at)),
+        }
+    }
+
+    fn sort_key(self, row: &Package) -> SortKey {
+        match self {
+            Self::Versions => SortKey::Number(row.version_count as u64),
+            Self::Size => SortKey::Number(row.total_size_bytes()),
+            Self::Updated => SortKey::Text(row.updated_at.clone()),
+            Self::Name | Self::Type | Self::Latest => SortKey::Text(self.text(row).into_owned()),
+        }
+    }
+
+    fn searchable(self) -> bool {
+        matches!(self, Self::Name | Self::Type | Self::Latest)
+    }
+
+    fn cell(self, row: &Package, ctx: &CellContext) -> Cell<'static> {
+        let theme = ctx.theme;
+        let text = self.text(row);
+        let (shown, style) = match self {
+            Self::Name => {
+                let marker = match ctx.is_expanded {
+                    Some(true) => &ctx.icons.folder_expanded,
+                    Some(false) => &ctx.icons.folder_collapsed,
+                    None => "",
+                };
+                (
+                    Cow::Owned(format!("{marker} {text}")),
+                    ctx.row_style
+                        .fg(theme.text_normal)
+                        .add_modifier(Modifier::BOLD),
+                )
+            }
+            Self::Type => (text, ctx.row_style.fg(theme.blue)),
+            Self::Latest => (text, ctx.row_style.fg(theme.green)),
+            Self::Versions | Self::Size | Self::Updated => {
+                (text, ctx.row_style.fg(theme.text_muted))
+            }
+        };
+        render_fuzzy_cell(
+            &shown,
+            ctx.query,
+            ctx.is_highlighted,
+            false,
+            style,
+            Alignment::Left,
+            ctx.theme,
+        )
+    }
+}
+
+/// One line under an open package.
+#[derive(Debug, Clone, Copy)]
+enum ChildLine<'a> {
+    Version {
+        version: &'a PackageVersion,
+        file: Option<&'a PackageFile>,
+    },
+    MoreVersions {
+        hidden: usize,
+    },
+}
+
+fn child_lines(package: &Package, shows_every_version: bool) -> Vec<ChildLine<'_>> {
+    let shown = if shows_every_version {
+        package.versions.len()
+    } else {
+        package.versions.len().min(COLLAPSED_VERSION_LIMIT)
+    };
+    let mut lines = Vec::new();
+    for version in &package.versions[..shown] {
+        if version.files.is_empty() {
+            lines.push(ChildLine::Version {
+                version,
+                file: None,
+            });
+        }
+        for file in &version.files {
+            lines.push(ChildLine::Version {
+                version,
+                file: Some(file),
+            });
+        }
+    }
+    let hidden = package.versions.len() - shown;
+    if hidden > 0 {
+        lines.push(ChildLine::MoreVersions { hidden });
+    }
+    lines
+}
+
+/// What the cursor is on.
+#[derive(Debug, Clone, Copy)]
+pub enum SelectedLine<'a> {
+    Package(&'a Package),
+    Version {
+        package: &'a Package,
+        version: &'a PackageVersion,
+        file: Option<&'a PackageFile>,
+    },
+    MoreVersions(&'a Package),
+}
+
+impl<'a> SelectedLine<'a> {
+    pub fn package(&self) -> &'a Package {
+        match *self {
+            Self::Package(package)
+            | Self::Version { package, .. }
+            | Self::MoreVersions(package) => package,
+        }
+    }
+
+    /// The version the line is of, `None` on the package's own line.
+    pub fn version(&self) -> Option<&'a PackageVersion> {
+        match *self {
+            Self::Version { version, .. } => Some(version),
+            Self::Package(_) | Self::MoreVersions(_) => None,
+        }
+    }
+}
+
+/// The line under the cursor package that the cursor sits on.
+#[derive(Debug, Clone)]
+struct ChildCursor {
+    package: PackageKey,
+    line: usize,
+}
+
+#[derive(Default)]
+pub struct PackageList {
+    pub rows: ListTab<PackageColumn>,
+    expanded: HashSet<PackageKey>,
+    shows_every_version: HashSet<PackageKey>,
+    cursor: Option<ChildCursor>,
+    /// GitLab package ids whose files are being listed.
+    files_in_flight: HashSet<u64>,
+}
+
+/// The files of these versions of one generic package still have to be
+/// listed.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FilesRequest {
+    pub package: PackageKey,
+    /// GitLab's package id and the name of each version.
+    pub versions: Vec<(u64, String)>,
+}
+
+impl PackageList {
+    pub fn set_items(&mut self, mut packages: Vec<Package>) {
+        for package in &mut packages {
+            if let Some(previous) = self.rows.get(&package.key()) {
+                package.inherit_files(previous);
+            }
+        }
+        let listed = |key: &PackageKey| packages.iter().any(|package| package.has_key(key));
+        self.expanded.retain(listed);
+        self.shows_every_version.retain(listed);
+        self.rows.set_items(packages);
+    }
+
+    fn is_expanded(&self, package: &Package) -> bool {
+        self.expanded.iter().any(|key| package.has_key(key))
+    }
+
+    fn shows_every_version(&self, package: &Package) -> bool {
+        self.shows_every_version
+            .iter()
+            .any(|key| package.has_key(key))
+    }
+
+    fn child_count(&self, package: &Package) -> usize {
+        if self.is_expanded(package) {
+            child_lines(package, self.shows_every_version(package)).len()
+        } else {
+            0
+        }
+    }
+
+    fn cursor_child_count(&self) -> usize {
+        self.rows
+            .cursor_row()
+            .map_or(0, |package| self.child_count(package))
+    }
+
+    /// The cursor's line under its package, 0 for the package itself.
+    fn cursor_line(&self) -> usize {
+        let Some(package) = self.rows.cursor_row() else {
+            return 0;
+        };
+        match &self.cursor {
+            Some(cursor) if package.has_key(&cursor.package) => {
+                cursor.line.min(self.child_count(package))
+            }
+            _ => 0,
+        }
+    }
+
+    fn place_cursor(&mut self, line: usize) {
+        self.cursor = self.rows.cursor_row().map(|package| ChildCursor {
+            package: package.key(),
+            line,
+        });
+    }
+
+    pub fn selected_line(&self) -> Option<SelectedLine<'_>> {
+        let package = self.rows.cursor_row()?;
+        let line = self.cursor_line();
+        if line == 0 {
+            return Some(SelectedLine::Package(package));
+        }
+        let children = child_lines(package, self.shows_every_version(package));
+        Some(match children.get(line - 1)? {
+            ChildLine::Version { version, file } => SelectedLine::Version {
+                package,
+                version,
+                file: *file,
+            },
+            ChildLine::MoreVersions { .. } => SelectedLine::MoreVersions(package),
+        })
+    }
+
+    /// Opens the cursor package, or closes it when it is open. Closing
+    /// returns the cursor to the package's own line.
+    pub fn toggle_expanded(&mut self) {
+        let Some(package) = self.rows.cursor_row() else {
+            return;
+        };
+        let key = package.key();
+        if !self.expanded.remove(&key) {
+            self.expanded.insert(key);
+            return;
+        }
+        self.place_cursor(0);
+    }
+
+    /// Shows every version of the cursor package under it.
+    pub fn show_every_version(&mut self) {
+        if let Some(package) = self.rows.cursor_row() {
+            let key = package.key();
+            self.shows_every_version.insert(key);
+        }
+    }
+
+    pub fn is_open(&self, key: &PackageKey) -> bool {
+        self.expanded.contains(key)
+    }
+
+    /// The versions of `package` drawn under its row, which the files of a
+    /// generic package are listed for.
+    pub fn drawn_versions<'a>(&self, package: &'a Package) -> Vec<&'a PackageVersion> {
+        if !self.is_expanded(package) {
+            return Vec::new();
+        }
+        let shown = if self.shows_every_version(package) {
+            package.versions.len()
+        } else {
+            package.versions.len().min(COLLAPSED_VERSION_LIMIT)
+        };
+        package.versions[..shown].iter().collect()
+    }
+
+    /// The versions drawn under open generic packages whose files are not
+    /// listed yet, at most `FILES_REQUEST_LIMIT` in all. They count as being
+    /// listed until `apply_files` settles them.
+    pub fn take_files_requests(&mut self) -> Vec<FilesRequest> {
+        let mut budget = FILES_REQUEST_LIMIT;
+        let mut requests = Vec::new();
+        for package in self.rows.items() {
+            if !package.is_generic() || !self.is_expanded(package) || budget == 0 {
+                continue;
+            }
+            let versions: Vec<(u64, String)> = self
+                .drawn_versions(package)
+                .into_iter()
+                .filter(|version| !version.files_loaded)
+                .filter_map(|version| Some((version.id?, version.name.clone())))
+                .filter(|(id, _)| !self.files_in_flight.contains(id))
+                .take(budget)
+                .collect();
+            budget -= versions.len();
+            if !versions.is_empty() {
+                requests.push(FilesRequest {
+                    package: package.key(),
+                    versions,
+                });
+            }
+        }
+        for request in &requests {
+            self.files_in_flight
+                .extend(request.versions.iter().map(|(id, _)| id));
+        }
+        requests
+    }
+
+    /// Whether files are still being listed for some version.
+    pub fn is_listing_files(&self) -> bool {
+        !self.files_in_flight.is_empty()
+    }
+
+    /// Records the files listed for versions of `package`, by version name.
+    pub fn apply_files(&mut self, package: &PackageKey, listed: Vec<(String, Vec<PackageFile>)>) {
+        let mut settled = Vec::new();
+        self.rows.update(package, |package| {
+            for (name, files) in listed {
+                let Some(version) = package.versions.iter_mut().find(|v| v.name == name) else {
+                    continue;
+                };
+                settled.extend(version.id);
+                version.files = files;
+                version.files_loaded = true;
+            }
+        });
+        self.files_in_flight.retain(|id| !settled.contains(id));
+    }
+
+    pub fn render(&mut self, f: &mut Frame, area: Rect, table: TableContext<'_, Package>) {
+        let selected_line = self.cursor_line();
+        let Self {
+            rows,
+            expanded,
+            shows_every_version,
+            ..
+        } = self;
+        let is_expanded = |package: &Package| expanded.iter().any(|key| package.has_key(key));
+        let lines = |package: &Package, columns: &[PackageColumn], ctx: &CellContext| {
+            let shows_every = shows_every_version.iter().any(|key| package.has_key(key));
+            child_lines(package, shows_every)
+                .into_iter()
+                .map(|line| child_cells(line, columns, ctx))
+                .collect()
+        };
+        rows.render_expanded(
+            f,
+            area,
+            table,
+            Some(&Expansion {
+                is_expanded: &is_expanded,
+                lines: &lines,
+                selected_line,
+            }),
+        );
+    }
+
+    /// The package line and child line drawn `row` lines below the first
+    /// visible one.
+    fn locate_drawn_line(&self, row: usize) -> Option<(usize, usize)> {
+        let target = self.rows.scroll_offset() + row;
+        let mut first_drawn_line = 0;
+        for (position, package) in self.rows.view_rows().enumerate() {
+            let drawn = 1 + self.child_count(package);
+            if target < first_drawn_line + drawn {
+                return Some((position, target - first_drawn_line));
+            }
+            first_drawn_line += drawn;
+        }
+        None
+    }
+}
+
+fn child_cells(
+    line: ChildLine<'_>,
+    columns: &[PackageColumn],
+    ctx: &CellContext,
+) -> Vec<Cell<'static>> {
+    let theme = ctx.theme;
+    let muted = Style::default().fg(theme.text_muted);
+    let normal = Style::default().fg(theme.text_normal);
+    columns
+        .iter()
+        .map(|column| match (column, line) {
+            (PackageColumn::Name, ChildLine::Version { version, file }) => {
+                let mut spans = vec![
+                    Span::raw(INDENT),
+                    Span::styled(sanitize_untrusted(&version.name).into_owned(), muted),
+                ];
+                if let Some(file) = file {
+                    spans.push(Span::styled(
+                        format!("  {}", sanitize_untrusted(&file.name)),
+                        normal,
+                    ));
+                }
+                Cell::from(Line::from(spans))
+            }
+            (PackageColumn::Name, ChildLine::MoreVersions { hidden }) => Cell::from(Span::styled(
+                format!("{INDENT}{} {hidden} more versions", ctx.icons.sort_desc),
+                muted,
+            )),
+            (PackageColumn::Size, ChildLine::Version { version, file }) => {
+                let bytes = file.map_or_else(|| version.size_bytes(), |file| file.size_bytes);
+                match bytes {
+                    0 => Cell::from(""),
+                    bytes => Cell::from(Span::styled(format_size(bytes), muted)),
+                }
+            }
+            (PackageColumn::Updated, ChildLine::Version { version, .. })
+                if !version.created_at.is_empty() =>
+            {
+                Cell::from(Span::styled(time_ago(&version.created_at), muted))
+            }
+            _ => Cell::from(""),
+        })
+        .collect()
+}
+
+impl ListNavigation for PackageList {
+    fn next(&mut self) {
+        let line = self.cursor_line();
+        if line < self.cursor_child_count() {
+            self.place_cursor(line + 1);
+            return;
+        }
+        self.rows.next();
+        self.place_cursor(0);
+    }
+
+    fn previous(&mut self) {
+        let line = self.cursor_line();
+        if line > 0 {
+            self.place_cursor(line - 1);
+            return;
+        }
+        self.rows.previous();
+        self.place_cursor(self.cursor_child_count());
+    }
+
+    fn first(&mut self) {
+        self.rows.first();
+        self.place_cursor(0);
+    }
+
+    fn last(&mut self) {
+        self.rows.last();
+        self.place_cursor(self.cursor_child_count());
+    }
+
+    fn select_visible_row(&mut self, row: usize) {
+        if let Some((position, line)) = self.locate_drawn_line(row) {
+            self.rows.select_position(position);
+            self.place_cursor(line);
+        }
+    }
+
+    fn step(&mut self, down: bool) {
+        let line = self.cursor_line();
+        if down && line < self.cursor_child_count() {
+            self.place_cursor(line + 1);
+        } else if !down && line > 0 {
+            self.place_cursor(line - 1);
+        } else {
+            let before = self.rows.cursor_pos();
+            self.rows.step(down);
+            if self.rows.cursor_pos() != before {
+                let landing = if down { 0 } else { self.cursor_child_count() };
+                self.place_cursor(landing);
+            }
+        }
+    }
+
+    fn move_by(&mut self, down: bool, rows: usize) {
+        for _ in 0..rows {
+            self.step(down);
+        }
+    }
+
+    fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String> {
+        ListNavigation::distinct_filter_values(&self.rows, column, kind)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::packages::{PackageKind, PackageSource};
+    use crate::ui::list_tab::ViewInputs;
+
+    fn version(name: &str, files: &[(&str, u64)]) -> PackageVersion {
+        PackageVersion {
+            id: Some(1),
+            name: name.to_string(),
+            created_at: "2026-11-01T10:00:00Z".to_string(),
+            files: files
+                .iter()
+                .enumerate()
+                .map(|(id, (file, size))| PackageFile {
+                    id: id as u64,
+                    name: (*file).to_string(),
+                    size_bytes: *size,
+                })
+                .collect(),
+            files_loaded: !files.is_empty(),
+        }
+    }
+
+    fn package(name: &str, versions: Vec<PackageVersion>) -> Package {
+        Package {
+            kind: PackageKind::Generic,
+            name: name.to_string(),
+            source: PackageSource::GitLabRegistry,
+            version_count: versions.len(),
+            versions,
+            updated_at: "2026-11-01T10:00:00Z".to_string(),
+            location: None,
+            web_url: None,
+        }
+    }
+
+    fn list(packages: Vec<Package>) -> PackageList {
+        let mut list = PackageList::default();
+        list.set_items(packages);
+        list.rows.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
+            query: "",
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            sort: Some(("Name", true)),
+        });
+        list
+    }
+
+    fn describe(list: &PackageList) -> String {
+        match list.selected_line() {
+            None => "none".to_string(),
+            Some(SelectedLine::Package(package)) => format!("package {}", package.name),
+            Some(SelectedLine::Version { version, file, .. }) => {
+                format!(
+                    "version {} {}",
+                    version.name,
+                    file.map_or("", |file| file.name.as_str())
+                )
+            }
+            Some(SelectedLine::MoreVersions(package)) => format!("more {}", package.name),
+        }
+    }
+
+    fn two_packages() -> PackageList {
+        list(vec![
+            package(
+                "alpha",
+                vec![
+                    version("1.3", &[("a.tgz", 10), ("b.tgz", 20)]),
+                    version("1.2", &[]),
+                    version("1.1", &[]),
+                    version("1.0", &[]),
+                ],
+            ),
+            package("beta", vec![version("2.0", &[])]),
+        ])
+    }
+
+    #[test]
+    fn walking_down_an_open_package_visits_its_versions_files_and_more_line_then_the_next_package()
+    {
+        let mut list = two_packages();
+        list.toggle_expanded();
+        let mut visited = vec![describe(&list)];
+
+        for _ in 0..7 {
+            list.next();
+            visited.push(describe(&list));
+        }
+
+        assert_eq!(
+            visited,
+            vec![
+                "package alpha",
+                "version 1.3 a.tgz",
+                "version 1.3 b.tgz",
+                "version 1.2 ",
+                "version 1.1 ",
+                "more alpha",
+                "package beta",
+                "package alpha",
+            ]
+        );
+    }
+
+    #[test]
+    fn walking_up_from_the_next_package_lands_on_the_last_line_of_an_open_package() {
+        let mut list = two_packages();
+        list.toggle_expanded();
+        for _ in 0..6 {
+            list.next();
+        }
+        assert_eq!(describe(&list), "package beta");
+
+        list.previous();
+
+        assert_eq!(describe(&list), "more alpha");
+    }
+
+    #[test]
+    fn stepping_does_not_wrap_past_either_end() {
+        let mut list = two_packages();
+
+        list.step(false);
+        assert_eq!(describe(&list), "package alpha");
+        list.step(true);
+        list.step(true);
+        assert_eq!(describe(&list), "package beta");
+    }
+
+    #[test]
+    fn showing_every_version_replaces_the_more_line_with_the_hidden_versions() {
+        let mut list = two_packages();
+        list.toggle_expanded();
+        for _ in 0..5 {
+            list.next();
+        }
+        assert_eq!(describe(&list), "more alpha");
+
+        list.show_every_version();
+
+        assert_eq!(describe(&list), "version 1.0 ");
+        list.next();
+        assert_eq!(describe(&list), "package beta");
+    }
+
+    #[test]
+    fn closing_an_open_package_returns_the_cursor_to_its_row() {
+        let mut list = two_packages();
+        list.toggle_expanded();
+        list.next();
+        assert_eq!(describe(&list), "version 1.3 a.tgz");
+
+        list.toggle_expanded();
+
+        assert_eq!(describe(&list), "package alpha");
+        list.next();
+        assert_eq!(describe(&list), "package beta");
+    }
+
+    #[test]
+    fn a_click_on_a_drawn_line_selects_that_version_line() {
+        let mut list = two_packages();
+        list.toggle_expanded();
+
+        list.select_visible_row(2);
+        assert_eq!(describe(&list), "version 1.3 b.tgz");
+        list.select_visible_row(5);
+        assert_eq!(describe(&list), "more alpha");
+        list.select_visible_row(6);
+        assert_eq!(describe(&list), "package beta");
+    }
+
+    #[test]
+    fn open_packages_stay_open_across_a_refresh_and_drop_out_with_their_package() {
+        let mut list = two_packages();
+        list.toggle_expanded();
+
+        list.set_items(vec![package("alpha", vec![version("1.3", &[])])]);
+        assert!(list.is_open(&(PackageKind::Generic, "alpha".to_string())));
+
+        list.set_items(vec![package("beta", vec![version("2.0", &[])])]);
+        assert!(!list.is_open(&(PackageKind::Generic, "alpha".to_string())));
+    }
+
+    #[test]
+    fn size_column_totals_the_files_listed_and_is_blank_before_they_load() {
+        let with_files = package("alpha", vec![version("1.3", &[("a", 1024), ("b", 1024)])]);
+        let without = package("beta", vec![version("1.0", &[])]);
+
+        assert_eq!(PackageColumn::Size.text(&with_files), "2 KB");
+        assert_eq!(PackageColumn::Size.text(&without), "");
+    }
+
+    #[test]
+    fn size_column_is_left_out_on_github() {
+        assert!(PackageColumn::Size.is_available_on(BackendKind::GitLab));
+        assert!(!PackageColumn::Size.is_available_on(BackendKind::GitHub));
+    }
+}

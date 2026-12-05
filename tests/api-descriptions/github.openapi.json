@@ -1733,6 +1733,293 @@
         ],
         "type": "object"
       },
+      "nullable-minimal-repository": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_forking": {
+            "type": "boolean"
+          },
+          "archive_url": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "assignees_url": {
+            "type": "string"
+          },
+          "blobs_url": {
+            "type": "string"
+          },
+          "branches_url": {
+            "type": "string"
+          },
+          "clone_url": {
+            "type": "string"
+          },
+          "code_of_conduct": {},
+          "collaborators_url": {
+            "type": "string"
+          },
+          "comments_url": {
+            "type": "string"
+          },
+          "commits_url": {
+            "type": "string"
+          },
+          "compare_url": {
+            "type": "string"
+          },
+          "contents_url": {
+            "type": "string"
+          },
+          "contributors_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "custom_properties": {},
+          "default_branch": {
+            "type": "string"
+          },
+          "delete_branch_on_merge": {
+            "type": "boolean"
+          },
+          "deployments_url": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "downloads_url": {
+            "type": "string"
+          },
+          "events_url": {
+            "type": "string"
+          },
+          "fork": {
+            "type": "boolean"
+          },
+          "forks": {
+            "type": "integer"
+          },
+          "forks_count": {
+            "type": "integer"
+          },
+          "forks_url": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "git_commits_url": {
+            "type": "string"
+          },
+          "git_refs_url": {
+            "type": "string"
+          },
+          "git_tags_url": {
+            "type": "string"
+          },
+          "git_url": {
+            "type": "string"
+          },
+          "has_discussions": {
+            "type": "boolean"
+          },
+          "has_downloads": {
+            "type": "boolean"
+          },
+          "has_issues": {
+            "type": "boolean"
+          },
+          "has_pages": {
+            "type": "boolean"
+          },
+          "has_projects": {
+            "type": "boolean"
+          },
+          "has_pull_requests": {
+            "type": "boolean"
+          },
+          "has_wiki": {
+            "type": "boolean"
+          },
+          "homepage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hooks_url": {
+            "type": "string"
+          },
+          "html_url": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "is_template": {
+            "type": "boolean"
+          },
+          "issue_comment_url": {
+            "type": "string"
+          },
+          "issue_events_url": {
+            "type": "string"
+          },
+          "issues_url": {
+            "type": "string"
+          },
+          "keys_url": {
+            "type": "string"
+          },
+          "labels_url": {
+            "type": "string"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "languages_url": {
+            "type": "string"
+          },
+          "license": {},
+          "merges_url": {
+            "type": "string"
+          },
+          "milestones_url": {
+            "type": "string"
+          },
+          "mirror_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "network_count": {
+            "type": "integer"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "notifications_url": {
+            "type": "string"
+          },
+          "open_issues": {
+            "type": "integer"
+          },
+          "open_issues_count": {
+            "type": "integer"
+          },
+          "owner": {},
+          "permissions": {},
+          "private": {
+            "type": "boolean"
+          },
+          "pull_request_creation_policy": {
+            "type": "string"
+          },
+          "pulls_url": {
+            "type": "string"
+          },
+          "pushed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "releases_url": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "security_and_analysis": {},
+          "size": {
+            "type": "integer"
+          },
+          "ssh_url": {
+            "type": "string"
+          },
+          "stargazers_count": {
+            "type": "integer"
+          },
+          "stargazers_url": {
+            "type": "string"
+          },
+          "statuses_url": {
+            "type": "string"
+          },
+          "subscribers_count": {
+            "type": "integer"
+          },
+          "subscribers_url": {
+            "type": "string"
+          },
+          "subscription_url": {
+            "type": "string"
+          },
+          "svn_url": {
+            "type": "string"
+          },
+          "tags_url": {
+            "type": "string"
+          },
+          "teams_url": {
+            "type": "string"
+          },
+          "temp_clone_token": {
+            "type": "string"
+          },
+          "topics": {},
+          "trees_url": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          },
+          "watchers": {
+            "type": "integer"
+          },
+          "watchers_count": {
+            "type": "integer"
+          },
+          "web_commit_signoff_required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "full_name"
+        ],
+        "type": "object"
+      },
       "nullable-simple-commit": {
         "additionalProperties": false,
         "properties": {
@@ -1856,6 +2143,124 @@
         },
         "required": [
           "login"
+        ],
+        "type": "object"
+      },
+      "package": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "html_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {},
+          "package_type": {
+            "type": "string"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/nullable-minimal-repository"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "version_count": {
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "html_url",
+          "name",
+          "package_type",
+          "updated_at",
+          "version_count"
+        ],
+        "type": "object"
+      },
+      "package-version": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "deleted_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "html_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "license": {
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": false,
+            "properties": {
+              "container": {
+                "additionalProperties": false,
+                "properties": {
+                  "tags": {}
+                },
+                "required": [
+                  "tags"
+                ],
+                "type": "object"
+              },
+              "docker": {
+                "additionalProperties": false,
+                "properties": {
+                  "tag": {}
+                },
+                "type": "object"
+              },
+              "package_type": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "package_html_url": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -3397,6 +3802,219 @@
         },
         "x-read-at": [
           "GhBackend::fetch_members, GhAsn"
+        ]
+      }
+    },
+    "/orgs/{org}/packages": {
+      "get": {
+        "operationId": "PackagesListPackagesForOrganization",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "package_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "npm",
+                "maven",
+                "rubygems",
+                "docker",
+                "nuget",
+                "container"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "visibility",
+            "schema": {
+              "enum": [
+                "public",
+                "private",
+                "internal"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/package"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_packages, domain::packages::parse_github_packages"
+        ]
+      }
+    },
+    "/orgs/{org}/packages/{package_type}/{package_name}/versions": {
+      "get": {
+        "operationId": "PackagesGetAllPackageVersionsForPackageOwnedByOrg",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "package_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "package_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "npm",
+                "maven",
+                "rubygems",
+                "docker",
+                "nuget",
+                "container"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "enum": [
+                "active",
+                "deleted"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/package-version"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_packages, domain::packages::parse_github_package_versions"
+        ]
+      }
+    },
+    "/orgs/{org}/packages/{package_type}/{package_name}/versions/{package_version_id}": {
+      "delete": {
+        "operationId": "PackagesDeletePackageVersionForOrg",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "package_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "package_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "npm",
+                "maven",
+                "rubygems",
+                "docker",
+                "nuget",
+                "container"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "package_version_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_package_version"
         ]
       }
     },
@@ -5727,6 +6345,194 @@
         },
         "x-read-at": [
           "GhBackend::current_user, --jq .login, parse_gh_login"
+        ]
+      }
+    },
+    "/users/{username}/packages": {
+      "get": {
+        "operationId": "PackagesListPackagesForUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "package_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "npm",
+                "maven",
+                "rubygems",
+                "docker",
+                "nuget",
+                "container"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "visibility",
+            "schema": {
+              "enum": [
+                "public",
+                "private",
+                "internal"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/package"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_packages, domain::packages::parse_github_packages"
+        ]
+      }
+    },
+    "/users/{username}/packages/{package_type}/{package_name}/versions": {
+      "get": {
+        "operationId": "PackagesGetAllPackageVersionsForPackageOwnedByUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "package_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "package_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "npm",
+                "maven",
+                "rubygems",
+                "docker",
+                "nuget",
+                "container"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/package-version"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_packages, domain::packages::parse_github_package_versions"
+        ]
+      }
+    },
+    "/users/{username}/packages/{package_type}/{package_name}/versions/{package_version_id}": {
+      "delete": {
+        "operationId": "PackagesDeletePackageVersionForUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "package_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "package_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "npm",
+                "maven",
+                "rubygems",
+                "docker",
+                "nuget",
+                "container"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "package_version_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_package_version"
         ]
       }
     },

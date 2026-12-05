@@ -133,9 +133,12 @@ fn deleting_the_selection_asks_first_and_then_deletes_each_cache() {
 
     session.press_keys(b"d");
     session
-        .wait_for_screen_contains("Delete 2 caches", 5_000)
+        .wait_for_screen_contains("Frees 3.7 GB.", 5_000)
         .expect("d asks before deleting the selection");
+    // A frame reaches the PTY in several reads: let the rest of it land.
+    session.settle(300);
     let screen = session.emulator.get_text();
+    assert!(screen.contains("Delete 2 caches"), "{screen}");
     assert!(
         screen.contains("Frees 3.7 GB."),
         "the dialog says what it frees:\n{screen}"
@@ -196,9 +199,11 @@ fn shift_d_preselects_the_caches_unused_for_a_week_and_d_deletes_only_those() {
 
     session.press_keys(b"d");
     session
-        .wait_for_screen_contains("Delete 2 caches", 5_000)
+        .wait_for_screen_contains("Frees 150 MB.", 5_000)
         .expect("d asks before deleting the preselection");
+    session.settle(300);
     let screen = session.emulator.get_text();
+    assert!(screen.contains("Delete 2 caches"), "{screen}");
     assert!(
         screen.contains("Frees 150 MB.") && screen.contains("old-branch"),
         "the dialog names what is freed and who rebuilds:\n{screen}"

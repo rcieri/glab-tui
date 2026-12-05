@@ -175,6 +175,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 
 ### Syntax Highlighting (`syntect`)
 * All syntect use lives in [src/syntax.rs](src/syntax.rs); see its module doc for the grammar set, grammar detection and theme-safe tokens.
+* Why syntect plus `two-face`, why tree-sitter waits for a feature that needs a syntax tree, and why there is no LSP client: [docs/syntax-highlighting.md](docs/syntax-highlighting.md). A tree-sitter dependency comes only with what that page lists.
 
 ### Entity Inspector & Form Architecture (`src/ui/inspector.rs`)
 * **Unified Render Pipeline:** Read-only details preview and interactive edit/create modes share a single rendering path driven by `render_entity_inspector(f, ctx, &doc, area, mode, &label_colors)`. `InspectorMode` (`ReadOnly` vs `Interactive`) is the only structural switch, and `EntityDocument` is the single source of truth for both modes.

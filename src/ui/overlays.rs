@@ -88,6 +88,7 @@ pub(crate) fn render_overlays(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App,
         // their rows.
         let mut lines: Vec<(Option<usize>, ListItem)> = Vec::new();
         let mut active_line: Option<usize> = None;
+        let mut active_heading: Option<usize> = None;
         let mut section = None;
         for (idx, row) in rows.iter().copied().enumerate() {
             if section != Some(row.section()) {
@@ -95,6 +96,9 @@ pub(crate) fn render_overlays(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App,
                     lines.push((None, ListItem::new("")));
                 }
                 section = Some(row.section());
+                if idx == active_idx {
+                    active_heading = Some(lines.len());
+                }
                 if let Some(heading) = configure_heading(ctx, row.section()) {
                     lines.push((None, heading));
                 }
@@ -142,8 +146,10 @@ pub(crate) fn render_overlays(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App,
             if state.offset() > max_offset {
                 *state.offset_mut() = max_offset;
             }
-            if active_idx == 0 && state.offset() > 0 {
-                *state.offset_mut() = 0;
+            if let Some(heading) = active_heading
+                && state.offset() > heading
+            {
+                *state.offset_mut() = heading;
             }
             state.select(active_line);
             f.render_stateful_widget(List::new(items), layout.groups[0], &mut state);
@@ -2234,6 +2240,34 @@ command = "true"
         assert_eq!(cfg.state.offset(), offset_before - 1);
         assert_eq!(cfg.visible_rows.len(), viewport_height);
         assert_eq!(cfg.visible_rows.last().copied().flatten(), Some(new_last));
+    }
+
+    #[test]
+    fn configure_section_jump_up_keeps_its_heading_visible() {
+        let mut app = App::default();
+        app.open_configure();
+        let mut terminal = Terminal::new(TestBackend::new(120, 20)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+        let rows = crate::configure_view::configure_rows(&app);
+        let group_by = rows
+            .iter()
+            .position(|r| r.section() == crate::configure_view::ConfigureSection::GroupBy)
+            .unwrap();
+        app.configure_mut().unwrap().focused_row = rows.len() - 1;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        app.configure_mut().unwrap().focused_row = group_by;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = snapshot_text(&terminal);
+        assert!(text.contains("GROUP BY"), "{text}");
     }
 
     /// The theme picker previews the screen behind it, so only it leaves

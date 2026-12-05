@@ -465,11 +465,109 @@ fn test_review_threads_reports_a_missing_mr_on_stderr() {
 }
 
 #[test]
-fn test_review_resolve_on_github_is_unsupported() {
-    let sandbox = Sandbox::new(true).unwrap();
-    let output = run_review(&sandbox, &["resolve", "2", "--thread", "201"], "", &[]);
+fn test_review_resolve_on_gitlab_resolves_the_discussion_and_unresolve_reopens_it() {
+    let sandbox = Sandbox::new(false).unwrap();
 
-    assert_failed_quietly(&output, "isn't supported on GitHub");
+    let resolved = stdout_json(&run_review(
+        &sandbox,
+        &["resolve", "2", "--thread", "disc-anchored"],
+        "",
+        &[],
+    ));
+    let reopened = stdout_json(&run_review(
+        &sandbox,
+        &["resolve", "2", "--thread", "disc-anchored", "--unresolve"],
+        "",
+        &[],
+    ));
+
+    assert_eq!(
+        resolved,
+        serde_json::json!({"iid": 2, "thread": "disc-anchored", "resolved": true})
+    );
+    assert_eq!(
+        reopened,
+        serde_json::json!({"iid": 2, "thread": "disc-anchored", "resolved": false})
+    );
+    let calls = cli_calls(&sandbox);
+    for expected in [
+        "glab mr note resolve disc-anchored 2 -R test-owner/test-repo",
+        "glab mr note reopen disc-anchored 2 -R test-owner/test-repo",
+    ] {
+        assert!(
+            calls.contains(&expected.to_string()),
+            "{expected}: {calls:#?}"
+        );
+    }
+}
+
+#[test]
+fn test_review_resolve_on_github_resolves_the_review_thread_by_its_node_id() {
+    let sandbox = Sandbox::new(true).unwrap();
+
+    let resolved = stdout_json(&run_review(
+        &sandbox,
+        &["resolve", "2", "--thread", "201"],
+        "",
+        &[],
+    ));
+    let reopened = stdout_json(&run_review(
+        &sandbox,
+        &["resolve", "2", "--thread", "203", "--unresolve"],
+        "",
+        &[],
+    ));
+
+    assert_eq!(
+        resolved,
+        serde_json::json!({"iid": 2, "thread": "201", "resolved": true})
+    );
+    assert_eq!(
+        reopened,
+        serde_json::json!({"iid": 2, "thread": "203", "resolved": false})
+    );
+    let calls = cli_calls(&sandbox);
+    for expected in [
+        "gh api graphql -f query=mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}} -f thread=PRRT_thread_201",
+        "gh api graphql -f query=mutation($thread:ID!){unresolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}} -f thread=PRRT_thread_203",
+    ] {
+        assert!(
+            calls.contains(&expected.to_string()),
+            "{expected}: {calls:#?}"
+        );
+    }
+}
+
+#[test]
+fn test_review_resolve_names_a_thread_the_mr_does_not_have() {
+    for is_github in [false, true] {
+        let sandbox = Sandbox::new(is_github).unwrap();
+        let output = run_review(&sandbox, &["resolve", "2", "--thread", "no-such"], "", &[]);
+
+        assert_failed_quietly(
+            &output,
+            "thread no-such not found among the discussions of 2",
+        );
+        assert!(
+            !cli_calls(&sandbox)
+                .iter()
+                .any(|call| call.contains("note resolve") || call.contains("resolveReviewThread")),
+            "nothing is resolved"
+        );
+    }
+}
+
+#[test]
+fn test_review_resolve_on_github_surfaces_a_refused_mutation() {
+    let sandbox = Sandbox::new(true).unwrap();
+    let output = run_review(
+        &sandbox,
+        &["resolve", "2", "--thread", "201"],
+        "",
+        &[("TEST_GH_FAIL_MATCH", "resolveReviewThread")],
+    );
+
+    assert_failed_quietly(&output, "404: Not Found");
 }
 
 fn run_review_with_hung_cli(is_github: bool, hang_env: &str, hang_match: &str) -> Output {

@@ -5,9 +5,9 @@
         "reviewThreads": {
           "pageInfo": { "hasNextPage": true, "endCursor": "cursor-1" },
           "nodes": [
-            { "isResolved": false, "comments": { "nodes": [ { "databaseId": 201 } ] } },
-            { "isResolved": true, "comments": { "nodes": [ { "databaseId": 203 } ] } },
-            { "isResolved": false, "comments": { "nodes": [ { "databaseId": 204 } ] } }
+            { "id": "PRRT_thread_201", "isResolved": false, "comments": { "nodes": [ { "databaseId": 201 } ] } },
+            { "id": "PRRT_thread_203", "isResolved": true, "comments": { "nodes": [ { "databaseId": 203 } ] } },
+            { "id": "PRRT_thread_204", "isResolved": false, "comments": { "nodes": [ { "databaseId": 204 } ] } }
           ]
         }
       }

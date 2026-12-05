@@ -275,6 +275,13 @@ elif [[ "$*" == *"mr view"* && -n "$TEST_GLAB_MR_SQUASH" ]]; then
     sed 's/"squash": false/"squash": true/' "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr view"* ]]; then
     cat "$FIXTURES_DIR/mr_view.json"
+elif [[ "$*" == "mr note resolve disc-anchored "* ]]; then
+    # The next `mr note list` serves the anchored discussion resolved.
+    touch "$LOG_FILE.resolved"
+elif [[ "$*" == "mr note reopen disc-anchored "* ]]; then
+    rm -f "$LOG_FILE.resolved"
+elif [[ "$*" == *"mr note list"* && -f "$LOG_FILE.resolved" ]]; then
+    sed '/disc-anchored/,/disc-general/ s/"resolved": false/"resolved": true/' "$FIXTURES_DIR/mr_notes.json"
 elif [[ "$*" == *"mr note list"* ]]; then
     cat "$FIXTURES_DIR/mr_notes.json"
 elif [[ "$*" == *"runner list"* ]]; then
@@ -295,7 +302,8 @@ elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* 
         || "$*" == "ci cancel pipeline "* || "$*" == "release delete "* \
         || "$*" == "runner update "* || "$*" == "mr merge "* \
         || "$*" == "issue update "* || "$*" == "mr update "* \
-        || "$*" == "milestone edit "* || "$*" == "milestone delete "* ]]; then
+        || "$*" == "milestone edit "* || "$*" == "milestone delete "* \
+        || "$*" == "mr note create "* ]]; then
     # Mutations whose output glab-tui does not read.
     :
 else

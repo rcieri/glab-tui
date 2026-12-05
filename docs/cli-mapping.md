@@ -112,13 +112,12 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Update release | `gh release edit <tag> -R <repo> -t <name> -n <desc>` |
 | Delete release | `gh release delete <tag> -R <repo> -y` |
 | Rebase PR | `gh pr update-branch <iid> -R <repo> --rebase` |
-| Resolve review thread | not supported — `Backend::set_thread_resolved` errors on GitHub |
 
 ### Data Fetching — Raw API
 
 | Operation | Endpoint | Why raw API |
 |---|---|---|
-| List PR review comments | `gh api --paginate /repos/{}/pulls/{}/comments?per_page=100`, plus `gh api graphql --paginate` over `reviewThreads(first:100, after:$endCursor) { pageInfo nodes { isResolved comments(first:1) } }` for the resolution state | `gh pr view --json comments` lacks inline line/position fields needed for diff review, and REST comments carry no resolution state. Every page is read: `page_size` does not bound them. A reply takes its thread's state through `in_reply_to_id`, which always names the thread's first comment |
+| List PR review comments | `gh api --paginate /repos/{}/pulls/{}/comments?per_page=100`, plus `gh api graphql --paginate` over `reviewThreads(first:100, after:$endCursor) { pageInfo nodes { id isResolved comments(first:1) } }` for the thread's node id and resolution state | `gh pr view --json comments` lacks inline line/position fields needed for diff review, and REST comments carry no resolution state. Every page is read: `page_size` does not bound them. A reply takes its thread's state through `in_reply_to_id`, which always names the thread's first comment |
 | Get current user login | `gh api user --jq .login` | Needed to derive "your" workflow/approval state for the MR/PR review columns |
 | List viewed files | `gh api graphql --paginate` over `pullRequest.files(first:100, after:$endCursor) { path viewerViewedState }` | REST and `gh pr` expose no per-user "Viewed" state |
 | Mark / unmark files viewed | `gh api graphql` aliased `markFileAsViewed` / `unmarkFileAsViewed` mutations (≤ 50 per request) | No REST or native equivalent |
@@ -152,6 +151,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete milestone | `DELETE repos/{}/milestones/{}` | No `gh milestone` command |
 | Submit review | `POST /repos/{}/pulls/{}/reviews` (`body`, `event`, `comments[]` with `side`/`start_line`) | `gh pr review` has no inline comments; one call carries the whole review |
 | Reply to review thread | `POST /repos/{}/pulls/{}/comments` with `in_reply_to` | `gh pr comment` cannot reply to a review comment |
+| Resolve / reopen a review thread | `gh api graphql` `resolveReviewThread` / `unresolveReviewThread` (`-f thread=<node id>`) | No native command; the node id is `thread_node_id` on the notes |
 
 ## User-Triggered Mutations
 

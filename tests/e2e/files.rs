@@ -50,6 +50,30 @@ fn wait_until_exists(session: &mut TestSession, path: &Path) {
     );
 }
 
+/// Waits until the row holding `key` satisfies `is_ready`. A frame reaches the
+/// PTY in several reads, a row's last cells after its first ones, so a row
+/// that has just appeared may not show its Expires cell yet.
+fn wait_for_row(session: &mut TestSession, key: &str, is_ready: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + Duration::from_millis(WAIT_MS);
+    loop {
+        let row = session
+            .emulator
+            .get_text()
+            .lines()
+            .find(|line| line.contains(key))
+            .map(str::to_string);
+        if let Some(row) = row.filter(|row| is_ready(row)) {
+            return row;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the row holding {key:?} never became ready:\n{}",
+            session.emulator.get_text()
+        );
+        session.settle(20);
+    }
+}
+
 fn row_containing(session: &TestSession, text: &str) -> String {
     let screen = session.emulator.get_text();
     screen
@@ -74,11 +98,7 @@ fn gitlab_lists_secure_files_and_the_artifacts_of_the_branch_pipeline() {
     assert!(screen.contains("2020-11-02"), "{screen}");
     assert!(screen.contains("3f9a\u{2026}c21e"), "{screen}");
     assert!(screen.contains("pipeline #99999"), "{screen}");
-    let artifact = row_containing(&session, "rspec");
-    assert!(
-        artifact.contains("rspec") && artifact.contains("4.1 MB"),
-        "{artifact}"
-    );
+    wait_for_row(&mut session, "rspec", |row| row.contains("4.1 MB"));
     let calls = session.get_cli_calls();
     assert!(
         calls.contains("securefile list -R test-owner/test-repo --per-page"),
@@ -139,17 +159,10 @@ fn a_second_download_stays_queued_while_the_first_one_runs() {
     session.press_keys(b"J");
     session.press_keys(b"d");
 
-    session
-        .wait_for_screen_contains("queued", WAIT_MS)
-        .expect("the second row waits");
+    wait_for_row(&mut session, "rspec", |row| row.contains("queued"));
     session.settle(500);
     let calls = session.get_cli_calls();
     assert!(!calls.contains("job artifact"), "{calls}");
-    assert!(
-        row_containing(&session, "rspec").contains("queued"),
-        "{}",
-        session.emulator.get_text()
-    );
     let running_row = row_containing(&session, "ios-distribution.p12");
     assert!(
         !running_row.contains("saved") && !running_row.contains("queued"),
@@ -167,14 +180,7 @@ fn a_failed_download_marks_its_row_failed() {
     session.press_keys(b"J");
     session.press_keys(b"d");
 
-    session
-        .wait_for_screen_contains("failed", WAIT_MS)
-        .expect("the row shows the failure");
-    assert!(
-        row_containing(&session, "ios-distribution.p12").contains("failed"),
-        "{}",
-        session.emulator.get_text()
-    );
+    wait_for_row(&mut session, "3f9a", |row| row.contains("failed"));
 }
 
 #[test]
@@ -183,11 +189,7 @@ fn keeping_an_artifact_posts_to_the_keep_endpoint_and_clears_its_expiry() {
     session
         .wait_for_screen_contains("artifacts.zip", WAIT_MS)
         .expect("the tab lists the rows");
-    assert!(
-        row_containing(&session, "rspec").contains("in "),
-        "the artifact expires: {}",
-        session.emulator.get_text()
-    );
+    wait_for_row(&mut session, "rspec", |row| row.contains("in "));
 
     session.press_keys(b"K");
 
@@ -200,8 +202,9 @@ fn keeping_an_artifact_posts_to_the_keep_endpoint_and_clears_its_expiry() {
     session
         .wait_for_screen_contains("Keeping artifacts.zip past its expiry", WAIT_MS)
         .expect("the keep is confirmed");
-    let row = row_containing(&session, "rspec");
-    assert!(row.contains("--") && !row.contains("in "), "{row}");
+    wait_for_row(&mut session, "rspec", |row| {
+        row.contains("--") && !row.contains("in ")
+    });
 }
 
 #[test]
@@ -232,17 +235,13 @@ fn github_lists_the_artifacts_of_the_run_without_secure_files() {
         .wait_for_screen_contains("coverage-report", WAIT_MS)
         .expect("the artifacts of the branch run are listed");
 
+    wait_for_row(&mut session, "dist", |row| row.contains("4.1 MB"));
+    wait_for_row(&mut session, "coverage-report", |row| {
+        row.contains("expired")
+    });
     let screen = session.emulator.get_text();
     assert!(!screen.contains("Secure files"), "{screen}");
     assert!(screen.contains("pipeline #12345"), "{screen}");
-    assert!(
-        row_containing(&session, "dist").contains("4.1 MB"),
-        "{screen}"
-    );
-    assert!(
-        row_containing(&session, "coverage-report").contains("expired"),
-        "{screen}"
-    );
     let calls = session.get_cli_calls();
     assert!(
         calls.contains("/repos/test-owner/test-repo/actions/runs/12345/artifacts?per_page="),

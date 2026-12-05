@@ -616,11 +616,65 @@
       "method": "get",
       "path": "/user",
       "code": [
-        "GhBackend::current_user, --jq .login, parse_gh_login"
+        "GhBackend::current_user, --jq .login, parse_gh_login",
+        "GhBackend::account_identity, parse_account_identity"
       ],
       "read": {
-        "login": {}
+        "login": {},
+        "html_url": {}
       }
+    },
+    {
+      "method": "get",
+      "path": "/user/gpg_keys",
+      "code": [
+        "GhBackend::list_gpg_keys, parse_github_gpg_keys"
+      ],
+      "read": {
+        "key_id": {},
+        "emails": {
+          "email": {},
+          "verified": {}
+        },
+        "revoked": {},
+        "created_at": {},
+        "expires_at": {},
+        "raw_key": {}
+      }
+    },
+    {
+      "method": "get",
+      "path": "/user/keys",
+      "code": [
+        "GhBackend::list_ssh_keys, parse_github_ssh_keys"
+      ],
+      "read": {
+        "id": {},
+        "key": {},
+        "title": {},
+        "created_at": {}
+      }
+    },
+    {
+      "method": "get",
+      "path": "/user/ssh_signing_keys",
+      "code": [
+        "GhBackend::list_ssh_keys, parse_github_ssh_keys"
+      ],
+      "read": {
+        "id": {},
+        "key": {},
+        "title": {},
+        "created_at": {}
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/user/ssh_signing_keys/{ssh_signing_key_id}",
+      "code": [
+        "GhBackend::delete_ssh_key"
+      ],
+      "read": {}
     },
     {
       "method": "get",

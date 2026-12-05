@@ -2776,6 +2776,9 @@ pub fn handle_active_tab_key(
         crate::app::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::app::Tab::Keys => {
+            handled = crate::handlers::keys::handle_key(app, key_event, tx, fx);
+        }
         crate::app::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -3129,7 +3132,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Keys => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.next();
                             }
@@ -3180,7 +3184,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Keys => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.previous();
                             }
@@ -3231,7 +3236,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Keys => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.first();
                             }
@@ -3285,7 +3291,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Keys => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.last();
                             }
@@ -5448,6 +5455,18 @@ pub(crate) mod tests {
             }
             Action::EnvironmentsRollbackDeployment => {
                 app_with_focused_deployments(two_deployments())
+            }
+            Action::KeysDelete => {
+                let mut app = App::default();
+                app.active_tab = Tab::Keys;
+                app.ssh_keys.set_items(
+                    crate::domain::keys::parse_gitlab_ssh_keys(
+                        r#"[{"id": 1, "title": "laptop", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHzlhNEe/cI2qV2NKWnq5nIFBBz+8uVIw4vA1EFys22L"}]"#,
+                    )
+                    .expect("ssh key fixture parses"),
+                );
+                app.sync_list_views();
+                app
             }
             Action::TodosMarkAllAsRead => {
                 let mut app = App::default();

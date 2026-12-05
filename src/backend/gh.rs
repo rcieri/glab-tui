@@ -3,7 +3,7 @@ use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::logged_command::LoggedCommand;
 use super::{
-    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
+    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, KeyOps, MilestoneOps, MrOps, MrStateMap,
     NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
@@ -13,6 +13,10 @@ use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
+use crate::domain::keys::{
+    AccountIdentity, GpgKey, LocalGpgKey, SshKey, SshKeyUsage, parse_account_identity,
+    parse_github_gpg_keys, parse_github_ssh_keys,
+};
 use crate::domain::labels::Label;
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::{
@@ -31,6 +35,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::path::Path;
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -4171,6 +4176,101 @@ impl NotificationOps for GhBackend {
             .raw_api(&endpoint, "DELETE", None, "Unsubscribing")
             .await?;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl KeyOps for GhBackend {
+    async fn account_identity(&self) -> Result<AccountIdentity> {
+        let raw = self
+            .cli
+            .raw_api("user", "GET", None, "Fetching GitHub Account")
+            .await?;
+        Ok(parse_account_identity(&raw)?)
+    }
+
+    async fn list_ssh_keys(&self) -> Result<Vec<SshKey>> {
+        let (auth, signing) = tokio::try_join!(
+            self.cli
+                .raw_api("user/keys?per_page=100", "GET", None, "Fetching SSH Keys"),
+            self.cli.raw_api(
+                "user/ssh_signing_keys?per_page=100",
+                "GET",
+                None,
+                "Fetching SSH Signing Keys"
+            ),
+        )?;
+        Ok(parse_github_ssh_keys(&auth, &signing)?)
+    }
+
+    async fn list_gpg_keys(&self) -> Result<Vec<GpgKey>> {
+        let raw = self
+            .cli
+            .raw_api(
+                "user/gpg_keys?per_page=100",
+                "GET",
+                None,
+                "Fetching GPG Keys",
+            )
+            .await?;
+        Ok(parse_github_gpg_keys(&raw, chrono::Utc::now())?)
+    }
+
+    async fn add_ssh_key(&self, key_file: &Path, title: &str) -> Result<()> {
+        let path = key_file.to_string_lossy();
+        self.cli
+            .run(
+                &["ssh-key", "add", &path, "--title", title],
+                "Adding SSH Key",
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn add_gpg_key(&self, key_file: &Path) -> Result<()> {
+        let path = key_file.to_string_lossy();
+        self.cli
+            .run(&["gpg-key", "add", &path], "Adding GPG Key")
+            .await
+            .map(|_| ())
+    }
+
+    /// `gh ssh-key delete` reaches authentication keys only, so a signing key
+    /// is deleted through its own endpoint.
+    async fn delete_ssh_key(&self, key: &SshKey) -> Result<()> {
+        let id = key.id.to_string();
+        match key.usage {
+            SshKeyUsage::Signing => self
+                .cli
+                .raw_api(
+                    &format!("user/ssh_signing_keys/{id}"),
+                    "DELETE",
+                    None,
+                    "Deleting SSH Signing Key",
+                )
+                .await
+                .map(|_| ()),
+            SshKeyUsage::Auth | SshKeyUsage::AuthAndSigning => self
+                .cli
+                .run(&["ssh-key", "delete", &id, "--yes"], "Deleting SSH Key")
+                .await
+                .map(|_| ()),
+        }
+    }
+
+    async fn delete_gpg_key(&self, key: &GpgKey) -> Result<()> {
+        self.cli
+            .run(&["gpg-key", "delete", &key.id, "--yes"], "Deleting GPG Key")
+            .await
+            .map(|_| ())
+    }
+
+    async fn list_local_gpg_keys(&self) -> Result<Vec<LocalGpgKey>> {
+        super::local_keys::list_gpg_keys(&self.cli).await
+    }
+
+    async fn export_local_gpg_key(&self, fingerprint: &str) -> Result<String> {
+        super::local_keys::export_gpg_key(&self.cli, fingerprint).await
     }
 }
 

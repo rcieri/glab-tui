@@ -61,6 +61,7 @@ pub fn tab_table(tab: Tab) -> &'static str {
         Tab::Milestones => "milestones",
         Tab::Branches => "branches",
         Tab::Environments => "environments",
+        Tab::Keys => "keys",
         Tab::Terminal => "terminal",
     }
 }
@@ -182,6 +183,7 @@ const TODOS: KeyContext = KeyContext::Tab(Tab::Todos);
 const MILESTONES: KeyContext = KeyContext::Tab(Tab::Milestones);
 const BRANCHES: KeyContext = KeyContext::Tab(Tab::Branches);
 const ENVIRONMENTS: KeyContext = KeyContext::Tab(Tab::Environments);
+const KEYS: KeyContext = KeyContext::Tab(Tab::Keys);
 const TERMINAL: KeyContext = KeyContext::Tab(Tab::Terminal);
 const DASHBOARD: KeyContext = KeyContext::Tab(Tab::Dashboard);
 
@@ -344,6 +346,13 @@ registry! {
     EnvironmentsStopEnvironment => ActionSpec::new(ENVIRONMENTS, "stop_environment", &["d"], "Stop environment").destructive();
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
+
+    KeysAddFromFile => ActionSpec::new(KEYS, "add_from_file", &["a"], "Add a local key to the account: ~/.ssh/*.pub in the SSH section, the GPG keyring in the GPG section");
+    KeysAddFromClipboard => ActionSpec::new(KEYS, "add_from_clipboard", &["A"], "Add the public key (SSH or GPG) held by the clipboard");
+    KeysDelete => ActionSpec::new(KEYS, "delete", &["d"], "Delete the selected key from the account").destructive();
+    KeysCopyFingerprint => ActionSpec::new(KEYS, "copy_fingerprint", &["y"], "Copy the selected key's fingerprint");
+    KeysNextSection => ActionSpec::new(KEYS, "next_section", &["J"], "Jump to the next section (SSH keys, GPG keys)");
+    KeysPreviousSection => ActionSpec::new(KEYS, "previous_section", &["K"], "Jump to the previous section (SSH keys, GPG keys)");
 
     TerminalToggleWrap => ActionSpec::new(TERMINAL, "toggle_wrap", &["w"], "Toggle terminal line wrapping");
     TerminalClearLog => ActionSpec::new(TERMINAL, "clear_log", &["C"], "Clear the terminal log");

@@ -19,6 +19,7 @@ use crate::templates::TemplateKind;
 use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::jobs::JobColumn;
+use crate::ui::list_tab::keys::{GpgKeyColumn, SshKeyColumn};
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::{
@@ -80,11 +81,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Keys,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -96,6 +98,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Keys,
         Tab::Terminal,
     ];
 
@@ -112,6 +115,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Keys => "keys",
             Tab::Terminal => "terminal",
         }
     }
@@ -133,6 +137,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Keys
             | Tab::Terminal => false,
         }
     }
@@ -151,6 +156,7 @@ impl Tab {
             | Tab::MergeRequests
             | Tab::Jobs
             | Tab::Todos
+            | Tab::Keys
             | Tab::Terminal
             | Tab::Dashboard => Capabilities::empty(),
         }
@@ -199,6 +205,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "keys" | "ssh" | "gpg" => Some(Tab::Keys),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -235,6 +242,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Keys => format!("{} Keys", icons.tab_keys),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -312,6 +320,10 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => column_labels::<BranchColumn>(kind),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind),
+            Tab::Keys => key_column_labels(
+                column_labels::<SshKeyColumn>(kind),
+                column_labels::<GpgKeyColumn>(kind),
+            ),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -366,6 +378,10 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => default_column_labels::<BranchColumn>(kind),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
+            Tab::Keys => key_column_labels(
+                default_column_labels::<SshKeyColumn>(kind),
+                default_column_labels::<GpgKeyColumn>(kind),
+            ),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -378,6 +394,12 @@ impl Tab {
     pub fn is_enabled_in(&self, config: &crate::config::Config) -> bool {
         *self != Tab::Dashboard || config.dashboard.enabled
     }
+}
+
+/// The columns of both Keys tables, SSH keys first.
+fn key_column_labels(mut ssh: Vec<&'static str>, gpg: Vec<&'static str>) -> Vec<&'static str> {
+    ssh.extend(gpg);
+    ssh
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -661,6 +683,8 @@ pub enum SelectorPurpose {
     DraftActions {
         index: usize,
     },
+    /// A key of this machine to add to the account, from the Keys tab.
+    LocalKey,
 }
 
 impl SelectorPurpose {
@@ -3284,6 +3308,8 @@ pub enum TextInputAction {
     },
     CreateBranch(String), // ref_branch name
     EditPageSize,
+    /// The title of the SSH key `addition` uploads, asked for before the add.
+    KeyTitle(crate::domain::keys::KeyAddition),
 }
 
 /// Text being edited, with a cursor counted in characters so
@@ -3735,6 +3761,7 @@ pub enum ConfirmAction {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
     },
+    DeleteKey(crate::domain::keys::KeyTarget),
 }
 
 impl ConfirmAction {
@@ -3759,6 +3786,7 @@ impl ConfirmAction {
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
                 | Self::RollbackDeployment { .. }
+                | Self::DeleteKey(_)
         )
     }
 }
@@ -4281,6 +4309,27 @@ impl SubmitDialog {
                     vec![],
                 )
             }
+            ConfirmAction::DeleteKey(target) => {
+                let label = target.kind_label();
+                let name = crate::utils::format::sanitize_untrusted(&target.name()).into_owned();
+                let fingerprint =
+                    crate::utils::format::sanitize_untrusted(&target.fingerprint()).into_owned();
+                let account = app
+                    .keys
+                    .identity
+                    .as_ref()
+                    .map(|identity| format!(" from {}@{}", identity.user, identity.host))
+                    .unwrap_or_default();
+                (
+                    format!("Delete {label} '{name}'"),
+                    format!(
+                        "Delete {label} '{name}'{account}?\n\nFingerprint: {fingerprint}\n\n\
+                         Whatever signs in or signs commits with it stops working."
+                    ),
+                    "Delete".to_string(),
+                    vec![],
+                )
+            }
             ConfirmAction::RollbackDeployment {
                 environment,
                 deployment,
@@ -4782,6 +4831,9 @@ pub struct App {
     pub dashboard: crate::dashboard::DashboardState,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub ssh_keys: ListTab<SshKeyColumn>,
+    pub gpg_keys: ListTab<GpgKeyColumn>,
+    pub keys: crate::keys_tab::KeysTabState,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -4953,6 +5005,9 @@ impl App {
             dashboard: crate::dashboard::DashboardState::default(),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            ssh_keys: ListTab::default(),
+            gpg_keys: ListTab::default(),
+            keys: crate::keys_tab::KeysTabState::default(),
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5364,6 +5419,25 @@ impl App {
 
     pub fn scope_label(&self) -> String {
         self.scope.display()
+    }
+
+    /// What the top bar names beside the app: the scope, or on the
+    /// account-scoped Keys tab the host and user.
+    pub fn header_context(&self) -> String {
+        match (self.shown_tab(), &self.keys.identity) {
+            (Tab::Keys, Some(identity)) => format!("{}@{}", identity.user, identity.host),
+            (Tab::Keys, None) => "account".to_string(),
+            _ => self.scope_label(),
+        }
+    }
+
+    pub fn copy_selected_key_fingerprint(&mut self) -> anyhow::Result<()> {
+        let fingerprint = self
+            .selected_key_target()
+            .map(|target| target.fingerprint())
+            .ok_or_else(|| anyhow::anyhow!("No key selected"))?;
+        self.clipboard.set_text(fingerprint)?;
+        Ok(())
     }
 
     /// The sender for a background fetch started now: its results are dropped
@@ -6861,6 +6935,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Keys
             | Tab::Terminal => None,
         }
     }
@@ -6875,6 +6950,10 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Keys => Some(match self.keys.section {
+                crate::keys_tab::KeysSection::Ssh => &mut self.ssh_keys,
+                crate::keys_tab::KeysSection::Gpg => &mut self.gpg_keys,
+            }),
             _ => None,
         }
     }
@@ -6886,6 +6965,10 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Keys => Some(match self.keys.section {
+                crate::keys_tab::KeysSection::Ssh => &self.ssh_keys,
+                crate::keys_tab::KeysSection::Gpg => &self.gpg_keys,
+            }),
             _ => None,
         }
     }
@@ -6925,6 +7008,8 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut ssh_keys,
+            ref mut gpg_keys,
             ref search_query,
             ref enabled_columns,
             ref column_order,
@@ -6952,6 +7037,10 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Keys => {
+                ssh_keys.refresh(inputs);
+                gpg_keys.refresh(inputs);
+            }
             _ => {}
         }
     }
@@ -7024,6 +7113,7 @@ impl App {
             Tab::Milestones => !self.milestones.items.is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Keys => !self.ssh_keys.items().is_empty() || !self.gpg_keys.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7500,6 +7590,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Keys => &self.config.keys,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -9538,6 +9629,12 @@ impl App {
 
     pub fn collect_unique_column_values(&self, tab: Tab, col: &str) -> Vec<String> {
         use std::collections::BTreeSet;
+        if tab == Tab::Keys {
+            let kind = self.kind();
+            let mut values = self.ssh_keys.distinct_filter_values(col, kind);
+            values.extend(self.gpg_keys.distinct_filter_values(col, kind));
+            return values;
+        }
         if let Some(list) = self.list_navigation(tab) {
             return list.distinct_filter_values(col, self.kind());
         }
@@ -9616,6 +9713,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Keys
             | Tab::Terminal => {}
         }
         values.into_iter().collect()
@@ -9976,6 +10074,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Keys
             | Tab::Terminal => {}
         }
         self.rebuild_group_map();
@@ -9995,6 +10094,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Keys => &mut cfg.keys,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);
@@ -10124,6 +10224,7 @@ mod tests {
                 Tab::Jobs,
                 Tab::Todos,
                 Tab::Milestones,
+                Tab::Keys,
                 Tab::Terminal
             ]
         );
@@ -10136,6 +10237,7 @@ mod tests {
                 Tab::Pipelines,
                 Tab::Jobs,
                 Tab::Todos,
+                Tab::Keys,
                 Tab::Terminal
             ]
         );

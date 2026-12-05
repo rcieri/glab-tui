@@ -74,6 +74,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Milestones** — progress bar column, inline editing, and milestone issue caching
 - **Branches** — browse branches with commit details, ahead/behind status, and default/protected markers; switch/checkout (`C`), create MR/PR from branch (`m`), visual and bulk selection (`Space`, `v`, `Ctrl+a`), create and bulk delete branches inline
 - **Environments & Deployments** — browse environments and their deployment status, walk an environment's deployment history with `Enter`, inspect each deployment's commit, deployer, job and notes, roll back with `R`, stop an environment with `d` and copy its URL with `y`
+- **Keys** — your account's SSH keys (type, SHA-256 fingerprint, usage, expiry) and GPG keys (key ID, email, status) in two sections, `J`/`K` to jump between them. `a` adds a key of `~/.ssh/*.pub` (or of your local GPG keyring) with its title prefilled from the key comment, `A` adds the public key on the clipboard, `d` deletes after a confirmation showing the fingerprint, and a muted Local line says which local keys the host has. The tab belongs to the account, so the top bar names `user@host` instead of the repository
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
 - **Real label colors** — the Labels column renders each label with its actual color from the API (`glab label list` / `gh label list`), falling back to the theme palette for light GitHub-style background-fill colors; toggle with `fetch_label_colors` in `config.toml`
 - **Columns Config Modal** — press `Tab` / `,` to open a centered popup overlay to toggle column visibility (`Space`), reorder columns (`J`/`K`), group by any column, set sort order, page size and theme, and arrange the tabs and panes for every tab
@@ -284,7 +285,7 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # appearance = "light"   # dark | light
 
 # Tab to open on launch. Valid: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, keys, terminal. Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -497,7 +498,7 @@ glab-tui --tab pipelines
 | `-g`, `--group` | `group` | Launch glab-tui for a GitLab group or GitHub organization context |
 | `-d`, `--dir` | `/path/to/dir` | Launch glab-tui in a custom repository directory |
 | `-c`, `--config` | `/path/to/config.toml` | Use this config file instead of `~/.config/glab-tui/config.toml` (a repo-local `.glab-tui/config.toml` still applies on top); `Save View → Global` rewrites that file without its comments |
-| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
+| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|keys\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
 | `-u`, `--update` | | Check for and install updates |
 | `-h`, `--help` | | Print usage help details |
 | `-V`, `--version` | | Print version information |
@@ -555,7 +556,7 @@ glab-tui review resolve 42 --thread <id> [--unresolve]         # GitLab only
 
 ## Filtering, Grouping & Columns
 
-Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Milestones, Branches, Environments) can be tailored with column visibility, value-based filters, grouping, and sort order — all from a single **Configure View** popup.
+Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Milestones, Branches, Environments, Keys) can be tailored with column visibility, value-based filters, grouping, and sort order — all from a single **Configure View** popup.
 
 ### Column configuration & value-based filtering
 
@@ -945,6 +946,26 @@ Select items with `Space`, or with `v` and the cursor (yazi-style), then press `
 | `d` | Stop the environment (with confirmation). GitLab runs its stop action. GitHub, which has no stop, marks its live deployment (the newest whose latest status is success) inactive | `stop_environment` |
 | `y` | Copy the environment's external URL | `copy_url` |
 | `o` | Open environment in browser | `open_in_browser` |
+
+---
+
+### Keys tab
+
+Account scoped: it lists the signed-in account's keys in every repository or group scope, and the top bar shows `user@host`. The SSH section lists each key's type, SHA-256 fingerprint, usage and expiry (GitHub lists its authentication and signing keys as separate rows and has no expiry), the GPG section its key ID, email, creation month and status. `J`/`K` jump between the sections, and the row keys, `y`, `d` and `a` act on the section you are in. `Enter` opens the public key in the preview.
+
+`a` lists what this machine has: the readable `*.pub` files of `~/.ssh` in the SSH section, the keys of `gpg --list-keys` in the GPG section. Picking an SSH key asks for its title, prefilled from the key's comment. `A` reads the clipboard and adds an SSH public key (asking for a title) or an armored GPG public key, and refuses a private key. Keys are passed to `gh` / `glab` by file path, never on the command line. The muted Local line under the tables compares the local keys with the account by fingerprint: `id_ed25519.pub = work-laptop` or `id_new.pub missing`, `gpg 3AA5C343…7BD2 present` or `missing`. `d` always asks first and shows the fingerprint.
+
+On GitHub the lists come from `gh api user/keys`, `user/ssh_signing_keys` and `user/gpg_keys`, which need the `read:public_key`, `read:ssh_signing_key` and `read:gpg_key` token scopes (`gh auth refresh -s ...`), and `gh ssh-key` / `gh gpg-key` add and delete keys. GitLab lists with `glab ssh-key list` / `glab gpg-key list`. GitLab lists a GPG key as armored text only, so the local `gpg` reads its key ID, emails and dates, and without `gpg` the row shows the server's id.
+
+> Remappable via `[keybindings.keys]` in `config.toml`.
+
+| Key | Action | Config |
+|---|---|---|
+| `J` / `K` | Jump to the next / previous section | `next_section` / `previous_section` |
+| `a` | Add a local key: `~/.ssh/*.pub`, or the GPG keyring in the GPG section | `add_from_file` |
+| `A` | Add the SSH or GPG public key on the clipboard | `add_from_clipboard` |
+| `d` | Delete the selected key (with confirmation, showing its fingerprint) | `delete` |
+| `y` | Copy the selected key's fingerprint | `copy_fingerprint` |
 
 ---
 

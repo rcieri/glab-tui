@@ -464,6 +464,20 @@ pub fn handle_key(
                         }
                     }
 
+                    app::SelectorPurpose::LocalKey => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = selector
+                            .selected_items
+                            .iter()
+                            .next()
+                            .cloned()
+                            .or_else(|| filtered_items.get(selector.cursor_idx).cloned());
+                        app.close_selector();
+                        if let Some(label) = picked {
+                            crate::handlers::keys::add_local_key(app, &label, tx, fx);
+                        }
+                    }
+
                     app::SelectorPurpose::LinkedIssues => {
                         let filtered_items = selector.get_filtered_items();
                         let picked = selector

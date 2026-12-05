@@ -1,0 +1,18 @@
+[
+  {
+    "id": 101,
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHzlhNEe/cI2qV2NKWnq5nIFBBz+8uVIw4vA1EFys22L",
+    "title": "work-laptop",
+    "created_at": "2024-03-01T10:00:00Z",
+    "verified": true,
+    "read_only": false
+  },
+  {
+    "id": 102,
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPv9T1ornUGDUcTmgntGwonJfrQmJYNwBs0F/xxmvJnn",
+    "title": "home-desktop",
+    "created_at": "2024-05-01T10:00:00Z",
+    "verified": true,
+    "read_only": false
+  }
+]

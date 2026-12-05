@@ -884,6 +884,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 refetch_tab(app, &client, tab, tx, fx);
             }
         }
+        Event::KeysFetched(keys) => app.apply_account_keys(*keys),
+        Event::ClipboardKeyRead(result) => {
+            handlers::keys::apply_clipboard_key(app, result, tx, fx);
+        }
         Event::Notice(msg) => {
             app.show_notice(msg);
         }

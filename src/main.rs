@@ -171,66 +171,7 @@ async fn main() -> Result<()> {
     }
 
     // Load offline cache
-    let cache = crate::utils::cache::load_cache(app.scope.as_str());
-    app.project_cache = cache.clone();
-    app.restore_cached_issues(cache.data.issues, cache.data.issues_state_query);
-    app.rebuild_milestone_progress_cache();
-    app.restore_cached_mrs(cache.data.mrs, cache.data.mrs_state_query);
-    // workflow is #[serde(skip)] — cached rows arrive with it unset even
-    // though the approval state it derives from was persisted and just
-    // loaded above.
-    crate::fetch::derive_workflow(&mut app.mrs.items);
-    crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
-    app.pipelines.items = cache.data.pipelines;
-    app.runners.set_items(cache.data.runners);
-    app.releases.set_items(cache.data.releases);
-    app.todos.items = cache.data.todos;
-    app.milestones.items = cache.data.milestones;
-    app.pipeline_jobs = cache.data.pipeline_jobs;
-    app.branches.set_items(cache.data.branches);
-    app.environments.set_items(cache.data.environments);
-    app.milestone_issues_cache = cache.data.milestone_issues;
-    app.rebuild_milestone_progress_cache();
-    app.cached_labels = cache.data.labels;
-    if app.config.fetch_label_colors {
-        app.label_colors = cache
-            .data
-            .label_colors
-            .iter()
-            .filter_map(|(name, hex)| crate::config::parse_color(hex).map(|c| (name.clone(), c)))
-            .collect();
-    }
-    app.cached_members = cache.data.members;
-
-    app.mark_cached_tabs_stale();
-
-    if !app.issues.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::Issues);
-    }
-    if !app.mrs.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::MergeRequests);
-    }
-    if !app.pipelines.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::Pipelines);
-    }
-    if !app.runners.items().is_empty() {
-        app.loaded_tabs.insert(app::Tab::Runners);
-    }
-    if !app.releases.items().is_empty() {
-        app.loaded_tabs.insert(app::Tab::Releases);
-    }
-    if !app.todos.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::Todos);
-    }
-    if !app.milestones.items.is_empty() {
-        app.loaded_tabs.insert(app::Tab::Milestones);
-    }
-    if !app.branches.items().is_empty() {
-        app.loaded_tabs.insert(app::Tab::Branches);
-    }
-    if !app.environments.items().is_empty() {
-        app.loaded_tabs.insert(app::Tab::Environments);
-    }
+    app.restore_cache(crate::utils::cache::load_cache(app.scope.as_str()));
     app.update_filter_selection();
 
     let mut fx = effect::Effects::default();
@@ -247,22 +188,20 @@ async fn main() -> Result<()> {
         {
             crate::utils::cache::add_recent_group(&group);
         }
-        let tx = app.scoped_sender(events.sender());
-        if app.issues.items.is_empty() {
-            app.start_loading_tab(app.active_tab);
-        }
+        let sender = events.sender();
         crate::fetch::spawn_refresh_shown_tab(
             &mut fx,
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Full,
-            tx.clone(),
+            &sender,
         );
         // If configured, queue background fetches for remaining enabled tabs
         // so a quick tab-switch lands on already-populated data.
         if app.config.prefetch_tabs {
-            spawn_refresh_all_tabs(&mut fx, &client, &mut app, tx.clone());
+            spawn_refresh_all_tabs(&mut fx, &client, &mut app, &sender);
         }
+        let tx = app.scoped_sender(sender);
         spawn_fetch_repo_attributes(&mut fx, &client.muted(), &app.scope, tx);
     } else {
         let timestamp = chrono::Local::now().format("%H:%M:%S").to_string();

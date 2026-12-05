@@ -203,7 +203,6 @@ impl CliRunner {
         body: Option<&str>,
         desc: &str,
     ) -> Result<String> {
-        let binary = self.program.binary();
         let input = body.filter(|b| !b.is_empty());
         let mut args = vec!["api"];
         if method != "GET" {
@@ -213,11 +212,38 @@ impl CliRunner {
             args.extend(["--input", "-"]);
         }
         args.push(endpoint);
+        self.run_once_with_stdin(&args, input, desc, "api").await
+    }
+
+    /// `run` with `input` written to stdin, for text that must not appear in
+    /// an argument, such as a file's whole content.
+    pub(crate) async fn run_with_stdin(
+        &self,
+        args: &[&str],
+        input: &str,
+        desc: &str,
+    ) -> Result<String> {
+        super::rate_limit::execute_with_retry(|| {
+            self.run_once_with_stdin(args, Some(input), desc, "command")
+        })
+        .await
+    }
+
+    /// One call, logged under `desc`. A failure reads `<binary> <what> failed:
+    /// <reason>`.
+    async fn run_once_with_stdin(
+        &self,
+        args: &[&str],
+        input: Option<&str>,
+        desc: &str,
+        what: &str,
+    ) -> Result<String> {
+        let binary = self.program.binary();
         let logged =
-            LoggedCommand::start(desc, Invocation::new(self.program, &args).with_stdin(input));
+            LoggedCommand::start(desc, Invocation::new(self.program, args).with_stdin(input));
 
         let output =
-            super::subprocess::output(Command::new(binary).args(&args), input.map(str::as_bytes))
+            super::subprocess::output(Command::new(binary).args(args), input.map(str::as_bytes))
                 .await;
         match output {
             Ok(out) if out.status.success() => {
@@ -228,7 +254,7 @@ impl CliRunner {
                 let child_output = ChildOutput::from(&out);
                 let reason = logged.failure_reason(&child_output);
                 logged.finish(self.tx(), format!("Failed: {reason}"), child_output);
-                anyhow::bail!("{binary} api failed: {reason}")
+                anyhow::bail!("{binary} {what} failed: {reason}")
             }
             Err(e) => {
                 logged.finish(self.tx(), format!("Failed: {e}"), ChildOutput::NOT_STARTED);

@@ -1,0 +1,355 @@
+//! Keys and actions of the Snippets tab (Gists on GitHub).
+//!
+//! * `handle_key` is the tab's arm of `handlers::tabs::handle_active_tab_key`.
+//!   Every action is a `keymap` row, `Delete` a destructive one that
+//!   `handlers::confirm` opens the dialog for (its confirmed form is
+//!   [`delete`]). The paging, edit and copy keys act on the preview
+//!   (`App::snippet_viewer`, see [`crate::snippet_viewer`]).
+//! * `e` hands the previewed file, as the host holds it, to `$EDITOR` through
+//!   `EditPurpose::SnippetFile`. The editor keeps the text as saved, and
+//!   [`push_edit`] pushes it back only when it differs from what was opened.
+//!   A file that is still loading, failed to load or was cut at the preview's
+//!   size cap is refused, so the push can never overwrite more than was read.
+//! * `n` reads the clipboard, asks for the title in a text input
+//!   (`TextInputAction::CreateSnippet`) and creates a private snippet (a
+//!   secret gist) with one file named [`NEW_SNIPPET_FILE_NAME`]. An empty
+//!   clipboard is refused before the prompt opens.
+//! * `P` (GitLab, repository scope, `Capabilities::PROJECT_SNIPPETS`: the key
+//!   router drops it where `App::offers` says no) flips
+//!   `App::snippet_source` between the user's snippets and the repository's
+//!   and lists again. `v` (GitLab) picks a new visibility in a selector.
+//! * Every change reports through `Event::CommandCompleted`, whose
+//!   `Mutated` outcome refetches the list. The preview follows: a changed
+//!   `updated_at` in the new listing reads the file again.
+
+use crate::app::{App, ConfirmAction, Selector, TextInput, TextInputAction};
+use crate::backend::WebTarget;
+use crate::domain::snippets::{NewSnippet, Snippet, SnippetVisibility};
+use crate::effect::{EditPurpose, Effects, ForegroundJob};
+use crate::event::{CommandOutcome, Event};
+use crate::keybinding::KeyPress;
+use crate::keymap::Action;
+use tokio::sync::mpsc::UnboundedSender;
+
+/// The file a snippet made from the clipboard holds.
+pub const NEW_SNIPPET_FILE_NAME: &str = "snippet.txt";
+
+/// Handles a key on the Snippets tab. Returns whether it was taken.
+pub fn handle_key(
+    app: &mut App,
+    key_event: &KeyPress,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) -> bool {
+    let keys = &app.config.keybindings;
+    if keys.matches(Action::SnippetsNewFromClipboard, key_event) {
+        new_from_clipboard(app);
+        return true;
+    }
+    if keys.matches(Action::SnippetsToggleSource, key_event) {
+        toggle_source(app, tx, fx);
+        return true;
+    }
+    let Some(snippet) = app.snippets.cursor_row().cloned() else {
+        return false;
+    };
+    if keys.matches(Action::SnippetsNextFile, key_event) {
+        page(app, 1, tx, fx);
+    } else if keys.matches(Action::SnippetsPreviousFile, key_event) {
+        page(app, -1, tx, fx);
+    } else if keys.matches(Action::SnippetsEditFile, key_event) {
+        edit_file(app, snippet, fx);
+    } else if keys.matches(Action::SnippetsOpenInBrowser, key_event) {
+        open_in_browser(app, snippet, tx, fx);
+    } else if keys.matches(Action::SnippetsCopyUrl, key_event) {
+        copy_url(app, snippet);
+    } else if keys.matches(Action::SnippetsCopyContent, key_event) {
+        copy_content(app);
+    } else if keys.matches(Action::SnippetsSetVisibility, key_event) {
+        choose_visibility(app, snippet);
+    } else {
+        return false;
+    }
+    true
+}
+
+/// Previews the file `steps` after (before, when negative) the one on show.
+fn page(app: &mut App, steps: isize, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let Some(viewer) = app.snippet_viewer.as_mut() else {
+        return;
+    };
+    if viewer.page(steps).is_none() {
+        return;
+    }
+    app.detail_scroll = 0;
+    crate::fetch::read_viewed_snippet_file(fx, app, tx);
+}
+
+fn toggle_source(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    app.snippet_source = app.snippet_source.toggled();
+    app.snippets.set_items(Vec::new());
+    app.snippets.reset_cursor();
+    app.snippet_viewer = None;
+    app.detail_scroll = 0;
+    app.start_loading_tab(crate::app::Tab::Snippets);
+    crate::fetch::spawn_refresh_active_tab(
+        fx,
+        &client,
+        &app.scope,
+        app.requested_state_queries(),
+        crate::app::Tab::Snippets,
+        app.scoped_sender(tx.clone()),
+    );
+}
+
+/// The editor's temp file suffix for `file_name`, so the editor picks the
+/// file's own syntax.
+fn file_suffix(file_name: &str) -> String {
+    file_name
+        .rsplit_once('.')
+        .filter(|(stem, extension)| !stem.is_empty() && !extension.is_empty())
+        .map_or_else(
+            || ".txt".to_string(),
+            |(_, extension)| format!(".{extension}"),
+        )
+}
+
+fn edit_file(app: &mut App, snippet: Snippet, fx: &mut Effects) {
+    let Some(viewer) = app.snippet_viewer.as_ref() else {
+        return;
+    };
+    match viewer.editable_file() {
+        Ok((file, text)) => fx.suspend(ForegroundJob::Edit {
+            text: text.to_string(),
+            file_suffix: file_suffix(file),
+            purpose: EditPurpose::SnippetFile {
+                snippet: Box::new(snippet),
+                file: file.to_string(),
+                original: text.to_string(),
+            },
+        }),
+        Err(reason) => app.show_error(reason.to_string()),
+    }
+}
+
+/// Pushes `text`, what the editor saved for `file` of `snippet`, unless it is
+/// what the editor was opened on.
+pub fn push_edit(
+    app: &mut App,
+    snippet: Snippet,
+    file: String,
+    original: &str,
+    text: String,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    if text == original {
+        app.show_notice(format!("No changes to {file}"));
+        return;
+    }
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let _ = tx.send(Event::CommandStarted(format!("Updating {file}")));
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        let result =
+            crate::domain::snippets::update_snippet_file(&client, &snippet, &file, &text).await;
+        let _ = tx.send(Event::CommandCompleted(
+            crate::app::Tab::Snippets,
+            CommandOutcome::mutation(result),
+        ));
+    });
+}
+
+fn new_from_clipboard(app: &mut App) {
+    match app.paste_text() {
+        Err(error) => app.show_error(format!("Failed to read the clipboard: {error}")),
+        Ok(content) if content.trim().is_empty() => {
+            app.show_error("The clipboard is empty".to_string());
+        }
+        Ok(content) => {
+            let title = if app.is_github() {
+                " New Gist: Description "
+            } else {
+                " New Snippet: Title "
+            };
+            app.open_text_input(TextInput::new(
+                title,
+                String::new(),
+                TextInputAction::CreateSnippet { content },
+            ));
+        }
+    }
+}
+
+/// Creates the snippet holding `content` once its title is typed.
+pub fn create_from_title(
+    app: &mut App,
+    content: String,
+    title: &str,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let title = title.trim();
+    if title.is_empty() {
+        app.show_error("A snippet needs a title".to_string());
+        return;
+    }
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let new = NewSnippet {
+        title: title.to_string(),
+        file_name: NEW_SNIPPET_FILE_NAME.to_string(),
+        content,
+    };
+    let scope = app.scope.clone();
+    let source = app.snippet_source;
+    let _ = tx.send(Event::CommandStarted(format!("Creating snippet {title}")));
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        let result = crate::domain::snippets::create_snippet(&client, &scope, source, &new).await;
+        let _ = tx.send(Event::CommandCompleted(
+            crate::app::Tab::Snippets,
+            CommandOutcome::mutation(result),
+        ));
+    });
+}
+
+fn open_in_browser(app: &mut App, snippet: Snippet, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let tx = tx.clone();
+    fx.spawn(async move {
+        let result = client
+            .open_in_browser(WebTarget::Snippet {
+                web_url: &snippet.web_url,
+            })
+            .await;
+        let _ = tx.send(Event::CommandCompleted(
+            crate::app::Tab::Snippets,
+            CommandOutcome::read_only(result),
+        ));
+    });
+}
+
+fn copy_url(app: &mut App, snippet: Snippet) {
+    if snippet.web_url.is_empty() {
+        app.show_error("The snippet has no URL".to_string());
+    } else if let Err(error) = app.copy_text(snippet.web_url) {
+        app.show_error(format!("Failed to copy the URL: {error}"));
+    }
+}
+
+fn copy_content(app: &mut App) {
+    let Some(text) = app
+        .snippet_viewer
+        .as_ref()
+        .and_then(|viewer| viewer.loaded_text())
+        .map(str::to_string)
+    else {
+        app.show_error("The file is not loaded yet".to_string());
+        return;
+    };
+    if let Err(error) = app.copy_text(text) {
+        app.show_error(format!("Failed to copy the file: {error}"));
+    }
+}
+
+fn choose_visibility(app: &mut App, snippet: Snippet) {
+    if app.is_github() {
+        return;
+    }
+    app.open_selector(Selector::snippet_visibility(snippet.id, snippet.visibility));
+}
+
+/// Applies the visibility picked in the selector `Selector::snippet_visibility`
+/// opened.
+pub fn set_visibility(
+    app: &mut App,
+    snippet_id: &str,
+    picked: &str,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(visibility) = SnippetVisibility::GITLAB_CHOICES
+        .into_iter()
+        .find(|visibility| visibility.label() == picked)
+    else {
+        return;
+    };
+    let (Some(client), Some(snippet)) = (
+        app.gitlab_client.clone(),
+        app.snippets.get(&snippet_id.to_string()).cloned(),
+    ) else {
+        return;
+    };
+    if snippet.visibility == visibility {
+        return;
+    }
+    let _ = tx.send(Event::CommandStarted(format!(
+        "Making snippet {} {}",
+        snippet.display_id(),
+        visibility.label().to_lowercase()
+    )));
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        let result =
+            crate::domain::snippets::set_snippet_visibility(&client, &snippet, visibility).await;
+        let _ = tx.send(Event::CommandCompleted(
+            crate::app::Tab::Snippets,
+            CommandOutcome::mutation(result),
+        ));
+    });
+}
+
+/// Builds the confirmation `Action::SnippetsDeleteSnippet` opens.
+pub fn confirm_delete(app: &mut App) {
+    let Some(snippet) = app.snippets.cursor_row().cloned() else {
+        return;
+    };
+    let project = snippet.project_path.clone().unwrap_or_default();
+    app.open_submit_dialog(crate::app::SubmitDialog::build_with_project(
+        ConfirmAction::DeleteSnippet(Box::new(snippet)),
+        project,
+        app,
+    ));
+}
+
+/// Deletes `snippet` once the dialog is confirmed.
+pub fn delete(app: &mut App, snippet: Snippet, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let _ = tx.send(Event::CommandStarted(format!(
+        "Deleting snippet {}",
+        snippet.display_id()
+    )));
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        let result = crate::domain::snippets::delete_snippet(&client, &snippet).await;
+        let _ = tx.send(Event::CommandCompleted(
+            crate::app::Tab::Snippets,
+            CommandOutcome::mutation(result),
+        ));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_editor_suffix_is_the_files_extension_or_txt() {
+        assert_eq!(file_suffix("merge_args.rs"), ".rs");
+        assert_eq!(file_suffix("archive.tar.gz"), ".gz");
+        assert_eq!(file_suffix("Makefile"), ".txt");
+        assert_eq!(file_suffix(".env"), ".txt");
+        assert_eq!(file_suffix("trailing."), ".txt");
+    }
+}

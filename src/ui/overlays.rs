@@ -821,7 +821,8 @@ fn submit_dialog_icon<'a>(action: &crate::app::ConfirmAction, icons: &'a Icons) 
         | ConfirmAction::DeleteBranch(_)
         | ConfirmAction::BulkDeleteBranches(_)
         | ConfirmAction::DeleteIssue(_)
-        | ConfirmAction::DeleteMr(_) => &icons.action_delete,
+        | ConfirmAction::DeleteMr(_)
+        | ConfirmAction::DeleteSnippet(_) => &icons.action_delete,
         ConfirmAction::CloseIssue(_)
         | ConfirmAction::CloseMr(_)
         | ConfirmAction::CloseMilestone(_)
@@ -864,6 +865,8 @@ fn help_category(context: KeyContext, is_github: bool) -> &'static str {
             Tab::Milestones => "Milestones",
             Tab::Branches => "Branches",
             Tab::Environments => "Environments",
+            Tab::Snippets if is_github => "Gists",
+            Tab::Snippets => "Snippets",
             Tab::Terminal => "Terminal",
             Tab::Dashboard => "Dashboard",
         },
@@ -1084,6 +1087,13 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
             Tab::Todos => &["Global & Nav", "TODOs", CUSTOM_COMMANDS_CATEGORY],
             Tab::Branches => &["Global & Nav", "Branches", CUSTOM_COMMANDS_CATEGORY],
             Tab::Environments => &["Global & Nav", "Environments", CUSTOM_COMMANDS_CATEGORY],
+            Tab::Snippets => {
+                if is_github {
+                    &["Global & Nav", "Gists", CUSTOM_COMMANDS_CATEGORY]
+                } else {
+                    &["Global & Nav", "Snippets", CUSTOM_COMMANDS_CATEGORY]
+                }
+            }
             Tab::Terminal => &["Global & Nav", "Terminal", CUSTOM_COMMANDS_CATEGORY],
             Tab::Dashboard => &["Global & Nav", "Dashboard", CUSTOM_COMMANDS_CATEGORY],
         }

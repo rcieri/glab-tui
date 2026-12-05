@@ -23,6 +23,7 @@ pub mod keymap;
 pub mod notice;
 pub mod review_submit;
 pub mod scope;
+pub mod snippet_viewer;
 pub mod syntax;
 pub mod templates;
 pub mod terminal_appearance;

@@ -128,6 +128,21 @@ pub enum EditPurpose {
     DiffSuggestion { draft: DraftComment },
     /// The line input at `path` in the open confirmation dialog's form.
     DialogField { path: crate::form::GroupPath },
+    /// A file of a snippet, pushed back to the host when it changed.
+    /// `original` is the text the editor was opened on.
+    SnippetFile {
+        snippet: Box<crate::domain::snippets::Snippet>,
+        file: String,
+        original: String,
+    },
+}
+
+impl EditPurpose {
+    /// Whether the edited text is applied exactly as saved. Everything else
+    /// is a note or a field value and comes back trimmed.
+    fn keeps_text_as_saved(&self) -> bool {
+        matches!(self, EditPurpose::SnippetFile { .. })
+    }
 }
 
 impl ForegroundJob {
@@ -159,7 +174,11 @@ impl ForegroundJob {
                 file_suffix,
                 purpose,
             } => {
-                let text = crate::editor::edit_in_editor_with_suffix(&text, &file_suffix, terminal);
+                let text = if purpose.keeps_text_as_saved() {
+                    crate::editor::edit_text_in_editor(&text, &file_suffix, terminal)
+                } else {
+                    crate::editor::edit_in_editor_with_suffix(&text, &file_suffix, terminal)
+                };
                 Some(Event::EditorClosed { purpose, text })
             }
             ForegroundJob::RunCommands(runs) => {

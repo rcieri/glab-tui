@@ -262,6 +262,9 @@ pub fn handle_key(
                         });
                     }
                 }
+                crate::app::TextInputAction::CreateSnippet { content } => {
+                    handlers::snippets::create_from_title(app, content, &value, tx, fx);
+                }
                 crate::app::TextInputAction::EditNewField { field_idx } => {
                     // Write the value directly into the edit_menu fields
                     // (no CLI call — iid==0 means this entity is not yet created)

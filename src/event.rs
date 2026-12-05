@@ -43,6 +43,19 @@ pub enum Event {
     PipelinesFetched(Vec<crate::domain::pipelines::Pipeline>),
     RunnersFetched(Vec<crate::domain::runners::Runner>),
     ReleasesFetched(Vec<crate::domain::releases::Release>),
+    /// The snippets (gists) of `source`. A list of a source the tab no longer
+    /// shows is dropped.
+    SnippetsFetched {
+        source: crate::domain::snippets::SnippetSource,
+        snippets: Vec<crate::domain::snippets::Snippet>,
+    },
+    /// One file of snippet `snippet_id` read for the preview, with the
+    /// snippet's file names, or why it could not be.
+    SnippetFileFetched {
+        snippet_id: String,
+        file_index: usize,
+        result: Result<Box<crate::snippet_viewer::ReadFile>, String>,
+    },
     /// The options a selector asked for, tagged with the request it started
     /// so a reply for a selector that has since closed is dropped.
     SelectorItemsFetched {
@@ -115,8 +128,9 @@ pub enum Event {
     Notice(String),
     /// A custom command, run in the background or the foreground, finished all its runs.
     CustomCommandFinished(crate::handlers::custom_commands::RunReport),
-    /// The editor opened for `purpose` closed. `text` is what it saved,
-    /// trimmed, or `None` when it failed or saved nothing.
+    /// The editor opened for `purpose` closed. `text` is what it saved
+    /// (trimmed, unless the purpose keeps it as it is), or `None` when it
+    /// failed or saved nothing.
     EditorClosed {
         purpose: crate::effect::EditPurpose,
         text: Option<String>,

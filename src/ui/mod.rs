@@ -609,6 +609,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
         Tab::Dashboard => app.scope.display(),
         Tab::Pipelines => app.nav_breadcrumb(),
         Tab::Jobs => app.jobs_breadcrumb(),
+        Tab::Snippets => app.snippets_breadcrumb(),
         Tab::Todos if app.shows_read_todos() => "All".to_string(),
         Tab::Todos => "Unread".to_string(),
         _ => String::new(),
@@ -696,6 +697,14 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 main_block.clone(),
             ),
             Tab::Environments => tabs::render_tab_environments(
+                f,
+                ctx,
+                app,
+                content_area,
+                detail_rect,
+                main_block.clone(),
+            ),
+            Tab::Snippets => tabs::render_tab_snippets(
                 f,
                 ctx,
                 app,

@@ -388,6 +388,12 @@ registry! {
     DiffCommentActions => ActionSpec::new(DiffView, "comment_actions", &["a"], "Interact with comments on the current line (reply, resolve, edit, delete)");
     DiffReviewThreads => ActionSpec::new(DiffView, "review_threads", &["T"], "Review threads overview (general, outdated, unresolved)");
     DiffSubmitReview => ActionSpec::new(DiffView, "submit_review", &["r"], "Submit review (comment / approve / request changes / keep as draft)");
+    DiffResolveThread => ActionSpec::new(DiffView, "resolve_thread", &["x"], "Resolve the thread on the current line");
+    DiffReopenThread => ActionSpec::new(DiffView, "reopen_thread", &["X"], "Reopen the resolved thread on the current line");
+    DiffReplyThread => ActionSpec::new(DiffView, "reply_thread", &["R"], "Reply to the thread on the current line");
+    DiffToggleThread => ActionSpec::new(DiffView, "toggle_thread", &["t"], "Collapse / expand the thread on the current line");
+    DiffNextThread => ActionSpec::new(DiffView, "next_thread", &["}"], "Jump to the next thread, across files");
+    DiffPreviousThread => ActionSpec::new(DiffView, "previous_thread", &["{"], "Jump to the previous thread, across files");
 
     SelectorNext => ActionSpec::new(Selector, "next", &["j", "Down"], "Next option");
     SelectorPrevious => ActionSpec::new(Selector, "previous", &["k", "Up"], "Previous option");

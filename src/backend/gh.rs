@@ -1446,12 +1446,13 @@ mod related_issues_types {
     }
 }
 
-/// The REST review-comments endpoint carries no resolution state; only the
-/// GraphQL `reviewThreads` connection exposes `isResolved`. A comment's REST
-/// `id` is its GraphQL `fullDatabaseId`, and every REST reply names its thread's
-/// first comment in `in_reply_to_id`, so that first comment is enough to
-/// resolve the whole thread. `gh api graphql --paginate` feeds `$endCursor`
-/// back in until `pageInfo.hasNextPage` is false.
+/// The REST review-comments endpoint carries no resolution state or thread
+/// id; only the GraphQL `reviewThreads` connection exposes `isResolved` and
+/// the node id the resolve mutations take. A comment's REST `id` is its
+/// GraphQL `fullDatabaseId`, and every REST reply names its thread's first
+/// comment in `in_reply_to_id`, so that first comment is enough to find the
+/// whole thread. `gh api graphql --paginate` feeds `$endCursor` back in until
+/// `pageInfo.hasNextPage` is false.
 fn review_thread_resolution_graphql_query(owner: &str, repo: &str, pr_number: u64) -> String {
     let owner = owner.replace('\\', "\\\\").replace('"', "\\\"");
     let repo = repo.replace('\\', "\\\\").replace('"', "\\\"");
@@ -1459,14 +1460,21 @@ fn review_thread_resolution_graphql_query(owner: &str, repo: &str, pr_number: u6
         "query($endCursor: String) {{ repository(owner:\"{owner}\",name:\"{repo}\") {{ \
          pullRequest(number:{pr_number}) {{ reviewThreads(first:100, after:$endCursor) {{ \
          pageInfo {{ hasNextPage endCursor }} \
-         nodes {{ isResolved comments(first:1) {{ nodes {{ fullDatabaseId }} }} }} }} }} }} }}"
+         nodes {{ id isResolved comments(first:1) {{ nodes {{ fullDatabaseId }} }} }} }} }} }} }}"
     )
 }
 
-/// Maps the first comment of every review thread to the thread's resolution
-/// state, across every page `gh api graphql --paginate` printed (one JSON
-/// object per page, back to back).
-fn parse_review_thread_resolution(raw: &str) -> Result<HashMap<u64, bool>> {
+/// A review thread as GraphQL lists it.
+#[derive(Debug, PartialEq, Eq)]
+struct ReviewThreadState {
+    node_id: String,
+    resolved: bool,
+}
+
+/// Maps the first comment of every review thread to the thread's node id and
+/// resolution state, across every page `gh api graphql --paginate` printed
+/// (one JSON object per page, back to back).
+fn parse_review_thread_resolution(raw: &str) -> Result<HashMap<u64, ReviewThreadState>> {
     use review_threads_types::*;
     let mut resolution = HashMap::new();
     for page in serde_json::Deserializer::from_str(raw).into_iter::<GhResponse>() {
@@ -1480,7 +1488,13 @@ fn parse_review_thread_resolution(raw: &str) -> Result<HashMap<u64, bool>> {
             .unwrap_or_default();
         resolution.extend(threads.into_iter().filter_map(|thread| {
             let first = thread.comments.nodes.first()?;
-            Some((first.database_id, thread.is_resolved))
+            Some((
+                first.database_id,
+                ReviewThreadState {
+                    node_id: thread.id,
+                    resolved: thread.is_resolved,
+                },
+            ))
         }));
     }
     Ok(resolution)
@@ -1511,11 +1525,11 @@ fn default_review_comment_side() -> String {
 
 /// Builds the notes of a PR from its REST review comments, reading every
 /// array `gh api --paginate` printed: it may print one array per page instead
-/// of a single merged one. A comment takes the resolution state of its
-/// thread, which `resolution` keys by the thread's first comment.
+/// of a single merged one. A comment takes the node id and resolution state of
+/// its thread, which `resolution` keys by the thread's first comment.
 fn parse_pr_review_comments(
     raw: &str,
-    resolution: &HashMap<u64, bool>,
+    resolution: &HashMap<u64, ReviewThreadState>,
 ) -> Result<Vec<DiscussionNote>> {
     let mut notes = Vec::new();
     for page in serde_json::Deserializer::from_str(raw).into_iter::<Vec<GhReviewComment>>() {
@@ -1530,7 +1544,7 @@ fn parse_pr_review_comments(
 
 fn review_comment_note(
     comment: GhReviewComment,
-    resolution: &HashMap<u64, bool>,
+    resolution: &HashMap<u64, ReviewThreadState>,
 ) -> DiscussionNote {
     let position = comment.path.map(|path| {
         let (new_line, old_line) = if comment.side == "LEFT" {
@@ -1548,7 +1562,8 @@ fn review_comment_note(
         }
     });
     let thread_id = comment.in_reply_to_id.unwrap_or(comment.id);
-    let resolved = resolution.get(&thread_id).copied();
+    let thread = resolution.get(&thread_id);
+    let resolved = thread.map(|thread| thread.resolved);
     DiscussionNote {
         id: Some(comment.id),
         body: comment.body,
@@ -1564,6 +1579,7 @@ fn review_comment_note(
         // state; it is shown as a plain note rather than as open.
         resolvable: Some(resolved.is_some()),
         kind: NoteKind::Discussion,
+        thread_node_id: thread.map(|thread| thread.node_id.clone()),
     }
 }
 
@@ -1641,6 +1657,7 @@ impl GhConversationComment {
             resolved: None,
             resolvable: Some(false),
             kind: NoteKind::Conversation,
+            thread_node_id: None,
         }
     }
 }
@@ -1666,6 +1683,7 @@ impl GhPrReview {
             resolved: None,
             resolvable: Some(false),
             kind: NoteKind::ReviewSummary(state),
+            thread_node_id: None,
         })
     }
 }
@@ -1721,6 +1739,7 @@ mod review_threads_types {
     }
     #[derive(Deserialize)]
     pub(super) struct GhThread {
+        pub(super) id: String,
         #[serde(rename = "isResolved")]
         pub(super) is_resolved: bool,
         pub(super) comments: GhConn<GhComment>,
@@ -1751,6 +1770,54 @@ const VIEWED_FILES_QUERY: &str = "query($owner:String!,$name:String!,$number:Int
      repository(owner:$owner,name:$name){pullRequest(number:$number){id \
      files(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} \
      nodes{path viewerViewedState}}}}}";
+
+/// Review thread node ids start with this prefix. Conversation comments
+/// (`IC_`) and review summaries (`PRR_`) have no resolved state.
+const REVIEW_THREAD_NODE_PREFIX: &str = "PRRT_";
+
+/// The mutation that resolves (or reopens) one review thread. The node id
+/// travels as the `thread` variable.
+fn set_thread_resolved_mutation(resolved: bool) -> &'static str {
+    if resolved {
+        "mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}}"
+    } else {
+        "mutation($thread:ID!){unresolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}}"
+    }
+}
+
+/// Checks the reply of `set_thread_resolved_mutation`: GitHub answers with the
+/// thread as it is after the mutation, which must be in the requested state.
+fn check_thread_resolved_reply(raw: &str, thread_id: &str, resolved: bool) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Reply {
+        data: Option<HashMap<String, Option<Payload>>>,
+        #[serde(default)]
+        errors: Vec<GraphqlError>,
+    }
+    #[derive(Deserialize)]
+    struct Payload {
+        thread: Option<Thread>,
+    }
+    #[derive(Deserialize)]
+    struct Thread {
+        #[serde(rename = "isResolved")]
+        is_resolved: bool,
+    }
+    let reply: Reply = serde_json::from_str(raw).context("parsing the thread reply")?;
+    first_graphql_error(&reply.errors)?;
+    let state = reply
+        .data
+        .into_iter()
+        .flatten()
+        .find_map(|(_, payload)| payload?.thread)
+        .map(|thread| thread.is_resolved);
+    anyhow::ensure!(
+        state == Some(resolved),
+        "GitHub did not {} thread '{thread_id}'",
+        if resolved { "resolve" } else { "reopen" }
+    );
+    Ok(())
+}
 
 /// The pull request's node id and every file's viewed state, across every page
 /// `gh api graphql --paginate` printed (one JSON object per page, back to back).
@@ -3309,17 +3376,23 @@ impl ReviewOps for GhBackend {
         _project: &str,
         _iid: u64,
         thread_id: &str,
-        _resolved: bool,
+        resolved: bool,
     ) -> Result<()> {
-        if review_comment_thread_root(thread_id).is_none() {
+        if !thread_id.starts_with(REVIEW_THREAD_NODE_PREFIX) {
             anyhow::bail!(
                 "cannot resolve thread '{thread_id}': a conversation comment or review summary has no resolved state on GitHub"
             );
         }
-        // Only the GraphQL `resolveReviewThread` mutation resolves a thread,
-        // and it takes the thread's node id, which the REST comment listing
-        // this backend reads does not carry.
-        anyhow::bail!("Resolving review threads isn't supported on GitHub")
+        let query = format!("query={}", set_thread_resolved_mutation(resolved));
+        let thread = format!("thread={thread_id}");
+        let args = ["api", "graphql", "-f", &query, "-f", &thread];
+        let description = if resolved {
+            "RESOLVING THREAD"
+        } else {
+            "REOPENING THREAD"
+        };
+        let raw = self.cli.run(&args, description).await?;
+        check_thread_resolved_reply(&raw, thread_id, resolved)
     }
 
     async fn edit_comment(
@@ -6283,18 +6356,22 @@ mod tests {
     fn review_thread_resolution_reads_every_page_gh_paginate_prints() {
         let raw = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{
             "pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[
-            {"isResolved":true,"comments":{"nodes":[{"fullDatabaseId":"11"}]}},
-            {"isResolved":false,"comments":{"nodes":[{"fullDatabaseId":"21"}]}}
+            {"id":"PRRT_a","isResolved":true,"comments":{"nodes":[{"fullDatabaseId":"11"}]}},
+            {"id":"PRRT_b","isResolved":false,"comments":{"nodes":[{"fullDatabaseId":"21"}]}}
         ]}}}}}
         {"data":{"repository":{"pullRequest":{"reviewThreads":{
             "pageInfo":{"hasNextPage":false,"endCursor":"c2"},"nodes":[
-            {"isResolved":false,"comments":{"nodes":[{"fullDatabaseId":"3000000000"}]}},
-            {"isResolved":true,"comments":{"nodes":[]}}
+            {"id":"PRRT_c","isResolved":false,"comments":{"nodes":[{"fullDatabaseId":"3000000000"}]}},
+            {"id":"PRRT_d","isResolved":true,"comments":{"nodes":[]}}
         ]}}}}}"#;
         let map = parse_review_thread_resolution(raw).unwrap();
         assert_eq!(
             map,
-            HashMap::from([(11, true), (21, false), (3_000_000_000, false)])
+            HashMap::from([
+                (11, thread_state("PRRT_a", true)),
+                (21, thread_state("PRRT_b", false)),
+                (3_000_000_000, thread_state("PRRT_c", false)),
+            ])
         );
     }
 
@@ -6302,7 +6379,7 @@ mod tests {
     fn review_thread_resolution_error_names_the_unreadable_id() {
         let raw = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{
             "pageInfo":{"hasNextPage":false,"endCursor":"c1"},"nodes":[
-            {"isResolved":true,"comments":{"nodes":[{"fullDatabaseId":"12a"}]}}
+            {"id":"PRRT_a","isResolved":true,"comments":{"nodes":[{"fullDatabaseId":"12a"}]}}
         ]}}}}}"#;
         let err = parse_review_thread_resolution(raw).unwrap_err();
         let message = format!("{err:#}");
@@ -6326,6 +6403,45 @@ mod tests {
         assert_eq!(err.to_string(), "GraphQL error: API rate limit exceeded");
     }
 
+    fn thread_state(node_id: &str, resolved: bool) -> ReviewThreadState {
+        ReviewThreadState {
+            node_id: node_id.to_string(),
+            resolved,
+        }
+    }
+
+    #[test]
+    fn set_thread_resolved_mutation_names_the_resolve_or_reopen_field() {
+        assert_eq!(
+            set_thread_resolved_mutation(true),
+            "mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}}"
+        );
+        assert_eq!(
+            set_thread_resolved_mutation(false),
+            "mutation($thread:ID!){unresolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}}"
+        );
+    }
+
+    #[test]
+    fn thread_reply_must_report_the_requested_state() {
+        let resolved =
+            r#"{"data":{"resolveReviewThread":{"thread":{"id":"PRRT_a","isResolved":true}}}}"#;
+        assert!(check_thread_resolved_reply(resolved, "PRRT_a", true).is_ok());
+        assert_eq!(
+            check_thread_resolved_reply(resolved, "PRRT_a", false)
+                .unwrap_err()
+                .to_string(),
+            "GitHub did not reopen thread 'PRRT_a'"
+        );
+        let refused = r#"{"data":{"resolveReviewThread":null},"errors":[{"message":"Resource not accessible by integration"}]}"#;
+        assert_eq!(
+            check_thread_resolved_reply(refused, "PRRT_a", true)
+                .unwrap_err()
+                .to_string(),
+            "GraphQL error: Resource not accessible by integration"
+        );
+    }
+
     fn review_comment_json(id: u64, in_reply_to_id: Option<u64>) -> String {
         let in_reply_to_id = in_reply_to_id.map_or("null".to_string(), |id| id.to_string());
         format!(
@@ -6345,20 +6461,44 @@ mod tests {
             review_comment_json(31, None),
             review_comment_json(41, None),
         );
-        let resolution = HashMap::from([(11, true), (21, false), (31, false)]);
+        let resolution = HashMap::from([
+            (11, thread_state("PRRT_a", true)),
+            (21, thread_state("PRRT_b", false)),
+            (31, thread_state("PRRT_c", false)),
+        ]);
         let notes = parse_pr_review_comments(&raw, &resolution).unwrap();
         let states: Vec<_> = notes
             .iter()
-            .map(|n| (n.id, n.discussion_id.as_deref(), n.resolvable, n.resolved))
+            .map(|n| {
+                (
+                    n.id,
+                    n.discussion_id.as_deref(),
+                    n.thread_node_id.as_deref(),
+                    n.resolvable,
+                    n.resolved,
+                )
+            })
             .collect();
         assert_eq!(
             states,
             vec![
-                (Some(11), Some("11"), Some(true), Some(true)),
-                (Some(21), Some("21"), Some(true), Some(false)),
-                (Some(12), Some("11"), Some(true), Some(true)),
-                (Some(31), Some("31"), Some(true), Some(false)),
-                (Some(41), Some("41"), Some(false), None),
+                (Some(11), Some("11"), Some("PRRT_a"), Some(true), Some(true)),
+                (
+                    Some(21),
+                    Some("21"),
+                    Some("PRRT_b"),
+                    Some(true),
+                    Some(false)
+                ),
+                (Some(12), Some("11"), Some("PRRT_a"), Some(true), Some(true)),
+                (
+                    Some(31),
+                    Some("31"),
+                    Some("PRRT_c"),
+                    Some(true),
+                    Some(false)
+                ),
+                (Some(41), Some("41"), None, Some(false), None),
             ]
         );
     }

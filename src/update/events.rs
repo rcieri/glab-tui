@@ -720,6 +720,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     "{changed} reviewed file(s) changed since you reviewed them"
                 ));
             }
+            if !reopened && let Some(previous) = app.diff_view() {
+                diff_view.resume_from(previous);
+            }
             app.open_diff_view(diff_view);
             let set_aside = match held_back {
                 0 => None,
@@ -911,6 +914,18 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::JobStatusRevert { job_id, status } => {
             app.jobs.update(&job_id, |job| job.status = status);
+        }
+        Event::ThreadResolutionFailed {
+            thread_id,
+            was_resolved,
+            error,
+        } => {
+            crate::domain::diff_threads::set_resolved(
+                &mut app.current_comments,
+                &thread_id,
+                was_resolved,
+            );
+            app.show_cli_error(error);
         }
         Event::Mouse(mouse_event) => {
             handlers::mouse::handle_mouse_event(app, &mouse_event, tx, fx);

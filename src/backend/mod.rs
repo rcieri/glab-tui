@@ -24,6 +24,9 @@ use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
+use crate::domain::snippets::{
+    NewSnippet, Snippet, SnippetFileContent, SnippetSource, SnippetVisibility,
+};
 use crate::domain::state_query::StateQuery;
 use crate::event::Event;
 use crate::scope::Scope;
@@ -243,6 +246,10 @@ pub enum WebTarget<'a> {
     Job {
         web_url: &'a str,
     },
+    /// A snippet's or gist's page, whose URL the host listed with it.
+    Snippet {
+        web_url: &'a str,
+    },
 }
 
 impl WebTarget<'_> {
@@ -257,6 +264,7 @@ impl WebTarget<'_> {
             WebTarget::Branch { .. } => "Opening Branch in Browser",
             WebTarget::Environment { .. } => "Opening Environment in Browser",
             WebTarget::Job { .. } => "Opening Job in Browser",
+            WebTarget::Snippet { .. } => "Opening Snippet in Browser",
         }
     }
 }
@@ -274,6 +282,7 @@ pub trait Backend:
     + ReleaseOps
     + MilestoneOps
     + NotificationOps
+    + SnippetOps
     + RepoOps
     + Send
     + Sync
@@ -868,6 +877,44 @@ pub trait DeploymentOps: Send + Sync {
         project: &str,
         environment: &str,
         deployment: &Deployment,
+    ) -> Result<()>;
+}
+
+#[async_trait]
+pub trait SnippetOps: Send + Sync {
+    /// The user's gists, or the snippets of `source` on GitLab. A project
+    /// listing needs a repository scope.
+    async fn list_snippets(
+        &self,
+        scope: &Scope,
+        source: SnippetSource,
+        page_size: usize,
+        per_request: usize,
+    ) -> Result<Vec<Snippet>>;
+    /// The `file_index`th file of `snippet`, cut at `MAX_SNIPPET_FILE_BYTES`.
+    async fn read_snippet_file(
+        &self,
+        snippet: &Snippet,
+        file_index: usize,
+    ) -> Result<SnippetFileContent>;
+    /// Replaces the whole text of `file` in `snippet`. The text goes through
+    /// stdin or a request body, never an argument.
+    async fn update_snippet_file(&self, snippet: &Snippet, file: &str, content: &str)
+    -> Result<()>;
+    /// Creates a private snippet (a secret gist) holding one file. On GitLab
+    /// `source` picks the user's personal space or the repository in `scope`.
+    async fn create_snippet(
+        &self,
+        scope: &Scope,
+        source: SnippetSource,
+        new: &NewSnippet,
+    ) -> Result<()>;
+    async fn delete_snippet(&self, snippet: &Snippet) -> Result<()>;
+    /// Gists have no visibility to change: GitHub errors.
+    async fn set_snippet_visibility(
+        &self,
+        snippet: &Snippet,
+        visibility: SnippetVisibility,
     ) -> Result<()>;
 }
 

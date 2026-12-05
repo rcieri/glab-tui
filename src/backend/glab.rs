@@ -3,7 +3,7 @@ use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, SnippetOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
@@ -23,6 +23,10 @@ use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::{Runner, RunnerType};
+use crate::domain::snippets::{
+    MAX_SNIPPET_FILE_BYTES, NewSnippet, Snippet, SnippetFileContent, SnippetSource,
+    SnippetVisibility, parse_gitlab_snippets,
+};
 use crate::domain::state_query::StateQuery;
 use crate::event::Event;
 use crate::scope::Scope;
@@ -3408,6 +3412,159 @@ impl DeploymentOps for GlabBackend {
 }
 
 #[async_trait]
+impl SnippetOps for GlabBackend {
+    async fn list_snippets(
+        &self,
+        scope: &Scope,
+        source: SnippetSource,
+        page_size: usize,
+        per_request: usize,
+    ) -> Result<Vec<Snippet>> {
+        let (listing, project) = match (source, scope) {
+            (SnippetSource::Personal, _) => ("/snippets".to_string(), None),
+            (SnippetSource::Project, Scope::Repository(project)) => (
+                format!("/projects/{}/snippets", Self::encode_path(project)),
+                Some(project.as_str()),
+            ),
+            (SnippetSource::Project, Scope::Group(_)) => {
+                anyhow::bail!("project snippets need a repository scope")
+            }
+        };
+        let per_request = per_request.clamp(1, GITLAB_MAX_PER_PAGE);
+        let requests: Vec<Vec<String>> = (1..=page_count(page_size, per_request))
+            .map(|page| {
+                vec![
+                    "api".to_string(),
+                    format!("{listing}?per_page={per_request}&page={page}"),
+                ]
+            })
+            .collect();
+        let pages =
+            ordered_or_first_error(self.cli.run_concurrent(requests, "Fetching Snippets").await)?;
+        let mut snippets = Vec::new();
+        for page in pages {
+            snippets.extend(parse_gitlab_snippets(&page, project)?);
+        }
+        snippets.truncate(page_size);
+        Ok(snippets)
+    }
+
+    async fn read_snippet_file(
+        &self,
+        snippet: &Snippet,
+        file_index: usize,
+    ) -> Result<SnippetFileContent> {
+        let name = snippet
+            .files
+            .get(file_index)
+            .with_context(|| format!("the snippet has no file number {}", file_index + 1))?;
+        let endpoint = format!(
+            "{}/files/HEAD/{}/raw",
+            snippet_endpoint(snippet),
+            super::encode_path_segment(name)
+        );
+        let captured = self
+            .cli
+            .run_capped(
+                &["api", &endpoint],
+                "Reading Snippet File",
+                MAX_SNIPPET_FILE_BYTES,
+            )
+            .await?;
+        SnippetFileContent::read(
+            snippet.files.clone(),
+            file_index,
+            &captured.bytes,
+            captured.is_truncated,
+        )
+    }
+
+    async fn update_snippet_file(
+        &self,
+        snippet: &Snippet,
+        file: &str,
+        content: &str,
+    ) -> Result<()> {
+        let payload = serde_json::json!({
+            "files": [{ "action": "update", "file_path": file, "content": content }]
+        })
+        .to_string();
+        self.cli
+            .raw_api(
+                &snippet_endpoint(snippet),
+                "PUT",
+                Some(&payload),
+                "Updating Snippet File",
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn create_snippet(
+        &self,
+        scope: &Scope,
+        source: SnippetSource,
+        new: &NewSnippet,
+    ) -> Result<()> {
+        let mut args = vec![
+            "snippet",
+            "create",
+            "--title",
+            &new.title,
+            "--filename",
+            &new.file_name,
+            "--visibility",
+            "private",
+        ];
+        match (source, scope) {
+            (SnippetSource::Personal, _) => args.push("--personal"),
+            (SnippetSource::Project, Scope::Repository(project)) => {
+                args.extend(["-R", project.as_str()]);
+            }
+            (SnippetSource::Project, Scope::Group(_)) => {
+                anyhow::bail!("project snippets need a repository scope")
+            }
+        }
+        self.cli
+            .run_with_stdin(&args, &new.content, "Creating Snippet")
+            .await
+            .map(|_| ())
+    }
+
+    async fn delete_snippet(&self, snippet: &Snippet) -> Result<()> {
+        self.cli
+            .raw_api(
+                &snippet_endpoint(snippet),
+                "DELETE",
+                None,
+                "Deleting Snippet",
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn set_snippet_visibility(
+        &self,
+        snippet: &Snippet,
+        visibility: SnippetVisibility,
+    ) -> Result<()> {
+        let name = visibility
+            .gitlab_name()
+            .with_context(|| format!("GitLab has no {} visibility", visibility.label()))?;
+        let payload = serde_json::json!({ "visibility": name }).to_string();
+        self.cli
+            .raw_api(
+                &snippet_endpoint(snippet),
+                "PUT",
+                Some(&payload),
+                "Changing Snippet Visibility",
+            )
+            .await
+            .map(|_| ())
+    }
+}
+
+#[async_trait]
 impl RepoOps for GlabBackend {
     async fn list_local_branches(&self) -> Result<Vec<String>> {
         super::local_git::list_branches(&self.cli).await
@@ -3766,7 +3923,7 @@ impl Backend for GlabBackend {
                     super::encode_path_segment(name),
                 )
             }
-            WebTarget::Job { web_url } => web_url.to_string(),
+            WebTarget::Job { web_url } | WebTarget::Snippet { web_url } => web_url.to_string(),
         };
         self.cli.open_url(&url, label).await
     }
@@ -3787,6 +3944,19 @@ pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
         Scope::Repository(_) => Capabilities::all(),
         Scope::Group(_) => Capabilities::LIST_MILESTONES,
+    }
+}
+
+/// The REST path of `snippet`: a project snippet is addressed through its
+/// repository.
+fn snippet_endpoint(snippet: &Snippet) -> String {
+    match &snippet.project_path {
+        Some(project) => format!(
+            "/projects/{}/snippets/{}",
+            GlabBackend::encode_path(project),
+            snippet.id
+        ),
+        None => format!("/snippets/{}", snippet.id),
     }
 }
 

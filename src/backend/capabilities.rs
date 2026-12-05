@@ -20,6 +20,9 @@
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
 //! * `MANAGE_RUNNERS` (pause, resume, rename) is GitLab repository scope only.
+//! * The Snippets tab takes no listing flag: personal snippets and gists belong
+//!   to the user, so they list in every scope. `PROJECT_SNIPPETS` (the `P` key)
+//!   is GitLab repository scope only: GitHub has no project snippets.
 //! * Backend methods still return `Err` outside their capabilities, so a new
 //!   capability check goes through the table, never a host or scope test at the
 //!   call site.
@@ -39,5 +42,7 @@ bitflags::bitflags! {
         const LIST_BRANCHES = 1 << 5;
         /// Environments and their deployments.
         const LIST_ENVIRONMENTS = 1 << 6;
+        /// A repository's own snippets, next to the user's personal ones.
+        const PROJECT_SNIPPETS = 1 << 7;
     }
 }

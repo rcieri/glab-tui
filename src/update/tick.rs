@@ -35,6 +35,7 @@ fn dispatch_debounced_fetches(app: &mut App, tx: &UnboundedSender<Event>, fx: &m
     fetch::dispatch_pending_mr_related_issues_fetch(fx, &client, app, tx);
     fetch::dispatch_inspected_pr_stack_fetch(fx, &client, app, tx);
     fetch::dispatch_inspected_todo_detail_fetch(fx, &client, app, tx);
+    fetch::dispatch_due_snippet_read(fx, app, tx);
 }
 
 fn poll_followed_job_trace(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {

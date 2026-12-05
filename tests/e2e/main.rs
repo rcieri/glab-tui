@@ -33,6 +33,7 @@ mod review_threads;
 mod runners;
 mod scenarios;
 mod secondary_tabs;
+mod snippets;
 mod stacked_prs;
 mod state_filter;
 mod tabs;

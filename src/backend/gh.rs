@@ -3,7 +3,7 @@ use super::cli_runner::CliRunner;
 use super::local_git::{has_commit, is_object_id, run_git_command};
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, SnippetOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
@@ -23,6 +23,10 @@ use crate::domain::pipelines::{CommitSummary, Job, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
+use crate::domain::snippets::{
+    MAX_SNIPPET_FILE_BYTES, NewSnippet, Snippet, SnippetFileContent, SnippetSource,
+    SnippetVisibility, parse_gist_list,
+};
 use crate::domain::state_query::StateQuery;
 use crate::event::Event;
 use crate::scope::Scope;
@@ -4327,6 +4331,119 @@ impl DeploymentOps for GhBackend {
 }
 
 #[async_trait]
+impl SnippetOps for GhBackend {
+    async fn list_snippets(
+        &self,
+        _scope: &Scope,
+        source: SnippetSource,
+        page_size: usize,
+        _per_request: usize,
+    ) -> Result<Vec<Snippet>> {
+        if source == SnippetSource::Project {
+            anyhow::bail!("GitHub has no project snippets");
+        }
+        let limit = page_size.to_string();
+        let listing = self
+            .cli
+            .run(&["gist", "list", "--limit", &limit], "Fetching Gists")
+            .await?;
+        Ok(parse_gist_list(&listing))
+    }
+
+    async fn read_snippet_file(
+        &self,
+        snippet: &Snippet,
+        file_index: usize,
+    ) -> Result<SnippetFileContent> {
+        let files = if snippet.files.is_empty() {
+            self.cli
+                .run(
+                    &["gist", "view", &snippet.id, "--files"],
+                    "Listing Gist Files",
+                )
+                .await?
+                .lines()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_string)
+                .collect()
+        } else {
+            snippet.files.clone()
+        };
+        let name = files
+            .get(file_index)
+            .with_context(|| format!("the gist has no file number {}", file_index + 1))?;
+        let captured = self
+            .cli
+            .run_capped(
+                &["gist", "view", &snippet.id, "--raw", "--filename", name],
+                "Reading Gist File",
+                MAX_SNIPPET_FILE_BYTES,
+            )
+            .await?;
+        SnippetFileContent::read(files, file_index, &captured.bytes, captured.is_truncated)
+    }
+
+    async fn update_snippet_file(
+        &self,
+        snippet: &Snippet,
+        file: &str,
+        content: &str,
+    ) -> Result<()> {
+        self.cli
+            .run_with_stdin(
+                &["gist", "edit", &snippet.id, "--filename", file, "-"],
+                content,
+                "Updating Gist File",
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn create_snippet(
+        &self,
+        _scope: &Scope,
+        source: SnippetSource,
+        new: &NewSnippet,
+    ) -> Result<()> {
+        if source == SnippetSource::Project {
+            anyhow::bail!("GitHub has no project snippets");
+        }
+        self.cli
+            .run_with_stdin(
+                &[
+                    "gist",
+                    "create",
+                    "--filename",
+                    &new.file_name,
+                    "--desc",
+                    &new.title,
+                    "-",
+                ],
+                &new.content,
+                "Creating Gist",
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn delete_snippet(&self, snippet: &Snippet) -> Result<()> {
+        self.cli
+            .run(&["gist", "delete", &snippet.id, "--yes"], "Deleting Gist")
+            .await
+            .map(|_| ())
+    }
+
+    async fn set_snippet_visibility(
+        &self,
+        _snippet: &Snippet,
+        _visibility: SnippetVisibility,
+    ) -> Result<()> {
+        anyhow::bail!("GitHub cannot change a gist's visibility")
+    }
+}
+
+#[async_trait]
 impl RepoOps for GhBackend {
     async fn list_local_branches(&self) -> Result<Vec<String>> {
         super::local_git::list_branches(&self.cli).await
@@ -4679,7 +4796,7 @@ impl Backend for GhBackend {
                 }
                 format!("https://github.com/{project}/settings/environments")
             }
-            WebTarget::Job { web_url } => web_url.to_string(),
+            WebTarget::Job { web_url } | WebTarget::Snippet { web_url } => web_url.to_string(),
         };
         self.cli.open_url(&url, label).await
     }
@@ -4698,7 +4815,9 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 /// GitHub's runner API cannot pause, resume or rename a runner anywhere.
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
-        Scope::Repository(_) => Capabilities::all() - Capabilities::MANAGE_RUNNERS,
+        Scope::Repository(_) => {
+            Capabilities::all() - Capabilities::MANAGE_RUNNERS - Capabilities::PROJECT_SNIPPETS
+        }
         Scope::Group(_) => Capabilities::LIST_PIPELINES,
     }
 }

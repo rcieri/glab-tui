@@ -24,6 +24,7 @@ pub mod local_checkout;
 pub mod notice;
 pub mod review_submit;
 pub mod scope;
+pub mod snippet_viewer;
 pub mod syntax;
 pub mod tab_fetches;
 pub mod templates;

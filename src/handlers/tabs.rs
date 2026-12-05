@@ -2761,6 +2761,9 @@ pub fn handle_active_tab_key(
         crate::app::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::app::Tab::Snippets => {
+            handled = crate::handlers::snippets::handle_key(app, key_event, tx, fx);
+        }
         crate::app::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -3109,7 +3112,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Snippets => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.next();
                             }
@@ -3156,7 +3160,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Snippets => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.previous();
                             }
@@ -3203,7 +3208,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Snippets => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.first();
                             }
@@ -3253,7 +3259,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Snippets => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.last();
                             }
@@ -5420,6 +5427,20 @@ pub(crate) mod tests {
             Action::TodosMarkAllAsRead => {
                 let mut app = App::default();
                 app.active_tab = Tab::Todos;
+                app
+            }
+            Action::SnippetsDeleteSnippet => {
+                let mut app = App::default();
+                app.active_tab = Tab::Snippets;
+                app.snippets.set_items(
+                    crate::domain::snippets::parse_gitlab_snippets(
+                        r#"[{"id": 1, "title": "notes", "visibility": "private",
+                             "files": [{"path": "notes.md"}]}]"#,
+                        None,
+                    )
+                    .expect("snippet fixture parses"),
+                );
+                app.sync_list_views();
                 app
             }
             other => panic!("no fixture for destructive action {other:?}"),

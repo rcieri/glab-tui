@@ -289,6 +289,9 @@ fn test_failed_comments_fetch_is_reported_in_the_panel_and_a_toast() {
     session
         .wait_for_screen_contains("Failed to load comments", 15000)
         .expect("a failed first fetch is reported");
+    session
+        .wait_for_screen_contains("Full details in the terminal log below", 5000)
+        .expect("the failure also raises a toast pointing at the terminal log");
     assert!(
         session
             .emulator
@@ -308,6 +311,10 @@ fn test_gitlab_issue_panel_lists_discussions_and_replies_through_the_api() {
     session
         .wait_for_screen_contains("Comments 3 · 0 unresolved", 15000)
         .expect("the issue's notes are listed, without the system note");
+    // A frame reaches the terminal top rows first, so wait for the last thread.
+    session
+        .wait_for_screen_contains("Linked the fix to the next milestone.", 5000)
+        .expect("every discussion is listed");
     let screen = session.emulator.get_text();
     assert!(
         row_of(&screen, "Can we reproduce this on main?")

@@ -22,7 +22,7 @@ The following channels require submissions or PRs to third-party repositories ou
 | **Homebrew Core** | `Homebrew/homebrew-core` | Requires meeting Homebrew's popularity/notability thresholds; builds from source tarball via `std_cargo_args` rather than prebuilt binaries. |
 | **Scoop Main** | `ScoopInstaller/Main` | Requires meeting Scoop Main's repository criteria; can reuse the `glab-tui-windows-amd64.zip` manifest pattern from `rcieri/scoop-glab-tui`. |
 | **AUR** | `aur.archlinux.org` (`glab-tui` / `glab-tui-bin`) | Submit a `PKGBUILD` (source build via `cargo build --release --locked` or binary install from `glab-tui-linux-amd64-ubuntu-22.04.tar.gz` / `musl.tar.gz`). |
-| **Nix / nixpkgs** | `NixOS/nixpkgs` | Package via `rustPlatform.buildRustPackage` (MSRV `1.88`, `Cargo.lock` committed in repo). |
+| **Nix / nixpkgs** | `NixOS/nixpkgs` | **Already packaged** at `pkgs/by-name/gl/glab-tui/package.nix` (`nix-update-script` enabled). |
 | **WinGet** | `microsoft/winget-pkgs` | Submit YAML manifests (`version`, `installer`, `defaultLocale`) pointing to `glab-tui-windows-amd64.zip` (`Portable` / `zip` installer type with `glab-tui.exe`). |
 | **Alpine Linux** | `alpinelinux/aports` | Submit an `APKBUILD` building from source with `cargo` (or packaging musl targets). |
 | **Chocolatey** | `community.chocolatey.org` | Submit a `.nuspec` + `chocolateyinstall.ps1` downloading `glab-tui-windows-amd64.zip` and its `.sha256`. |

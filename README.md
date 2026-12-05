@@ -32,6 +32,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
   - [Install script (Windows)](#install-script-windows)
   - [Docker](#docker)
   - [Homebrew](#homebrew)
+  - [Nix](#nix)
   - [Scoop (Windows)](#scoop-windows)
 - [Configuration](#configuration)
   - [Authentication](#authentication)
@@ -152,6 +153,7 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 | **cargo-binstall** | `cargo binstall glab-tui-crate` |
 | **GitHub Releases (Binaries)** | Manual / Self-update (`glab-tui -u`) |
 | **Homebrew** | `brew install rcieri/glab-tui/glab-tui` |
+| **Nix** | `nix profile install nixpkgs#glab-tui` |
 | **Scoop (Windows)** | `scoop install glab-tui` |
 | **Docker Container** | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
 
@@ -233,6 +235,20 @@ brew install glab-tui
 ```
 
 Installs the `glab-tui` binary on macOS (Intel and Apple Silicon) and Linux (x86_64 and ARM64) from the [homebrew-glab-tui](https://github.com/rcieri/homebrew-glab-tui) tap. Requires either `gh` or `glab` (only the CLI matching the repository hosting service you use is needed).
+
+### Nix
+
+```sh
+nix profile install nixpkgs#glab-tui
+```
+
+Or try it without installing:
+
+```sh
+nix run nixpkgs#glab-tui
+```
+
+Available in [nixpkgs](https://search.nixos.org/packages?query=glab-tui) (`pkgs.glab-tui`).
 
 ### Scoop (Windows)
 

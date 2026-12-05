@@ -44,6 +44,8 @@ Sleep 1.2s
 # Drill into Contributors, select a contributor to rescope queues & view activity
 Enter
 Sleep 800ms
+Type "jjjj"
+Sleep 800ms
 Enter
 Sleep 1.5s
 

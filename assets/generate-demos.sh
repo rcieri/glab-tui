@@ -18,7 +18,7 @@ generate() {
 mkdir -p "$ROOT/.glab-tui"
 
 generate "$ROOT/assets/demo-overview.tape"  "default"
-generate "$ROOT/assets/demo-dashboard.tape" "default" $'\n[dashboard]\nenabled = true\n'
+generate "$ROOT/assets/demo-dashboard.tape" "default" $'prefetch_tabs = false\n\n[dashboard]\nenabled = true\n'
 generate "$ROOT/assets/demo-search.tape"    "rose-pine-dawn"
 generate "$ROOT/assets/demo-selection.tape" "gruvbox"
 generate "$ROOT/assets/demo-preview.tape"   "nord"

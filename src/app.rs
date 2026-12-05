@@ -3633,6 +3633,7 @@ pub enum ModalKind {
 #[derive(Debug, Clone, Default)]
 pub struct ConfigureOverlay {
     pub focused_row: usize,
+    pub state: ListState,
     pub save_menu_open: bool,
     pub save_menu_selection: Option<SaveMenu>,
     pub editing_page_size: bool,

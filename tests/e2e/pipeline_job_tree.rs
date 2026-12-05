@@ -116,9 +116,11 @@ fn gitlab_jobs_are_listed_under_their_stage_in_pipeline_order() {
 fn gitlab_opens_on_the_first_failed_job_and_shows_its_log_tail() {
     let mut session = gitlab_staged_jobs(&[]);
 
-    session
-        .wait_for_screen_contains("UNIT-LOG-LINE", 15000)
-        .expect("the failed job's log tail is shown");
+    for drawn in ["UNIT-LOG-LINE", "Job #103", "unit log", "2 lines"] {
+        session
+            .wait_for_screen_contains(drawn, 15000)
+            .unwrap_or_else(|error| panic!("{drawn:?} is drawn: {error}"));
+    }
 
     let screen = session.emulator.get_text();
     assert!(
@@ -152,6 +154,12 @@ fn moving_the_cursor_loads_the_highlighted_jobs_log_tail() {
     session
         .wait_for_screen_contains("LINT-LOG-LINE", 15000)
         .expect("the next job's tail replaces it");
+    session
+        .wait_for_screen_contains("Job #104", 15000)
+        .expect("the next job is highlighted");
+    session
+        .wait_for_screen_without("UNIT-LOG-LINE", 15000)
+        .expect("the previous tail is gone");
     let screen = session.emulator.get_text();
     assert!(!screen.contains("UNIT-LOG-LINE"), "{screen}");
     assert!(screen.contains("Job #104"), "{screen}");
@@ -207,6 +215,9 @@ fn a_stage_folds_into_its_first_job_and_unfolds_again() {
     session
         .wait_for_screen_without("lint", 5000)
         .expect("the folded stage hides its other jobs");
+    session
+        .wait_for_screen_contains("2 jobs", 5000)
+        .expect("the folded stage counts them");
     let screen = session.emulator.get_text();
     assert!(
         screen.contains("2 jobs"),
@@ -234,6 +245,11 @@ fn every_stage_folds_and_unfolds_at_once() {
     session
         .wait_for_screen_without("compile", 5000)
         .expect("every stage is folded into one row");
+    for gone in ["lint", "prod"] {
+        session
+            .wait_for_screen_without(gone, 5000)
+            .unwrap_or_else(|error| panic!("{gone:?} is folded away: {error}"));
+    }
     let folded = session.emulator.get_text();
     assert!(
         !folded.contains("lint") && !folded.contains("prod"),
@@ -301,6 +317,11 @@ fn github_opens_on_the_first_failed_job_with_its_steps_and_log_tail() {
     session
         .wait_for_screen_contains("BUILD-LOG-LINE", 30000)
         .expect("the failed job's log tail is shown");
+    for drawn in ["Job #202", "Post cleanup", "lint"] {
+        session
+            .wait_for_screen_contains(drawn, 15000)
+            .unwrap_or_else(|error| panic!("{drawn:?} is drawn: {error}"));
+    }
 
     let screen = session.emulator.get_text();
     assert!(
@@ -337,6 +358,16 @@ fn github_moving_the_cursor_swaps_the_steps_and_the_log_tail() {
     session
         .wait_for_screen_contains("LINT-LOG-LINE", 15000)
         .expect("the passing job's log tail is shown");
+    for drawn in ["Checkout code", "Run linter"] {
+        session
+            .wait_for_screen_contains(drawn, 15000)
+            .unwrap_or_else(|error| panic!("{drawn:?} is drawn: {error}"));
+    }
+    for gone in ["Compile sources", "BUILD-LOG-LINE"] {
+        session
+            .wait_for_screen_without(gone, 15000)
+            .unwrap_or_else(|error| panic!("{gone:?} is gone: {error}"));
+    }
     let screen = session.emulator.get_text();
     assert!(
         screen.contains("Checkout code") && screen.contains("Run linter"),

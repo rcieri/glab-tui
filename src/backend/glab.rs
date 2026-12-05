@@ -2,14 +2,15 @@ use super::bounded_output::CapturedStdout;
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
-    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    Backend, Capabilities, CiOps, DeploymentOps, FileOps, IssueOps, MilestoneOps, MrOps,
+    MrStateMap, NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
+use crate::domain::files::{Artifact, ArtifactListing, ArtifactPipeline, SecureFile};
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
@@ -2702,6 +2703,132 @@ impl CiOps for GlabBackend {
         let args = Self::download_artifact_args(project, ref_name, job_name);
         let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         self.cli.run(&args_refs, "DOWNLOADING ARTIFACT").await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl FileOps for GlabBackend {
+    async fn list_secure_files(&self, project: &str, per_page: usize) -> Result<Vec<SecureFile>> {
+        let per_page = per_page.clamp(1, GITLAB_MAX_PER_PAGE).to_string();
+        let raw = self
+            .cli
+            .run(
+                &["securefile", "list", "-R", project, "--per-page", &per_page],
+                "Fetching Secure Files",
+            )
+            .await?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    async fn download_secure_file(&self, project: &str, file: &SecureFile) -> Result<()> {
+        if file.name.is_empty() || file.name == ".." || file.name.contains(['/', '\\']) {
+            anyhow::bail!(
+                "secure file {:?} is not a plain file name, so it is not saved",
+                file.name
+            );
+        }
+        let id = file.id.to_string();
+        let path = format!("./{}", file.name);
+        self.cli
+            .run(
+                &[
+                    "securefile",
+                    "download",
+                    "--id",
+                    &id,
+                    "--path",
+                    &path,
+                    "-R",
+                    project,
+                ],
+                "Downloading Secure File",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn list_pipeline_artifacts(
+        &self,
+        project: &str,
+        pipeline_id: u64,
+        per_page: usize,
+    ) -> Result<ArtifactListing> {
+        #[derive(Deserialize)]
+        struct GiJob {
+            id: u64,
+            name: String,
+            #[serde(default, rename = "ref")]
+            ref_name: Option<String>,
+            #[serde(default)]
+            created_at: Option<String>,
+            #[serde(default)]
+            artifacts_expire_at: Option<String>,
+            #[serde(default)]
+            artifacts: Option<Vec<GiArtifactFile>>,
+        }
+        #[derive(Deserialize)]
+        struct GiArtifactFile {
+            file_type: String,
+            #[serde(default)]
+            size: Option<u64>,
+            #[serde(default)]
+            filename: Option<String>,
+        }
+        let encoded = Self::encode_path(project);
+        let per_page = per_page.clamp(1, GITLAB_MAX_PER_PAGE);
+        let endpoint =
+            format!("/projects/{encoded}/pipelines/{pipeline_id}/jobs?per_page={per_page}");
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Artifacts")
+            .await?;
+        let jobs: Vec<GiJob> = serde_json::from_str(&raw)?;
+        let ref_name = jobs.iter().find_map(|job| job.ref_name.clone());
+        let created_at = jobs.iter().filter_map(|job| job.created_at.clone()).min();
+        let artifacts = jobs
+            .into_iter()
+            .filter_map(|job| {
+                let archive = job
+                    .artifacts
+                    .into_iter()
+                    .flatten()
+                    .find(|file| file.file_type == "archive")?;
+                Some(Artifact {
+                    id: job.id,
+                    job_name: job.name,
+                    name: archive
+                        .filename
+                        .unwrap_or_else(|| "artifacts.zip".to_string()),
+                    size_bytes: archive.size.unwrap_or_default(),
+                    expires_at: job.artifacts_expire_at,
+                    is_expired: false,
+                })
+            })
+            .collect();
+        Ok(ArtifactListing {
+            ref_name,
+            created_at,
+            artifacts,
+        })
+    }
+
+    async fn download_pipeline_artifact(
+        &self,
+        project: &str,
+        pipeline: &ArtifactPipeline,
+        artifact: &Artifact,
+    ) -> Result<()> {
+        self.download_artifact(project, &pipeline.ref_name, &artifact.job_name)
+            .await
+    }
+
+    async fn keep_artifact(&self, project: &str, artifact: &Artifact) -> Result<()> {
+        let encoded = Self::encode_path(project);
+        let endpoint = format!("/projects/{encoded}/jobs/{}/artifacts/keep", artifact.id);
+        self.cli
+            .raw_api(&endpoint, "POST", None, "Keeping Artifact")
+            .await?;
         Ok(())
     }
 }

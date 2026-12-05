@@ -80,11 +80,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Files,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -96,6 +97,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Files,
         Tab::Terminal,
     ];
 
@@ -112,6 +114,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Files => "files",
             Tab::Terminal => "terminal",
         }
     }
@@ -133,6 +136,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Files
             | Tab::Terminal => false,
         }
     }
@@ -147,6 +151,7 @@ impl Tab {
             Tab::Milestones => Capabilities::LIST_MILESTONES,
             Tab::Branches => Capabilities::LIST_BRANCHES,
             Tab::Environments => Capabilities::LIST_ENVIRONMENTS,
+            Tab::Files => Capabilities::LIST_FILES,
             Tab::Issues
             | Tab::MergeRequests
             | Tab::Jobs
@@ -199,6 +204,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "files" => Some(Tab::Files),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -235,6 +241,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Files => format!("{} Files", icons.tab_files),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -312,6 +319,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => column_labels::<BranchColumn>(kind),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind),
+            Tab::Files => crate::files_tab::column_labels(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -366,6 +374,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => default_column_labels::<BranchColumn>(kind),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
+            Tab::Files => crate::files_tab::default_column_labels(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -651,6 +660,8 @@ pub enum SelectorPurpose {
     StackEntries,
     LinkedIssues,
     PipelineSelect,
+    /// The pipeline whose artifacts the Files tab lists.
+    ArtifactPipeline,
     CommentChoice {
         mr_iid: u64,
     },
@@ -4782,6 +4793,7 @@ pub struct App {
     pub dashboard: crate::dashboard::DashboardState,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub files: crate::files_tab::FilesTab,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -4953,6 +4965,7 @@ impl App {
             dashboard: crate::dashboard::DashboardState::default(),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            files: crate::files_tab::FilesTab::default(),
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5460,6 +5473,7 @@ impl App {
         self.pipelines.state.select(Some(0));
         self.runners.reset_cursor();
         self.releases.reset_cursor();
+        self.files.reset();
         self.todos.state.select(Some(0));
         self.milestones.state.select(Some(0));
         self.branches.reset_cursor();
@@ -6840,11 +6854,15 @@ impl App {
         if !tab.is_listable_with(capabilities) {
             return UNLISTED_TAB_ACTIONS.contains(&action);
         }
-        let edits_runner = matches!(
-            action,
-            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription
-        );
-        !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
+        let needs = match action {
+            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription => {
+                Capabilities::MANAGE_RUNNERS
+            }
+            Action::FilesKeepArtifact => Capabilities::KEEP_ARTIFACTS,
+            Action::FilesSwitchSection => Capabilities::SECURE_FILES,
+            _ => Capabilities::empty(),
+        };
+        capabilities.contains(needs)
     }
 
     /// Table state of a tab not yet backed by a `ListTab`.
@@ -6861,6 +6879,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Files
             | Tab::Terminal => None,
         }
     }
@@ -6875,6 +6894,7 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Files => Some(self.files.focused_list_mut()),
             _ => None,
         }
     }
@@ -6886,6 +6906,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Files => Some(&self.files.secure_files),
             _ => None,
         }
     }
@@ -6925,6 +6946,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut files,
             ref search_query,
             ref enabled_columns,
             ref column_order,
@@ -6952,6 +6974,10 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Files => {
+                files.secure_files.refresh(inputs);
+                files.artifacts.refresh(inputs);
+            }
             _ => {}
         }
     }
@@ -7024,6 +7050,7 @@ impl App {
             Tab::Milestones => !self.milestones.items.is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Files => self.files.has_rows(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7500,6 +7527,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Files => &self.config.files,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -7561,6 +7589,7 @@ impl App {
     pub fn tick(&mut self) {
         let open_request = self.open_modal_request();
         self.notices.expire(std::time::Instant::now(), open_request);
+        self.files.advance_download_animation();
     }
 
     pub fn unresolved_threads_count(&self) -> usize {
@@ -9538,6 +9567,9 @@ impl App {
 
     pub fn collect_unique_column_values(&self, tab: Tab, col: &str) -> Vec<String> {
         use std::collections::BTreeSet;
+        if tab == Tab::Files {
+            return self.files.distinct_filter_values(col, self.kind());
+        }
         if let Some(list) = self.list_navigation(tab) {
             return list.distinct_filter_values(col, self.kind());
         }
@@ -9616,6 +9648,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Files
             | Tab::Terminal => {}
         }
         values.into_iter().collect()
@@ -9976,6 +10009,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Files
             | Tab::Terminal => {}
         }
         self.rebuild_group_map();
@@ -9995,6 +10029,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Files => &mut cfg.files,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);

@@ -74,6 +74,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Milestones** — progress bar column, inline editing, and milestone issue caching
 - **Branches** — browse branches with commit details, ahead/behind status, and default/protected markers; switch/checkout (`C`), create MR/PR from branch (`m`), visual and bulk selection (`Space`, `v`, `Ctrl+a`), create and bulk delete branches inline
 - **Environments & Deployments** — browse environments and their deployment status, walk an environment's deployment history with `Enter`, inspect each deployment's commit, deployer, job and notes, roll back with `R`, stop an environment with `d` and copy its URL with `y`
+- **Files**: project secure files (GitLab) above the artifacts of one pipeline, the checked-out branch's newest by default (`p` picks another). `d` queues downloads into the current directory with their state on the row, `K` keeps a GitLab artifact past its expiry, and anything expiring within 7 days is highlighted
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
 - **Real label colors** — the Labels column renders each label with its actual color from the API (`glab label list` / `gh label list`), falling back to the theme palette for light GitHub-style background-fill colors; toggle with `fetch_label_colors` in `config.toml`
 - **Columns Config Modal** — press `Tab` / `,` to open a centered popup overlay to toggle column visibility (`Space`), reorder columns (`J`/`K`), group by any column, set sort order, page size and theme, and arrange the tabs and panes for every tab
@@ -284,7 +285,7 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # appearance = "light"   # dark | light
 
 # Tab to open on launch. Valid: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, files, terminal. Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -497,7 +498,7 @@ glab-tui --tab pipelines
 | `-g`, `--group` | `group` | Launch glab-tui for a GitLab group or GitHub organization context |
 | `-d`, `--dir` | `/path/to/dir` | Launch glab-tui in a custom repository directory |
 | `-c`, `--config` | `/path/to/config.toml` | Use this config file instead of `~/.config/glab-tui/config.toml` (a repo-local `.glab-tui/config.toml` still applies on top); `Save View → Global` rewrites that file without its comments |
-| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
+| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|files\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
 | `-u`, `--update` | | Check for and install updates |
 | `-h`, `--help` | | Print usage help details |
 | `-V`, `--version` | | Print version information |
@@ -555,7 +556,7 @@ glab-tui review resolve 42 --thread <id> [--unresolve]         # GitLab only
 
 ## Filtering, Grouping & Columns
 
-Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Milestones, Branches, Environments) can be tailored with column visibility, value-based filters, grouping, and sort order — all from a single **Configure View** popup.
+Every table tab (Issues, MRs/PRs, Pipelines, Jobs, Runners, Releases, Todos, Milestones, Branches, Environments, Files) can be tailored with column visibility, value-based filters, grouping, and sort order — all from a single **Configure View** popup.
 
 ### Column configuration & value-based filtering
 
@@ -927,6 +928,25 @@ Select items with `Space`, or with `v` and the cursor (yazi-style), then press `
 | `Ctrl+a` | Select all visible branches | `select_all` |
 | `y` | Copy selected branch name | `copy_branch` |
 | `o` | Open branch in browser | `open_in_browser` |
+
+---
+
+### Files tab
+
+Secure files and build artifacts without leaving the terminal. On GitLab the top table lists the project's secure files (`glab securefile list`: name, shortened SHA256, expiry and upload age), the bottom one the archives of one pipeline's jobs (`artifacts` of `GET /projects/:id/pipelines/:id/jobs`). On GitHub there are no secure files, so only the artifacts of one workflow run are listed (`GET /repos/{owner}/{repo}/actions/runs/{run}/artifacts`). The pipeline is the newest one of the checked-out branch (including a GitLab merge request pipeline), and `p` picks another one, which later refreshes keep. The Files tab is available in repository scope only.
+
+`d` queues the highlighted row. Downloads run one at a time into the directory glab-tui was started in, and each row shows where its download stands in its Expires cell: `queued`, a sweeping bar while it runs (the CLIs report no progress, so there is no percentage), `saved` or `failed` (the toast and the Terminal tab hold the reason). GitLab artifacts come from `glab job artifact <ref> <job>`, which serves the newest successful job of the pipeline's ref, GitHub artifacts from `gh run download <run> -n <name>` (into a directory named after the artifact), secure files from `glab securefile download --id <id> --path ./<name>`.
+
+An expiry within 7 days is drawn in the warning color, and an expired one in red. `K` keeps a GitLab artifact past its expiry (`POST /projects/:id/jobs/:job/artifacts/keep`). GitHub offers no way to keep an artifact, and its expired artifacts stay listed but cannot be downloaded. GitLab report artifacts (JUnit, coverage and the like) are not listed: the CLI downloads a job's archive only.
+
+> Remappable via `[keybindings.files]` in `config.toml`.
+
+| Key | Action | Config |
+|---|---|---|
+| `d` | Download the highlighted file or artifact into the current directory (queued) | `download` |
+| `K` | Keep the highlighted artifact past its expiry. GitLab only | `keep_artifact` |
+| `p` | Pick the pipeline whose artifacts are listed | `pick_pipeline` |
+| `J` | Move between the secure files and the artifacts. GitLab only | `switch_section` |
 
 ---
 

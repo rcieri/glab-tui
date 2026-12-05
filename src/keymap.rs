@@ -61,6 +61,7 @@ pub fn tab_table(tab: Tab) -> &'static str {
         Tab::Milestones => "milestones",
         Tab::Branches => "branches",
         Tab::Environments => "environments",
+        Tab::Files => "files",
         Tab::Terminal => "terminal",
     }
 }
@@ -182,6 +183,7 @@ const TODOS: KeyContext = KeyContext::Tab(Tab::Todos);
 const MILESTONES: KeyContext = KeyContext::Tab(Tab::Milestones);
 const BRANCHES: KeyContext = KeyContext::Tab(Tab::Branches);
 const ENVIRONMENTS: KeyContext = KeyContext::Tab(Tab::Environments);
+const FILES: KeyContext = KeyContext::Tab(Tab::Files);
 const TERMINAL: KeyContext = KeyContext::Tab(Tab::Terminal);
 const DASHBOARD: KeyContext = KeyContext::Tab(Tab::Dashboard);
 
@@ -344,6 +346,11 @@ registry! {
     EnvironmentsStopEnvironment => ActionSpec::new(ENVIRONMENTS, "stop_environment", &["d"], "Stop environment").destructive();
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
+
+    FilesDownload => ActionSpec::new(FILES, "download", &["d"], "Download the highlighted file or artifact into the current directory (queued)");
+    FilesKeepArtifact => ActionSpec::new(FILES, "keep_artifact", &["K"], "Keep the highlighted artifact past its expiry").only(Support::GitLab);
+    FilesPickPipeline => ActionSpec::new(FILES, "pick_pipeline", &["p"], "Pick the pipeline whose artifacts are listed");
+    FilesSwitchSection => ActionSpec::new(FILES, "switch_section", &["J"], "Move between secure files and artifacts").only(Support::GitLab);
 
     TerminalToggleWrap => ActionSpec::new(TERMINAL, "toggle_wrap", &["w"], "Toggle terminal line wrapping");
     TerminalClearLog => ActionSpec::new(TERMINAL, "clear_log", &["C"], "Clear the terminal log");

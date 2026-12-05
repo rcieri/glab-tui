@@ -1,6 +1,7 @@
 pub mod compaction;
 pub mod dashboard;
 mod diff;
+mod files;
 pub(crate) mod form;
 mod helpers;
 pub(crate) mod inspector;
@@ -703,6 +704,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 detail_rect,
                 main_block.clone(),
             ),
+            Tab::Files => {
+                files::render_tab_files(f, ctx, app, content_area, detail_rect, main_block.clone())
+            }
             Tab::Terminal => tabs::render_tab_terminal(f, ctx, app, content_area),
             Tab::Dashboard => {
                 dashboard::render_tab_dashboard(f, ctx, app, content_area, main_block.clone());

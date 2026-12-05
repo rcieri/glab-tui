@@ -31,6 +31,89 @@
         ],
         "type": "object"
       },
+      "artifact": {
+        "additionalProperties": false,
+        "properties": {
+          "archive_download_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "size_in_bytes": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "workflow_run": {
+            "additionalProperties": false,
+            "properties": {
+              "head_branch": {
+                "type": "string"
+              },
+              "head_repository_id": {
+                "type": "integer"
+              },
+              "head_sha": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "repository_id": {
+                "type": "integer"
+              }
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "created_at",
+          "expired",
+          "expires_at",
+          "id",
+          "name",
+          "size_in_bytes"
+        ],
+        "type": "object"
+      },
       "branch-with-protection": {
         "additionalProperties": false,
         "properties": {
@@ -3735,6 +3818,99 @@
         },
         "x-read-at": [
           "GhBackend::list_pipelines, parse_github_actions_runs"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts": {
+      "get": {
+        "operationId": "ActionsListWorkflowRunArtifacts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "direction",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "artifacts": {
+                      "items": {
+                        "$ref": "#/components/schemas/artifact"
+                      },
+                      "type": "array"
+                    },
+                    "total_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "artifacts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_pipeline_artifacts, GhArtifacts/GhArtifact"
         ]
       }
     },

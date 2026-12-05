@@ -9,6 +9,7 @@
 
 pub mod branches;
 pub mod environments;
+pub mod files;
 pub mod jobs;
 pub mod releases;
 pub mod runners;
@@ -350,10 +351,23 @@ impl<C: ColumnDef> ListTab<C> {
     }
 
     pub fn render(&mut self, f: &mut Frame, area: Rect, table: TableContext<'_, C::Row>) {
+        self.render_with_cursor(f, area, table, true);
+    }
+
+    /// `render`, drawing the cursor row like any other when `show_cursor` is
+    /// false: for a table that shares its tab with a focused one.
+    pub fn render_with_cursor(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        table: TableContext<'_, C::Row>,
+        show_cursor: bool,
+    ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
+        let cursor_pos = self.cursor_pos.filter(|_| show_cursor);
         let rows = self.view.iter().enumerate().map(|(pos, &idx)| {
-            let is_highlighted = self.cursor_pos == Some(pos);
+            let is_highlighted = cursor_pos == Some(pos);
             let row_style = if is_highlighted {
                 table.highlight_style
             } else {
@@ -410,7 +424,7 @@ impl<C: ColumnDef> ListTab<C> {
             .block(table.block)
             .row_highlight_style(Style::default())
             .highlight_symbol(format!(" {} ", table.icons.highlight_arrow));
-        self.table_state.select(self.cursor_pos);
+        self.table_state.select(cursor_pos);
         f.render_stateful_widget(widget, area, &mut self.table_state);
     }
 }

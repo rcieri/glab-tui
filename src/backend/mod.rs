@@ -14,6 +14,7 @@ pub use capabilities::Capabilities;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
+use crate::domain::files::{Artifact, ArtifactListing, ArtifactPipeline, SecureFile};
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::milestones::Milestone;
@@ -260,6 +261,7 @@ pub trait Backend:
     + ReviewOps
     + CiOps
     + DeploymentOps
+    + FileOps
     + RunnerOps
     + ReleaseOps
     + MilestoneOps
@@ -748,6 +750,31 @@ pub trait CiOps: Send + Sync {
         workflow_file: &str,
     ) -> Result<()>;
     async fn download_artifact(&self, project: &str, ref_name: &str, job_name: &str) -> Result<()>;
+}
+
+/// Secure files and pipeline artifacts, the Files tab. Downloads land in the
+/// current directory.
+#[async_trait]
+pub trait FileOps: Send + Sync {
+    /// The project's secure files. Needs `Capabilities::SECURE_FILES`.
+    async fn list_secure_files(&self, project: &str, per_page: usize) -> Result<Vec<SecureFile>>;
+    async fn download_secure_file(&self, project: &str, file: &SecureFile) -> Result<()>;
+    /// The downloadable archives of pipeline `pipeline_id`, with the ref and
+    /// start time the host reports for it.
+    async fn list_pipeline_artifacts(
+        &self,
+        project: &str,
+        pipeline_id: u64,
+        per_page: usize,
+    ) -> Result<ArtifactListing>;
+    async fn download_pipeline_artifact(
+        &self,
+        project: &str,
+        pipeline: &ArtifactPipeline,
+        artifact: &Artifact,
+    ) -> Result<()>;
+    /// Exempts the artifact from its expiry. Needs `Capabilities::KEEP_ARTIFACTS`.
+    async fn keep_artifact(&self, project: &str, artifact: &Artifact) -> Result<()>;
 }
 
 #[async_trait]

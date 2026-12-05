@@ -6240,6 +6240,49 @@
         ]
       }
     },
+    "/api/v4/projects/{id}/jobs/{job_id}/artifacts/keep": {
+      "post": {
+        "operationId": "PostApiV4ProjectsIdJobsJobIdArtifactsKeep",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::keep_artifact (response not parsed)"
+        ]
+      }
+    },
     "/api/v4/projects/{id}/jobs/{job_id}/play": {
       "post": {
         "operationId": "PostApiV4ProjectsIdJobsJobIdPlay",
@@ -7417,6 +7460,7 @@
         },
         "x-read-at": [
           "GlabBackend::list_pipeline_jobs, GiJob",
+          "GlabBackend::list_pipeline_artifacts, GiJob (id, name, ref, created_at, artifacts_expire_at, archive size and filename)",
           "GlabBackend::retry_failed_jobs, FailedJob, scope[]=failed, reads id only"
         ]
       }

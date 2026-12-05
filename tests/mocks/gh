@@ -109,6 +109,16 @@ elif [[ "$*" == "auth status"* ]]; then
         exit 1
     fi
     exit 0
+elif [[ "$*" == "run download "* ]]; then
+    # Saves the artifact in a directory named after it, like the real CLI
+    # does in the directory glab-tui runs in.
+    while [[ $# -gt 0 ]]; do
+        [[ "$1" == "-n" ]] && name="$2"
+        shift
+    done
+    mkdir -p "$name"
+    echo "mock artifact" > "$name/content.txt"
+    exit 0
 elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* ]]; then
     # Mutations whose output glab-tui does not read.
     exit 0
@@ -337,6 +347,9 @@ if [[ "$*" == *"api"* ]]; then
         cat "$FIXTURES_DIR/gh_environments.json"
     elif [[ "$*" == *"/deployments"* ]]; then
         cat "$FIXTURES_DIR/gh_deployments.json"
+    elif [[ "$*" == *"/actions/runs/"*"/artifacts"* ]]; then
+        # Must precede /actions/runs: an artifacts URL contains it.
+        cat "$FIXTURES_DIR/gh_run_artifacts.json"
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
         cat "$FIXTURES_DIR/gh_workflow_runs.json"
     elif [[ "$*" == *"/runners"* ]] || [[ "$*" == *"/actions/runners"* ]]; then

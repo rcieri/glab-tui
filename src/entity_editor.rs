@@ -843,6 +843,122 @@ pub fn build_runner_document(
     }
 }
 
+/// The tone a file's or artifact's expiry is drawn in, `None` for one that
+/// is not close.
+fn expiry_tone(expiry: crate::domain::files::Expiry) -> Option<crate::app::FieldTone> {
+    match expiry {
+        crate::domain::files::Expiry::Expired => Some(crate::app::FieldTone::Red),
+        expiry if expiry.is_soon() => Some(crate::app::FieldTone::Yellow),
+        _ => None,
+    }
+}
+
+fn expiry_field(
+    label: &str,
+    text: String,
+    expiry: crate::domain::files::Expiry,
+) -> crate::app::Field {
+    match expiry_tone(expiry) {
+        Some(tone) => crate::app::Field::read_only_toned(label, text, tone),
+        None => crate::app::Field::read_only(label, text),
+    }
+}
+
+pub fn build_secure_file_document(
+    file: &crate::domain::files::SecureFile,
+    keys: &crate::keymap::Keymap,
+) -> crate::app::EntityDocument {
+    use crate::domain::files::expiry_date;
+    use crate::keymap::Action;
+    let now = chrono::Utc::now();
+    let fields = vec![
+        crate::app::Field::read_only("Name", file.name.clone()),
+        crate::app::Field::read_only("ID", format!("#{}", file.id)),
+        crate::app::Field::read_only("SHA256", file.checksum.clone()),
+        expiry_field(
+            "Expires",
+            expiry_date(file.expires_at.as_deref()),
+            file.expiry(now),
+        ),
+        crate::app::Field::read_only(
+            "Uploaded",
+            file.created_at
+                .as_deref()
+                .map_or_else(|| "--".to_string(), crate::utils::format::time_ago),
+        ),
+    ];
+    crate::app::EntityDocument {
+        title: format!("Secure file {}", file.name),
+        fields,
+        content: crate::app::InspectorContent::Markdown(format!(
+            "Injected into CI jobs, never shown here.\n\n- `{}` downloads it into the current directory",
+            keys.display(Action::FilesDownload)
+        )),
+    }
+}
+
+pub fn build_artifact_document(
+    artifact: &crate::domain::files::Artifact,
+    pipeline: Option<&crate::domain::files::ArtifactPipeline>,
+    keys: &crate::keymap::Keymap,
+    is_github: bool,
+) -> crate::app::EntityDocument {
+    use crate::keymap::Action;
+    let expiry = artifact.expiry(chrono::Utc::now());
+    let mut fields = vec![crate::app::Field::read_only("Name", artifact.name.clone())];
+    if !artifact.job_name.is_empty() {
+        fields.push(crate::app::Field::read_only(
+            "Job",
+            artifact.job_name.clone(),
+        ));
+    }
+    fields.push(crate::app::Field::read_only(
+        "Size",
+        crate::domain::files::format_size(artifact.size_bytes),
+    ));
+    fields.push(expiry_field(
+        "Expires",
+        match &artifact.expires_at {
+            Some(at) if !artifact.is_expired => {
+                format!(
+                    "{} ({})",
+                    crate::domain::files::expiry_date(Some(at)),
+                    expiry.label()
+                )
+            }
+            _ => expiry.label(),
+        },
+        expiry,
+    ));
+    if let Some(pipeline) = pipeline {
+        fields.push(crate::app::Field::read_only(
+            "Pipeline",
+            format!("#{}", pipeline.id),
+        ));
+        if !pipeline.ref_name.is_empty() {
+            fields.push(crate::app::Field::read_only(
+                "Ref",
+                pipeline.ref_name.clone(),
+            ));
+        }
+    }
+    let mut action_lines = vec![format!(
+        "- `{}` downloads it into the current directory",
+        keys.display(Action::FilesDownload)
+    )];
+    if !is_github {
+        action_lines.push(format!(
+            "- `{}` keeps it past its expiry",
+            keys.display(Action::FilesKeepArtifact)
+        ));
+    }
+    crate::app::EntityDocument {
+        title: format!("Artifact {}", artifact.name),
+        fields,
+        content: crate::app::InspectorContent::Markdown(action_lines.join("\n")),
+    }
+}
+
 pub fn build_todo_document(
     todo: &crate::domain::notifications::Notification,
     kind: crate::backend::BackendKind,

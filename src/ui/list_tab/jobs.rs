@@ -2,15 +2,15 @@ use std::borrow::Cow;
 
 use ratatui::layout::{Alignment, Constraint};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Span;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Cell;
 
-use super::{CellContext, ColumnDef, Row, SortKey, cell_filter_values};
+use super::{CellContext, ColumnDef, GroupHeader, Row, SortKey, cell_filter_values};
 use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};
 use crate::domain::pipelines::{Job, status_display};
 use crate::ui::helpers::render_fuzzy_cell;
-use crate::utils::format::truncate;
+use crate::utils::format::{sanitize_untrusted, truncate};
 
 const RUNNER_MAX_CHARS: usize = 20;
 const NEEDS_MAX_CHARS: usize = 25;
@@ -36,9 +36,13 @@ pub enum JobColumn {
     Duration,
 }
 
-/// The status cell's text, foreground and badge background. The text is
-/// the word the Status filter matches.
-fn status_badge(status: &str, theme: &Theme, icons: &Icons) -> (String, Color, Color) {
+/// The status word, its icon, foreground and badge background. The word is
+/// what the Status filter matches.
+pub(crate) fn status_glyph<'a>(
+    status: &'a str,
+    theme: &Theme,
+    icons: &'a Icons,
+) -> (&'a str, &'a str, Color, Color) {
     let word = status_display(status);
     let (icon, fg, bg) = match word {
         "SUCCESS" => (&icons.status_success, theme.green, theme.green_bg),
@@ -50,10 +54,16 @@ fn status_badge(status: &str, theme: &Theme, icons: &Icons) -> (String, Color, C
         "MANUAL" => (&icons.status_manual, theme.text_muted, theme.inactive_bg),
         _ => (&icons.status_unknown, theme.text_muted, theme.inactive_bg),
     };
+    (word, icon, fg, bg)
+}
+
+/// The status cell's text, foreground and badge background.
+fn status_badge(status: &str, theme: &Theme, icons: &Icons) -> (String, Color, Color) {
+    let (word, icon, fg, bg) = status_glyph(status, theme, icons);
     (format!("{icon} {word}"), fg, bg)
 }
 
-fn duration_text(seconds: u64) -> String {
+pub(crate) fn duration_text(seconds: u64) -> String {
     format!("{}m {}s", seconds / 60, seconds % 60)
 }
 
@@ -168,6 +178,72 @@ impl ColumnDef for JobColumn {
         }
     }
 
+    fn group_of(row: &Job) -> Option<&str> {
+        Some(row.stage()).filter(|stage| !stage.is_empty())
+    }
+
+    fn group_label_column() -> Option<Self> {
+        Some(Self::Name)
+    }
+
+    fn group_cell(self, group: &GroupHeader<'_, Job>, ctx: &CellContext) -> Cell<'static> {
+        if group.name.is_empty() {
+            return Cell::from("");
+        }
+        let theme = ctx.theme;
+        let icon = if group.is_folded {
+            &ctx.icons.folder_collapsed
+        } else {
+            &ctx.icons.folder_expanded
+        };
+        let mut spans = vec![Span::styled(
+            format!("{icon} {}", sanitize_untrusted(group.name)),
+            Style::default().fg(theme.blue).add_modifier(Modifier::BOLD),
+        )];
+        if group.is_folded {
+            let failed = group.rows.iter().filter(|job| job.is_failed()).count();
+            spans.push(Span::styled(
+                format!("  {} jobs", group.rows.len()),
+                Style::default().fg(theme.text_muted),
+            ));
+            if failed > 0 {
+                spans.push(Span::styled(
+                    format!("  {} {failed}", ctx.icons.status_failed),
+                    Style::default().fg(theme.red),
+                ));
+            }
+        }
+        Cell::from(Line::from(spans))
+    }
+
+    fn detail_line_count(row: &Job) -> usize {
+        row.steps.len()
+    }
+
+    fn detail_cell(self, row: &Job, index: usize, ctx: &CellContext) -> Cell<'static> {
+        let Some(step) = row.steps.get(index) else {
+            return Cell::from("");
+        };
+        let theme = ctx.theme;
+        match self {
+            Self::Name => {
+                let (_, icon, fg, _) = status_glyph(&step.status, theme, ctx.icons);
+                Cell::from(Line::from(vec![
+                    Span::styled(format!("  {icon} "), Style::default().fg(fg)),
+                    Span::styled(
+                        sanitize_untrusted(&step.name).into_owned(),
+                        Style::default().fg(theme.text_muted),
+                    ),
+                ]))
+            }
+            Self::Duration => Cell::from(Span::styled(
+                step.duration_seconds.map_or(String::new(), duration_text),
+                Style::default().fg(theme.text_muted),
+            )),
+            _ => Cell::from(""),
+        }
+    }
+
     fn cell(self, row: &Job, ctx: &CellContext) -> Cell<'static> {
         let theme = ctx.theme;
         let fuzzy = |text: &str, style: Style, alignment: Alignment| {
@@ -248,7 +324,7 @@ impl ColumnDef for JobColumn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::list_tab::{ListTab, ViewInputs};
+    use crate::ui::list_tab::{ListNavigation, ListTab, ViewInputs};
 
     fn job(json: serde_json::Value) -> Job {
         serde_json::from_value(json).expect("job fixture")
@@ -405,5 +481,128 @@ mod tests {
             list.distinct_filter_values("Duration", BackendKind::GitLab),
             ["125", "600"]
         );
+    }
+
+    /// Jobs of two stages, `build` (ids 1, 2) then `test` (ids 3, 4), refreshed
+    /// with `query` and `sort`.
+    fn staged_view(query: &str, sort: Option<(&str, bool)>) -> ListTab<JobColumn> {
+        let mut list = ListTab::default();
+        list.set_items(
+            [(1u64, "build"), (2, "build"), (3, "test"), (4, "test")]
+                .into_iter()
+                .map(|(id, stage)| {
+                    job(
+                        serde_json::json!({"id": id, "status": "success", "stage": stage,
+                        "name": format!("job{id}")}),
+                    )
+                })
+                .collect(),
+        );
+        refresh_staged(&mut list, query, sort);
+        list
+    }
+
+    fn refresh_staged(list: &mut ListTab<JobColumn>, query: &str, sort: Option<(&str, bool)>) {
+        list.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
+            query,
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            sort,
+        });
+    }
+
+    fn cursor_job(list: &ListTab<JobColumn>) -> Option<u64> {
+        list.cursor_row().map(|job| job.id())
+    }
+
+    #[test]
+    fn folding_a_stage_leaves_its_first_job_under_the_cursor() {
+        let mut list = staged_view("", None);
+        list.select(&2);
+        refresh_staged(&mut list, "", None);
+
+        assert!(list.toggle_cursor_group());
+        refresh_staged(&mut list, "", None);
+
+        assert_eq!(cursor_job(&list), Some(1));
+        assert_eq!(list.cursor_pos(), Some(0));
+        let shown: Vec<u64> = (0..2)
+            .filter_map(|pos| {
+                list.select_visible_row(pos);
+                cursor_job(&list)
+            })
+            .collect();
+        assert_eq!(shown, [1, 3], "the folded stage is its first job only");
+    }
+
+    #[test]
+    fn folding_keeps_every_job_in_the_rows_bulk_actions_read() {
+        let mut list = staged_view("", None);
+        assert!(list.toggle_cursor_group());
+        refresh_staged(&mut list, "", None);
+
+        let ids: Vec<u64> = list.view_rows().map(|job| job.id()).collect();
+        assert_eq!(ids, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn unfolding_a_stage_lists_its_jobs_again() {
+        let mut list = staged_view("", None);
+        assert!(list.toggle_cursor_group());
+        refresh_staged(&mut list, "", None);
+        assert!(list.toggle_cursor_group());
+        refresh_staged(&mut list, "", None);
+
+        list.select_visible_row(1);
+        assert_eq!(cursor_job(&list), Some(2));
+    }
+
+    #[test]
+    fn toggling_every_stage_folds_them_all_and_then_unfolds_them() {
+        let mut list = staged_view("", None);
+        list.toggle_all_groups();
+        refresh_staged(&mut list, "", None);
+        list.last();
+        assert_eq!(cursor_job(&list), Some(3), "one row per folded stage");
+
+        list.toggle_all_groups();
+        refresh_staged(&mut list, "", None);
+        list.last();
+        assert_eq!(cursor_job(&list), Some(4));
+    }
+
+    #[test]
+    fn stages_are_not_foldable_while_a_search_or_a_sort_reorders_the_rows() {
+        let mut searched = staged_view("job", None);
+        assert!(!searched.can_fold_cursor_group());
+        assert!(!searched.toggle_cursor_group());
+
+        let mut sorted = staged_view("", Some(("Name", false)));
+        assert!(!sorted.can_fold_cursor_group());
+        assert!(!sorted.toggle_cursor_group());
+    }
+
+    #[test]
+    fn a_job_without_a_stage_has_nothing_to_fold() {
+        let mut stageless = ListTab::<JobColumn>::default();
+        stageless.set_items(vec![job(
+            serde_json::json!({"id": 1, "status": "success", "stage": "", "name": "a"}),
+        )]);
+        refresh_staged(&mut stageless, "", None);
+        assert!(!stageless.toggle_cursor_group());
+    }
+
+    #[test]
+    fn a_job_shows_one_detail_line_per_step() {
+        let row = job(serde_json::json!({
+            "id": 1, "status": "failed", "stage": "", "name": "build",
+            "steps": [
+                {"name": "Set up job", "status": "success", "duration_seconds": 2},
+                {"name": "Run tests", "status": "failed"}
+            ]
+        }));
+        assert_eq!(JobColumn::detail_line_count(&row), 2);
     }
 }

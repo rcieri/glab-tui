@@ -21,9 +21,39 @@
 
 use super::helpers::rendered_line_count;
 use crate::config::Theme;
-use crate::domain::job_trace::{JobTrace, TraceUpdate};
+use crate::domain::job_trace::{JobTrace, LogTail, TraceUpdate};
 use crate::utils::format::parse_ansi_trace;
 use ratatui::text::Line;
+
+/// The log tail the Jobs pane previews for the highlighted job, or why there
+/// is none.
+#[derive(Debug)]
+pub struct JobTail {
+    pub job_id: u64,
+    /// The job's status when the tail was read: another status means the log
+    /// has moved on.
+    pub status: String,
+    pub fetched_at: std::time::Instant,
+    pub outcome: Result<TailView, String>,
+}
+
+/// A [`LogTail`] kept parsed for display.
+#[derive(Debug)]
+pub struct TailView {
+    pub view: JobTraceView,
+    pub total_lines: usize,
+    pub is_truncated: bool,
+}
+
+impl TailView {
+    pub fn new(tail: LogTail) -> Self {
+        Self {
+            view: JobTraceView::new(tail.trace),
+            total_lines: tail.total_lines,
+            is_truncated: tail.is_truncated,
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct JobTraceView {

@@ -25,6 +25,11 @@
 //!
 //! [`TraceUpdate::has_new_text`] tells whether an update brought text.
 //!
+//! # Tail
+//!
+//! [`JobTrace::tail`] keeps the last lines of a log as a [`LogTail`], which the
+//! Jobs tab shows beside the highlighted job without opening the whole log.
+//!
 //! # Failure lines
 //!
 //! [`JobTrace::next_failure_line`] serves the Jobs tab's `jump_to_failure`
@@ -138,6 +143,16 @@ impl TraceUpdate {
     }
 }
 
+/// The last lines of a job log, and how long the whole log is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogTail {
+    pub trace: JobTrace,
+    pub total_lines: usize,
+    /// The read the log came from stopped at `JOB_TRACE_MAX_BYTES`, so these
+    /// are the last lines of what was read, not of the log.
+    pub is_truncated: bool,
+}
+
 /// A job log as text, read up to `JOB_TRACE_MAX_BYTES`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JobTrace {
@@ -168,6 +183,23 @@ impl JobTrace {
 
     pub fn is_truncated(&self) -> bool {
         self.is_truncated
+    }
+
+    /// The last `max_lines` lines.
+    pub fn tail(&self, max_lines: usize) -> LogTail {
+        let total_lines = self.text.lines().count();
+        let skipped = total_lines.saturating_sub(max_lines);
+        let start: usize = self
+            .text
+            .split_inclusive('\n')
+            .take(skipped)
+            .map(str::len)
+            .sum();
+        LogTail {
+            trace: JobTrace::from_read(&self.text.as_bytes()[start..], false),
+            total_lines,
+            is_truncated: self.is_truncated,
+        }
     }
 
     /// Index of the first line after `current` (from the top when `None`)
@@ -308,6 +340,28 @@ fn push_utf8_lossy<'a>(text: &mut String, mut bytes: &'a [u8]) -> &'a [u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tail_holds_the_last_lines_and_counts_the_whole_log() {
+        let trace = JobTrace::from_read(b"one\ntwo\nthree\nfour\n", false);
+
+        let tail = trace.tail(2);
+
+        assert_eq!(tail.trace.text(), "three\nfour\n");
+        assert_eq!(tail.total_lines, 4);
+        assert!(!tail.is_truncated);
+    }
+
+    #[test]
+    fn a_log_shorter_than_the_tail_is_kept_whole_and_keeps_its_truncation() {
+        let trace = JobTrace::from_read(b"one\ntwo", true);
+
+        let tail = trace.tail(10);
+
+        assert_eq!(tail.trace.text(), "one\ntwo");
+        assert_eq!(tail.total_lines, 2);
+        assert!(tail.is_truncated);
+    }
 
     /// `len` bytes of numbered lines, so no two stretches of it are equal.
     fn log_of(len: usize) -> Vec<u8> {

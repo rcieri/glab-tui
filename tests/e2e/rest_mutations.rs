@@ -20,7 +20,9 @@ fn request_bodies(session: &TestSession) -> String {
 
 fn assert_job_shows_success(session: &TestSession, what: &str) {
     let screen = session.emulator.get_text();
-    let row = screen.lines().find(|row| row.contains("#54321"));
+    let row = screen
+        .lines()
+        .find(|row| row.contains("#54321") && row.contains("rspec"));
     assert!(
         row.is_some_and(
             |row| row.contains(JOB_STATUS_SUCCESS) && !row.contains(JOB_STATUS_CANCELED)

@@ -398,38 +398,53 @@ pub fn spawn_refresh_child_level(
 }
 
 /// Jobs of the pipeline opened from the Pipelines tab, else of the newest
-/// pipeline for the checked-out branch.
+/// pipeline for the checked-out branch, and that pipeline when the lookup
+/// by branch found it.
 async fn fetch_jobs_tab(
     client: &domain::client::GitlabClient,
     project_path: &str,
-) -> Result<(u64, Vec<domain::pipelines::Job>), String> {
+) -> Result<
+    (
+        u64,
+        Vec<domain::pipelines::Job>,
+        Option<domain::pipelines::Pipeline>,
+    ),
+    String,
+> {
     let Some(opened) = &client.opened_pipeline else {
         return fetch_current_branch_jobs(client, project_path).await;
     };
     let jobs = domain::pipelines::list_pipeline_jobs(client, &opened.project, opened.id)
         .await
         .map_err(|e| format!("Failed to fetch jobs for pipeline {}: {e}", opened.id))?;
-    Ok((opened.id, jobs))
+    Ok((opened.id, jobs, None))
 }
 
-/// Jobs of the newest pipeline for the checked-out branch.
+/// Jobs of the newest pipeline for the checked-out branch, with the pipeline.
 async fn fetch_current_branch_jobs(
     client: &domain::client::GitlabClient,
     project_path: &str,
-) -> Result<(u64, Vec<domain::pipelines::Job>), String> {
+) -> Result<
+    (
+        u64,
+        Vec<domain::pipelines::Job>,
+        Option<domain::pipelines::Pipeline>,
+    ),
+    String,
+> {
     let branch = tokio::task::spawn_blocking(get_current_branch)
         .await
         .ok()
         .flatten()
         .ok_or_else(|| "Not on a git branch, so there is no pipeline to show.".to_string())?;
-    let pipeline_id = domain::pipelines::find_branch_pipeline_id(client, project_path, &branch)
+    let pipeline = domain::pipelines::find_branch_pipeline(client, project_path, &branch)
         .await
         .map_err(|e| format!("Failed to find the pipeline for branch '{branch}': {e}"))?
         .ok_or_else(|| "No pipeline found for the current branch/MR.".to_string())?;
-    let jobs = domain::pipelines::list_pipeline_jobs(client, project_path, pipeline_id)
+    let jobs = domain::pipelines::list_pipeline_jobs(client, project_path, pipeline.id)
         .await
-        .map_err(|e| format!("Failed to fetch jobs for pipeline {pipeline_id}: {e}"))?;
-    Ok((pipeline_id, jobs))
+        .map_err(|e| format!("Failed to fetch jobs for pipeline {}: {e}", pipeline.id))?;
+    Ok((pipeline.id, jobs, Some(pipeline)))
 }
 
 /// Refetch Issues and MRs/PRs whose State column filter now asks the server
@@ -710,7 +725,10 @@ async fn refresh_list(
             }
         }
         app::Tab::Jobs => match fetch_jobs_tab(&client, &repo_path).await {
-            Ok((pipeline_id, jobs)) => {
+            Ok((pipeline_id, jobs, pipeline)) => {
+                if let Some(pipeline) = pipeline {
+                    let _ = tx.send(Event::BranchPipelineFetched(Box::new(pipeline)));
+                }
                 let _ = tx.send(Event::JobsTabFetched(
                     client.jobs_source(),
                     pipeline_id,
@@ -1093,6 +1111,84 @@ fn inspected_todo_without_detail(app: &app::App) -> Option<(String, String)> {
         return None;
     }
     Some((todo.id.clone(), todo.detail_api_path.clone()?))
+}
+
+/// Lines of a job's log the Jobs pane previews. More than a pane shows, so a
+/// tall terminal fills it.
+const JOB_TAIL_LINES: usize = 200;
+
+/// How long a running job's tail is trusted before it is read again.
+const JOB_TAIL_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Read the log tail of the job highlighted on the Jobs tab once it has
+/// stayed highlighted for `RELATED_MRS_DEBOUNCE`, so scrolling through the
+/// jobs only reads where the user stops. Called from `Event::Tick`; returns
+/// whether a read was started.
+pub fn dispatch_highlighted_job_tail_fetch(
+    fx: &mut Effects,
+    client: &domain::client::GitlabClient,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) -> bool {
+    let Some((job_id, status)) = highlighted_job_without_tail(app) else {
+        app.job_tail_candidate = None;
+        return false;
+    };
+    match &app.job_tail_candidate {
+        Some((candidate, since)) if *candidate == job_id => {
+            if since.elapsed() < RELATED_MRS_DEBOUNCE {
+                return false;
+            }
+        }
+        _ => {
+            app.job_tail_candidate = Some((job_id, std::time::Instant::now()));
+            return false;
+        }
+    }
+    app.job_tail_candidate = None;
+    app.fetching_job_tail = Some(job_id);
+    let client = client.clone().muted();
+    let project = app.project_path_for_jobs();
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        let result = domain::pipelines::get_job_trace(&client, &project, job_id).await;
+        let _ = tx.send(Event::JobTailFetched {
+            job_id,
+            status,
+            result: result
+                .map(|trace| Box::new(trace.tail(JOB_TAIL_LINES)))
+                .map_err(|e| format!("{e:#}")),
+        });
+    });
+    true
+}
+
+/// The id and status of the job highlighted on the Jobs tab, when its log
+/// tail is wanted and not at hand: the preview is on screen, no whole log is
+/// open or loading, the job has a log, and the tail held is another job's,
+/// from before a status change or, for a running job, older than
+/// `JOB_TAIL_REFRESH`. A read that failed is not repeated until the status
+/// changes or the list is fetched again.
+fn highlighted_job_without_tail(app: &app::App) -> Option<(u64, String)> {
+    if app.active_tab != app::Tab::Jobs
+        || !(app.detail_visible || app.details_zoomed)
+        || app.job_trace.is_some()
+        || app.job_trace_loading
+    {
+        return None;
+    }
+    let job = app.selected_job()?;
+    if !job.has_log(app.is_github()) || app.fetching_job_tail == Some(job.id) {
+        return None;
+    }
+    let is_current = app.job_tail.as_ref().is_some_and(|tail| {
+        tail.job_id == job.id
+            && tail.status == job.status
+            && (job.status != "running"
+                || tail.outcome.is_err()
+                || tail.fetched_at.elapsed() < JOB_TAIL_REFRESH)
+    });
+    (!is_current).then(|| (job.id, job.status.clone()))
 }
 
 /// Kick off background fetches for `app`'s enabled tabs in order,
@@ -1763,6 +1859,139 @@ mod tests {
             &mut app,
             &tx
         ));
+    }
+
+    /// A GitLab app on the Jobs tab with the preview open on job #7.
+    fn app_previewing_job_7(status: &str) -> app::App {
+        let mut app = app::App::default();
+        app.gitlab_client = Some(dummy_client());
+        app.scope = crate::scope::Scope::Repository("group/project".to_string());
+        app.active_tab = app::Tab::Jobs;
+        app.detail_visible = true;
+        app.jobs.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "id": 7, "status": status, "stage": "test", "name": "unit"
+            }))
+            .unwrap(),
+        ]);
+        app.sync_list_views();
+        app
+    }
+
+    fn job_7_tail(
+        status: &str,
+        age: std::time::Duration,
+        ok: bool,
+    ) -> crate::ui::job_trace::JobTail {
+        crate::ui::job_trace::JobTail {
+            job_id: 7,
+            status: status.to_string(),
+            fetched_at: std::time::Instant::now() - age,
+            outcome: if ok {
+                Ok(crate::ui::job_trace::TailView::new(
+                    crate::domain::job_trace::JobTrace::from_read(b"ok\n", false).tail(10),
+                ))
+            } else {
+                Err("HTTP 404".to_string())
+            },
+        }
+    }
+
+    fn dispatch_job_tail(app: &mut app::App) -> bool {
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        dispatch_highlighted_job_tail_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            app,
+            &tx,
+        )
+    }
+
+    #[test]
+    fn a_job_log_tail_is_read_once_the_highlight_rests() {
+        let mut app = app_previewing_job_7("failed");
+
+        assert!(!dispatch_job_tail(&mut app), "a fresh highlight waits");
+        assert_eq!(app.fetching_job_tail, None);
+
+        app.job_tail_candidate = Some((7, std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
+        assert!(dispatch_job_tail(&mut app));
+        assert_eq!(app.fetching_job_tail, Some(7));
+
+        app.job_tail_candidate = Some((7, std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
+        assert!(
+            !dispatch_job_tail(&mut app),
+            "a read in flight is not repeated"
+        );
+    }
+
+    #[test]
+    fn no_job_log_tail_is_read_for_a_job_without_a_log_or_with_a_log_open() {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut manual = app_previewing_job_7("manual");
+        let mut open_log = app_previewing_job_7("failed");
+        open_log.job_trace = Some(crate::ui::job_trace::JobTraceView::default());
+        let mut loading_log = app_previewing_job_7("failed");
+        loading_log.job_trace_loading = true;
+        let mut hidden_preview = app_previewing_job_7("failed");
+        hidden_preview.detail_visible = false;
+
+        for app in [
+            &mut manual,
+            &mut open_log,
+            &mut loading_log,
+            &mut hidden_preview,
+        ] {
+            app.job_tail_candidate = Some((7, rested));
+            assert!(!dispatch_job_tail(app));
+            assert_eq!(app.fetching_job_tail, None);
+            assert_eq!(app.job_tail_candidate, None);
+        }
+    }
+
+    #[test]
+    fn a_finished_jobs_tail_is_read_once_and_a_status_change_reads_it_again() {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_previewing_job_7("success");
+        app.job_tail = Some(job_7_tail(
+            "success",
+            std::time::Duration::from_secs(600),
+            true,
+        ));
+        app.job_tail_candidate = Some((7, rested));
+        assert!(!dispatch_job_tail(&mut app));
+
+        app.job_tail = Some(job_7_tail("running", std::time::Duration::ZERO, true));
+        app.job_tail_candidate = Some((7, rested));
+        assert!(dispatch_job_tail(&mut app));
+    }
+
+    #[test]
+    fn a_running_jobs_tail_is_read_again_after_the_refresh_interval() {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_previewing_job_7("running");
+        app.job_tail = Some(job_7_tail(
+            "running",
+            std::time::Duration::from_secs(1),
+            true,
+        ));
+        app.job_tail_candidate = Some((7, rested));
+        assert!(!dispatch_job_tail(&mut app));
+
+        app.job_tail = Some(job_7_tail("running", JOB_TAIL_REFRESH, true));
+        app.job_tail_candidate = Some((7, rested));
+        assert!(dispatch_job_tail(&mut app));
+    }
+
+    #[test]
+    fn a_failed_tail_read_is_not_repeated_while_the_job_keeps_its_status() {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_previewing_job_7("running");
+        app.job_tail = Some(job_7_tail("running", JOB_TAIL_REFRESH * 4, false));
+        app.job_tail_candidate = Some((7, rested));
+
+        assert!(!dispatch_job_tail(&mut app));
     }
 
     fn pr_stack_of_11() -> crate::domain::mr::PrStack {

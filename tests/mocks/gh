@@ -78,7 +78,13 @@ branches_json() {
 
 # Match arguments to determine response
 if [[ "$*" == *"run view"* ]] && [[ "$*" == *"--log"* ]]; then
-    echo "mock github job trace output"
+    if [[ -n "$TEST_GH_TRACE_DIR" ]]; then
+        # One log per job, named by the job id.
+        job=$(sed -n 's/.*--job \([0-9]*\).*/\1/p' <<< "$*")
+        cat "$TEST_GH_TRACE_DIR/$job.log"
+    else
+        echo "mock github job trace output"
+    fi
     exit 0
 fi
 
@@ -88,7 +94,13 @@ if [[ "$*" == "pr list"* && " $* " == *" --state merged "* ]]; then
     cat "$FIXTURES_DIR/gh_prs_merged.json"
     exit 0
 elif [[ "$*" == "run list"* ]]; then
-    echo '[{"databaseId": 12345}]'
+    echo '[{"databaseId": 12345, "status": "completed", "conclusion": "success",
+          "headBranch": "main", "headSha": "a1b2c3d4e5f67890123456789012345678901234",
+          "event": "push", "createdAt": "2026-07-06T11:58:00Z",
+          "startedAt": "2026-07-06T11:58:00Z", "updatedAt": "2026-07-06T12:00:00Z"}]'
+    exit 0
+elif [[ "$*" == "run view "*"--json jobs"* && -n "$TEST_GH_STEP_JOBS" ]]; then
+    cat "$FIXTURES_DIR/gh_run_jobs_with_steps.json"
     exit 0
 elif [[ "$*" == "run view "*"--json jobs"* ]]; then
     cat <<'EOF'

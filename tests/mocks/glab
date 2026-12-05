@@ -193,6 +193,10 @@ if [[ "$*" == *"api"* ]]; then
             fi
             reads=$(grep -c "/trace" "$LOG_FILE")
             echo "follow line $reads" >> "$TEST_GLAB_TRACE_FILE"
+        elif [[ -n "$TEST_GLAB_TRACE_DIR" ]]; then
+            # One log per job, named by the job id.
+            job=$(sed -n 's#.*/jobs/\([0-9]*\)/trace.*#\1#p' <<< "$*")
+            cat "$TEST_GLAB_TRACE_DIR/$job.log"
         else
             echo "mock gitlab job trace output"
         fi
@@ -200,6 +204,8 @@ if [[ "$*" == *"api"* ]]; then
         # Must precede /pipelines: /pipelines/:id/jobs contains it.
         if [[ -n "$TEST_GLAB_EMPTY_JOBS" ]]; then
             echo '[]'
+        elif [[ -n "$TEST_GLAB_STAGED_JOBS" ]]; then
+            cat "$FIXTURES_DIR/pipeline_staged_jobs.json"
         elif [[ -n "$TEST_GLAB_FAILED_JOBS_PAGES" && "$*" == *"scope[]=failed"* ]]; then
             # A full first page of 100 failed jobs, then one more on page 2.
             if [[ "$*" =~ [?\&]page=1([^0-9]|$) ]]; then
@@ -228,7 +234,11 @@ EOF
             cat "$FIXTURES_DIR/pipeline_jobs.json"
         fi
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
-        cat "$FIXTURES_DIR/pipelines.json"
+        if [[ -n "$TEST_GLAB_MR_PIPELINE" ]]; then
+            cat "$FIXTURES_DIR/pipelines_merge_request.json"
+        else
+            cat "$FIXTURES_DIR/pipelines.json"
+        fi
     elif [[ "$*" == *"/runners"* ]] || [[ "$*" == *"/actions/runners"* ]]; then
         cat "$FIXTURES_DIR/runners.json"
     elif [[ "$*" == *"todos?state=done"* ]]; then

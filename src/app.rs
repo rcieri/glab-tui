@@ -4572,6 +4572,22 @@ pub struct App {
     pub pending_mr_select: Option<u64>,
     pub pending_issue_select: Option<u64>,
     pub job_trace: Option<crate::ui::job_trace::JobTraceView>,
+    /// The checked-out branch's newest pipeline as the last lookup by branch
+    /// listed it, which the Jobs tab's header describes when the pipeline is
+    /// in no level of the Pipelines tab.
+    pub branch_pipeline: Option<crate::domain::pipelines::Pipeline>,
+    /// A pipeline was just opened on the Jobs tab, whose next list of jobs
+    /// starts the tab over even when it is the pipeline it already showed.
+    pub jobs_opened_afresh: bool,
+    /// The log tail previewed for the highlighted job while no whole log is
+    /// open.
+    pub job_tail: Option<crate::ui::job_trace::JobTail>,
+    /// Job a tail fetch is in flight for.
+    pub fetching_job_tail: Option<u64>,
+    /// The highlighted job whose tail is wanted and when it was first seen
+    /// highlighted: the tail is read once it has stayed highlighted for the
+    /// debounce window.
+    pub job_tail_candidate: Option<(u64, std::time::Instant)>,
     notices: crate::notice::NoticeQueue,
     last_request_tag: crate::notice::RequestTag,
     pub runners: ListTab<RunnerColumn>,
@@ -4833,6 +4849,11 @@ impl App {
             pending_mr_select: None,
             pending_issue_select: None,
             job_trace: None,
+            branch_pipeline: None,
+            jobs_opened_afresh: false,
+            job_tail: None,
+            fetching_job_tail: None,
+            job_tail_candidate: None,
             notices: crate::notice::NoticeQueue::default(),
             last_request_tag: crate::notice::RequestTag::default(),
             runners: ListTab::default(),
@@ -5406,6 +5427,10 @@ impl App {
         self.job_trace_loading = false;
         self.job_trace_follow = false;
         self.job_trace_poll_in_flight = false;
+        self.job_tail = None;
+        self.fetching_job_tail = None;
+        self.job_tail_candidate = None;
+        self.branch_pipeline = None;
         self.pending_issue_select = None;
         self.pending_mr_select = None;
         self.pending_pipeline_select = None;
@@ -5754,6 +5779,7 @@ impl App {
     /// Shows pipeline `id` on the Jobs tab. Refreshes fetch it until
     /// `close_opened_pipeline`.
     pub fn open_pipeline_in_jobs_tab(&mut self, id: u64) {
+        self.jobs_opened_afresh = true;
         self.active_pipeline_project = self.pipeline_project(id).map(str::to_owned);
         self.active_pipeline_id = Some(id);
         let project = self.project_path_for_jobs();
@@ -6207,6 +6233,30 @@ impl App {
             .ok_or_else(|| anyhow::anyhow!("Commit SHA unavailable; refresh the Jobs tab"))?;
         self.clipboard.set_text(sha)?;
         Ok(())
+    }
+
+    /// The pipeline the Jobs tab shows the jobs of, when it is in a level
+    /// the Pipelines tab has listed.
+    pub fn active_pipeline(&self) -> Option<&crate::domain::pipelines::Pipeline> {
+        let id = self.active_pipeline_id?;
+        std::iter::once(&self.pipelines.items)
+            .chain(self.pipeline_nav.iter().map(|frame| &frame.items))
+            .flatten()
+            .chain(&self.branch_pipeline)
+            .find(|pipeline| pipeline.id() == id)
+    }
+
+    /// Starts the Jobs tab over for a pipeline it was not showing: every
+    /// stage unfolded, the cursor on the first failed job, or on the first
+    /// job when none failed.
+    pub fn open_jobs_on_first_failure(&mut self) {
+        self.jobs.unfold_groups();
+        self.jobs.reset_cursor();
+        let first_failed =
+            crate::domain::pipelines::first_failed_job(self.jobs.items()).map(|job| job.id);
+        if let Some(id) = first_failed {
+            self.jobs.select(&id);
+        }
     }
 
     /// The highlighted row of the Jobs tab.
@@ -7354,6 +7404,7 @@ impl App {
             && let Some(tab) = Tab::from_str(active_tab_str)
         {
             app.active_tab = tab;
+            app.apply_default_preview();
         }
         app.apply_config();
         app.dashboard.person = app.configured_dashboard_person();
@@ -7808,8 +7859,20 @@ impl App {
             .preview_visible_by_tab
             .get(&tab)
             .copied()
-            .unwrap_or(false);
+            .unwrap_or_else(|| Self::previews_by_default(tab));
         self.active_tab = tab;
+    }
+
+    /// Whether `tab` shows its preview until the user hides it. The Jobs tab
+    /// does: the log tail of the highlighted job is what it is for.
+    fn previews_by_default(tab: Tab) -> bool {
+        tab == Tab::Jobs
+    }
+
+    /// Opens or closes the preview as the active tab does by default, for a
+    /// tab chosen at startup.
+    pub fn apply_default_preview(&mut self) {
+        self.detail_visible = Self::previews_by_default(self.active_tab);
     }
 
     /// `set_active_tab` for a jump from the tab being left to related data:

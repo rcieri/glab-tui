@@ -1,0 +1,30 @@
+[
+  {
+    "id": 101,
+    "status": "success",
+    "stage": "prepare",
+    "name": "compile",
+    "duration": 62
+  },
+  {
+    "id": 103,
+    "status": "failed",
+    "stage": "verify",
+    "name": "unit",
+    "duration": 48,
+    "failure_reason": "script_failure"
+  },
+  {
+    "id": 104,
+    "status": "success",
+    "stage": "verify",
+    "name": "lint",
+    "duration": 31
+  },
+  {
+    "id": 105,
+    "status": "manual",
+    "stage": "ship",
+    "name": "prod"
+  }
+]

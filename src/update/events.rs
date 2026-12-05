@@ -39,11 +39,18 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.pipeline_jobs.insert(id, jobs.clone());
 
             if app.active_tab == app::Tab::Jobs && app.active_pipeline_id == Some(id) {
+                let is_first_listing = app.jobs.items().is_empty();
                 app.jobs.set_items(jobs);
+                if is_first_listing {
+                    app.open_jobs_on_first_failure();
+                }
             }
 
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+        }
+        Event::BranchPipelineFetched(pipeline) => {
+            app.branch_pipeline = Some(*pipeline);
         }
         Event::JobsTabFetched(source, pipeline_id, jobs) => {
             // The reply is for another pipeline than the requested one.
@@ -58,8 +65,17 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             }
             app.complete_loading_tab(app::Tab::Jobs, "Success");
             app.loaded_tabs.insert(app::Tab::Jobs);
+            if app
+                .job_tail
+                .as_ref()
+                .is_some_and(|tail| tail.outcome.is_err())
+            {
+                app.job_tail = None;
+            }
+            let opens_afresh = std::mem::take(&mut app.jobs_opened_afresh);
             if app.active_pipeline_id == Some(pipeline_id) {
-                let selected = app.selected_job().map(|job| {
+                let opens_afresh = opens_afresh || app.jobs.items().is_empty();
+                let selected = app.selected_job().filter(|_| !opens_afresh).map(|job| {
                     (
                         job.id,
                         job.stage.clone(),
@@ -92,13 +108,13 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                         Some(id) => {
                             app.jobs.select(&id);
                         }
-                        None => app.jobs.reset_cursor(),
+                        None => app.open_jobs_on_first_failure(),
                     }
                 }
             } else {
                 app.jobs.set_items(jobs);
                 app.active_pipeline_id = Some(pipeline_id);
-                app.jobs.reset_cursor();
+                app.open_jobs_on_first_failure();
                 app.detail_scroll = 0;
                 app.close_job_trace();
             }
@@ -132,6 +148,23 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                         app.show_cli_error(e);
                     }
                 }
+            }
+        }
+        Event::JobTailFetched {
+            job_id,
+            status,
+            result,
+        } => {
+            if app.fetching_job_tail == Some(job_id) {
+                app.fetching_job_tail = None;
+            }
+            if app.trace_job_id() == Some(job_id) {
+                app.job_tail = Some(crate::ui::job_trace::JobTail {
+                    job_id,
+                    status,
+                    fetched_at: std::time::Instant::now(),
+                    outcome: result.map(|tail| crate::ui::job_trace::TailView::new(*tail)),
+                });
             }
         }
         Event::JobTraceFollowed(job_id, result) => {

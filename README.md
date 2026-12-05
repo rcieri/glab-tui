@@ -8,10 +8,18 @@
 <a href="https://github.com/rcieri/glab-tui/actions/workflows/rust.yml"><img src="https://github.com/rcieri/glab-tui/actions/workflows/rust.yml/badge.svg" alt="CI Status"></a>
 <a href="https://crates.io/crates/glab-tui-crate"><img src="https://img.shields.io/crates/v/glab-tui-crate.svg" alt="Crates.io"></a>
 <a href="https://github.com/rcieri/glab-tui/releases/latest"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui.svg" alt="GitHub Release"></a>
-<a href="https://github.com/rcieri/homebrew-glab-tui"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui?label=homebrew" alt="Homebrew"></a>
-<a href="https://github.com/rcieri/scoop-glab-tui"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui?label=scoop" alt="Scoop"></a>
-<a href="https://github.com/rcieri/glab-tui/pkgs/container/glab-tui"><img src="https://img.shields.io/badge/docker-ghcr.io%2Frcieri%2Fglab--tui-blue" alt="Docker"></a>
 <a href="LICENSE.md"><img src="https://img.shields.io/github/license/rcieri/glab-tui.svg" alt="License"></a>
+</p>
+
+<p align="center">
+<a href="#with-cargo-install-from-cratesio"><img src="https://img.shields.io/badge/Crates.io-cargo%20install-orange?style=for-the-badge&logo=rust&logoColor=white" alt="Crates.io"></a>
+<a href="#with-cargo-binstall-prebuilt-binaries"><img src="https://img.shields.io/badge/cargo--binstall-prebuilt-orange?style=for-the-badge&logo=rust&logoColor=white" alt="cargo-binstall"></a>
+<a href="#homebrew"><img src="https://img.shields.io/badge/Homebrew-tap-FBB040?style=for-the-badge&logo=homebrew&logoColor=black" alt="Homebrew"></a>
+<a href="#nix"><img src="https://img.shields.io/badge/Nixpkgs-glab--tui-5277C3?style=for-the-badge&logo=nixos&logoColor=white" alt="Nixpkgs"></a>
+<a href="#scoop-windows"><img src="https://img.shields.io/badge/Scoop-Windows-2B7DE9?style=for-the-badge&logo=windows&logoColor=white" alt="Scoop"></a>
+<a href="#docker"><img src="https://img.shields.io/badge/Docker-GHCR-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker"></a>
+<a href="#debian--ubuntu-deb--fedora--rhel-rpm"><img src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-.deb-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Debian .deb"></a>
+<a href="#debian--ubuntu-deb--fedora--rhel-rpm"><img src="https://img.shields.io/badge/Fedora%20%2F%20RHEL-.rpm-51A2DA?style=for-the-badge&logo=fedora&logoColor=white" alt="Fedora .rpm"></a>
 </p>
 
 A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](https://gitlab.com/gitlab-org/cli) and [`gh`](https://cli.github.com/). Browse issues, pull requests / merge requests, pipelines, runners, and releases without leaving your terminal.
@@ -34,6 +42,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
   - [Homebrew](#homebrew)
   - [Nix](#nix)
   - [Scoop (Windows)](#scoop-windows)
+  - [Debian / Ubuntu (.deb) & Fedora / RHEL (.rpm)](#debian--ubuntu-deb--fedora--rhel-rpm)
 - [Configuration](#configuration)
   - [Authentication](#authentication)
   - [Config file](#config-file)
@@ -155,6 +164,8 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 | **Homebrew** | `brew install rcieri/glab-tui/glab-tui` |
 | **Nix** | `nix profile install nixpkgs#glab-tui` |
 | **Scoop (Windows)** | `scoop install glab-tui` |
+| **Debian / Ubuntu (`.deb`)** | `sudo apt install ./glab-tui-linux-amd64.deb` |
+| **Fedora / RHEL (`.rpm`)** | `sudo dnf install ./glab-tui-linux-x86_64.rpm` |
 | **Docker Container** | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
 
 ### From source
@@ -258,6 +269,18 @@ scoop install glab-tui
 ```
 
 Installs `glab-tui` from the [scoop-glab-tui](https://github.com/rcieri/scoop-glab-tui) bucket. The manifest uses Scoop's `autoupdate` — version bumps are pulled automatically from GitHub releases.
+
+### Debian / Ubuntu (.deb) & Fedora / RHEL (.rpm)
+
+Prebuilt `.deb` (`amd64`, `arm64`) and `.rpm` (`x86_64`, `aarch64`) packages are attached to each [GitHub Release](https://github.com/rcieri/glab-tui/releases/latest) along with `.sha256` checksums:
+
+```sh
+# Debian / Ubuntu
+sudo apt install ./glab-tui-linux-amd64.deb
+
+# Fedora / RHEL
+sudo dnf install ./glab-tui-linux-x86_64.rpm
+```
 
 ---
 

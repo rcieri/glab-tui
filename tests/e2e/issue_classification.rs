@@ -53,15 +53,36 @@ fn github_issues(extra: &[(&str, &str)]) -> TestSession {
 }
 
 /// The screen row that shows `title`, its cells one space apart.
-fn row_of(session: &TestSession, title: &str) -> String {
-    let screen = session.emulator.get_text();
+fn row_in(screen: &str, title: &str) -> Option<String> {
     screen
         .lines()
         .find(|line| line.contains(title))
-        .unwrap_or_else(|| panic!("no row shows {title}: {screen}"))
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Feeds output until `ready` holds for the screen. A frame can reach the
+/// PTY in several reads, so the cells a test asserts are waited for, not
+/// assumed from the one it saw first.
+fn wait_until(session: &mut TestSession, what: &str, ready: impl Fn(&str) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        session.settle(20);
+        let screen = session.emulator.get_text();
+        if ready(&screen) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timeout waiting for {what}. Current screen:\n{screen}"
+        );
+    }
+}
+
+/// Waits for the row showing `title` to hold `expected` (cells one space apart).
+fn wait_for_row(session: &mut TestSession, title: &str, expected: &str) {
+    wait_until(session, &format!("{title} to read {expected}"), |screen| {
+        row_in(screen, title).is_some_and(|row| row.contains(expected))
+    });
 }
 
 fn search(session: &mut TestSession, query: &str) {
@@ -115,26 +136,27 @@ fn args(words: &[&str]) -> Vec<String> {
 
 #[test]
 fn gitlab_lists_type_severity_weight_and_epic_in_their_columns() {
-    let session = gitlab_issues();
+    let mut session = gitlab_issues();
 
-    assert!(
-        row_of(&session, "Login loop on expired token")
-            .contains("#118 o OPEN ! incident S1 Login loop on expired token &12 Auth hardening 5"),
-        "{}",
-        session.emulator.get_text()
+    wait_for_row(
+        &mut session,
+        "Login loop on expired token",
+        "#118 o OPEN ! incident S1 Login loop on expired token &12 Auth hardening 5",
     );
-    assert!(
-        row_of(&session, "Pager noise at night")
-            .contains("#126 o OPEN ! incident S? Pager noise at night — —"),
-        "an incident without a severity reads S?"
+    wait_for_row(
+        &mut session,
+        "Pager noise at night",
+        "#126 o OPEN ! incident S? Pager noise at night — —",
     );
-    assert!(
-        row_of(&session, "Theme loader ignores overrides")
-            .contains("#125 o OPEN o issue — Theme loader ignores overrides — —")
+    wait_for_row(
+        &mut session,
+        "Theme loader ignores overrides",
+        "#125 o OPEN o issue — Theme loader ignores overrides — —",
     );
-    assert!(
-        row_of(&session, "Write merge overlay keys doc")
-            .contains("#124 o OPEN ^ task — Write merge overlay keys doc &15 Docs 2")
+    wait_for_row(
+        &mut session,
+        "Write merge overlay keys doc",
+        "#124 o OPEN ^ task — Write merge overlay keys doc &15 Docs 2",
     );
 }
 
@@ -175,26 +197,21 @@ fn gitlab_epic_key_groups_the_issues_under_their_epics_and_toggles_back() {
     let mut session = gitlab_issues();
 
     session.press_keys(b"E");
-    session
-        .wait_for_screen_contains("&12 Auth hardening (2)", 5000)
-        .expect("E draws the epic tree");
-    let screen = session.emulator.get_text();
-    assert!(screen.contains("&15 Docs (1)"), "{screen}");
-    assert!(screen.contains("No epic (2)"), "{screen}");
-    let at = |needle: &str| {
-        screen
-            .find(needle)
-            .unwrap_or_else(|| panic!("{needle}: {screen}"))
+    let in_tree_order = |screen: &str| {
+        let order = [
+            "&12 Auth hardening (2)",
+            "Login loop",
+            "Rate limiter",
+            "&15 Docs (1)",
+            "Write merge overlay",
+            "No epic (2)",
+            "Theme loader",
+        ];
+        let positions: Vec<Option<usize>> =
+            order.iter().map(|needle| screen.find(needle)).collect();
+        positions.iter().all(Option::is_some) && positions.windows(2).all(|pair| pair[0] < pair[1])
     };
-    assert!(
-        at("&12 Auth hardening (2)") < at("Login loop")
-            && at("Login loop") < at("Rate limiter")
-            && at("Rate limiter") < at("&15 Docs (1)")
-            && at("&15 Docs (1)") < at("Write merge overlay")
-            && at("Write merge overlay") < at("No epic (2)")
-            && at("No epic (2)") < at("Theme loader"),
-        "{screen}"
-    );
+    wait_until(&mut session, "the epic tree in order", in_tree_order);
 
     session.press_keys(b"E");
     session
@@ -204,7 +221,7 @@ fn gitlab_epic_key_groups_the_issues_under_their_epics_and_toggles_back() {
 
 #[test]
 fn gitlab_group_scope_lists_the_classification_of_each_issue() {
-    let session = launch(
+    let mut session = launch(
         false,
         GITLAB_COLUMNS,
         &["-g", "test-group"],
@@ -212,13 +229,16 @@ fn gitlab_group_scope_lists_the_classification_of_each_issue() {
         "Beta crash",
     );
 
-    assert!(
-        row_of(&session, "Alpha crash")
-            .contains("#5 o OPEN ! incident S2 Alpha crash &12 Auth hardening 3"),
-        "{}",
-        session.emulator.get_text()
+    wait_for_row(
+        &mut session,
+        "Alpha crash",
+        "#5 o OPEN ! incident S2 Alpha crash &12 Auth hardening 3",
     );
-    assert!(row_of(&session, "Beta crash").contains("#6 o OPEN o issue — Beta crash — —"));
+    wait_for_row(
+        &mut session,
+        "Beta crash",
+        "#6 o OPEN o issue — Beta crash — —",
+    );
 }
 
 #[test]
@@ -344,26 +364,27 @@ fn gitlab_refuses_a_severity_on_an_issue_that_is_no_incident() {
 
 #[test]
 fn github_lists_issue_type_severity_label_and_parent_in_their_columns() {
-    let session = github_issues(&[]);
+    let mut session = github_issues(&[]);
 
-    assert!(
-        row_of(&session, "Login loop on expired token")
-            .contains("#7 o OPEN ! Incident S1 Login loop on expired token #3 Reliability"),
-        "{}",
-        session.emulator.get_text()
+    wait_for_row(
+        &mut session,
+        "Login loop on expired token",
+        "#7 o OPEN ! Incident S1 Login loop on expired token #3 Reliability",
     );
-    assert!(
-        row_of(&session, "Write merge overlay keys doc")
-            .contains("#8 o OPEN ^ Task — Write merge overlay keys doc —")
+    wait_for_row(
+        &mut session,
+        "Write merge overlay keys doc",
+        "#8 o OPEN ^ Task — Write merge overlay keys doc —",
     );
-    assert!(
-        row_of(&session, "Chore tracked by label")
-            .contains("#10 o OPEN ^ task — Chore tracked by label —"),
-        "the type:: label stands in for an Issue Type"
+    wait_for_row(
+        &mut session,
+        "Chore tracked by label",
+        "#10 o OPEN ^ task — Chore tracked by label —",
     );
-    assert!(
-        row_of(&session, "Theme loader ignores overrides")
-            .contains("#9 o OPEN — — Theme loader ignores overrides —")
+    wait_for_row(
+        &mut session,
+        "Theme loader ignores overrides",
+        "#9 o OPEN — — Theme loader ignores overrides —",
     );
 }
 
@@ -373,10 +394,9 @@ fn github_epic_key_groups_the_issues_under_their_parent_issue() {
 
     session.press_keys(b"E");
 
-    session
-        .wait_for_screen_contains("#3 Reliability (1)", 5000)
-        .expect("E draws the parent issue tree");
-    assert!(session.emulator.get_text().contains("No epic (3)"));
+    wait_until(&mut session, "the parent issue tree", |screen| {
+        screen.contains("#3 Reliability (1)") && screen.contains("No epic (3)")
+    });
 }
 
 #[test]
@@ -599,8 +619,7 @@ fn github_org_lists_issue_types_but_has_no_epic_column_or_tree() {
         "Org issue in project-b",
     );
 
-    let row = row_of(&session, "Org issue in project-b");
-    assert!(row.contains("o Bug"), "{row}");
+    wait_for_row(&mut session, "Org issue in project-b", "o Bug");
     let screen = session.emulator.get_text();
     assert!(
         !screen.contains("Epic"),

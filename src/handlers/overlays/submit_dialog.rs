@@ -700,6 +700,9 @@ fn run_submit_action(
                 ));
             });
         }
+        crate::app::ConfirmAction::DeleteVariable(variable) => {
+            crate::handlers::variables::spawn_delete(app, *variable, tx, fx);
+        }
         crate::app::ConfirmAction::RollbackDeployment {
             environment,
             deployment,

@@ -478,6 +478,16 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .set_environments(app.environments.items());
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        Event::VariablesFetched(variables) => {
+            app.tab_fetches.succeed(app::Tab::Variables);
+            app.variables.set_items(variables);
+            app.update_filter_selection();
+            app.project_cache.data.variables = app.variables.items().to_vec();
+            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+        }
+        Event::VariableValueFetched { variable, result } => {
+            crate::handlers::variables::open_edit_form(app, *variable, result);
+        }
         Event::DashboardRefreshed => {
             app.tab_fetches.complete(app::Tab::Dashboard);
         }

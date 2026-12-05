@@ -23,6 +23,7 @@ pub mod keymap;
 pub mod notice;
 pub mod review_submit;
 pub mod scope;
+pub mod secret;
 pub mod syntax;
 pub mod tab_fetches;
 pub mod templates;
@@ -30,6 +31,7 @@ pub mod terminal_appearance;
 pub mod ui;
 pub mod update;
 pub mod utils;
+pub mod variable_form;
 pub mod word_diff;
 
 pub type AppTerminal = ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>;

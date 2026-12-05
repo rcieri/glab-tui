@@ -2776,6 +2776,9 @@ pub fn handle_active_tab_key(
         crate::app::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::app::Tab::Variables => {
+            handled = crate::handlers::variables::handle_tab_key(app, key_event, tx, fx);
+        }
         crate::app::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -3129,7 +3132,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Variables => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.next();
                             }
@@ -3180,7 +3184,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Variables => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.previous();
                             }
@@ -3231,7 +3236,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Variables => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.first();
                             }
@@ -3285,7 +3291,8 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        | crate::app::Tab::Environments
+                        | crate::app::Tab::Variables => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.last();
                             }
@@ -5448,6 +5455,17 @@ pub(crate) mod tests {
             }
             Action::EnvironmentsRollbackDeployment => {
                 app_with_focused_deployments(two_deployments())
+            }
+            Action::VariablesDelete => {
+                let mut app = App::default();
+                app.active_tab = Tab::Variables;
+                app.variables
+                    .set_items(vec![crate::domain::variables::Variable::new(
+                        "DEPLOY_TOKEN",
+                        crate::domain::variables::VariableKind::Variable,
+                    )]);
+                app.sync_list_views();
+                app
             }
             Action::TodosMarkAllAsRead => {
                 let mut app = App::default();

@@ -23,6 +23,7 @@ pub fn apply(
                 buffer.set_value(text);
             }
         }
+        EditPurpose::VariableValue => crate::handlers::variables::apply_editor_text(app, text),
         EditPurpose::DialogField { path } => {
             if let Some(dialog) = app.submit_dialog_mut() {
                 dialog.form.apply_editor_text(path, &text);

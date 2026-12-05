@@ -21,6 +21,7 @@ use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::jobs::JobColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
+use crate::ui::list_tab::variables::VariableColumn;
 use crate::ui::list_tab::{
     ListNavigation, ListTab, ViewInputs, column_labels, default_column_labels,
 };
@@ -80,11 +81,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Variables,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -96,6 +98,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Variables,
         Tab::Terminal,
     ];
 
@@ -112,6 +115,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Variables => "variables",
             Tab::Terminal => "terminal",
         }
     }
@@ -133,6 +137,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Variables
             | Tab::Terminal => false,
         }
     }
@@ -151,6 +156,7 @@ impl Tab {
             | Tab::MergeRequests
             | Tab::Jobs
             | Tab::Todos
+            | Tab::Variables
             | Tab::Terminal
             | Tab::Dashboard => Capabilities::empty(),
         }
@@ -199,6 +205,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "variables" => Some(Tab::Variables),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -235,6 +242,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Variables => format!("{} Variables", icons.tab_variable),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -312,6 +320,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => column_labels::<BranchColumn>(kind),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind),
+            Tab::Variables => column_labels::<VariableColumn>(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -366,6 +375,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => default_column_labels::<BranchColumn>(kind),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
+            Tab::Variables => default_column_labels::<VariableColumn>(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -3313,6 +3323,31 @@ impl TextBuffer {
         *self = Self::new(value);
     }
 
+    /// A buffer for a secret: it reserves room for any value, so typing
+    /// never moves the text to a new allocation and leaves the old one
+    /// holding a copy.
+    pub fn secret(value: &str) -> Self {
+        let mut buffer = Self::default();
+        buffer.set_secret_value(value);
+        buffer
+    }
+
+    /// `set_value` for a secret buffer: the old value is overwritten and the
+    /// new one goes into the same reserved room.
+    pub fn set_secret_value(&mut self, value: &str) {
+        self.wipe();
+        self.value
+            .reserve(crate::secret::SECRET_CAPACITY_BYTES.max(value.len()));
+        self.value.push_str(value);
+        self.cursor_char_idx = value.chars().count();
+    }
+
+    /// Overwrites the value and empties the buffer.
+    pub fn wipe(&mut self) {
+        crate::secret::wipe(&mut self.value);
+        self.cursor_char_idx = 0;
+    }
+
     pub fn insert_char(&mut self, c: char) {
         let at = self.byte_offset(self.cursor_char_idx);
         self.value.insert(at, c);
@@ -3614,6 +3649,7 @@ pub enum OverlayKind {
     ReviewSubmit,
     TerminalInspector,
     TextInput,
+    VariableForm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3627,6 +3663,7 @@ pub enum ModalKind {
     Diff,
     ReviewSubmit,
     Configure,
+    Variable,
     Help,
 }
 
@@ -3658,6 +3695,7 @@ pub enum Modal {
     Diff(Box<DiffView>),
     ReviewSubmit(Box<crate::review_submit::ReviewSubmit>),
     Configure(Box<ConfigureOverlay>),
+    Variable(Box<crate::variable_form::VariableForm>),
     Help,
 }
 
@@ -3673,6 +3711,7 @@ impl Modal {
             Modal::Diff(_) => ModalKind::Diff,
             Modal::ReviewSubmit(_) => ModalKind::ReviewSubmit,
             Modal::Configure(_) => ModalKind::Configure,
+            Modal::Variable(_) => ModalKind::Variable,
             Modal::Help => ModalKind::Help,
         }
     }
@@ -3688,6 +3727,7 @@ impl Modal {
             Modal::ReviewSubmit(rs) => rs.focus == crate::review_submit::ReviewSubmitFocus::Summary,
             Modal::Help => true,
             Modal::Submit(s) => s.form.is_editing(),
+            Modal::Variable(v) => v.form.is_editing(),
             Modal::ReviewThreads(_) => false,
         }
     }
@@ -3731,6 +3771,7 @@ pub enum ConfirmAction {
     },
     RerunCommand(Invocation),
     StopEnvironment(Box<crate::domain::deployments::Environment>),
+    DeleteVariable(Box<crate::domain::variables::Variable>),
     RollbackDeployment {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
@@ -3758,6 +3799,7 @@ impl ConfirmAction {
                 | Self::CancelPipeline(_)
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
+                | Self::DeleteVariable(_)
                 | Self::RollbackDeployment { .. }
         )
     }
@@ -4281,6 +4323,26 @@ impl SubmitDialog {
                     vec![],
                 )
             }
+            ConfirmAction::DeleteVariable(variable) => {
+                let key = crate::utils::format::sanitize_untrusted(&variable.key);
+                let what = variable.kind.label();
+                let place = match variable.environment.as_deref() {
+                    Some(environment) => format!(
+                        " for environment '{}'",
+                        crate::utils::format::sanitize_untrusted(environment)
+                    ),
+                    None => String::new(),
+                };
+                (
+                    format!("Delete {what} '{key}'"),
+                    format!(
+                        "Delete {what} '{key}'{place}? Pipelines and workflows that read it \
+                         stop getting a value, and it cannot be recovered."
+                    ),
+                    "Delete".to_string(),
+                    vec![],
+                )
+            }
             ConfirmAction::RollbackDeployment {
                 environment,
                 deployment,
@@ -4782,6 +4844,7 @@ pub struct App {
     pub dashboard: crate::dashboard::DashboardState,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub variables: ListTab<VariableColumn>,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -4933,6 +4996,15 @@ impl App {
                         .collect();
                     ec.insert(tab, set);
                 }
+                // The defaults above are GitLab's, which has no Updated column
+                // to enable, and the host is not known yet.
+                ec.insert(
+                    Tab::Variables,
+                    <VariableColumn as crate::ui::list_tab::ColumnDef>::ALL
+                        .iter()
+                        .map(|column| crate::ui::list_tab::ColumnDef::label(*column).to_string())
+                        .collect(),
+                );
                 ec
             },
             in_review_mode: false,
@@ -4953,6 +5025,7 @@ impl App {
             dashboard: crate::dashboard::DashboardState::default(),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            variables: ListTab::default(),
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5248,6 +5321,16 @@ impl App {
         crate::review_submit::ReviewSubmit
     );
     define_modal_accessors!(
+        variable_form,
+        variable_form_mut,
+        open_variable_form,
+        close_variable_form,
+        pop_variable_form,
+        Variable,
+        Variable,
+        crate::variable_form::VariableForm
+    );
+    define_modal_accessors!(
         configure,
         configure_mut,
         close_configure,
@@ -5464,6 +5547,7 @@ impl App {
         self.milestones.state.select(Some(0));
         self.branches.reset_cursor();
         self.environments.reset_cursor();
+        self.variables.reset_cursor();
     }
 
     pub fn drill_into(&mut self, repo: String) {
@@ -6349,6 +6433,20 @@ impl App {
         Ok(())
     }
 
+    /// Copies the highlighted variable's key name. A row holds no value, so
+    /// there is none to copy.
+    pub fn copy_selected_variable_key(&mut self) -> anyhow::Result<()> {
+        let key = self
+            .variables
+            .cursor_row()
+            .map(|variable| crate::utils::format::sanitize_untrusted(&variable.key).into_owned())
+            .ok_or_else(|| {
+                anyhow::anyhow!("Variable key unavailable; refresh the Variables tab")
+            })?;
+        self.clipboard.set_text(key)?;
+        Ok(())
+    }
+
     pub fn copy_selected_runner_url(&mut self) -> anyhow::Result<()> {
         let url = self
             .runners
@@ -6861,6 +6959,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Variables
             | Tab::Terminal => None,
         }
     }
@@ -6875,6 +6974,7 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Variables => Some(&mut self.variables),
             _ => None,
         }
     }
@@ -6886,6 +6986,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Variables => Some(&self.variables),
             _ => None,
         }
     }
@@ -6925,6 +7026,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut variables,
             ref search_query,
             ref enabled_columns,
             ref column_order,
@@ -6952,6 +7054,7 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Variables => variables.refresh(inputs),
             _ => {}
         }
     }
@@ -7024,6 +7127,7 @@ impl App {
             Tab::Milestones => !self.milestones.items.is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Variables => !self.variables.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7048,6 +7152,7 @@ impl App {
         self.pipeline_jobs = data.pipeline_jobs;
         self.branches.set_items(data.branches);
         self.environments.set_items(data.environments);
+        self.variables.set_items(data.variables);
         self.milestone_issues_cache = data.milestone_issues;
         self.rebuild_milestone_progress_cache();
         self.cached_labels = data.labels;
@@ -7500,6 +7605,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Variables => &self.config.variables,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -9616,6 +9722,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Variables
             | Tab::Terminal => {}
         }
         values.into_iter().collect()
@@ -9976,6 +10083,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Variables
             | Tab::Terminal => {}
         }
         self.rebuild_group_map();
@@ -9995,6 +10103,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Variables => &mut cfg.variables,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);
@@ -10124,6 +10233,7 @@ mod tests {
                 Tab::Jobs,
                 Tab::Todos,
                 Tab::Milestones,
+                Tab::Variables,
                 Tab::Terminal
             ]
         );
@@ -10136,6 +10246,7 @@ mod tests {
                 Tab::Pipelines,
                 Tab::Jobs,
                 Tab::Todos,
+                Tab::Variables,
                 Tab::Terminal
             ]
         );
@@ -11374,6 +11485,36 @@ mod tests {
         );
         app.copy_selected_branch_name().unwrap();
         assert_eq!(copied.borrow().as_deref(), Some("feature/new-api"));
+    }
+
+    #[test]
+    fn copying_a_variable_copies_its_key_name_and_nothing_else() {
+        struct RecordingClipboard(std::rc::Rc<std::cell::RefCell<Option<String>>>);
+
+        impl ClipboardWriter for RecordingClipboard {
+            fn set_text(&mut self, text: String) -> anyhow::Result<()> {
+                *self.0.borrow_mut() = Some(text);
+                Ok(())
+            }
+        }
+
+        let copied = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let mut app = App {
+            clipboard: Box::new(RecordingClipboard(copied.clone())),
+            active_tab: Tab::Variables,
+            ..App::default()
+        };
+        let mut token = crate::domain::variables::Variable::new(
+            "DEPLOY_TOKEN",
+            crate::domain::variables::VariableKind::Secret,
+        );
+        token.description = "s3cr3t-looking description".to_string();
+        app.variables.set_items(vec![token]);
+        app.sync_list_views();
+
+        app.copy_selected_variable_key().unwrap();
+
+        assert_eq!(copied.borrow().as_deref(), Some("DEPLOY_TOKEN"));
     }
 
     #[test]

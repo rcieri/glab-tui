@@ -128,6 +128,8 @@ pub enum EditPurpose {
     DiffSuggestion { draft: DraftComment },
     /// The line input at `path` in the open confirmation dialog's form.
     DialogField { path: crate::form::GroupPath },
+    /// The value of the open variable overlay, kept in one piece.
+    VariableValue,
 }
 
 impl ForegroundJob {

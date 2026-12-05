@@ -19,7 +19,8 @@ FIXTURES_DIR="${TEST_FIXTURES_DIR}"
 echo "gh $*" >> "$LOG_FILE"
 # One file per call with the exact argument boundaries, checked against the
 # generated CLI reference by the e2e harness, and beside it, under the same
-# name plus `.stdin`, the request body piped with `--input -`, and `.stdout`,
+# name plus `.stdin`, the request body piped with `--input -` or the value
+# `variable set` and `secret set` read, and `.stdout`,
 # what the mock printed. A shared file would interleave concurrent calls.
 # Each is written under a dot name and renamed once complete, the body
 # first and the output on exit, so the harness can wait for the record. The
@@ -30,7 +31,7 @@ if [[ -n "$TEST_LOG_PATH" ]]; then
     mkdir -p "$TEST_LOG_PATH.argv.d"
     argv_record=$(mktemp "$TEST_LOG_PATH.argv.d/.XXXXXXXX")
     record="${argv_record%/.*}/${argv_record##*/.}"
-    if [[ " $* " == *" --input - "* ]]; then
+    if [[ " $* " == *" --input - "* || ( "$2" == "set" && ( "$1" == "variable" || "$1" == "secret" ) ) ]]; then
         cat > "$argv_record.stdin"
         mv "$argv_record.stdin" "$record.stdin"
     fi
@@ -58,6 +59,33 @@ fi
 # Hang injection: never answer a call whose arguments contain the value.
 if [[ -n "$TEST_GH_HANG_MATCH" && "$*" == *"$TEST_GH_HANG_MATCH"* ]]; then
     exec sleep 300
+fi
+
+# Variables and secrets. A list is one fixture per kind and place: repository,
+# `-e <environment>` or `--org`; a place without a fixture holds nothing.
+# `variable get` answers with a value derived from the name.
+if [[ "$1" == "variable" || "$1" == "secret" ]]; then
+    case "$2" in
+        list)
+            if [[ " $* " == *" --org "* ]]; then
+                place=org
+            elif [[ " $* " == *" --env "* ]]; then
+                place="$*"
+                place=${place##*--env }
+                place=${place%% *}
+            else
+                place=repo
+            fi
+            fixture="$FIXTURES_DIR/gh_${1}s_$place.json"
+            if [[ -f "$fixture" ]]; then cat "$fixture"; else echo '[]'; fi
+            ;;
+        get)
+            echo "{\"value\": \"value-of-$3\"}"
+            ;;
+        set | delete) ;;
+        *) unhandled "$@" ;;
+    esac
+    exit 0
 fi
 
 # Merge settings the merge dialog reads: every method, squash preselected.

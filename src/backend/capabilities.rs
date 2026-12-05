@@ -20,6 +20,10 @@
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
 //! * `MANAGE_RUNNERS` (pause, resume, rename) is GitLab repository scope only.
+//! * `PICK_VARIABLE_ENVIRONMENT` is every scope but a GitLab group: the Variables
+//!   tab lists in every scope, but `glab variable update` and `delete` take no
+//!   `--scope` for a group variable, so a group variable with an environment
+//!   scope, or one of several sharing its key, cannot be told apart there.
 //! * Backend methods still return `Err` outside their capabilities, so a new
 //!   capability check goes through the table, never a host or scope test at the
 //!   call site.
@@ -39,5 +43,8 @@ bitflags::bitflags! {
         const LIST_BRANCHES = 1 << 5;
         /// Environments and their deployments.
         const LIST_ENVIRONMENTS = 1 << 6;
+        /// Choosing which of several same-named variables an update or a
+        /// delete acts on, by its environment scope.
+        const PICK_VARIABLE_ENVIRONMENT = 1 << 7;
     }
 }

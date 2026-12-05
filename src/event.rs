@@ -149,6 +149,12 @@ pub enum Event {
     MrDeleted,
     BranchesFetched(Vec<crate::domain::branches::Branch>),
     EnvironmentsFetched(Vec<crate::domain::deployments::Environment>),
+    VariablesFetched(Vec<crate::domain::variables::Variable>),
+    /// The current value of `variable`, read for the overlay that edits it.
+    VariableValueFetched {
+        variable: Box<crate::domain::variables::Variable>,
+        result: Result<crate::secret::SecretText, String>,
+    },
     /// The lists a Dashboard refresh fetched have all reported through their
     /// own events.
     DashboardRefreshed,

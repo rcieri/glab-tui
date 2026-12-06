@@ -4,7 +4,7 @@ use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::entity_editor::{apply_field_text_change, rebuild_edit_menu};
 use crate::event::{CommandOutcome, Event};
 use crate::keybinding::KeyPress;
-use crate::{app, domain, handlers};
+use crate::{app, handlers};
 use crossterm::event::KeyCode;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -52,23 +52,7 @@ pub fn handle_key(
                     if let Ok(new_size) = value.trim().parse::<usize>()
                         && new_size > 0
                     {
-                        app.config.page_size = new_size;
-                        app.page_size = new_size;
-                        if let Some(ref mut client) = app.gitlab_client {
-                            client.page_size = new_size;
-                        }
-                        app.refreshed_tabs.clear();
-                        if let Some(client) = app.gitlab_client.clone() {
-                            app.start_loading_tab(app.shown_tab());
-                            let tx = app.scoped_sender(tx.clone());
-                            crate::fetch::spawn_refresh_shown_tab(
-                                fx,
-                                &client,
-                                app,
-                                crate::dashboard::DashboardRefresh::Full,
-                                tx,
-                            );
-                        }
+                        handlers::refresh::change_page_size(app, new_size, tx, fx);
                     }
                 }
                 crate::app::TextInputAction::SaveFilterPreset { tab } => {
@@ -149,33 +133,7 @@ pub fn handle_key(
                 }
                 crate::app::TextInputAction::EnterPipelineId => {
                     if let Ok(pipeline_id) = value.trim().parse::<u64>() {
-                        if let Some(client) = &app.gitlab_client {
-                            let client_clone = client.clone();
-                            let project_context = app.project_path_for_pipeline(pipeline_id);
-                            app.open_pipeline_in_jobs_tab(pipeline_id);
-                            app.loading_tabs.insert(app::Tab::Jobs);
-                            let tx = app.scoped_sender(tx.clone());
-                            fx.spawn(async move {
-                                match domain::pipelines::list_pipeline_jobs(
-                                    &client_clone,
-                                    &project_context,
-                                    pipeline_id,
-                                )
-                                .await
-                                {
-                                    Ok(jobs) => {
-                                        let _ = tx.send(Event::JobsTabFetched(
-                                            domain::client::JobsSource::Opened(pipeline_id),
-                                            pipeline_id,
-                                            jobs,
-                                        ));
-                                    }
-                                    Err(e) => {
-                                        let _ = tx.send(Event::FetchFailed(app::Tab::Jobs, format!("Failed to fetch jobs for pipeline {pipeline_id}: {e}")));
-                                    }
-                                }
-                            });
-                        }
+                        handlers::tabs::spawn_open_pipeline_jobs(app, tx, pipeline_id, false, fx);
                     } else {
                         app.show_error("Invalid pipeline ID".to_string());
                     }

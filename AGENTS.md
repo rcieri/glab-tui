@@ -40,7 +40,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 
 **Group scope is partial on both hosts, and `Capabilities` says how.** `Backend::capabilities(scope)` (or `BackendKind::capabilities(scope)` without a client, read by `App::capabilities()`) returns the `Capabilities` bitflags ([src/backend/capabilities.rs](src/backend/capabilities.rs), see its module doc for the per-host/tab breakdown). `Tab::is_listable_with(caps)` gates fetching, placeholder rendering, and tab actions (`App::offers` keeps only `keymap::UNLISTED_TAB_ACTIONS` on unlisted tabs). A new capability check always goes through the capability table, never a host or scope test at the call site.
 
-**Rule:** Never use `glab api` or `gh api` when a native subcommand exists. Prefer native subcommands — they use built-in pagination, auth, and output formatting. Only fall back to raw API calls for endpoints with no native CLI equivalent.
+**Rule:** Each `glab` / `gh` call chooses between the raw API (`glab api` / `gh api`) and a CLI subcommand on its own needs, and the API is the default: the request checks (`tests/e2e/api_requests.rs`, `api_graphql.rs`) verify an API call's endpoint, parameters, body and response against the pinned API descriptions, a subcommand call only its flags, and a subcommand's `--json` can lack fields the API returns. Take a subcommand when it does work glab-tui would otherwise rebuild, such as several calls in one (a merge) or resolving a name to an id, and say why in a comment at the call.
 
 ## 2. Directory Structure
 
@@ -63,6 +63,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
     * [logged_command.rs](src/backend/logged_command.rs): `LoggedCommand`, how every runner reports a finished `glab`/`gh`/`git` call to the Terminal tab: `start` before spawning, `finish(tx, status, ChildOutput)` sends `Event::TerminalCommandLogged` with the entry's `Execution` (start time, duration, exit code, stdout/stderr cut to `MAX_CAPTURED_OUTPUT_BYTES`, and the `Invocation`). `failure_reason(&ChildOutput)` is the reason every runner and `rerun` put after `Failed: ` (trimmed stderr, else the command and how it ended, plus GitHub's error details from the body of a `gh api` call). `rerun(invocation)` runs a recorded call again through `subprocess::output_capped` (one byte past `MAX_CAPTURED_OUTPUT_BYTES` per stream) under one `RATE_LIMITER` slot. New runners must log through it so their entries can be inspected and re-run.
     * [mod.rs](src/backend/mod.rs): the `Backend` trait and its area sub-traits (see Dual-Engine Architecture), `WebTarget` (`open_in_browser` targets + `log_label()`), plus `IssueUpdate`/`MrUpdate` field structs and `NewIssue`/`NewMr`/`MergeOptions`.
     * [cli_runner.rs](src/backend/cli_runner.rs): `CliRunner`, the shared `glab`/`gh`/`git` command runner with Terminal logging and rate-limit retry; see its module doc.
+    * [cli_args.rs](src/backend/cli_args.rs): `strip_ats` and `normalize_labels`, the list values both backends pass to their CLI.
     * [capabilities.rs](src/backend/capabilities.rs): `Capabilities`, the bitflags of what a backend can do in a scope; see its module doc.
     * [local_git.rs](src/backend/local_git.rs): `list_branches` / `list_tags` of the working checkout, behind `RepoOps::list_local_branches` / `list_local_tags` (the edit menu's branch and tag selectors).
     * [glab.rs](src/backend/glab.rs): `GlabBackend` — shells out to `glab` CLI.
@@ -94,6 +95,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 * [src/notice.rs](src/notice.rs): `NoticeQueue`, the queue behind every toast, header notice and in-modal notice; see its module doc.
 * [src/review_submit.rs](src/review_submit.rs): `ReviewSubmit`, the submit-review overlay's state behind `App::review_submit`: `ReviewVerdict` (Comment / Approve / Request changes / Keep as draft, mapped to `ReviewEvent` by `event()`), the summary `TextBuffer`, `ReviewSubmitFocus`, `SubmissionState` (`Editing` / `Submitting { log_row, drafts }` (the drafts it sent) / `Refused(reason)` when nothing was sent / `Failed(reason)` when the server rejected it) and the last frame's `ReviewSubmitLayout` for clicks. `event_to_post` refuses an empty review with `ReviewEvent::is_empty_review`, the rule `glab-tui review submit` uses too. `clear_outcome` drops a refusal or failure once the verdict or the summary text changes.
 * [src/scope.rs](src/scope.rs): `Scope` enum (`Repository` / `Group`) — `as_str()`, `is_group()`/`is_repository()`, `cli_repo_arg()`/`cli_group_arg()` (glab/gh flag injection), `api_path_prefix()` (with `%2F` URL encoding), and `Display`.
+* [src/tab_fetches.rs](src/tab_fetches.rs): `TabFetches` (`App::tab_fetches`), the only writer of each tab's loading, loaded, refreshed and stale state, its last failure and retry backoff (see its module doc) and its current request.
 * [src/word_diff.rs](src/word_diff.rs): `changed_ranges`, the word diff behind the diff view's word-level marks; see its module doc.
 * [src/handlers/](src/handlers/): Keypress handlers split by concern, called from `update`. Each takes `tx: &UnboundedSender<Event>` (where its tasks report) and `fx: &mut Effects` (where it queues them): handlers never call `tokio::spawn`, `std::thread::spawn` or `.await`.
     * [mod.rs](src/handlers/mod.rs): Module declarations.
@@ -156,11 +158,11 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 
 ### Event Loop & Async Operations
 * User input (`crossterm` events) and background task results communicate with the main loop via the `Event` enum over a `tokio::sync::mpsc::UnboundedSender`. `App::tx` holds that sender. `App::default()` holds one whose receiver is already gone.
-* **`update` decides, the loop executes.** `update::update(app, event)` is synchronous and returns `Vec<Effect>`. A handler that needs background work pushes it onto `fx` (`fx.spawn(async move { .. })`), one that needs the terminal pushes a `ForegroundJob` (`fx.suspend(..)`), and the quit keys push `Effect::Quit`. Only `run_effects` in [src/main.rs](src/main.rs) spawns, and only inside a task may code call `tokio::spawn` or `.await` (e.g. `fetch::refresh_tab(..).await` after a mutation).
+* **`update` decides, the loop executes.** `update::update(app, event)` is synchronous and returns `Vec<Effect>`. A handler that needs background work pushes it onto `fx` (`fx.spawn(async move { .. })`), one that needs the terminal pushes a `ForegroundJob` (`fx.suspend(..)`), and the quit keys push `Effect::Quit`. Only `run_effects` in [src/main.rs](src/main.rs) spawns, and only inside a task may code call `tokio::spawn` or `.await` (e.g. a mutation task awaiting its CLI call, then sending `Event::RefreshAfterMutation(tab)`).
 * **Adding an API Call:** When adding a new API call:
     1. In the handler (reached from `update`), queue a task with `fx.spawn(async move { .. })`.
     2. Make the API call using `app.gitlab_client`.
-    3. Send an `Event` back to the main thread (e.g., `tx.send(Event::MyDataFetched(data))`). Fetches whose result belongs to the current repo/group send through `app.scoped_sender(tx.clone())` (an `event::ScopedSender`): it tags the event with `app.scope_generation`, which `reset_on_scope_change` bumps, and the event loop drops results from an older generation before any handler runs, so a fetch that outlives a scope switch never writes into the new scope's tabs or cache.
+    3. Send an `Event` back to the main thread (e.g., `tx.send(Event::MyDataFetched(data))`). Fetches whose result belongs to the current repo/group send through `app.scoped_sender(tx.clone())` (an `event::ScopedSender`): it tags the event with `app.scope_generation`, which `reset_on_scope_change` bumps, and the event loop drops results from an older generation before any handler runs, so a fetch that outlives a scope switch never writes into the new scope's tabs or cache. A tab's list fetch sends through `App::tab_sender` instead, which also drops replies to a superseded request.
     4. Handle the event in `events::apply` ([src/update/events.rs](src/update/events.rs)) to update `app` state.
 * **`CommandCompleted` carries a typed outcome.** `Event::CommandCompleted(tab, Ok(CommandOutcome::Mutated))` refetches `tab` and the open diff. `Ok(CommandOutcome::ReadOnly)` (opening a page in the browser, downloading an artifact) only marks the Terminal-tab entry a success. Pick `ReadOnly` for any success that changes nothing glab-tui lists. Turn a call's `anyhow::Result<()>` into that result with `CommandOutcome::mutation(result)` / `CommandOutcome::read_only(result)`.
 * **Never await a remote CLI call inside a key handler.** Handlers are synchronous and run on the main loop, so a remote `glab`/`gh` call is queued as a task and its result applied from an `Event` (e.g. `spawn_open_pipeline` → `Event::PipelineOpened` → `apply_opened_pipeline`, which drops replies for a pipeline no longer listed). Local-only `git` reads that [src/git_helpers.rs](src/git_helpers.rs) documents as safe on the UI thread (`get_current_branch`, `get_default_branch`, `repo_root`) are synchronous and may run inline. Inside a task they go through `tokio::task::spawn_blocking`. A `git` call that can reach the network, such as `git fetch`, is spawned like a remote call.
@@ -196,7 +198,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 * Errors display as a 3-row floating rounded toast box with `status_failed` icon (4 rows with a detail line).
 * `show_error` automatically stamps the most recent running command in the terminal commands bar as failed, keeping both UI surfaces synchronized.
 * **Modal routing:** a modal that starts a request takes a tag from `App::next_request_tag()`, stores it, and the request's reply event carries it back. Notices built with `Notice::from_request(tag)` are drawn inside that modal (a row of its form, `FormFrame::notice`) while `App::open_modal_request()` returns the same tag, and fall back to the toast or header bar once the modal closed. Today the field-value `Selector` (`Selector::request`, `Event::SelectorItemsFetched { request, items }`) is the modal wired this way: `App::apply_selector_items` shows its fetch failure and offline-cache fallback inside the selector, and drops a reply whose tag the open selector no longer holds (it compares against the selector's own tag, not `open_modal_request`, so another modal on top cannot drop it). Add a new modal's tag to `open_modal_request`, and match its replies against that modal's own tag. `render_form` gives the notice its own row below the body groups, so a mouse handler resolving clicks inside a group's rect from `FormLayout::groups` never maps the notice row to an item.
-* Non-error feedback goes through `App::show_notice(text)`, rendered muted in the header bar. `App::clear_info_notices()` takes down header notices once what they announced has landed (errors stay until they expire). Stale data is tracked per tab in `App::stale_tabs` (`Tab → StaleData`) and drawn as a red badge next to the notice only while that tab is active: `App::mark_cached_tabs_stale` flags every tab filled from the offline cache, a `FetchFailed` over cached rows flags its tab `RefreshFailed` instead of toasting, and only that tab's own `*Fetched` arm clears it. Because of that, only list refreshes send `FetchFailed`: other background failures send `CommandCompleted(Err)`, and background successes send `Event::Notice`.
+* Non-error feedback goes through `App::show_notice(text)`, rendered muted in the header bar. `App::clear_info_notices()` takes down header notices once what they announced has landed (errors stay until they expire). Stale data is tracked per tab in `TabFetches::stale` (`StaleData`) and drawn as a red badge next to the notice only while that tab is active: `App::restore_cache` flags every tab it fills from the offline cache, a `FetchFailed` over cached rows flags its tab `RefreshFailed` instead of toasting, and only that tab's own `*Fetched` arm (`TabFetches::succeed`) clears it. Because of that, only list refreshes send `FetchFailed`: other background failures send `CommandCompleted(Err)`, and background successes send `Event::Notice`.
 * Background mutations never discard their `Result`. Optimistic pipeline/job status flips go through `run_optimistic_mutation` ([src/handlers/tabs.rs](src/handlers/tabs.rs)): failed rows are restored via `PipelineStatusRevert`/`JobStatusRevert`, and all failures surface as one `CommandCompleted(Err)` toast. The reverts go through the `ScopedSender`, the `CommandCompleted` through `ScopedSender::send_unscoped`: a revert belongs to the scope that listed the row, while a mutation's outcome settles its Terminal-tab row and reports its failure in whatever scope is open. A failed fetch sends exactly one error event.
 
 ### Dashboard Tab
@@ -267,7 +269,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
   - GitHub's `list_mr_notes` reads three sources in one `try_join!`: review comments (`pulls/{}/comments`), their resolution (`reviewThreads`), and the conversation (`gh pr view --json comments,reviews`, `parse_pr_conversation`). Conversation comments become `NoteKind::Conversation` notes and reviews with a non-empty body `NoteKind::ReviewSummary(ReviewState)` notes (pending reviews are dropped), all with no position, so `group_threads` classifies them as `ThreadAnchor::General`. Their `discussion_id` is the GraphQL node id. A conversation comment's `id` is its REST id from the `#issuecomment-<id>` URL fragment, so Edit/Delete Comment (`issues/comments/{}`) work on it. A review summary has no REST id (`id: None`). `NoteKind::accepts_replies` is false for both, and `Selector::comment_actions` goes through it, so it offers no reply on them. It returns `None` for a note without an id (the overlay shows an error). The overlay badges a summary with its `ReviewState::label`.
 
 ### Todos Tab (GitLab Todos / GitHub Notifications)
-* The read filter lives on `GitlabClient::show_read_notifications` (default `false`, unread only) so every refresh path fetches with it. `App::toggle_show_read_todos` flips it and `Event::TodosFetched` carries the filter it was requested with, so a list fetched before a toggle is dropped.
+* The read filter lives on `GitlabClient::show_read_notifications` (default `false`, unread only) so every refresh path fetches with it. `App::toggle_show_read_todos` flips it, and the refetch the toggle starts drops a list fetched before it.
 * Mutations report `Event::TodoChanged(TodoChange, Result)`. `MarkedRead` / `MarkedDone` carry every id of the batch. On success `App::apply_todo_change` updates `app.todos` in place (no refetch): read and done items are restated while the tab shows them and dropped otherwise, and GitHub's done notifications always leave the list. On failure the error goes through `App::show_error`.
 * Batch selection: `App::selected_todos` (notification ids) is filled by `select_todo` (Space), `selection_toggle` (visual mode through `toggle_select_mode` / `update_visual_selection`) and `select_all`. With a selection, `mark_as_read` and `mark_as_done` act on `App::todo_ids_to_act_on` (every selected todo, hidden by the search or not) and clear the selection. `mark_as_read` skips the ones already read (`App::unread_todo_ids_to_act_on`). `apply_todo_change` and `App::set_todos` drop selected ids that left the list.
 * Inspector: `Enter` opens the target on this tab, so `toggle_preview` (`p`) shows the preview. `build_todo_document` renders `Notification::body` as Markdown. GitLab fills `body` from the todo list (the note text for mentions, else the target description). GitHub lists no body: `fetch::dispatch_inspected_todo_detail_fetch` (on `Event::Tick`, debounced like the PR stack fetch) reads `Notification::detail_api_path` (latest comment, else the subject) through `Backend::get_notification_detail` and sends `Event::TodoDetailFetched`, which carries the path it read: a result for a path the notification no longer has is dropped, so the next tick fetches the current one. A failure is kept in `App::failed_todo_details` and shown instead of refetching until the next list refresh, which `set_todos` treats as the retry. `set_todos` keeps a fetched body while the notification's `updated_at` is unchanged.
@@ -359,7 +361,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 * Value-based column filtering is available by pressing `Enter` on a focused column item, which opens a selector overlay with distinct values for that column.
 * The picker is a `Selector` with `SelectorPurpose::ColumnFilter { tab, column }`; column filter state lives in `app.column_filters: HashMap<Tab, HashMap<String, Vec<String>>>`.
 * Group state is tracked via `app.group_by_column: Option<String>` and `app.group_ascending: bool`.
-* **State filter → server state (GitHub repositories only):** the Issues and MRs/PRs State filter picks what `gh issue list` / `gh pr list` fetch. `App::state_filter_query` turns one selected state into a `StateQuery` ([src/domain/state_query.rs](src/domain/state_query.rs)). Two or more states, or no filter, give `All`. `Backend::server_state_query` decides what the server is asked for: GitHub narrows repository listings, while GitLab and GitHub org listings keep fetching every state. Every `spawn_refresh_active_tab` / `spawn_refresh_all_tabs` call passes `app.requested_state_queries()`. `IssuesFetched` / `MrsFetched` carry the query they were listed with. A result that does not cover the current filter is dropped, and `ProjectCache::issues_state_query` / `mrs_state_query` make `App::restore_cached_issues` / `restore_cached_mrs` skip cached rows listed for a narrower state. `fetch::dispatch_state_query_refetch` (on `Event::Tick`) refetches a loaded or loading tab once its requested query changes, whatever path edited the filter. While the server narrows, the State picker offers every state, so the user can switch to one that was not fetched.
+* **State filter → server state (GitHub repositories only):** the Issues and MRs/PRs State filter picks what `gh issue list` / `gh pr list` fetch. `App::state_filter_query` turns one selected state into a `StateQuery` ([src/domain/state_query.rs](src/domain/state_query.rs)). Two or more states, or no filter, give `All`. `Backend::server_state_query` decides what the server is asked for: GitHub narrows repository listings, while GitLab and GitHub org listings keep fetching every state. Every `spawn_refresh_active_tab` / `spawn_refresh_all_tabs` call passes `app.requested_state_queries()`. `IssuesFetched` / `MrsFetched` carry the query they were listed with, and `ProjectCache::issues_state_query` / `mrs_state_query` make `App::restore_cached_issues` / `restore_cached_mrs` skip cached rows listed for a narrower state. `fetch::dispatch_state_query_refetch` (after every `update`) refetches a loaded or loading tab once its requested query changes, whatever path edited the filter, so a result listed for the previous query answers a superseded request. While the server narrows, the State picker offers every state, so the user can switch to one that was not fetched.
 * When rendering the MR/PR pipeline status column, check `is_github` to display "Pipeline" (GitLab) or "Action" (GitHub) terminology.
 * MR/PR review-state columns (`Approval`, `Mergeable`, `Workflow`) are derived in [src/domain/mr_state.rs](src/domain/mr_state.rs).
 
@@ -377,7 +379,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 If asked to add a new Tab (e.g., "Deployments"):
 1.  **Update State:** Add the tab to the `Tab` enum in [src/app.rs](src/app.rs) (include it in `ALL`, `title()`, `columns()`, and `default_columns()`). Add a `ListTab<YourColumn>` to `App` with a `ColumnDef` enum in [src/ui/list_tab/](src/ui/list_tab/), and add it to `sync_list_views` / `list_navigation(_mut)`.
 2.  **Define Domain Logic:** Create [src/domain/deployments.rs](src/domain/deployments.rs). Define the `Deployment` struct with `serde` traits. Write a `list_deployments` function that delegates to the backend.
-3.  **Add Backend Methods:** Add the relevant method to the area sub-trait of `Backend` in [src/backend/mod.rs](src/backend/mod.rs) (`DeploymentOps` here) and implement it in that trait's `impl` block in both [glab.rs](src/backend/glab.rs) and [gh.rs](src/backend/gh.rs). If a host or scope cannot serve it, add a `Capabilities` flag, set it in both backends' `capabilities` tables and have the tab or handler read it. Use native subcommands where available, and fall back to `self.cli.raw_api()` only if no native command exists. A raw call URL-encodes every path parameter that holds a name the user chose (branch, tag). A parameter that takes the rest of the path, slashes included (GitHub's `git/refs/{ref}`), needs its template in `REST_OF_PATH_TEMPLATES` in [tests/e2e/api_requests.rs](tests/e2e/api_requests.rs), or the request check reports the call as an unknown endpoint.
+3.  **Add Backend Methods:** Add the relevant method to the area sub-trait of `Backend` in [src/backend/mod.rs](src/backend/mod.rs) (`DeploymentOps` here) and implement it in that trait's `impl` block in both [glab.rs](src/backend/glab.rs) and [gh.rs](src/backend/gh.rs). If a host or scope cannot serve it, add a `Capabilities` flag, set it in both backends' `capabilities` tables and have the tab or handler read it. Choose `self.cli.raw_api()` or a subcommand by the rule under Dual-Engine Architecture. A raw call URL-encodes every path parameter that holds a name the user chose (branch, tag). A parameter that takes the rest of the path, slashes included (GitHub's `git/refs/{ref}`), needs its template in `REST_OF_PATH_TEMPLATES` in [tests/e2e/api_requests.rs](tests/e2e/api_requests.rs), or the request check reports the call as an unknown endpoint.
 4.  **Create Events:** Add `DeploymentsFetched(Vec<Deployment>)` to the `Event` enum in [src/event.rs](src/event.rs).
 5.  **Handle Data Fetching:** Update `refresh_tab` in [src/fetch.rs](src/fetch.rs) to fetch data for the new tab.
 6.  **Handle UI Updates:** In `events::apply` ([src/update/events.rs](src/update/events.rs)), handle `Event::DeploymentsFetched` with `app.deployments.set_items(..)`, call `app.update_filter_selection()`, copy `app.deployments.items()` into `app.project_cache` and save the cache.
@@ -386,187 +388,7 @@ If asked to add a new Tab (e.g., "Deployments"):
 
 ## 6. CLI Command Mapping
 
-Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This section documents every command used, organized by backend and operation.
-
-### GlabBackend (`src/backend/glab.rs`)
-
-#### Data Fetching — Native Subcommands
-
-| Operation | Command | Pagination |
-|---|---|---|
-| List issues | `glab issue list --output json -R <repo> --state <s> --page N --per-page <api_per_page>` | Loops up to `page_size/api_per_page` pages |
-| Get single issue | `glab issue view <iid> --output json -R <repo>` | N/A |
-| List MRs | `glab mr list --output json -R <repo> --state <s> --page N --per-page <api_per_page>` | Loops up to `page_size/api_per_page` pages |
-| Get single MR | `glab mr view <iid> --output json -R <repo>` | N/A |
-| Get MR diff | `glab mr diff <iid> -R <repo>` | N/A |
-| List MR notes | `glab mr note list <iid> --output json -R <repo>` (prints discussions `{id, notes: [...]}`, which `parse_mr_discussions` flattens into notes tagged with their discussion id) | glab fetches every page itself |
-| List pipelines | `glab ci list --output json -R <repo> --page N --per-page <api_per_page>` | Loops up to `page_size/api_per_page` pages |
-| Current branch's pipeline (Jobs tab) | `glab ci list --output json -R <repo> --ref <branch> --per-page 1` and `glab mr list --output json -R <repo> --source-branch <branch> --per-page 1`, then `glab ci list … --ref refs/merge-requests/<iid>/head --per-page 1` when the branch has an open MR. Newest id wins | Single targeted calls, never a full MR or pipeline listing |
-| List runners | `glab runner list --output json -R <repo> --per-page <N>` | Single call (then one GraphQL query fills tags, version, last contact and IP — see Runner details below) |
-| List releases | `glab release list --output json -R <repo> --per-page <N>` | Single call |
-| List milestones | `glab milestone list --output json --project <repo> --per-page <N>` | Single call (`milestone list` requires `--project`/`--group`, not `-R`) |
-| List milestone issues | `glab issue list --milestone <title> --all --output json -R <repo> --per-page <N>` | Single call (`--milestone` filters by milestone **title**, not iid — resolved from the selected milestone at the call site) |
-| List todos | `glab todo list --output=json` | Single call (done todos are added from the raw API only while the Todos tab shows read items) |
-| List labels | `glab label list --output json -R <repo> --per-page <api_per_page>` | Single call (label colors feed the Labels column) |
-| Merge settings (merge dialog) | `glab repo view --output json -- <repo>` (reads `merge_method` and `squash_option`) | Single call per project, once per session |
-
-#### Mutations — Native Subcommands
-
-| Operation | Command |
-|---|---|
-| Create release | `glab release create <tag> -R <repo> -n <name> -N <notes>` |
-| Update release | `glab release create <tag> -R <repo> -n <name> -N <desc>` (updates the existing release, since `glab release` has no `update` subcommand) |
-| Delete release | `glab release delete <tag> -R <repo> -y` |
-| Close/reopen milestone | `glab milestone edit <id> -R <repo> --state close\|activate` (`edit` and `delete` take the milestone's `id`, not its `iid`) |
-| Update milestone | `glab milestone edit <id> -R <repo> --title ... --description ...` |
-| Delete milestone | `glab milestone delete <id> -R <repo>` |
-| Cancel pipeline | `glab ci cancel pipeline <id> -R <repo>` |
-| Retry job | `glab ci retry <job_id> -R <repo>` |
-| Retry failed jobs (`R`) | `glab ci retry <job_id> -R <repo>` for each job the failed-jobs listing below returns, paced with `pace_bulk_operation()` |
-| Cancel job | `glab ci cancel job <id> -R <repo>` |
-| Start manual job | `glab ci retry <job_id> -R <repo>` |
-| Roll back deployment | `glab ci retry <deployment job id> -R <repo>` (re-runs the selected deployment's `deployable` job) |
-| Run pipeline (variables/inputs) | `glab ci run [--branch <ref>] [--mr] [--variables k:v ...] [--input k:v ...]` |
-| Mark todo done | `glab todo done <id>` |
-| Mark all todos done | `glab todo done --all` |
-| Unsubscribe from a todo's issue/MR | `glab issue\|mr unsubscribe <iid> -R <project>` |
-| Revoke MR approval | `glab mr revoke <iid> -R <repo>` |
-| Rebase MR | `glab mr rebase <iid> -R <repo>` |
-| MR diff refs (review anchors) | `glab mr view <iid> --output json -R <repo>` (`diff_refs`) |
-| Review summary note | `glab mr note create <iid> -R <repo> -m <body>` |
-| Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
-| Resolve/reopen review thread | `glab mr note resolve\|reopen <discussion-id> <iid> -R <repo>` |
-
-#### Data Fetching — Raw API (no native subcommand exists)
-
-| Operation | Endpoint | Why raw API |
-|---|---|---|
-| List pipeline jobs | `GET /projects/{}/pipelines/{}/jobs?per_page=<N>` (reads `failure_reason` and `commit`) | `glab ci view` is interactive TUI; `glab ci get` returns nested pipeline object with different structure |
-| List a pipeline's failed jobs (`R`) | `GET /projects/{}/pipelines/{}/jobs?scope[]=failed&per_page=100&page=<P>` | Same as above. Returns the latest attempt of each failed job. Pages are read until a short one, all before the first retry, since a retried job leaves the listing |
-| Get job trace | `GET /projects/{}/jobs/{}/trace` (read up to `JOB_TRACE_MAX_BYTES`) | `glab ci trace` is interactive/streaming; we need programmatic text output |
-| Follow job trace (follow mode poll) | `GET /projects/{}/jobs/{}/trace?byte_offset=<N>&byte_limit=<≤500 KiB>` | Only the bytes after what is shown; a server that ignores the parameters is detected and polled with full (bounded) reads |
-| List done todos | `GET todos?state=done` | `glab todo list` only shows pending |
-| List branches | `GET /projects/{}/repository/branches?per_page=<N>` | No `glab branch` command |
-| Create branch | `POST /projects/{}/repository/branches?branch=...&ref=...` | No `glab branch` command |
-| Delete branch | `DELETE /projects/{}/repository/branches/{}` | No `glab branch` command |
-| List environments | `GET /projects/{}/environments?per_page=<N>` | No native command |
-| Project activity feed | `GET /projects/{}/events?after=<date>&per_page=100&page=<P>` (≤10 pages) | `glab user events` only lists the signed-in user; `domain::contributions::parse_gitlab_events` filters locally |
-| List deployments | `GET /projects/{}/deployments?per_page=<N>&order_by=id&sort=desc[&environment=<name>]` | No native command. The API sorts oldest first by default, which would cut the newest deployments off the page |
-| Environments' last deployment | `GET /projects/{}/deployments?per_page=<N, at most 100>&order_by=id&sort=desc`, run by `list_environments`; each environment takes its newest deployment of any status from that page | The environment list carries no `last_deployment` (only the single-environment GET does). An environment without a deployment in that page, or every one when the call fails, shows none |
-| Stop environment | `POST /projects/{}/environments/{}/stop` | No native command |
-| List members | `GET /projects/{}/members/all?per_page=100` | `glab repo members` only has add/remove |
-| Runner details (tags, version, last contact, IP) | `glab api graphql` over `project(fullPath:).runners { id tagList contactedAt managers { version ipAddress contactedAt } }`, one query after `glab runner list` | `glab runner list` returns none of these fields and `glab runner` has no view subcommand. GitLab deprecated the runner's own `version` and stopped returning its `ip_address` in 17.0 in favour of the runner managers. A runner the query does not return (a group or project runner the token cannot read) still lists, with those fields unknown |
-| Retry pipeline | `POST /projects/{}/pipelines/{}/retry` | `glab ci retry` is job-only; no pipeline retry subcommand |
-| Pipeline duration and user (repository scope) | `glab api graphql` over `project(fullPath:) { p0: pipelines(ids: [...]) { nodes { id duration user { username name } } } … }`, after the pipeline list pages: up to 5 aliases of at most 20 global ids each, so one query covers 100 pipelines, batched past that | `GET /projects/{}/pipelines` returns `PipelineBasicWithMetadata`, which has neither field, and `glab ci list` prints the same list. GitLab refuses more than 20 ids per `pipelines(ids:)`. A failed query leaves its pipelines' Duration and Actor unknown |
-| MR approval/mergeability state | `glab api graphql` over `mergeRequests(iids: [...])` | `glab mr list` exposes neither axis; one bulk query fills the Approval/Mergeable columns (batched by `api_per_page`) |
-| List group issues | `GET /groups/{}/issues?state=...&per_page=<N>&page=<P>` | `glab issue list -g` spans each project via separate requests; a single group endpoint aggregates across the whole group. Group path is `%2F` URL-encoded. |
-| List group MRs | `GET /groups/{}/merge_requests?state=...&per_page=<N>&page=<P>` | Same rationale as group issues |
-| List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
-| List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
-| Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
-
-### GhBackend (`src/backend/gh.rs`)
-
-#### Data Fetching — Native Subcommands
-
-| Operation | Command | Pagination |
-|---|---|---|
-| List issues | `gh issue list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call (N = page_size × 10). `<s>` is `open` / `closed` when the State filter selects exactly that state, otherwise `all` |
-| Get single issue | `gh issue view <iid> --json ... -R <repo>` | N/A |
-| List PRs | `gh pr list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call. `<s>` is `open` / `merged` / `closed` when the State filter selects exactly that state, otherwise `all`. `closed` also returns merged PRs, which the State filter hides. No review or merge fields: see PR review and merge state |
-| Get single PR | `gh pr view <iid> --json ... -R <repo>` | N/A |
-| Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
-| Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
-| PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
-| List actions/runs | `gh run list --json databaseId,status,... -R <repo> --limit <N>` | Single `--limit` call |
-| Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId` | Single call. PR runs carry the head branch |
-| List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |
-| Get job trace | `gh run view --job <id> --log -R <repo>` | N/A |
-| List releases | `gh release list --json name,tagName,... -R <repo> --limit <N>` | Single call |
-| List milestone issues | `gh issue list --milestone <id> --state all --json ... -R <repo> --limit <N>` | Single call |
-| List labels | `gh label list --json name,color -R <repo> --limit 100` | Single call (label colors feed the Labels column) |
-| Merge settings (merge dialog) | `gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod -- <repo>` | Single call per repository, once per session |
-| Notification body of an issue or PR without comments (Todos preview) | `gh issue view <n> -R <repo> --json body,author` / `gh pr view <n> -R <repo> --json body,author` | N/A (on demand, for the notification resting in the preview) |
-
-#### Mutations — Native Subcommands
-
-| Operation | Command |
-|---|---|
-| Retry run | `gh run rerun <id> -R <repo>` |
-| Retry failed jobs (`R`) | `gh run rerun <id> --failed -R <repo>` |
-| Cancel run | `gh run cancel <id> -R <repo>` |
-| Retry job | `gh run rerun --job <id> -R <repo>` |
-| Create release | `gh release create <tag> -R <repo> -t <name> -n <notes>` |
-| Update release | `gh release edit <tag> -R <repo> -t <name> -n <desc>` |
-| Delete release | `gh release delete <tag> -R <repo> -y` |
-| Update milestone state | `gh api -X PATCH repos/{}/milestones/{} -f state=...` |
-| Rebase PR | `gh pr update-branch <iid> -R <repo> --rebase` |
-| Resolve review thread | not supported — `Backend::set_thread_resolved` errors on GitHub |
-
-#### Data Fetching — Raw API (no native subcommand exists)
-
-| Operation | Endpoint | Why raw API |
-|---|---|---|
-| List PR review comments | `gh api --paginate /repos/{}/pulls/{}/comments?per_page=100`, plus `gh api graphql --paginate` over `reviewThreads(first:100, after:$endCursor) { pageInfo nodes { isResolved comments(first:1) } }` for the resolution state | `gh pr view --json comments` lacks inline line/position fields needed for diff review, and REST comments carry no resolution state. Every page is read: `page_size` does not bound them. A reply takes its thread's state through `in_reply_to_id`, which always names the thread's first comment |
-| Get current user login | `gh api user --jq .login` | Needed to derive "your" workflow/approval state for the MR/PR review columns |
-| List viewed files | `gh api graphql --paginate` over `pullRequest.files(first:100, after:$endCursor) { path viewerViewedState }` | REST and `gh pr` expose no per-user "Viewed" state |
-| Mark / unmark files viewed | `gh api graphql` aliased `markFileAsViewed` / `unmarkFileAsViewed` mutations (≤ 50 per request) | No REST or native equivalent |
-| PR review and merge state (Approval/Mergeable/Workflow) | `gh api graphql`, one aliased `pullRequest(number: N) { reviewDecision mergeable mergeStateStatus latestOpinionatedReviews latestReviews }` per PR, ≤ 50 per query | With these fields `gh pr list` times out (502/504) |
-| PR stack positions (Stack column) | `gh api graphql` with one aliased `pullRequest(number: N) { stack stackEntry }` per listed PR | `gh pr list --json` has no stack fields. Runs once per PR-list fetch, only while `App::is_stack_column_needed()` (Stack column shown or grouped by), via `spawn_fetch_pr_stack_summaries` after `MrsFetched` |
-| One PR's stack | `gh api graphql` over `pullRequest(number:N) { stackEntry stack { entries(first:50) } }` | No native command. On demand only: the inspector (`dispatch_inspected_pr_stack_fetch`, debounced), `Y` (`view_stack`) and `m` (`merge_mr`), the last two through `with_pr_stack` in `handlers/tabs.rs`, which waits on `App::pending_stack_action`. Results live in `App::pr_stacks` for the session and are re-applied after every list refresh by `App::apply_pr_stacks` |
-| Merge a stacked PR (`Backend::merge_pr_stack`) | `PUT /repos/{}/pulls/{}/merge-async` with `merge_method`, then `GET .../merge-async/{uuid}` every 2 s while `pending` | `gh pr merge` calls the GraphQL `mergePullRequest` mutation, which refuses stacked PRs. Merges the PR with every open PR below it, all or nothing (a merge-queue base enqueues them). Single merges of a stacked PR open `ConfirmAction::MergeStack`. Bulk merges look the selection up with `list_pr_stack_summaries` and route stacked PRs here |
-| Cancel job | `POST /repos/{}/actions/jobs/{}/cancel` | No per-job cancel in `gh` |
-| List runners | `GET /repos/{}/actions/runners?per_page=<N>` (labels become the runner's tags) | No native command |
-| List milestones | `GET /repos/{}/milestones?state=all&per_page=<N>` | No `gh milestone` command |
-| List notifications | `GET notifications[?all=true]` | No `gh notification` command |
-| Mark notification read | `PATCH notifications/threads/{}` | No native command |
-| Mark notification done | `DELETE notifications/threads/{}` | No native command |
-| Mark all notifications read | `PUT notifications` | No native command |
-| Unsubscribe from notification thread | `DELETE notifications/threads/{}/subscription` | No native command |
-| Notification comment / body (Todos preview) | `GET repos/{}/issues/comments/{}` (the notification's `latest_comment_url`), else a subject other than an issue or PR (release, discussion, commit) | A comment and those subjects have no native command. An issue or PR subject goes through `gh issue view` / `gh pr view` instead. On demand only, for the notification resting in the preview |
-| List branches | `GET /repos/{}/branches?per_page=<N>` | No native command |
-| Create branch | `POST /repos/{}/git/refs` | No native command |
-| Delete branch | `DELETE /repos/{}/git/refs/heads/{}` | No native command |
-| List environments | `GET /repos/{}/environments?per_page=<N>` | No native command |
-| Repository activity feed | `GET /repos/{}/events?per_page=100&page=<P>` (≤3 pages) | No native command; `domain::contributions::parse_github_events` filters locally |
-| List deployments | `GET /repos/{}/deployments?per_page=<N>[&environment=<name>]` | No native command |
-| Deployment statuses (Deployments `Status` column) | `gh api graphql` over `repository.deployments([environments:], first:<N ≤ 100>, orderBy: CREATED_AT DESC) { nodes { databaseId latestStatus { state } } }`, right after the deployment list, matched to it by `databaseId` (the REST id) | The REST deployment list has no status, and one query replaces a `statuses` call per deployment. A failed query leaves the statuses empty without a toast |
-| Stop environment | `GET /repos/{}/deployments?per_page=30&environment=<name>`, then `GET /repos/{}/deployments/{}/statuses?per_page=1` for each, newest first, until one is `success`, then `POST /repos/{}/deployments/{}/statuses` with `state: inactive` on that one | GitHub has no environment stop: deactivating the live deployment (the newest whose latest status is `success`) is its equivalent. The deployment list carries no status, so each one is asked |
-| Roll back deployment | `POST /repos/{}/deployments` with `ref: <sha>`, `environment`, `auto_merge: false`, `required_contexts: []` | No native command. Empty `required_contexts` skips GitHub's commit-status check, which would refuse an already deployed SHA whose statuses are not all green |
-| List members | `GET /repos/{}/assignees?per_page=100` | No native command |
-| Update milestone | `PATCH repos/{}/milestones/{}` | No `gh milestone` command |
-| Delete milestone | `DELETE repos/{}/milestones/{}` | No `gh milestone` command |
-| Submit review | `POST /repos/{}/pulls/{}/reviews` (`body`, `event`, `comments[]` with `side`/`start_line`) | `gh pr review` has no inline comments; one call carries the whole review |
-| Reply to review thread | `POST /repos/{}/pulls/{}/comments` with `in_reply_to` | `gh pr comment` cannot reply to a review comment |
-
-### User-Triggered Mutations
-
-Key handlers in [src/handlers/](src/handlers/) (`tabs.rs`, `overlays/`, `diff_view.rs`, `editor_result.rs`) run these through `GitlabClient`, which forwards to the matching `Backend` method (`close_issue`, `merge_mr`, `toggle_mr_draft`, `create_release`, `edit_comment`, `delete_comment`, `open_in_browser`, …) in `glab.rs` / `gh.rs`. No handler runs `gh` or `glab` itself, and the edit menu's branch and tag selectors read the checkout through `RepoOps::list_local_branches` / `list_local_tags`. "Edit Comment" and "Delete Comment" in the diff view's comment actions call `ReviewOps::edit_comment` / `delete_comment`, which go through `CliRunner::raw_api`: `gh api -X PATCH|DELETE repos/{}/pulls/comments/{}` (or `issues/comments/{}` for a conversation comment) / `glab api -X PUT|DELETE projects/{}/merge_requests/{}/notes/{}`, with the new body written to stdin through `--input -`.
-
-| Action | Command |
-|---|---|
-| Create issue | `gh issue create -e` / `glab issue create -y --title <t>` |
-| Edit issue/MR | `gh issue edit` / `glab issue update` (with field flags; people as `--assignee=+user` / `--assignee=!user`, `--reviewer=+user` / `--reviewer=!user` on GitLab) |
-| Close issue/MR | `gh issue\|pr close <iid>` / `glab issue\|mr close <iid>` |
-| Reopen issue/MR | `gh issue\|pr reopen <iid>` / `glab issue\|mr reopen <iid>` |
-| Delete issue (Glab) | `glab issue delete <iid> -R <repo>` |
-| Delete MR (Glab) | `glab mr delete <iid> -R <repo>` |
-| Delete issue (GH) | `gh issue delete <iid> -R <repo> --yes` |
-| Approve MR | `gh pr review <iid> --approve` / `glab mr approve <iid>` |
-| Merge MR | `gh pr merge <iid> --delete-branch --squash` / `glab mr merge <iid> --squash --remove-source-branch --yes` (the `--yes` flag skips the CLI's interactive confirmation; multiple selected MRs are merged in sequence through `Backend::merge_mr`). A GitLab merge other than Squash, on a project that does not squash every merge, first reads the MR's own squash flag (`glab mr view <iid> --output json -R <repo>`) and, when it is set, clears it with `glab mr update <iid> --squash-before-merge -R <repo>`: GitLab follows that flag whatever `glab mr merge` is asked, and `--squash-before-merge` flips the flag rather than setting it. When the merge then fails, the same call sets the flag again |
-| Toggle draft (→ ready) | `gh pr ready <iid>` / `glab mr update <iid> --ready` |
-| Toggle draft (→ draft) | `gh pr ready <iid> --undo` / `glab mr update <iid> --draft` |
-| Create milestone | `gh api POST repos/{}/milestones -f title=...` / `glab api POST projects/{}/milestones -f title=...` |
-| Create branch | `glab api POST ...repository/branches` / `gh api POST ...git/refs` |
-| Delete branch | `glab api DELETE ...repository/branches/{}` / `gh api DELETE ...git/refs/heads/{}` |
-| Run pipeline | `gh workflow run` / `glab ci run --mr` |
-| Open in browser | `gh issue\|pr\|run view --web` / `glab issue\|mr view -w`. GitLab pipelines open by URL through `git web--browse`, since `glab ci view` refuses to run without a terminal, even with `-w` |
-
-> `glab ci run` notes: variables/inputs are passed via the plural `--variables k:v` / `--input k:v` flags (not `--variable`), and `--mr` is only passed when no variables or `workflow_dispatch` inputs are set.
-
-### CLI Command & Flag Reference
-
-The `glab` and `gh` subcommands and flags (`glab v1.122.0` / `gh v2.102.0`) are listed in [docs/cli-reference.md](docs/cli-reference.md). Check it before adding a call, to confirm a native subcommand or flag exists before falling back to `glab api` / `gh api`. `scripts/gen-cli-reference.sh` regenerates it from the `--help` of the versions pinned at its top. The e2e harness checks every call the CLI mocks record against it (`tests/e2e/cli_contract.rs`, on `Sandbox` drop), so a call to a subcommand or flag the pinned CLI lacks fails the test that made it. After upgrading a CLI, bump the pin and rerun the script.
+Every `glab` / `gh` call glab-tui makes is listed per backend and operation in [docs/cli-mapping.md](docs/cli-mapping.md); read it before adding or changing a call, and keep it in step with the code.
 
 ## 7. Development & Quality Standards
 

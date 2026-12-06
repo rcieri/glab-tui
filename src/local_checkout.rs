@@ -34,10 +34,16 @@ pub fn mr_worktree_path(checkout: &Path, kind: BackendKind, iid: u64) -> Option<
 
 /// Where the files of MR/PR `iid` are opened from: its worktree once one was
 /// added, else `checkout`. The worktree holds the head it was last checked
-/// out at, which the worktree action moves to the current head.
+/// out at, which the worktree action moves to the current head. The path
+/// counts only as a linked worktree of `checkout`, the rule the worktree
+/// action checks before moving it. Only local `git` reads, so it may run on
+/// the UI thread.
 pub fn mr_files_root(checkout: &Path, kind: BackendKind, iid: u64) -> PathBuf {
     mr_worktree_path(checkout, kind, iid)
-        .filter(|worktree| worktree.join(".git").is_file())
+        .filter(|worktree| {
+            worktree.join(".git").is_file()
+                && crate::backend::is_linked_worktree_of(checkout, worktree)
+        })
         .unwrap_or_else(|| checkout.to_path_buf())
 }
 
@@ -72,11 +78,41 @@ mod tests {
         );
     }
 
+    /// Runs git in `dir` with an identity and no signing, so the developer's
+    /// global config cannot break commit creation.
+    fn git(dir: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=glab-tui",
+                "-c",
+                "user.email=glab-tui@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn repository_with_a_commit(path: &Path) {
+        std::fs::create_dir(path).unwrap();
+        git(path, &["init", "-q"]);
+        git(path, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    }
+
     #[test]
-    fn mr_files_come_from_the_worktree_only_once_it_exists() {
+    fn mr_files_come_from_the_worktree_only_once_it_is_a_worktree_of_the_checkout() {
         let root = tempfile::tempdir().unwrap();
         let checkout = root.path().join("repo");
-        std::fs::create_dir(&checkout).unwrap();
+        repository_with_a_commit(&checkout);
 
         assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), checkout);
 
@@ -85,6 +121,23 @@ mod tests {
         assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), checkout);
 
         std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+        assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), checkout);
+        std::fs::remove_dir_all(&worktree).unwrap();
+
+        let other = root.path().join("other");
+        repository_with_a_commit(&other);
+        let worktree_path = worktree.to_str().unwrap();
+        git(
+            &other,
+            &["worktree", "add", "-q", "--detach", worktree_path],
+        );
+        assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), checkout);
+        git(&other, &["worktree", "remove", worktree_path]);
+
+        git(
+            &checkout,
+            &["worktree", "add", "-q", "--detach", worktree_path],
+        );
         assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), worktree);
         assert_eq!(mr_files_root(&checkout, BackendKind::GitLab, 3), checkout);
     }

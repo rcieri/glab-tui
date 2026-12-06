@@ -10,6 +10,7 @@ pub mod rate_limit;
 pub mod subprocess;
 
 pub use capabilities::Capabilities;
+pub(crate) use local_git::is_linked_worktree_of;
 
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;

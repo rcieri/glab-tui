@@ -220,6 +220,22 @@ async fn is_worktree_of(
         .context("comparing worktree paths")
 }
 
+/// The rule of `is_worktree_of`, for the UI thread: over a local, unlogged
+/// `git worktree list` read, `false` when git cannot list the worktrees.
+pub(crate) fn is_linked_worktree_of(checkout: &Path, path: &Path) -> bool {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(checkout)
+        .args(["worktree", "list", "--porcelain"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && lists_linked_worktree(&String::from_utf8_lossy(&output.stdout), checkout, path)
+        })
+}
+
 /// Whether `path` is one of the linked worktrees in `listed`, the output of
 /// `git worktree list --porcelain` in `checkout`. The main worktree, which
 /// git always lists first, and `checkout` itself never count, even through a

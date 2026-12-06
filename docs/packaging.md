@@ -19,15 +19,15 @@ The following channels require submissions or PRs to third-party repositories ou
 
 | Registry | Target Repository | Notes / Prerequisites |
 |---|---|---|
-| **Homebrew Core** | `Homebrew/homebrew-core` | Requires meeting Homebrew's popularity/notability thresholds; builds from source tarball via `std_cargo_args` rather than prebuilt binaries. |
-| **Scoop Main** | `ScoopInstaller/Main` | Requires meeting Scoop Main's repository criteria; can reuse the `glab-tui-windows-amd64.zip` manifest pattern from `rcieri/scoop-glab-tui`. |
+| **Homebrew Core** | `Homebrew/homebrew-core` | Submitted in [Homebrew/homebrew-core#330023](https://github.com/Homebrew/homebrew-core/pull/330023); builds from source tarball via `std_cargo_args` (replaces personal `rcieri/homebrew-glab-tui` tap). |
+| **Scoop Main** | `ScoopInstaller/Main` | Submitted in [ScoopInstaller/Main#8929](https://github.com/ScoopInstaller/Main/pull/8929); uses `autoupdate` from GitHub Releases (replaces personal `rcieri/scoop-glab-tui` bucket). |
 | **AUR** | `aur.archlinux.org` (`glab-tui` / `glab-tui-bin`) | Submit a `PKGBUILD` (source build via `cargo build --release --locked` or binary install from `glab-tui-linux-amd64-ubuntu-22.04.tar.gz` / `musl.tar.gz`). |
-| **Nix / nixpkgs** | `NixOS/nixpkgs` | **Already packaged** at `pkgs/by-name/gl/glab-tui/package.nix` (`nix-update-script` enabled). |
-| **WinGet** | `microsoft/winget-pkgs` | Submit YAML manifests (`version`, `installer`, `defaultLocale`) pointing to `glab-tui-windows-amd64.zip` (`Portable` / `zip` installer type with `glab-tui.exe`). |
+| **Nix / nixpkgs** | `NixOS/nixpkgs` | Packaged at `pkgs/by-name/gl/glab-tui/package.nix`; `0.10.0` bump in [NixOS/nixpkgs#598174](https://github.com/NixOS/nixpkgs/pull/598174). |
+| **WinGet** | `microsoft/winget-pkgs` | Submitted in [microsoft/winget-pkgs#498223](https://github.com/microsoft/winget-pkgs/pull/498223). |
 | **Alpine Linux** | `alpinelinux/aports` | Submit an `APKBUILD` building from source with `cargo` (or packaging musl targets). |
 | **Chocolatey** | `community.chocolatey.org` | Submit a `.nuspec` + `chocolateyinstall.ps1` downloading `glab-tui-windows-amd64.zip` and its `.sha256`. |
-| **MacPorts** | `macports/macports-ports` | Submit a `Portfile` using the `cargo` PortGroup. |
-| **aqua / mise** | `aquaproj/aqua-registry` | Register the GitHub Release asset pattern (`glab-tui-{{.OS}}-{{.Arch}}...`); `mise` can also install via `cargo:glab-tui-crate` once `[package.metadata.binstall]` is published to crates.io. |
+| **MacPorts** | `macports/macports-ports` | Submitted in [macports/macports-ports#37512](https://github.com/macports/macports-ports/pull/37512) using `PortGroup cargo 1.0`. |
+| **aqua / mise** | `aquaproj/aqua-registry` | Submitted in [aquaproj/aqua-registry#65714](https://github.com/aquaproj/aqua-registry/pull/65714); `mise` also supports `cargo:glab-tui-crate` via `[package.metadata.binstall]`. |
 
 ### Reference: AUR `glab-tui-bin` `PKGBUILD`
 

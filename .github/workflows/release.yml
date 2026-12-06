@@ -149,6 +149,35 @@ jobs:
             shasum -a 256 "${ASSET_NAME}" > "${ASSET_NAME}.sha256"
           fi
 
+      - name: Install cargo-deb and cargo-generate-rpm (Linux GNU baseline)
+        if: matrix.linux_variant == 'ubuntu-22.04'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+
+      - name: Package .deb and .rpm (Linux GNU baseline)
+        id: linux-packages
+        if: matrix.linux_variant == 'ubuntu-22.04'
+        run: |
+          case "${{ matrix.target }}" in
+            x86_64-*)  deb_arch=amd64; rpm_arch=x86_64 ;;
+            aarch64-*) deb_arch=arm64; rpm_arch=aarch64 ;;
+          esac
+          deb_name="glab-tui-linux-${deb_arch}.deb"
+          rpm_name="glab-tui-linux-${rpm_arch}.rpm"
+          cargo deb --no-build --target ${{ matrix.target }} -o "${deb_name}"
+          cargo generate-rpm --target ${{ matrix.target }} -o "${rpm_name}"
+          sha256sum "${deb_name}" > "${deb_name}.sha256"
+          sha256sum "${rpm_name}" > "${rpm_name}.sha256"
+          {
+            echo "files<<EOF"
+            echo "${deb_name}"
+            echo "${deb_name}.sha256"
+            echo "${rpm_name}"
+            echo "${rpm_name}.sha256"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Upload binaries to Release (Linux)
         if: runner.os == 'Linux'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -156,6 +185,7 @@ jobs:
           files: |
             ${{ steps.linux-asset.outputs.asset_name }}
             ${{ steps.linux-asset.outputs.asset_name }}.sha256
+            ${{ steps.linux-packages.outputs.files }}
           prerelease: ${{ contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

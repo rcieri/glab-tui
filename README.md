@@ -8,9 +8,6 @@
 <a href="https://github.com/rcieri/glab-tui/actions/workflows/rust.yml"><img src="https://github.com/rcieri/glab-tui/actions/workflows/rust.yml/badge.svg" alt="CI Status"></a>
 <a href="https://crates.io/crates/glab-tui-crate"><img src="https://img.shields.io/crates/v/glab-tui-crate.svg" alt="Crates.io"></a>
 <a href="https://github.com/rcieri/glab-tui/releases/latest"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui.svg" alt="GitHub Release"></a>
-<a href="https://github.com/rcieri/homebrew-glab-tui"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui?label=homebrew" alt="Homebrew"></a>
-<a href="https://github.com/rcieri/scoop-glab-tui"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui?label=scoop" alt="Scoop"></a>
-<a href="https://github.com/rcieri/glab-tui/pkgs/container/glab-tui"><img src="https://img.shields.io/badge/docker-ghcr.io%2Frcieri%2Fglab--tui-blue" alt="Docker"></a>
 <a href="LICENSE.md"><img src="https://img.shields.io/github/license/rcieri/glab-tui.svg" alt="License"></a>
 </p>
 
@@ -26,12 +23,10 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - [Installation](#installation)
   - [Package Manager](#package-manager)
   - [From source](#from-source)
-  - [With cargo install (from crates.io)](#with-cargo-install-from-cratesio)
   - [Install script (Linux / macOS)](#install-script-linux--macos)
   - [Install script (Windows)](#install-script-windows)
+  - [Debian / Ubuntu (.deb) & Fedora / RHEL (.rpm)](#debian--ubuntu-deb--fedora--rhel-rpm)
   - [Docker](#docker)
-  - [Homebrew](#homebrew)
-  - [Scoop (Windows)](#scoop-windows)
 - [Configuration](#configuration)
   - [Authentication](#authentication)
   - [Config file](#config-file)
@@ -145,13 +140,20 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 
 ### Package Manager
 
-| Package Manager / Channel | Installation Command |
-|---|---|
-| **Crates.io** | `cargo install glab-tui-crate` |
-| **GitHub Releases (Binaries)** | Manual / Self-update (`glab-tui -u`) |
-| **Homebrew** | `brew install rcieri/glab-tui/glab-tui` |
-| **Scoop (Windows)** | `scoop install glab-tui` |
-| **Docker Container** | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
+| Package Manager / Channel | Version | Installation Command |
+|---|---|---|
+| [**Crates.io**](https://crates.io/crates/glab-tui-crate) | [![Crates.io](https://img.shields.io/crates/v/glab-tui-crate?label=)](https://crates.io/crates/glab-tui-crate) | `cargo install glab-tui-crate` |
+| [**cargo-binstall**](https://github.com/cargo-bins/cargo-binstall) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `cargo binstall glab-tui-crate` |
+| [**Homebrew**](https://formulae.brew.sh/formula/glab-tui) | [![Homebrew](https://img.shields.io/homebrew/v/glab-tui?label=)](https://formulae.brew.sh/formula/glab-tui) | `brew install glab-tui` |
+| [**MacPorts**](https://ports.macports.org/port/glab-tui/) | [![MacPorts](https://repology.org/badge/version-for-repo/macports/glab-tui.svg?header=)](https://ports.macports.org/port/glab-tui/) | `sudo port install glab-tui` |
+| [**Nix**](https://search.nixos.org/packages?query=glab-tui) | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/glab-tui.svg?header=)](https://search.nixos.org/packages?query=glab-tui) | `nix profile install nixpkgs#glab-tui` |
+| [**Scoop**](https://scoop.sh/#/apps?q=glab-tui) | [![Scoop](https://img.shields.io/scoop/v/glab-tui?bucket=main&label=)](https://scoop.sh/#/apps?q=glab-tui) | `scoop install glab-tui` |
+| [**WinGet**](https://winget.run/pkg/rcieri/glab-tui) | [![WinGet](https://img.shields.io/winget/v/rcieri.glab-tui?label=)](https://winget.run/pkg/rcieri/glab-tui) | `winget install rcieri.glab-tui` |
+| [**aqua / mise**](https://github.com/aquaproj/aqua-registry/tree/main/pkgs/rcieri/glab-tui) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/aquaproj/aqua-registry/tree/main/pkgs/rcieri/glab-tui) | `aqua g -i rcieri/glab-tui` / `mise use -g aqua:rcieri/glab-tui` |
+| [**Debian / Ubuntu (`.deb`)**](#debian--ubuntu-deb--fedora--rhel-rpm) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `sudo apt install ./glab-tui-linux-amd64.deb` |
+| [**Fedora / RHEL (`.rpm`)**](#debian--ubuntu-deb--fedora--rhel-rpm) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `sudo dnf install ./glab-tui-linux-x86_64.rpm` |
+| [**Docker**](#docker) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/pkgs/container/glab-tui) | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
+| [**GitHub Releases**](#install-script-linux--macos) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | Manual / Self-update (`glab-tui -u`) |
 
 ### From source
 
@@ -172,18 +174,6 @@ Copy the binary somewhere on your `$PATH`, e.g.:
   ```powershell
   Copy-Item target\release\glab-tui.exe $env:USERPROFILE\.local\bin\
   ```
-
-### With `cargo install` (from crates.io)
-
-```sh
-cargo install glab-tui-crate
-```
-
-### With `cargo install` (from the repo root)
-
-```sh
-cargo install --path .
-```
 
 ### Install script (Linux / macOS)
 
@@ -207,6 +197,18 @@ iwr -useb https://raw.githubusercontent.com/rcieri/glab-tui/main/install.ps1 | i
 
 The binary is installed to `$env:USERPROFILE\.local\bin\` (configurable via `-Prefix` parameter). The script verifies the archive against the release's published `.sha256` before installing and aborts on a mismatch.
 
+### Debian / Ubuntu (.deb) & Fedora / RHEL (.rpm)
+
+Prebuilt `.deb` (`amd64`, `arm64`) and `.rpm` (`x86_64`, `aarch64`) packages are attached to each [GitHub Release](https://github.com/rcieri/glab-tui/releases/latest) along with `.sha256` checksums:
+
+```sh
+# Debian / Ubuntu
+sudo apt install ./glab-tui-linux-amd64.deb
+
+# Fedora / RHEL
+sudo dnf install ./glab-tui-linux-x86_64.rpm
+```
+
 ### Docker
 
 ```sh
@@ -214,24 +216,6 @@ docker run --rm -it -v "$PWD:/workspace" ghcr.io/rcieri/glab-tui:latest
 ```
 
 The image includes both `glab` and `gh` CLIs and expects a Git repository mounted at `/workspace`.
-
-### Homebrew
-
-```sh
-brew tap rcieri/glab-tui
-brew install glab-tui
-```
-
-Installs the `glab-tui` binary on macOS (Intel and Apple Silicon) and Linux (x86_64 and ARM64) from the [homebrew-glab-tui](https://github.com/rcieri/homebrew-glab-tui) tap. Requires either `gh` or `glab` (only the CLI matching the repository hosting service you use is needed).
-
-### Scoop (Windows)
-
-```powershell
-scoop bucket add glab-tui https://github.com/rcieri/scoop-glab-tui.git
-scoop install glab-tui
-```
-
-Installs `glab-tui` from the [scoop-glab-tui](https://github.com/rcieri/scoop-glab-tui) bucket. The manifest uses Scoop's `autoupdate` — version bumps are pulled automatically from GitHub releases.
 
 ---
 
@@ -1124,7 +1108,7 @@ Releases are prepared and distributed from a maintainer's machine; CI only build
 scripts/release.sh [patch|minor|major|nightly]   # default: patch
 ```
 
-`scripts/release.sh` walks the whole release in one pass: it bumps the crate version, regenerates `CHANGELOG.md`/`README.md` and the demo GIFs via a headless `opencode run`, opens a `chore: prepare release vX.Y.Z` PR, pauses for you to review it, squash-merges it, tags and pushes the version, waits for the CI release build, then writes the release notes and pushes the Homebrew formula, Scoop manifest, Docker image, and crate.
+`scripts/release.sh` walks the whole release in one pass: it bumps the crate version, regenerates `CHANGELOG.md`/`README.md` and the demo GIFs via a headless `opencode run`, opens a `chore: prepare release vX.Y.Z` PR, pauses for you to review it, squash-merges it, tags and pushes the version, waits for the CI release build, then writes the release notes and pushes the Docker image and crate.
 
 Prerequisites: `gh` (authenticated), `opencode`, `cargo` (`docker` for the final publish step), `jq`, and `vhs`/`ttyd`/`ffmpeg`/JetBrainsMono Nerd Font for the demo recordings. The script fails fast with a clear message when a prerequisite is missing.
 

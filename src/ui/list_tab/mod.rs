@@ -130,6 +130,19 @@ pub trait ColumnDef: Copy + Eq + 'static {
         self.only_on().is_none_or(|only| only == kind)
     }
 
+    /// Whether the column shows data only a group or organization listing
+    /// carries. In repository scope it is left out of the table, the column
+    /// picker, the search and the column filters.
+    fn only_in_group(self) -> bool {
+        false
+    }
+
+    /// Whether rows listed from `kind`'s host, in group scope when
+    /// `is_group`, have this column.
+    fn is_available(self, kind: BackendKind, is_group: bool) -> bool {
+        self.is_available_on(kind) && (is_group || !self.only_in_group())
+    }
+
     /// The column's width in a table `table_width` cells wide.
     fn width(self, table_width: u16) -> Constraint;
 
@@ -185,6 +198,8 @@ pub trait ColumnDef: Copy + Eq + 'static {
 #[derive(Clone, Copy)]
 pub struct ViewInputs<'a> {
     pub kind: BackendKind,
+    /// Whether the rows come from a group or organization listing.
+    pub is_group: bool,
     pub query: &'a str,
     /// `None` shows every column.
     pub enabled_columns: Option<&'a HashSet<String>>,
@@ -233,6 +248,7 @@ impl<'a, R> RowFilter<'a, R> {
 #[derive(Debug)]
 struct ViewSpec {
     kind: BackendKind,
+    is_group: bool,
     query: String,
     enabled_columns: Option<HashSet<String>>,
     column_order: Option<Vec<String>>,
@@ -248,6 +264,7 @@ impl ViewSpec {
     fn from_inputs(inputs: ViewInputs, ages: Vec<String>, row_filter: Option<u64>) -> Self {
         Self {
             kind: inputs.kind,
+            is_group: inputs.is_group,
             query: inputs.query.to_string(),
             enabled_columns: inputs.enabled_columns.cloned(),
             column_order: inputs.column_order.map(<[String]>::to_vec),
@@ -261,6 +278,7 @@ impl ViewSpec {
     fn matches(&self, inputs: ViewInputs, row_filter: Option<u64>) -> bool {
         self.row_filter == row_filter
             && self.kind == inputs.kind
+            && self.is_group == inputs.is_group
             && self.query == inputs.query
             && self.enabled_columns.as_ref() == inputs.enabled_columns
             && self.column_order.as_deref() == inputs.column_order
@@ -272,7 +290,7 @@ impl ViewSpec {
     }
 
     fn is_column_visible<C: ColumnDef>(&self, col: C) -> bool {
-        col.is_available_on(self.kind)
+        col.is_available(self.kind, self.is_group)
             && self
                 .enabled_columns
                 .as_ref()
@@ -580,7 +598,7 @@ fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> 
     let columns: Vec<C> = C::ALL
         .iter()
         .copied()
-        .filter(|col| col.shows_age() && col.is_available_on(inputs.kind))
+        .filter(|col| col.shows_age() && col.is_available(inputs.kind, inputs.is_group))
         .collect();
     if columns.is_empty() {
         return Vec::new();
@@ -611,7 +629,7 @@ fn build_view<C: ColumnDef>(
         .iter()
         .filter(|(_, selected)| !selected.is_empty())
         .filter_map(|(label, selected)| C::from_label(label).map(|col| (col, selected)))
-        .filter(|(col, _)| col.is_available_on(spec.kind))
+        .filter(|(col, _)| col.is_available(spec.kind, spec.is_group))
         .collect();
     let matcher = &*crate::app::FUZZY_MATCHER;
     let mut scored: Vec<(usize, Option<i64>)> = items
@@ -751,20 +769,22 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
     }
 }
 
-/// Labels of the columns `kind` has, in display order, for `Tab::columns`.
-pub fn column_labels<C: ColumnDef>(kind: BackendKind) -> Vec<&'static str> {
+/// Labels of the columns `kind` has, in group scope when `is_group`, in
+/// display order, for `Tab::columns`.
+pub fn column_labels<C: ColumnDef>(kind: BackendKind, is_group: bool) -> Vec<&'static str> {
     C::ALL
         .iter()
-        .filter(|col| col.is_available_on(kind))
+        .filter(|col| col.is_available(kind, is_group))
         .map(|col| col.label())
         .collect()
 }
 
-/// Labels of the columns `kind` shows before the user configures any.
-pub fn default_column_labels<C: ColumnDef>(kind: BackendKind) -> Vec<&'static str> {
+/// Labels of the columns `kind` shows, in group scope when `is_group`,
+/// before the user configures any.
+pub fn default_column_labels<C: ColumnDef>(kind: BackendKind, is_group: bool) -> Vec<&'static str> {
     C::ALL
         .iter()
-        .filter(|col| col.is_default() && col.is_available_on(kind))
+        .filter(|col| col.is_default() && col.is_available(kind, is_group))
         .map(|col| col.label())
         .collect()
 }
@@ -791,6 +811,7 @@ mod tests {
         let inputs = ViewInputs {
             kind: BackendKind::GitLab,
             query: "main",
+            is_group: false,
             enabled_columns: None,
             column_order: None,
             column_filters: None,
@@ -820,6 +841,7 @@ mod tests {
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
             query: "",
+            is_group: false,
             enabled_columns: None,
             column_order: None,
             column_filters: None,
@@ -852,6 +874,7 @@ mod tests {
     ) -> ViewInputs<'a> {
         ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query,
             enabled_columns: None,
             column_order: None,
@@ -1328,11 +1351,11 @@ mod tests {
             [HostColumn::Both, HostColumn::GitHubOnly]
         );
         assert_eq!(
-            column_labels::<HostColumn>(BackendKind::GitHub),
+            column_labels::<HostColumn>(BackendKind::GitHub, false),
             ["Both", "Hub"]
         );
         assert_eq!(
-            default_column_labels::<HostColumn>(BackendKind::GitLab),
+            default_column_labels::<HostColumn>(BackendKind::GitLab, false),
             ["Both", "Lab"]
         );
         assert!(
@@ -1362,5 +1385,86 @@ mod tests {
         list.refresh(inputs("", Some(&filters), None));
         let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
         assert_eq!(shown, [1], "the filter did not apply on GitLab");
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum ScopeColumn {
+        Number,
+        Project,
+    }
+
+    impl ColumnDef for ScopeColumn {
+        type Row = Numbered;
+        type Extra<'a> = ();
+
+        const ALL: &'static [Self] = &[Self::Project, Self::Number];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::Number => "Number",
+                Self::Project => "Project",
+            }
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn only_in_group(self) -> bool {
+            self == Self::Project
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            match self {
+                Self::Number => Cow::Owned(row.0.to_string()),
+                Self::Project => Cow::Owned(format!("project{}", row.0)),
+            }
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
+            Cell::from(self.text(row, ctx.kind).into_owned())
+        }
+    }
+
+    #[test]
+    fn a_group_scope_column_is_left_out_in_a_repository() {
+        let mut list: ListTab<ScopeColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1), Numbered(2)]);
+        let in_group = |query, filters, is_group| ViewInputs {
+            is_group,
+            ..inputs(query, filters, None)
+        };
+
+        list.refresh(in_group("", None, false));
+        assert_eq!(list.visible_columns(), [ScopeColumn::Number]);
+        assert_eq!(
+            column_labels::<ScopeColumn>(BackendKind::GitLab, false),
+            ["Number"]
+        );
+        assert_eq!(
+            default_column_labels::<ScopeColumn>(BackendKind::GitLab, true),
+            ["Project", "Number"]
+        );
+
+        list.refresh(in_group("project1", None, false));
+        assert_eq!(list.view_rows().count(), 0, "search reached Project");
+        let filters = HashMap::from([(
+            "Project".to_string(),
+            HashSet::from(["project1".to_string()]),
+        )]);
+        list.refresh(in_group("", Some(&filters), false));
+        assert_eq!(list.view_rows().count(), 2, "a Project filter applied");
+
+        list.refresh(in_group("", Some(&filters), true));
+        assert_eq!(
+            list.visible_columns(),
+            [ScopeColumn::Project, ScopeColumn::Number]
+        );
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [1], "the Project filter did not apply in a group");
     }
 }

@@ -214,6 +214,7 @@ mod tests {
     ) {
         list.refresh(ViewInputs {
             kind,
+            is_group: false,
             query,
             enabled_columns: None,
             column_order: None,

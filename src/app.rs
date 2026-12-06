@@ -306,13 +306,13 @@ impl Tab {
                 cols.extend(["Actor", "Created", "Duration", "Ref"]);
                 cols
             }
-            Tab::Jobs => column_labels::<JobColumn>(kind),
-            Tab::Runners => column_labels::<RunnerColumn>(kind),
-            Tab::Releases => column_labels::<ReleaseColumn>(kind),
-            Tab::Todos => column_labels::<TodoColumn>(kind),
+            Tab::Jobs => column_labels::<JobColumn>(kind, is_group),
+            Tab::Runners => column_labels::<RunnerColumn>(kind, is_group),
+            Tab::Releases => column_labels::<ReleaseColumn>(kind, is_group),
+            Tab::Todos => column_labels::<TodoColumn>(kind, is_group),
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
-            Tab::Branches => column_labels::<BranchColumn>(kind),
-            Tab::Environments => column_labels::<EnvironmentColumn>(kind),
+            Tab::Branches => column_labels::<BranchColumn>(kind, is_group),
+            Tab::Environments => column_labels::<EnvironmentColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -360,13 +360,13 @@ impl Tab {
                 }
                 cols
             }
-            Tab::Jobs => default_column_labels::<JobColumn>(kind),
-            Tab::Runners => default_column_labels::<RunnerColumn>(kind),
-            Tab::Releases => default_column_labels::<ReleaseColumn>(kind),
-            Tab::Todos => default_column_labels::<TodoColumn>(kind),
+            Tab::Jobs => default_column_labels::<JobColumn>(kind, is_group),
+            Tab::Runners => default_column_labels::<RunnerColumn>(kind, is_group),
+            Tab::Releases => default_column_labels::<ReleaseColumn>(kind, is_group),
+            Tab::Todos => default_column_labels::<TodoColumn>(kind, is_group),
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
-            Tab::Branches => default_column_labels::<BranchColumn>(kind),
-            Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
+            Tab::Branches => default_column_labels::<BranchColumn>(kind, is_group),
+            Tab::Environments => default_column_labels::<EnvironmentColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -6935,10 +6935,12 @@ impl App {
             ref column_filters,
             ref group_by_column,
             ref group_ascending,
+            ref scope,
             ..
         } = *self;
         let inputs = ViewInputs {
             kind,
+            is_group: scope.is_group(),
             query: search_query,
             enabled_columns: offered_enabled
                 .as_ref()
@@ -10046,6 +10048,7 @@ mod tests {
         list.set_items(runners);
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "docker",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10071,6 +10074,7 @@ mod tests {
         list1.set_items(runners.clone());
         list1.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "YES",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10083,6 +10087,7 @@ mod tests {
         list2.set_items(runners);
         list2.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "NO",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10252,6 +10257,7 @@ mod tests {
         list_asc.set_items(runners.clone());
         list_asc.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -10263,6 +10269,7 @@ mod tests {
         list_desc.set_items(runners);
         list_desc.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -10288,6 +10295,7 @@ mod tests {
         list.set_items(runners);
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,

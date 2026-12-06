@@ -418,8 +418,9 @@ impl<C: ColumnDef> ListTab<C> {
     ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
+        let cursor_pos = self.cursor_pos.filter(|_| table.show_cursor);
         let rows = self.view.iter().enumerate().map(|(pos, &idx)| {
-            let is_highlighted = self.cursor_pos == Some(pos);
+            let is_highlighted = cursor_pos == Some(pos);
             let row_style = if is_highlighted {
                 table.highlight_style
             } else {
@@ -478,8 +479,12 @@ impl<C: ColumnDef> ListTab<C> {
             .block(table.block)
             .row_highlight_style(Style::default())
             .highlight_symbol(format!(" {} ", table.icons.highlight_arrow));
-        self.table_state.select(self.cursor_pos);
-        f.render_stateful_widget(widget, area, &mut self.table_state);
+        if table.show_cursor {
+            self.table_state.select(self.cursor_pos);
+            f.render_stateful_widget(widget, area, &mut self.table_state);
+        } else {
+            f.render_stateful_widget(widget, area, &mut TableState::default());
+        }
     }
 }
 
@@ -493,6 +498,10 @@ pub struct TableContext<'a, R = (), X = ()> {
     pub icons: &'a Icons,
     pub query: &'a str,
     pub is_checked: Option<&'a dyn Fn(&R) -> bool>,
+    /// Whether the cursor row is highlighted. Without it the table is drawn
+    /// from its first row, and the cursor and the scroll position the
+    /// cursor-drawn table keeps are left alone.
+    pub show_cursor: bool,
     /// What the cells read beyond the row, `ColumnDef::Extra`.
     pub extra: X,
 }
@@ -1017,6 +1026,15 @@ mod tests {
 
     /// The table `list` draws into a `width` x 4 screen, one string per line.
     fn drawn<C: ColumnDef>(list: &mut ListTab<C>, width: u16, extra: C::Extra<'_>) -> Vec<String> {
+        drawn_with_cursor(list, width, extra, true)
+    }
+
+    fn drawn_with_cursor<C: ColumnDef>(
+        list: &mut ListTab<C>,
+        width: u16,
+        extra: C::Extra<'_>,
+        show_cursor: bool,
+    ) -> Vec<String> {
         let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 4)).expect("terminal");
@@ -1034,6 +1052,7 @@ mod tests {
                         icons: ctx.icons,
                         query: "",
                         is_checked: None,
+                        show_cursor,
                         extra,
                     },
                 );
@@ -1145,6 +1164,30 @@ mod tests {
             narrow[1].contains("abcdef") && !narrow[1].contains("abcdefg"),
             "{narrow:?}"
         );
+    }
+
+    #[test]
+    fn a_table_drawn_without_its_cursor_keeps_the_cursor_and_the_scroll() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items((1..=9).map(Numbered).collect());
+        list.refresh(inputs("", None, None));
+        list.last();
+        let arrow = crate::ui::render_ctx::RenderCtx::for_tests()
+            .icons
+            .highlight_arrow
+            .clone();
+        let with_cursor = drawn(&mut list, 12, ());
+        assert!(
+            with_cursor[3].contains(&format!("{arrow} 9")),
+            "{with_cursor:?}"
+        );
+
+        let without = drawn_with_cursor(&mut list, 12, (), false);
+        assert!(without[1].contains('1'), "{without:?}");
+        assert!(!without.concat().contains(arrow.as_str()), "{without:?}");
+
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(9));
+        assert_eq!(drawn(&mut list, 12, ()), with_cursor);
     }
 
     #[test]

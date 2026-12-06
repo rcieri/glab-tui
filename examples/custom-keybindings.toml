@@ -61,7 +61,7 @@ command = "tmux new-window -c {{.RepoPath}} 'nvim -c \":DiffviewOpen {{.BaseRefN
 [[custom_keybindings.diff]]
 key = "S"
 name = "structural diff (difftastic)"
-command = "cd {{.RepoPath}} && git fetch --quiet origin {{.BaseRefName}} {{.HeadRefName}} && DFT_COLOR=always GIT_PAGER='less -R' git -c diff.external=difft diff --ext-diff origin/{{.BaseRefName}}...origin/{{.HeadRefName}} -- {{.FilePath}}"
+command = "cd {{.RepoPath}} && git fetch --quiet origin +{{.BaseRefName}}:refs/remotes/origin/{{.BaseRefName}} +{{.HeadRefName}}:refs/remotes/origin/{{.HeadRefName}} && DFT_COLOR=always GIT_PAGER='less -R' git -c diff.external=difft diff --ext-diff origin/{{.BaseRefName}}...origin/{{.HeadRefName}} -- {{.FilePath}}"
 
 # --- Issues -------------------------------------------------------------------
 

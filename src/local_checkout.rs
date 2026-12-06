@@ -5,7 +5,7 @@
 
 use crate::backend::BackendKind;
 use crate::scope::Scope;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Local checkout of `project`. In repository scope that is the checkout
 /// glab-tui runs in, even when `gh` points it at an upstream of the fork;
@@ -39,6 +39,16 @@ pub fn mr_files_root(checkout: &Path, kind: BackendKind, iid: u64) -> PathBuf {
     mr_worktree_path(checkout, kind, iid)
         .filter(|worktree| worktree.join(".git").is_file())
         .unwrap_or_else(|| checkout.to_path_buf())
+}
+
+/// `file`, a path from a diff header, under `root`. `None` when it is
+/// absolute or climbs out with `..`: the diff text comes from the host, and
+/// `Path::join` would let either name a file outside `root`.
+pub fn file_in(root: &Path, file: &str) -> Option<PathBuf> {
+    Path::new(file)
+        .components()
+        .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+        .then(|| root.join(file))
 }
 
 #[cfg(test)]
@@ -77,5 +87,17 @@ mod tests {
         std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
         assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), worktree);
         assert_eq!(mr_files_root(&checkout, BackendKind::GitLab, 3), checkout);
+    }
+
+    #[test]
+    fn diff_paths_stay_under_the_files_root() {
+        let root = Path::new("/src/glab-tui");
+        assert_eq!(
+            file_in(root, "src/lib.rs"),
+            Some(PathBuf::from("/src/glab-tui/src/lib.rs"))
+        );
+        assert_eq!(file_in(root, "/etc/passwd"), None);
+        assert_eq!(file_in(root, "../other/secret"), None);
+        assert_eq!(file_in(root, "src/../../other"), None);
     }
 }

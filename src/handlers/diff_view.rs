@@ -65,7 +65,8 @@ fn local_file_at_cursor(
     let checkout = crate::local_checkout::for_project(&app.scope, &diff_view.project_path)?;
     let root =
         crate::local_checkout::mr_files_root(Path::new(&checkout), app.kind(), diff_view.mr_iid);
-    let path = root.join(&file);
+    let path = crate::local_checkout::file_in(&root, &file)
+        .ok_or_else(|| format!("{file} is not a path inside {}", root.display()))?;
     if !path.is_file() {
         return Err(format!("{file} is not in {}", root.display()));
     }

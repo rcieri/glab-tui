@@ -77,7 +77,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
 - **Real label colors** — the Labels column renders each label with its actual color from the API (`glab label list` / `gh label list`), falling back to the theme palette for light GitHub-style background-fill colors; toggle with `fetch_label_colors` in `config.toml`
 - **Columns Config Modal** — press `Tab` / `,` to open a centered popup overlay to toggle column visibility (`Space`), reorder columns (`J`/`K`), group by any column, set sort order, page size and theme, and arrange the tabs and panes for every tab
-- **Value-based Column Filtering** — press `Enter` on any column inside the configure popup to filter rows by that column's values (e.g. Issues → `State` → `opened`); multi-select supports multiple values per column
+- **Value-based Column Filtering** — press `Enter` on any column inside the configure popup to filter rows by that column's values (e.g. Issues → `State` → `opened`); multi-select supports multiple values per column, and `x` excludes a value instead (e.g. everything but `renovate-bot`)
 - **Live Search** — fuzzy-filter across all visible columns by pressing `/`
 - **Jump to issue/MR by ID** — press `g` from any tab to jump straight to an issue/MR by ID (rows show as `#123` / `!456`); type an ID such as `#123` or `!456` into the fuzzy search — rows not already loaded are fetched from the API
 - **Switch Repository** — press `Ctrl+S` to switch to another local repository without restarting
@@ -370,6 +370,8 @@ search_previous = "Ctrl+p"
 # group_ascending = true
 # [issues.column_filters]
 # State = ["opened"]
+# [issues.column_exclusions]
+# Labels = ["wontfix"]
 
 # [mrs]
 # columns = ["ID", "State", "Status", "Title", "Labels"]
@@ -587,6 +589,17 @@ These two sections apply to every tab.
 ### Saving & persistence
 
 - The **Save View** button at the bottom of the popup writes the current layout — enabled columns in their order, group-by, order, filters, page size, the tab list and the `[layout]` settings — to `config.toml` (repo-local `.glab-tui/config.toml` or global `~/.config/glab-tui/config.toml`).
+
+### Excluding values
+
+In a column's value picker, `Space` keeps a value and `x` excludes it, and the two combine (Labels: keep `bug`, but not `wontfix`). A row is shown when it matches one of the kept values, or none is kept, and none of the excluded ones. One excluded value is enough to hide a row that has several (labels, assignees), and an empty cell is never excluded. On text columns such as `Title` or `Ref`, an exclusion matches the whole value, ignoring case. The column's row in the Configure View counts excluded values with a minus: `(2, -1)`.
+
+Exclusions are saved with **Save View**, or written by hand:
+
+```toml
+[mrs.column_exclusions]
+Author = ["renovate-bot"]
+```
 
 ### A note on filtering
 
@@ -983,6 +996,7 @@ Searchable multi-select popups are used for choosing labels, assignees, reviewer
 | `j` / `↓` | Move down | `next` |
 | `k` / `↑` | Move up | `previous` |
 | `Space` | Toggle selection | `toggle` |
+| `x` | Exclude the value (column filtering only) | `exclude` |
 | `f` / `/` / `i` | Enter filter/search mode | `filter` |
 | `Backspace` | Delete last character in filter | — |
 | `Enter` | Confirm selection and apply (while filtering: leave the filter) | `confirm` |

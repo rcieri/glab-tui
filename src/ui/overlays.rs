@@ -429,12 +429,19 @@ fn selector_hints(selector: &crate::app::Selector, keys: &Keymap) -> String {
         "pick"
     };
     let toggle = first(Action::SelectorToggle).filter(|_| selector.multi_select);
+    let exclude = first(Action::SelectorExclude).filter(|_| {
+        matches!(
+            selector.purpose,
+            crate::app::SelectorPurpose::ColumnFilter { .. }
+        )
+    });
     let filter = first(Action::SelectorFilter).filter(|_| selector.purpose.has_filter_bar());
     [
         first(Action::SelectorConfirm).map(|key| format!("{key} {confirm}")),
         first(Action::SelectorClose).map(|key| format!("{key} close")),
         movement.map(|keys| format!("{keys} move")),
         toggle.map(|key| format!("{key} select")),
+        exclude.map(|key| format!("{key} exclude")),
         filter.map(|key| format!("{key} filter")),
     ]
     .into_iter()
@@ -556,13 +563,11 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
             .iter()
             .enumerate()
             .map(|(i, (item, indices))| {
-                let is_selected = if item.starts_with("+ Create \"") {
-                    selector
-                        .selected_items
-                        .contains(selector.search_query.trim())
-                } else {
-                    selector.selected_items.contains(item)
-                };
+                let value = selector.value_of(item);
+                let is_selected = value
+                    .as_ref()
+                    .is_some_and(|value| selector.selected_items.contains(value));
+                let is_excluded = value.is_some_and(|value| selector.is_excluded(&value));
                 let is_cursor = i == selector.cursor_idx;
                 let item_bg = if is_cursor {
                     theme.highlight_bg
@@ -581,6 +586,8 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
                     .add_modifier(Modifier::BOLD);
                 let (marker, marker_color) = if is_selected {
                     (&icons.check_on, theme.green)
+                } else if is_excluded {
+                    (&icons.check_excluded, theme.red)
                 } else {
                     (&icons.check_off, theme.text_muted)
                 };
@@ -718,14 +725,15 @@ fn configure_row_item(
     match row {
         ConfigureRow::Column(col) => {
             let checked = app.is_column_visible(tab, col);
-            let filter_count = app
-                .get_column_filter(tab, col)
-                .map(|s| s.len())
-                .filter(|&n| n > 0);
-            let text = match filter_count {
-                Some(count) => format!("  [{}] {col} ({count})", checkbox(checked)),
-                None => format!("  [{}] {col}", checkbox(checked)),
+            let included = app.get_column_filter(tab, col).map_or(0, |s| s.len());
+            let excluded = app.get_column_exclusion(tab, col).map_or(0, |s| s.len());
+            let counts = match (included, excluded) {
+                (0, 0) => String::new(),
+                (included, 0) => format!(" ({included})"),
+                (0, excluded) => format!(" (-{excluded})"),
+                (included, excluded) => format!(" ({included}, -{excluded})"),
             };
+            let text = format!("  [{}] {col}{counts}", checkbox(checked));
             let style = match (is_active, checked) {
                 (true, _) => active_style,
                 (false, true) => Style::default().fg(t.text_normal),
@@ -1801,6 +1809,7 @@ command = "true"
                 SelectorPurpose::ColumnFilter {
                     tab: Tab::Issues,
                     column: "State".to_string(),
+                    excluded: std::collections::HashSet::from(["beta".to_string()]),
                 },
                 false,
             ),
@@ -1853,7 +1862,50 @@ command = "true"
                 std::collections::HashSet::from(["beta".to_string()]),
                 "{purpose:?}"
             );
+            // A click on an excluded value includes it instead.
+            assert!(!selector.is_excluded("beta"), "{purpose:?}");
         }
+    }
+
+    #[test]
+    fn a_column_filter_picker_marks_excluded_values_and_names_the_key() {
+        use crate::app::{Selector, SelectorPurpose};
+        let mut app = App::default();
+        app.open_selector(Selector {
+            title: "Filter by Labels".to_string(),
+            all_items: vec!["alpha".to_string(), "beta".to_string()],
+            selected_items: std::collections::HashSet::from(["alpha".to_string()]),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: SelectorPurpose::ColumnFilter {
+                tab: Tab::Issues,
+                column: "Labels".to_string(),
+                excluded: std::collections::HashSet::from(["beta".to_string()]),
+            },
+            multi_select: true,
+            state: ListState::default(),
+            request: None,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+
+        let text = snapshot_text(&terminal);
+        assert!(text.contains("+ alpha"), "{text}");
+        assert!(text.contains("x beta"), "{text}");
+        assert!(text.contains("x exclude"), "{text}");
     }
 
     /// Selector rows carry third-party text (comment bodies, titles): an
@@ -2006,6 +2058,36 @@ command = "true"
                 (open_save_menu, !open_save_menu, before)
             );
         }
+    }
+
+    /// A column row counts the values its filter keeps and, with a minus,
+    /// the ones it hides.
+    #[test]
+    fn a_configure_column_row_counts_included_and_excluded_values() {
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        let one = || std::collections::HashSet::from(["x".to_string()]);
+        app.set_column_filter(Tab::Issues, "State", one());
+        app.set_column_exclusion(Tab::Issues, "State", one());
+        app.set_column_exclusion(Tab::Issues, "Labels", one());
+        app.set_column_filter(Tab::Issues, "Author", one());
+        app.open_configure();
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+
+        let text = snapshot_text(&terminal);
+        assert!(text.contains("State (1, -1)"), "{text}");
+        assert!(text.contains("Labels (-1)"), "{text}");
+        assert!(text.contains("Author (1)"), "{text}");
     }
 
     /// A click on a save submenu row selects the choice drawn on it, and

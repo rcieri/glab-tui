@@ -124,6 +124,12 @@ pub trait ColumnDef: Copy + Eq + 'static {
         crate::app::column_filter_matches(self.label(), &self.filter_values(row), selected)
     }
 
+    /// Whether the column exclusion `excluded` hides `row`. A column that
+    /// overrides `matches_filter` overrides this too.
+    fn matches_exclusion(self, row: &Self::Row, excluded: &HashSet<String>) -> bool {
+        crate::app::column_filter_excludes(self.label(), &self.filter_values(row), excluded)
+    }
+
     fn from_label(label: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|c| c.label() == label)
     }
@@ -139,6 +145,7 @@ pub struct ViewInputs<'a> {
     /// The user's column order; `None` keeps `ColumnDef::ALL` order.
     pub column_order: Option<&'a [String]>,
     pub column_filters: Option<&'a HashMap<String, HashSet<String>>>,
+    pub column_exclusions: Option<&'a HashMap<String, HashSet<String>>>,
     /// Column label to sort by, and whether ascending.
     pub sort: Option<(&'a str, bool)>,
 }
@@ -151,6 +158,7 @@ struct ViewSpec {
     enabled_columns: Option<HashSet<String>>,
     column_order: Option<Vec<String>>,
     column_filters: HashMap<String, HashSet<String>>,
+    column_exclusions: HashMap<String, HashSet<String>>,
     sort: Option<(String, bool)>,
 }
 
@@ -162,6 +170,7 @@ impl ViewSpec {
             enabled_columns: inputs.enabled_columns.cloned(),
             column_order: inputs.column_order.map(<[String]>::to_vec),
             column_filters: inputs.column_filters.cloned().unwrap_or_default(),
+            column_exclusions: inputs.column_exclusions.cloned().unwrap_or_default(),
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
         }
     }
@@ -174,6 +183,10 @@ impl ViewSpec {
             && match inputs.column_filters {
                 Some(filters) => self.column_filters == *filters,
                 None => self.column_filters.is_empty(),
+            }
+            && match inputs.column_exclusions {
+                Some(exclusions) => self.column_exclusions == *exclusions,
+                None => self.column_exclusions.is_empty(),
             }
             && self.sort.as_ref().map(|(col, asc)| (col.as_str(), *asc)) == inputs.sort
     }
@@ -440,6 +453,12 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
         .filter_map(|(label, selected)| C::from_label(label).map(|col| (col, selected)))
         .filter(|(col, _)| col.is_available_on(spec.kind))
         .collect();
+    let exclusions: Vec<(C, &HashSet<String>)> = spec
+        .column_exclusions
+        .iter()
+        .filter_map(|(label, excluded)| C::from_label(label).map(|col| (col, excluded)))
+        .filter(|(col, _)| col.is_available_on(spec.kind))
+        .collect();
     let matcher = &*crate::app::FUZZY_MATCHER;
     let mut scored: Vec<(usize, Option<i64>)> = items
         .iter()
@@ -466,6 +485,9 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
             filters
                 .iter()
                 .all(|(col, selected)| col.matches_filter(row, selected))
+                && !exclusions
+                    .iter()
+                    .any(|(col, excluded)| col.matches_exclusion(row, excluded))
         })
         .collect();
     if spec.sort.is_none() && !query.is_empty() {
@@ -633,6 +655,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: filters,
+            column_exclusions: None,
             sort,
         }
     }

@@ -3520,10 +3520,7 @@ impl RepoOps for GlabBackend {
         branch_name: &str,
         ref_branch: &str,
     ) -> Result<()> {
-        let encoded = Self::encode_path(project);
-        let endpoint = format!(
-            "/projects/{encoded}/repository/branches?branch={branch_name}&ref={ref_branch}"
-        );
+        let endpoint = create_branch_endpoint(project, branch_name, ref_branch);
         self.cli
             .raw_api(&endpoint, "POST", None, "Creating Branch")
             .await?;
@@ -3822,6 +3819,17 @@ fn branch_endpoint(project: &str, branch: &str) -> String {
     )
 }
 
+/// The endpoint creating `branch` from `ref_branch` in `project`. GitLab
+/// reads both names from the query string.
+fn create_branch_endpoint(project: &str, branch: &str, ref_branch: &str) -> String {
+    format!(
+        "/projects/{}/repository/branches?branch={}&ref={}",
+        GlabBackend::encode_path(project),
+        super::encode_path_segment(branch),
+        super::encode_path_segment(ref_branch)
+    )
+}
+
 /// The runner's settings page on `host`, under the project or group that
 /// `scope` names.
 fn gitlab_runner_url(host: &str, scope: &Scope, runner_id: u64) -> String {
@@ -3980,6 +3988,18 @@ mod tests {
         assert_eq!(
             branch_endpoint("group/repo", "50%off"),
             "/projects/group%2Frepo/repository/branches/50%25off"
+        );
+    }
+
+    #[test]
+    fn create_branch_endpoint_encodes_both_names_as_query_values() {
+        assert_eq!(
+            create_branch_endpoint("group/repo", "feature/foo", "main"),
+            "/projects/group%2Frepo/repository/branches?branch=feature%2Ffoo&ref=main"
+        );
+        assert_eq!(
+            create_branch_endpoint("group/repo", "fix#1", "a&b"),
+            "/projects/group%2Frepo/repository/branches?branch=fix%231&ref=a%26b"
         );
     }
 

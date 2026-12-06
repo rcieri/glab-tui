@@ -1661,14 +1661,15 @@ mod tests {
     fn app_inspecting_notification_1() -> app::App {
         let mut app = app_inspecting_pr_11();
         app.active_tab = app::Tab::Todos;
-        app.todos.items = vec![crate::domain::notifications::Notification {
-            id: "1".to_string(),
-            target_type: "Issue".to_string(),
-            target_iid: 9,
-            detail_api_path: Some("repos/owner/repo/issues/9".to_string()),
-            ..Default::default()
-        }];
-        app.todos.state.select(Some(0));
+        app.todos
+            .set_items(vec![crate::domain::notifications::Notification {
+                id: "1".to_string(),
+                target_type: "Issue".to_string(),
+                target_iid: 9,
+                detail_api_path: Some("repos/owner/repo/issues/9".to_string()),
+                ..Default::default()
+            }]);
+        app.todos.select(&"1".to_string());
         app
     }
 
@@ -1715,13 +1716,17 @@ mod tests {
     fn inspector_fetches_no_notification_body_already_known_or_failed() {
         let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
         let mut known = app_inspecting_notification_1();
-        known.todos.items[0].body = Some("Hello".to_string());
+        known
+            .todos
+            .update(&"1".to_string(), |t| t.body = Some("Hello".to_string()));
         let mut failed = app_inspecting_notification_1();
         failed
             .failed_todo_details
             .insert("1".to_string(), "HTTP 404".to_string());
         let mut gitlab = app_inspecting_notification_1();
-        gitlab.todos.items[0].detail_api_path = None;
+        gitlab
+            .todos
+            .update(&"1".to_string(), |t| t.detail_api_path = None);
 
         for mut app in [known, failed, gitlab] {
             let client = app.gitlab_client.clone().unwrap();
@@ -1744,7 +1749,7 @@ mod tests {
         let mut app = app_inspecting_notification_1();
         let client = app.gitlab_client.clone().unwrap();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let listed = app.todos.items.clone();
+        let listed = app.todos.items().to_vec();
         app.failed_todo_details
             .insert("1".to_string(), "HTTP 502".to_string());
         let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;

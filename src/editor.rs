@@ -66,12 +66,12 @@ impl LineSyntax {
 
 /// The lowercase file stem of the program an `$EDITOR` value runs:
 /// `nvim` for `/usr/bin/nvim -u x.lua`, `code` for
-/// `"C:\Program Files\VS Code\bin\code.cmd" --wait`.
+/// `"C:\Program Files\VS Code\bin\code.cmd" --wait` or `'code' --wait`.
 fn editor_program_name(editor: &str) -> String {
     let editor = editor.trim_start();
-    let program = match editor.strip_prefix('"') {
-        Some(quoted) => quoted.split('"').next().unwrap_or_default(),
-        None => editor.split_whitespace().next().unwrap_or_default(),
+    let program = match editor.chars().next() {
+        Some(quote @ ('"' | '\'')) => editor[1..].split(quote).next().unwrap_or_default(),
+        _ => editor.split_whitespace().next().unwrap_or_default(),
     };
     let file_name = program.rsplit(['/', '\\']).next().unwrap_or_default();
     let stem = match file_name.rsplit_once('.') {
@@ -414,6 +414,11 @@ mod tests {
             arguments("\"C:\\Program Files\\Microsoft VS Code\\bin\\Code.cmd\" --wait"),
             ["--goto", "/repo/src/lib.rs:12"]
         );
+        assert_eq!(
+            arguments("'/opt/VS Code/bin/code' --wait"),
+            ["--goto", "/repo/src/lib.rs:12"]
+        );
+        assert_eq!(arguments("'hx'"), ["/repo/src/lib.rs:12"]);
     }
 
     #[test]

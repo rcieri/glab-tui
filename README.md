@@ -14,9 +14,12 @@
 <p align="center">
 <a href="#with-cargo-install-from-cratesio"><img src="https://img.shields.io/badge/Crates.io-cargo%20install-orange?style=for-the-badge&logo=rust&logoColor=white" alt="Crates.io"></a>
 <a href="#with-cargo-binstall-prebuilt-binaries"><img src="https://img.shields.io/badge/cargo--binstall-prebuilt-orange?style=for-the-badge&logo=rust&logoColor=white" alt="cargo-binstall"></a>
-<a href="#homebrew"><img src="https://img.shields.io/badge/Homebrew-tap-FBB040?style=for-the-badge&logo=homebrew&logoColor=black" alt="Homebrew"></a>
+<a href="#homebrew"><img src="https://img.shields.io/badge/Homebrew-core-FBB040?style=for-the-badge&logo=homebrew&logoColor=black" alt="Homebrew"></a>
+<a href="#macports-macos"><img src="https://img.shields.io/badge/MacPorts-macOS-113A5D?style=for-the-badge&logo=apple&logoColor=white" alt="MacPorts"></a>
 <a href="#nix"><img src="https://img.shields.io/badge/Nixpkgs-glab--tui-5277C3?style=for-the-badge&logo=nixos&logoColor=white" alt="Nixpkgs"></a>
 <a href="#scoop-windows"><img src="https://img.shields.io/badge/Scoop-Windows-2B7DE9?style=for-the-badge&logo=windows&logoColor=white" alt="Scoop"></a>
+<a href="#winget-windows"><img src="https://img.shields.io/badge/WinGet-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="WinGet"></a>
+<a href="#aqua--mise"><img src="https://img.shields.io/badge/aqua%20%2F%20mise-CLI-7C3AED?style=for-the-badge" alt="aqua / mise"></a>
 <a href="#docker"><img src="https://img.shields.io/badge/Docker-GHCR-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker"></a>
 <a href="#debian--ubuntu-deb--fedora--rhel-rpm"><img src="https://img.shields.io/badge/Debian%20%2F%20Ubuntu-.deb-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Debian .deb"></a>
 <a href="#debian--ubuntu-deb--fedora--rhel-rpm"><img src="https://img.shields.io/badge/Fedora%20%2F%20RHEL-.rpm-51A2DA?style=for-the-badge&logo=fedora&logoColor=white" alt="Fedora .rpm"></a>
@@ -40,8 +43,11 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
   - [Install script (Windows)](#install-script-windows)
   - [Docker](#docker)
   - [Homebrew](#homebrew)
+  - [MacPorts (macOS)](#macports-macos)
   - [Nix](#nix)
   - [Scoop (Windows)](#scoop-windows)
+  - [WinGet (Windows)](#winget-windows)
+  - [aqua / mise](#aqua--mise)
   - [Debian / Ubuntu (.deb) & Fedora / RHEL (.rpm)](#debian--ubuntu-deb--fedora--rhel-rpm)
 - [Configuration](#configuration)
   - [Authentication](#authentication)
@@ -161,9 +167,12 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 | **Crates.io** | `cargo install glab-tui-crate` |
 | **cargo-binstall** | `cargo binstall glab-tui-crate` |
 | **GitHub Releases (Binaries)** | Manual / Self-update (`glab-tui -u`) |
-| **Homebrew** | `brew install rcieri/glab-tui/glab-tui` |
+| **Homebrew** | `brew install glab-tui` |
+| **MacPorts (macOS)** | `sudo port install glab-tui` |
 | **Nix** | `nix profile install nixpkgs#glab-tui` |
 | **Scoop (Windows)** | `scoop install glab-tui` |
+| **WinGet (Windows)** | `winget install rcieri.glab-tui` |
+| **aqua / mise** | `aqua g -i rcieri/glab-tui` / `mise use -g aqua:rcieri/glab-tui` |
 | **Debian / Ubuntu (`.deb`)** | `sudo apt install ./glab-tui-linux-amd64.deb` |
 | **Fedora / RHEL (`.rpm`)** | `sudo dnf install ./glab-tui-linux-x86_64.rpm` |
 | **Docker Container** | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
@@ -241,11 +250,16 @@ The image includes both `glab` and `gh` CLIs and expects a Git repository mounte
 ### Homebrew
 
 ```sh
-brew tap rcieri/glab-tui
 brew install glab-tui
 ```
 
-Installs the `glab-tui` binary on macOS (Intel and Apple Silicon) and Linux (x86_64 and ARM64) from the [homebrew-glab-tui](https://github.com/rcieri/homebrew-glab-tui) tap. Requires either `gh` or `glab` (only the CLI matching the repository hosting service you use is needed).
+Installs `glab-tui` from [Homebrew Core](https://formulae.brew.sh/formula/glab-tui) on macOS (Intel and Apple Silicon) and Linux (x86_64 and ARM64). Requires either `gh` or `glab` (only the CLI matching the repository hosting service you use is needed).
+
+### MacPorts (macOS)
+
+```sh
+sudo port install glab-tui
+```
 
 ### Nix
 
@@ -264,11 +278,24 @@ Available in [nixpkgs](https://search.nixos.org/packages?query=glab-tui) (`pkgs.
 ### Scoop (Windows)
 
 ```powershell
-scoop bucket add glab-tui https://github.com/rcieri/scoop-glab-tui.git
 scoop install glab-tui
 ```
 
-Installs `glab-tui` from the [scoop-glab-tui](https://github.com/rcieri/scoop-glab-tui) bucket. The manifest uses Scoop's `autoupdate` — version bumps are pulled automatically from GitHub releases.
+Installs `glab-tui` from the official Scoop Main bucket.
+
+### WinGet (Windows)
+
+```powershell
+winget install rcieri.glab-tui
+```
+
+### aqua / mise
+
+```sh
+aqua g -i rcieri/glab-tui
+# or with mise:
+mise use -g aqua:rcieri/glab-tui
+```
 
 ### Debian / Ubuntu (.deb) & Fedora / RHEL (.rpm)
 
@@ -1173,7 +1200,7 @@ Releases are prepared and distributed from a maintainer's machine; CI only build
 scripts/release.sh [patch|minor|major|nightly]   # default: patch
 ```
 
-`scripts/release.sh` walks the whole release in one pass: it bumps the crate version, regenerates `CHANGELOG.md`/`README.md` and the demo GIFs via a headless `opencode run`, opens a `chore: prepare release vX.Y.Z` PR, pauses for you to review it, squash-merges it, tags and pushes the version, waits for the CI release build, then writes the release notes and pushes the Homebrew formula, Scoop manifest, Docker image, and crate.
+`scripts/release.sh` walks the whole release in one pass: it bumps the crate version, regenerates `CHANGELOG.md`/`README.md` and the demo GIFs via a headless `opencode run`, opens a `chore: prepare release vX.Y.Z` PR, pauses for you to review it, squash-merges it, tags and pushes the version, waits for the CI release build, then writes the release notes and pushes the Docker image and crate.
 
 Prerequisites: `gh` (authenticated), `opencode`, `cargo` (`docker` for the final publish step), `jq`, and `vhs`/`ttyd`/`ffmpeg`/JetBrainsMono Nerd Font for the demo recordings. The script fails fast with a clear message when a prerequisite is missing.
 

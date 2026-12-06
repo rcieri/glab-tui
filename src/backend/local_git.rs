@@ -3,6 +3,7 @@
 //! are logged to the Terminal tab like every `glab`/`gh` call.
 
 use anyhow::{Context, Result};
+use std::path::{Path, PathBuf};
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -204,9 +205,6 @@ async fn is_worktree_of(
     checkout: &str,
     path: &str,
 ) -> Result<bool> {
-    let path = tokio::fs::canonicalize(path)
-        .await
-        .with_context(|| format!("resolving {path}"))?;
     let listed = run_git_command(
         tx,
         checkout,
@@ -215,19 +213,30 @@ async fn is_worktree_of(
         None,
     )
     .await?;
-    let listed = String::from_utf8_lossy(&listed.bytes);
-    for worktree in listed
+    let listed = String::from_utf8_lossy(&listed.bytes).into_owned();
+    let (checkout, path) = (PathBuf::from(checkout), PathBuf::from(path));
+    tokio::task::spawn_blocking(move || lists_linked_worktree(&listed, &checkout, &path))
+        .await
+        .context("comparing worktree paths")
+}
+
+/// Whether `path` is one of the linked worktrees in `listed`, the output of
+/// `git worktree list --porcelain` in `checkout`. The main worktree, which
+/// git always lists first, and `checkout` itself never count, even through a
+/// symlink: moving either would move a checkout's own branch. Paths are
+/// compared canonicalized, so this reads the filesystem.
+fn lists_linked_worktree(listed: &str, checkout: &Path, path: &Path) -> bool {
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    if std::fs::canonicalize(checkout).is_ok_and(|checkout| checkout == path) {
+        return false;
+    }
+    listed
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "))
-    {
-        if tokio::fs::canonicalize(worktree)
-            .await
-            .is_ok_and(|worktree| worktree == path)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+        .skip(1)
+        .any(|worktree| std::fs::canonicalize(worktree).is_ok_and(|worktree| worktree == path))
 }
 
 #[cfg(test)]
@@ -539,6 +548,53 @@ mod tests {
             std::fs::read_to_string(worktree.join("secret.env")).unwrap(),
             "local secret\n"
         );
+    }
+
+    /// Runs from the main checkout and from a linked worktree of it, with
+    /// the MR/PR worktree path a symlink to the main checkout or to the
+    /// checkout glab-tui runs in.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlink_to_the_checkout_or_its_main_worktree_is_not_moved() {
+        let root = tempfile::tempdir().unwrap();
+        let head_ref = "refs/pull/7/head";
+        let (clone, head) = clone_without_head(root.path(), head_ref);
+        let linked = root.path().join("linked");
+        git(
+            &clone,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                linked.to_str().unwrap(),
+            ],
+        );
+        let link = root.path().join("clone-pr-7");
+
+        for (checkout, target) in [(&clone, &clone), (&linked, &clone), (&linked, &linked)] {
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            let before = git(target, &["rev-parse", "HEAD"]);
+            let (checkout_path, link_path) = (checkout.to_str().unwrap(), link.to_str().unwrap());
+
+            let error = check_out_detached_worktree(
+                None,
+                checkout_path,
+                PROJECT,
+                head_ref,
+                &head,
+                link_path,
+            )
+            .await
+            .unwrap_err();
+
+            assert_eq!(
+                error.to_string(),
+                format!("{link_path} exists and is not a worktree of {checkout_path}")
+            );
+            assert_eq!(git(target, &["rev-parse", "HEAD"]), before);
+            std::fs::remove_file(&link).unwrap();
+        }
     }
 
     #[tokio::test]

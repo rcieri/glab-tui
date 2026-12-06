@@ -4,11 +4,19 @@
 //! `ListTab` owns the rows, the filtered and sorted view over them, and a
 //! cursor holding the selected row's natural key. The view is rebuilt only
 //! when the rows or the view inputs (search query, visible columns, column
-//! filters, sort, the key of a `RowFilter`) change, so renderers and
-//! handlers read it instead of re-running the pipeline.
+//! filters, sort, scope, the key of a `RowFilter` passed to
+//! `refresh_filtered`, the ages a search, filter or sort reads) change, so
+//! renderers and handlers read it instead of re-running the pipeline.
+//!
+//! `ColumnDef::Extra` hands a cell the tab state it reads beyond its row.
+//!
+//! The Dashboard queue preview draws the Issues or MRs view while that tab
+//! is hidden: `TableContext::show_cursor` draws it without its cursor, and
+//! `RowFilter::keeping_cursor` leaves the cursor's key alone.
 
 pub mod branches;
 pub mod environments;
+pub mod issues;
 pub mod jobs;
 pub mod releases;
 pub mod runners;
@@ -89,6 +97,18 @@ pub(super) fn badge_cell(
         alignment,
         ctx.theme,
     )
+}
+
+/// A column width that is `base` in a table at least 120 cells wide and
+/// narrower below 120 and 90 cells.
+pub(crate) fn col_w(table_width: u16, base: u16) -> Constraint {
+    if table_width >= 120 {
+        Constraint::Length(base)
+    } else if table_width >= 90 {
+        Constraint::Length(base.min(14))
+    } else {
+        Constraint::Length(base.min(10))
+    }
 }
 
 /// Values a column filter offers and matches for a cell showing `text`; an
@@ -355,6 +375,32 @@ impl<C: ColumnDef> ListTab<C> {
         update(row);
         self.spec = None;
         true
+    }
+
+    /// Apply `update` to the first row `pick` accepts; false when none does.
+    pub fn update_first(
+        &mut self,
+        mut pick: impl FnMut(&C::Row) -> bool,
+        update: impl FnOnce(&mut C::Row),
+    ) -> bool {
+        let Some(row) = self.items.iter_mut().find(|row| pick(row)) else {
+            return false;
+        };
+        update(row);
+        self.spec = None;
+        true
+    }
+
+    /// Apply `update` to every row at once, for a change that reads several
+    /// rows, such as linking them to another list's.
+    pub fn update_all(&mut self, update: impl FnOnce(&mut [C::Row])) {
+        update(&mut self.items);
+        self.spec = None;
+    }
+
+    pub fn push(&mut self, row: C::Row) {
+        self.items.push(row);
+        self.spec = None;
     }
 
     pub fn retain(&mut self, keep: impl FnMut(&C::Row) -> bool) {

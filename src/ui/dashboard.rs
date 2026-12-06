@@ -271,11 +271,7 @@ pub(crate) fn render_queue_table(
             app.retain_queue_mrs(Some(table), &mut mrs);
             mrs.len()
         }
-        QueueTable::Issues(_) => {
-            let mut issues = app.filtered_issues();
-            app.retain_queue_issues(Some(table), &mut issues);
-            issues.len()
-        }
+        QueueTable::Issues(_) => app.issues.view_rows().count(),
     };
     let theme = &render.theme;
     let hint = if is_open {
@@ -298,28 +294,23 @@ pub(crate) fn render_queue_table(
                 .add_modifier(Modifier::BOLD),
         ))
         .title(Line::styled(hint, Style::default().fg(theme.text_muted)).right_aligned());
-    let state = match table {
-        QueueTable::Mrs(_) => &mut app.mrs.state,
-        QueueTable::Issues(_) => &mut app.issues.state,
-    };
-    let kept_state = (!is_open).then(|| std::mem::take(state));
     match table {
-        QueueTable::Mrs(_) => super::tabs::render_tab_merge_requests(
-            f,
-            render,
-            app,
-            list_area,
-            detail_rect,
-            list_block,
-        ),
+        QueueTable::Mrs(_) => {
+            let kept_state = (!is_open).then(|| std::mem::take(&mut app.mrs.state));
+            super::tabs::render_tab_merge_requests(
+                f,
+                render,
+                app,
+                list_area,
+                detail_rect,
+                list_block,
+            );
+            if let Some(kept_state) = kept_state {
+                app.mrs.state = kept_state;
+            }
+        }
         QueueTable::Issues(_) => {
             super::tabs::render_tab_issues(f, render, app, list_area, detail_rect, list_block)
-        }
-    }
-    if let Some(kept_state) = kept_state {
-        match table {
-            QueueTable::Mrs(_) => app.mrs.state = kept_state,
-            QueueTable::Issues(_) => app.issues.state = kept_state,
         }
     }
 }
@@ -728,7 +719,7 @@ fn issue_queue_style<'a>(queue: IssueQueue, ctx: &Context<'a>) -> (&'a str, Colo
 }
 
 fn issues_body(ctx: &Context) -> Vec<Line<'static>> {
-    let issues = &ctx.app.issues.items;
+    let issues = ctx.app.issues.items();
     ctx.rows
         .iter()
         .filter_map(|row| match row {
@@ -1593,7 +1584,7 @@ fn listed_title<'a>(app: &'a App, target: &ContributionTarget) -> Option<&'a str
     match target.kind {
         TargetKind::Issue => app
             .issues
-            .items
+            .items()
             .iter()
             .find(|issue| issue.iid == target.iid)
             .map(|issue| issue.title.as_str()),

@@ -122,9 +122,10 @@ mod tests {
     async fn a_hung_notifier_is_killed_after_the_timeout() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        let script = format!("echo $$ > {}; exec sleep 30", pid_file.display());
         let mut notifier = Command::new("sh");
-        notifier.args(["-c", &script]);
+        notifier
+            .args(["-c", "echo $$ > \"$1\"; exec sleep 30", "sh"])
+            .arg(&pid_file);
         let started = std::time::Instant::now();
 
         run_within(notifier, Duration::from_millis(500)).await;

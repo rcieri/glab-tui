@@ -4,8 +4,8 @@
 //! `ListTab` owns the rows, the filtered and sorted view over them, and a
 //! cursor holding the selected row's natural key. The view is rebuilt only
 //! when the rows or the view inputs (search query, visible columns, column
-//! filters, sort) change, so renderers and handlers read it instead of
-//! re-running the pipeline.
+//! filters, sort, the key of a `RowFilter`) change, so renderers and
+//! handlers read it instead of re-running the pipeline.
 
 pub mod branches;
 pub mod environments;
@@ -16,7 +16,7 @@ pub mod todos;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Rect};
@@ -195,6 +195,40 @@ pub struct ViewInputs<'a> {
     pub sort: Option<(&'a str, bool)>,
 }
 
+/// Rows a view keeps beyond what the search and the column filters pass,
+/// such as the issues of a Dashboard queue.
+pub struct RowFilter<'a, R> {
+    key: u64,
+    keeps: &'a dyn Fn(&R) -> bool,
+    keeps_cursor: bool,
+}
+
+impl<'a, R> RowFilter<'a, R> {
+    /// `key` holds every input besides the row that `keeps` reads. The view
+    /// is filtered again when the rows or the key change, and only then, so
+    /// a key that leaves out an input `keeps` reads leaves rows in the view
+    /// that no longer pass.
+    pub fn new(key: &impl Hash, keeps: &'a dyn Fn(&R) -> bool) -> Self {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        Self {
+            key: hasher.finish(),
+            keeps,
+            keeps_cursor: false,
+        }
+    }
+
+    /// For a view drawn without its cursor (`TableContext::show_cursor`
+    /// false): a cursor on a row the filter drops keeps that row's key, so
+    /// the view without the filter lands on the same row again.
+    pub fn keeping_cursor(self) -> Self {
+        Self {
+            keeps_cursor: true,
+            ..self
+        }
+    }
+}
+
 /// An owned copy of the `ViewInputs` the current view was built from.
 #[derive(Debug)]
 struct ViewSpec {
@@ -206,10 +240,12 @@ struct ViewSpec {
     sort: Option<(String, bool)>,
     /// What `age_texts` returned when the view was built.
     ages: Vec<String>,
+    /// The `RowFilter` key, hashed.
+    row_filter: Option<u64>,
 }
 
 impl ViewSpec {
-    fn from_inputs(inputs: ViewInputs, ages: Vec<String>) -> Self {
+    fn from_inputs(inputs: ViewInputs, ages: Vec<String>, row_filter: Option<u64>) -> Self {
         Self {
             kind: inputs.kind,
             query: inputs.query.to_string(),
@@ -218,11 +254,13 @@ impl ViewSpec {
             column_filters: inputs.column_filters.cloned().unwrap_or_default(),
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
             ages,
+            row_filter,
         }
     }
 
-    fn matches(&self, inputs: ViewInputs) -> bool {
-        self.kind == inputs.kind
+    fn matches(&self, inputs: ViewInputs, row_filter: Option<u64>) -> bool {
+        self.row_filter == row_filter
+            && self.kind == inputs.kind
             && self.query == inputs.query
             && self.enabled_columns.as_ref() == inputs.enabled_columns
             && self.column_order.as_deref() == inputs.column_order
@@ -314,21 +352,36 @@ impl<C: ColumnDef> ListTab<C> {
     /// Rebuild the view if the rows, `inputs` or an age the view reads
     /// changed since the last build.
     pub fn refresh(&mut self, inputs: ViewInputs) {
+        self.refresh_filtered(inputs, None);
+    }
+
+    /// `refresh`, keeping only the rows `row_filter` keeps.
+    pub fn refresh_filtered(
+        &mut self,
+        inputs: ViewInputs,
+        row_filter: Option<RowFilter<'_, C::Row>>,
+    ) {
+        let key = row_filter.as_ref().map(|filter| filter.key);
+        let keeps_cursor = row_filter
+            .as_ref()
+            .is_some_and(|filter| filter.keeps_cursor);
         let ages = age_texts::<C>(&self.items, inputs);
         if self
             .spec
             .as_ref()
-            .is_some_and(|spec| spec.matches(inputs) && spec.ages == ages)
+            .is_some_and(|spec| spec.matches(inputs, key) && spec.ages == ages)
         {
             return;
         }
-        let spec = ViewSpec::from_inputs(inputs, ages);
-        self.view = build_view::<C>(&self.items, &spec);
+        let spec = ViewSpec::from_inputs(inputs, ages, key);
+        self.view = build_view::<C>(&self.items, &spec, row_filter);
         self.spec = Some(spec);
-        self.settle_cursor();
+        self.settle_cursor(keeps_cursor);
     }
 
-    fn settle_cursor(&mut self) {
+    /// `keeps_cursor` leaves a cursor whose row the view lacks on that row's
+    /// key and only clamps its position.
+    fn settle_cursor(&mut self, keeps_cursor: bool) {
         let found = self.cursor.as_ref().and_then(|key| {
             self.view
                 .iter()
@@ -336,6 +389,13 @@ impl<C: ColumnDef> ListTab<C> {
         });
         match found {
             Some(pos) => self.cursor_pos = Some(pos),
+            None if keeps_cursor => {
+                self.cursor_pos = self
+                    .view
+                    .len()
+                    .checked_sub(1)
+                    .map(|last| self.cursor_pos.unwrap_or(0).min(last));
+            }
             None if self.view.is_empty() => {
                 self.cursor = None;
                 self.cursor_pos = None;
@@ -535,7 +595,11 @@ fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> 
         .collect()
 }
 
-fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
+fn build_view<C: ColumnDef>(
+    items: &[C::Row],
+    spec: &ViewSpec,
+    row_filter: Option<RowFilter<'_, C::Row>>,
+) -> Vec<usize> {
     let query = spec.query.trim();
     let searchable: Vec<C> = C::ALL
         .iter()
@@ -553,6 +617,7 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
     let mut scored: Vec<(usize, Option<i64>)> = items
         .iter()
         .enumerate()
+        .filter(|(_, row)| row_filter.as_ref().is_none_or(|filter| (filter.keeps)(row)))
         .filter_map(|(idx, row)| {
             if query.is_empty() {
                 Some((idx, None))
@@ -1188,6 +1253,64 @@ mod tests {
 
         assert_eq!(list.cursor_row().map(|row| row.0), Some(9));
         assert_eq!(drawn(&mut list, 12, ()), with_cursor);
+    }
+
+    #[test]
+    fn a_row_filter_is_applied_again_only_when_its_key_changes() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items((1..=6).map(Numbered).collect());
+        let shown = |list: &ListTab<CountingColumn>| -> Vec<u64> {
+            list.view_rows().map(|row| row.0).collect()
+        };
+        let at_most = |limit: u64| move |row: &Numbered| row.0 <= limit;
+
+        list.refresh_filtered(
+            inputs("", None, None),
+            Some(RowFilter::new(&3, &at_most(3))),
+        );
+        assert_eq!(shown(&list), [1, 2, 3]);
+
+        list.refresh_filtered(
+            inputs("", None, None),
+            Some(RowFilter::new(&3, &at_most(5))),
+        );
+        assert_eq!(shown(&list), [1, 2, 3], "an unchanged key reuses the view");
+
+        list.refresh_filtered(
+            inputs("", None, None),
+            Some(RowFilter::new(&5, &at_most(5))),
+        );
+        assert_eq!(shown(&list), [1, 2, 3, 4, 5]);
+
+        list.refresh(inputs("", None, None));
+        assert_eq!(shown(&list), [1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn a_row_filter_keeping_the_cursor_leaves_it_on_a_row_the_filter_drops() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items((1..=6).map(Numbered).collect());
+        list.select(&5);
+        list.refresh(inputs("", None, None));
+        let at_most_3 = |row: &Numbered| row.0 <= 3;
+
+        list.refresh_filtered(
+            inputs("", None, None),
+            Some(RowFilter::new(&3, &at_most_3).keeping_cursor()),
+        );
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(5));
+        assert_eq!(list.cursor_pos(), Some(2));
+
+        list.refresh(inputs("", None, None));
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(5));
+        assert_eq!(list.cursor_pos(), Some(4));
+
+        list.refresh_filtered(inputs("", None, None), Some(RowFilter::new(&3, &at_most_3)));
+        assert_eq!(
+            list.cursor_row().map(|row| row.0),
+            Some(3),
+            "without keeping_cursor the cursor moves into the view"
+        );
     }
 
     #[test]

@@ -2776,6 +2776,95 @@ mod tests {
         );
     }
 
+    fn saved_issue_presets() -> Vec<(String, String)> {
+        crate::config::Config::load()
+            .filter_presets
+            .for_tab(Tab::Issues)
+            .iter()
+            .map(|preset| (preset.name.clone(), preset.search.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_preset_is_renamed_and_deleted_from_the_picker() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.search_query = "crash".to_string();
+        app.save_filter_preset(Tab::Issues, "a");
+        app.save_filter_preset(Tab::Issues, "b");
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('r'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Backspace, KeyModifiers::NONE));
+        type_text(&mut app, "b");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some("A filter preset named \"b\" already exists")
+        );
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('r'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Backspace, KeyModifiers::NONE));
+        type_text(&mut app, "open bugs");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            saved_issue_presets(),
+            vec![
+                ("open bugs".to_string(), "crash".to_string()),
+                ("b".to_string(), "crash".to_string())
+            ]
+        );
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('d'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.has_modal());
+        assert_eq!(
+            saved_issue_presets(),
+            vec![
+                ("open bugs".to_string(), "crash".to_string()),
+                ("b".to_string(), "crash".to_string())
+            ]
+        );
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('d'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('h'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.has_modal());
+        assert_eq!(
+            saved_issue_presets(),
+            vec![("b".to_string(), "crash".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_preset_pickers_own_rows_cannot_be_renamed_or_deleted() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.save_filter_preset(Tab::Issues, "a");
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Char('d'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('r'), KeyModifiers::NONE));
+
+        assert!(app.submit_dialog().is_none());
+        assert_eq!(
+            app.selector().map(|s| s.all_items.clone()),
+            Some(vec![
+                crate::app::SAVE_FILTER_PRESET_ITEM.to_string(),
+                "a".to_string()
+            ])
+        );
+    }
+
     #[test]
     fn a_preset_name_starting_like_the_pickers_own_rows_is_refused_and_not_listed() {
         let _config = crate::config::isolate_config();

@@ -1,6 +1,6 @@
 //! `[[filter_presets.<tab>]]`: named views of a list tab (search text, column
-//! filters, grouping and its order), switched to or saved from the filter
-//! preset selector (`global.filter_presets`).
+//! filters, grouping and its order), switched to, saved, renamed and deleted
+//! from the filter preset selector (`global.filter_presets`).
 //!
 //! The search text is the one search bar every tab shares, so switching to a
 //! preset replaces the search of every tab. Its column filters and grouping
@@ -101,6 +101,32 @@ impl FilterPresets {
                 presets.push(preset);
                 Upsert::Added
             }
+        }
+    }
+
+    /// Removes the preset `name` of `tab`. False when `tab` has none.
+    pub fn remove(&mut self, tab: Tab, name: &str) -> bool {
+        let Some(presets) = self.0.get_mut(tab.to_str()) else {
+            return false;
+        };
+        let before = presets.len();
+        presets.retain(|preset| preset.name != name);
+        presets.len() != before
+    }
+
+    /// Renames the preset `from` of `tab` to `to`. False when `tab` has no
+    /// preset `from`.
+    pub fn rename(&mut self, tab: Tab, from: &str, to: &str) -> bool {
+        let preset = self
+            .0
+            .get_mut(tab.to_str())
+            .and_then(|presets| presets.iter_mut().find(|preset| preset.name == from));
+        match preset {
+            Some(preset) => {
+                preset.name = to.to_string();
+                true
+            }
+            None => false,
         }
     }
 

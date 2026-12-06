@@ -393,6 +393,8 @@ registry! {
     SelectorConfirm => ActionSpec::new(Selector, "confirm", &["Enter"], "Confirm selection");
     SelectorFilter => ActionSpec::new(Selector, "filter", &["f", "/", "i"], "Type to fuzzy filter the options");
     SelectorClose => ActionSpec::new(Selector, "close", &["Esc"], "Clear the filter, then close the selector");
+    SelectorDelete => ActionSpec::new(Selector, "delete", &["d"], "Filter presets: delete the highlighted preset");
+    SelectorRename => ActionSpec::new(Selector, "rename", &["r"], "Filter presets: rename the highlighted preset");
 
     DialogNextField => ActionSpec::new(Dialog, "next_field", &["j", "Down"], "Next option / button row");
     DialogPreviousField => ActionSpec::new(Dialog, "previous_field", &["k", "Up"], "Previous option / button row");

@@ -55,6 +55,19 @@ fn jump_to_unloaded_mr(app: &mut App, iid: u64, tx: &UnboundedSender<Event>, fx:
     );
 }
 
+/// The tab and name of the preset under the cursor of a filter preset
+/// picker, `None` on its own rows and in every other selector.
+fn highlighted_preset(
+    selector: &app::Selector,
+    filtered_items: &[String],
+) -> Option<(app::Tab, String)> {
+    let app::SelectorPurpose::FilterPresets { tab } = selector.purpose else {
+        return None;
+    };
+    let name = filtered_items.get(selector.cursor_idx)?;
+    (!crate::config::FilterPresets::is_reserved_name(name)).then(|| (tab, name.clone()))
+}
+
 /// Keys while a selector overlay is open.
 pub fn handle_key(
     app: &mut App,
@@ -149,6 +162,24 @@ pub fn handle_key(
                 selector.move_by(false, SELECTOR_HALF_PAGE_ROWS);
                 app.push_modal(crate::app::Modal::Selector(selector));
             }
+            Some(Action::SelectorDelete) => match highlighted_preset(&selector, &filtered_items) {
+                Some((tab, name)) => {
+                    let dialog = app::SubmitDialog::build(
+                        app::ConfirmAction::DeleteFilterPreset { tab, name },
+                        app,
+                    );
+                    app.open_submit_dialog(dialog);
+                }
+                None => app.push_modal(crate::app::Modal::Selector(selector)),
+            },
+            Some(Action::SelectorRename) => match highlighted_preset(&selector, &filtered_items) {
+                Some((tab, name)) => app.open_text_input(app::TextInput::new(
+                    " Rename Filter Preset ",
+                    name.clone(),
+                    app::TextInputAction::RenameFilterPreset { tab, name },
+                )),
+                None => app.push_modal(crate::app::Modal::Selector(selector)),
+            },
             Some(Action::SelectorToggle) => {
                 if !filtered_items.is_empty() {
                     let item = &filtered_items[selector.cursor_idx];

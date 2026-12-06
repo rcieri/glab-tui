@@ -3311,6 +3311,11 @@ pub enum TextInputAction {
     SaveFilterPreset {
         tab: Tab,
     },
+    /// The new name of the preset `name` of `tab`.
+    RenameFilterPreset {
+        tab: Tab,
+        name: String,
+    },
 }
 
 /// Text being edited, with a cursor counted in characters so
@@ -3762,6 +3767,10 @@ pub enum ConfirmAction {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
     },
+    DeleteFilterPreset {
+        tab: Tab,
+        name: String,
+    },
 }
 
 impl ConfirmAction {
@@ -3786,6 +3795,7 @@ impl ConfirmAction {
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
                 | Self::RollbackDeployment { .. }
+                | Self::DeleteFilterPreset { .. }
         )
     }
 }
@@ -4332,6 +4342,19 @@ impl SubmitDialog {
                         deployment.iid
                     ),
                     "Roll Back".to_string(),
+                    vec![],
+                )
+            }
+            ConfirmAction::DeleteFilterPreset { tab, name } => {
+                let name = crate::utils::format::sanitize_untrusted(name);
+                (
+                    "Delete Filter Preset".to_string(),
+                    format!(
+                        "Delete the {} filter preset \"{name}\"? It is removed from the config \
+                         file it was saved in.",
+                        tab.to_str()
+                    ),
+                    "Delete".to_string(),
                     vec![],
                 )
             }
@@ -7649,20 +7672,53 @@ impl App {
         };
         let preset = self.current_filter_preset(tab, name.to_string());
         let upsert = self.config.filter_presets.upsert(tab, preset);
-        match self.config.filter_presets.save(tab) {
-            Ok(path) => {
-                let verb = match upsert {
-                    Upsert::Added => "Saved",
-                    Upsert::Replaced => "Replaced",
-                };
-                self.show_notice(format!(
-                    "{verb} filter preset \"{name}\" in {}",
-                    path.display()
-                ));
+        let verb = match upsert {
+            Upsert::Added => "Saved",
+            Upsert::Replaced => "Replaced",
+        };
+        self.write_filter_presets(tab, format!("{verb} filter preset \"{name}\""));
+    }
+
+    /// Deletes the preset `name` of `tab` and writes the tab's presets to the
+    /// config file.
+    pub fn delete_filter_preset(&mut self, tab: Tab, name: &str) {
+        if !self.config.filter_presets.remove(tab, name) {
+            self.show_error(format!("No filter preset named \"{name}\""));
+            return;
+        }
+        self.write_filter_presets(tab, format!("Deleted filter preset \"{name}\""));
+    }
+
+    /// Renames the preset `from` of `tab` to `to` and writes the tab's
+    /// presets to the config file. Never replaces another preset.
+    pub fn rename_filter_preset(&mut self, tab: Tab, from: &str, to: &str) {
+        let to = match FilterPresets::check_name(to) {
+            Ok(to) => to,
+            Err(problem) => {
+                self.show_error(problem);
+                return;
             }
-            Err(error) => self.show_error(format!(
-                "Filter preset \"{name}\" is kept for this session only: {error:#}"
-            )),
+        };
+        if to == from {
+            return;
+        }
+        if self.config.filter_presets.find(tab, to).is_some() {
+            self.show_error(format!("A filter preset named \"{to}\" already exists"));
+            return;
+        }
+        if !self.config.filter_presets.rename(tab, from, to) {
+            self.show_error(format!("No filter preset named \"{from}\""));
+            return;
+        }
+        self.write_filter_presets(tab, format!("Renamed filter preset \"{from}\" to \"{to}\""));
+    }
+
+    /// Writes `tab`'s presets to their config file and reports `change`
+    /// with that file, or as holding for this session only.
+    fn write_filter_presets(&mut self, tab: Tab, change: String) {
+        match self.config.filter_presets.save(tab) {
+            Ok(path) => self.show_notice(format!("{change} in {}", path.display())),
+            Err(error) => self.show_error(format!("{change} for this session only: {error:#}")),
         }
     }
 

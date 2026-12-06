@@ -58,6 +58,9 @@ pub fn handle_key(
                 crate::app::TextInputAction::SaveFilterPreset { tab } => {
                     app.save_filter_preset(tab, &value);
                 }
+                crate::app::TextInputAction::RenameFilterPreset { tab, name } => {
+                    app.rename_filter_preset(tab, &name, &value);
+                }
                 crate::app::TextInputAction::EditField {
                     entity_iid,
                     entity_type,

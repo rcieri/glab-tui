@@ -644,9 +644,7 @@ fn run_submit_action(
                 return;
             };
             let rows = flip_pipeline_statuses(app, &[pipeline_id], "canceled");
-            let scope = app.scope.clone();
-            let active_tab = app.active_tab;
-            let states = app.requested_state_queries();
+            let tab = app.active_tab;
             let tx = app.scoped_sender(tx);
             fx.spawn(async move {
                 run_optimistic_mutation(
@@ -658,7 +656,7 @@ fn run_submit_action(
                 )
                 .await;
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                crate::fetch::refresh_tab(client, scope, states, active_tab, tx).await;
+                let _ = tx.send(Event::RefreshAfterMutation(tab));
             });
         }
         crate::app::ConfirmAction::CancelJobs {

@@ -4641,6 +4641,8 @@ pub struct App {
     pub merge_methods: HashMap<String, crate::domain::mr::MergeMethods>,
     /// Projects whose merge methods are being read.
     pub fetching_merge_methods: HashSet<String>,
+    /// Worktree paths an MR/PR head is being checked out in.
+    pub checking_out_worktrees: HashSet<String>,
     /// PR open in the inspector and when it got there. Its stack is fetched
     /// only once it has stayed selected for the debounce window.
     pub pr_stack_candidate: Option<((String, u64), std::time::Instant)>,
@@ -4874,6 +4876,7 @@ impl App {
             pending_stack_action: None,
             merge_methods: HashMap::new(),
             fetching_merge_methods: HashSet::new(),
+            checking_out_worktrees: HashSet::new(),
             pr_stack_candidate: None,
             tab_fetches: crate::tab_fetches::TabFetches::default(),
             observed_state_queries: None,

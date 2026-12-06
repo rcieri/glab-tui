@@ -887,6 +887,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::Notice(msg) => {
             app.show_notice(msg);
         }
+        Event::MrWorktreeCheckedOut { worktree, result } => {
+            app.checking_out_worktrees.remove(&worktree);
+            app.clear_info_notices();
+            match result {
+                Ok(notice) => app.show_notice(notice),
+                Err(failure) if failure.failed_call_logged => app.show_cli_error(failure.message),
+                Err(failure) => app.show_error(failure.message),
+            }
+        }
         Event::PipelineStatusRevert {
             pipeline_id,
             status,

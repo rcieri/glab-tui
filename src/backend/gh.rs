@@ -3664,13 +3664,10 @@ impl CiOps for GhBackend {
         Ok(())
     }
 
-    async fn cancel_job(&self, project: &str, job_id: u64) -> Result<()> {
-        // GitHub cancels at the run level, but for individual jobs we use raw API
-        let endpoint = format!("/repos/{project}/actions/jobs/{job_id}/cancel");
-        self.cli
-            .raw_api(&endpoint, "POST", Some(""), "Cancelling Job")
-            .await?;
-        Ok(())
+    async fn cancel_job(&self, _project: &str, _job_id: u64) -> Result<()> {
+        Err(anyhow::anyhow!(
+            "Cancelling a single job is not supported on GitHub"
+        ))
     }
 
     async fn start_job(&self, _project: &str, _job_id: u64) -> Result<()> {

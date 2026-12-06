@@ -813,7 +813,7 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 | `Enter` | Fetch and display job trace (toggle zoom when trace is open) | `view_trace` |
 | `r` | Retry selected job (or all checked jobs) | `retry` |
 | `S` | Start manual (blocked) job. GitLab only: hidden on GitHub | `start_job` |
-| `c` | Cancel selected job (or all checked jobs), after a confirmation | `cancel` |
+| `c` | Cancel selected job (or all checked jobs), after a confirmation. GitLab only: hidden on GitHub | `cancel` |
 | `d` | Download job artifact | `download_artifact` |
 | `y` | Copy job web URL | `copy_url` |
 | `Y` | Copy job ID | `copy_id` |

@@ -279,7 +279,8 @@ elif [[ "$*" == *"mr view"* && -n "$TEST_GLAB_MR_SQUASH" ]]; then
     # The MR's own squash flag, which GitLab follows on merge.
     sed 's/"squash": false/"squash": true/' "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr view"* ]]; then
-    cat "$FIXTURES_DIR/mr_view.json"
+    # TEST_GLAB_MR_HEAD_SHA replaces the MR's head commit in its diff refs.
+    sed "s/\"head0000\"/\"${TEST_GLAB_MR_HEAD_SHA:-head0000}\"/" "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr note list"* ]]; then
     cat "$FIXTURES_DIR/mr_notes.json"
 elif [[ "$*" == *"runner list"* ]]; then

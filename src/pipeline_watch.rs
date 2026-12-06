@@ -312,13 +312,15 @@ mod tests {
     }
 
     #[test]
-    fn pending_and_created_pipelines_keep_their_watch() {
+    fn a_pipeline_still_on_its_way_to_a_final_status_keeps_its_watch() {
         for status in [
             "pending",
             "created",
             "preparing",
             "waiting_for_resource",
+            "waiting_for_callback",
             "scheduled",
+            "canceling",
         ] {
             let mut watches = watching(7);
             let poll = start_poll(&mut watches, Instant::now());

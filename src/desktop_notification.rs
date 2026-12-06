@@ -4,7 +4,13 @@
 //! the same event in the TUI too.
 
 use std::process::Stdio;
+use std::time::Duration;
 use tokio::process::Command;
+
+/// How long a notifier may run before it is killed. `notify-send` waits on
+/// D-Bus, and an unresponsive session bus would otherwise keep it, and the
+/// task awaiting it, alive for the rest of the session.
+const NOTIFIER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The notifier call showing `summary` over `body`, or `None` on a platform
 /// glab-tui knows no notifier for. Its output never reaches the TUI.
@@ -15,6 +21,22 @@ pub fn command(summary: &str, body: &str) -> Option<Command> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     Some(command)
+}
+
+/// Runs a notifier `command` built by `command`, killing it once it outlives
+/// `NOTIFIER_TIMEOUT`. A notifier that cannot be started is ignored.
+pub async fn show(command: Command) {
+    run_within(command, NOTIFIER_TIMEOUT).await;
+}
+
+async fn run_within(mut command: Command, timeout: Duration) {
+    let Ok(mut child) = command.kill_on_drop(true).spawn() else {
+        return;
+    };
+    if tokio::time::timeout(timeout, child.wait()).await.is_err() {
+        // Awaiting `kill` also reaps the child, so no zombie is left.
+        let _ = child.kill().await;
+    }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -93,5 +115,27 @@ mod tests {
     #[test]
     fn there_is_no_notifier_off_unix() {
         assert!(command("Pipeline #7 succeeded", "group/project").is_none());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hung_notifier_is_killed_after_the_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let script = format!("echo $$ > {}; exec sleep 30", pid_file.display());
+        let mut notifier = Command::new("sh");
+        notifier.args(["-c", &script]);
+        let started = std::time::Instant::now();
+
+        run_within(notifier, Duration::from_millis(500)).await;
+
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let probe = std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!probe.success(), "pid {} is still running", pid.trim());
     }
 }

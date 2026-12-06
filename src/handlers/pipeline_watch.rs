@@ -96,14 +96,12 @@ pub fn apply_poll(app: &mut App, reply: PollReply, fx: &mut Effects) {
                 fx.ring_bell();
             }
             if notification.shows_desktop_notification()
-                && let Some(mut command) =
+                && let Some(command) =
                     crate::desktop_notification::command(&finished.message, &finished.project)
             {
                 // Without a notifier installed the spawn fails, and the
                 // notice below still announces it.
-                fx.spawn(async move {
-                    let _ = command.status().await;
-                });
+                fx.spawn(crate::desktop_notification::show(command));
             }
             app.show_notice(finished.message);
         }

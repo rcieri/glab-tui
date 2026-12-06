@@ -95,8 +95,8 @@ pub fn apply_poll(
                 && let Some(mut command) =
                     crate::desktop_notification::command(&finished.message, &finished.project)
             {
-                // Without a notifier installed the spawn fails, and the bell
-                // and the notice below still announce it.
+                // Without a notifier installed the spawn fails, and the
+                // notice below still announces it.
                 fx.spawn(async move {
                     let _ = command.status().await;
                 });

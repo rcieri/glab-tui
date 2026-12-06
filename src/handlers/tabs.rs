@@ -789,7 +789,6 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
                 app.pipelines
                     .move_by(app.filtered_pipelines().len(), down, rows)
             }
-            crate::app::Tab::Todos => app.todos.move_by(app.filtered_todos().len(), down, rows),
             crate::app::Tab::Milestones => {
                 app.milestones
                     .move_by(app.filtered_milestones().len(), down, rows)
@@ -3126,6 +3125,7 @@ pub fn handle_active_tab_key(
                             app.pipelines.next(app.filtered_pipelines().len());
                         }
                         crate::app::Tab::Jobs
+                        | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3134,9 +3134,6 @@ pub fn handle_active_tab_key(
                                 list.next();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Todos => {
-                            app.todos.next(app.filtered_todos().len());
                         }
                         crate::app::Tab::Milestones => {
                             app.milestones.next(app.filtered_milestones().len());
@@ -3177,6 +3174,7 @@ pub fn handle_active_tab_key(
                             app.pipelines.previous(app.filtered_pipelines().len());
                         }
                         crate::app::Tab::Jobs
+                        | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3185,9 +3183,6 @@ pub fn handle_active_tab_key(
                                 list.previous();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Todos => {
-                            app.todos.previous(app.filtered_todos().len());
                         }
                         crate::app::Tab::Milestones => {
                             app.milestones.previous(app.filtered_milestones().len());
@@ -3228,6 +3223,7 @@ pub fn handle_active_tab_key(
                             app.pipelines.first(app.filtered_pipelines().len());
                         }
                         crate::app::Tab::Jobs
+                        | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3236,9 +3232,6 @@ pub fn handle_active_tab_key(
                                 list.first();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Todos => {
-                            app.todos.first(app.filtered_todos().len());
                         }
                         crate::app::Tab::Milestones => {
                             app.milestones.first(app.filtered_milestones().len());
@@ -3282,6 +3275,7 @@ pub fn handle_active_tab_key(
                             app.pipelines.last(app.filtered_pipelines().len());
                         }
                         crate::app::Tab::Jobs
+                        | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3290,9 +3284,6 @@ pub fn handle_active_tab_key(
                                 list.last();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Todos => {
-                            app.todos.last(app.filtered_todos().len());
                         }
                         crate::app::Tab::Milestones => {
                             app.milestones.last(app.filtered_milestones().len());

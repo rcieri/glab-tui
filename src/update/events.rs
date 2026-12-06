@@ -303,12 +303,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.tab_fetches.succeed(app::Tab::Todos);
             app.set_todos(notifications);
             app.update_filter_selection();
-            app.project_cache.data.todos = app.todos.items.clone();
+            app.project_cache.data.todos = app.todos.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::TodoChanged(change, Ok(())) => {
             app.apply_todo_change(&change);
-            app.project_cache.data.todos = app.todos.items.clone();
+            app.project_cache.data.todos = app.todos.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::TodoChanged(change, Err(err)) => {

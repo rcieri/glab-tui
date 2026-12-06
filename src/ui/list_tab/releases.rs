@@ -5,6 +5,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row};
+use crate::backend::BackendKind;
 use crate::domain::releases::Release;
 use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::truncate;
@@ -74,7 +75,7 @@ impl ColumnDef for ReleaseColumn {
         }
     }
 
-    fn text(self, row: &Release) -> Cow<'_, str> {
+    fn text(self, row: &Release, _kind: BackendKind) -> Cow<'_, str> {
         Cow::Borrowed(match self {
             Self::Tag => &row.tag_name,
             Self::Name => &row.name,
@@ -87,7 +88,7 @@ impl ColumnDef for ReleaseColumn {
 
     fn cell(self, row: &Release, ctx: &CellContext) -> Cell<'static> {
         let theme = ctx.theme;
-        let text = self.text(row);
+        let text = self.text(row, ctx.kind);
         let (shown, style) = match self {
             Self::Tag => (
                 text,

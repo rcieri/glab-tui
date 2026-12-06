@@ -21,6 +21,7 @@ use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::jobs::JobColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
+use crate::ui::list_tab::todos::TodoColumn;
 use crate::ui::list_tab::{
     ListNavigation, ListTab, ViewInputs, column_labels, default_column_labels,
 };
@@ -308,7 +309,7 @@ impl Tab {
             Tab::Jobs => column_labels::<JobColumn>(kind),
             Tab::Runners => column_labels::<RunnerColumn>(kind),
             Tab::Releases => column_labels::<ReleaseColumn>(kind),
-            Tab::Todos => vec!["State", "Project", "Type", "ID", "Title", "Updated"],
+            Tab::Todos => column_labels::<TodoColumn>(kind),
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => column_labels::<BranchColumn>(kind),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind),
@@ -362,7 +363,7 @@ impl Tab {
             Tab::Jobs => default_column_labels::<JobColumn>(kind),
             Tab::Runners => default_column_labels::<RunnerColumn>(kind),
             Tab::Releases => default_column_labels::<ReleaseColumn>(kind),
-            Tab::Todos => vec!["State", "Project", "Type", "ID", "Title", "Updated"],
+            Tab::Todos => default_column_labels::<TodoColumn>(kind),
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => default_column_labels::<BranchColumn>(kind),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
@@ -4740,7 +4741,7 @@ pub struct App {
     pub last_fetched_mr_iid: Option<u64>,
 
     pub diff_loading: bool,
-    pub todos: StatefulTable<crate::domain::notifications::Notification>,
+    pub todos: ListTab<TodoColumn>,
     clipboard: Box<dyn ClipboardWriter>,
     /// Where background tasks report. `App::default()` holds a sender whose
     /// receiver is already gone, so whatever is sent before the event loop
@@ -4920,7 +4921,7 @@ impl App {
             current_comments: Vec::new(),
             last_fetched_mr_iid: None,
             diff_loading: false,
-            todos: StatefulTable::with_items(vec![]),
+            todos: ListTab::default(),
             clipboard: Box::new(SystemClipboard::default()),
             tx: tokio::sync::mpsc::unbounded_channel().0,
             enabled_columns: {
@@ -5460,7 +5461,7 @@ impl App {
         self.pipelines.state.select(Some(0));
         self.runners.reset_cursor();
         self.releases.reset_cursor();
-        self.todos.state.select(Some(0));
+        self.todos.reset_cursor();
         self.milestones.state.select(Some(0));
         self.branches.reset_cursor();
         self.environments.reset_cursor();
@@ -5952,11 +5953,7 @@ impl App {
                 self.selected_branches.len().saturating_sub(before)
             }
             Tab::Todos => {
-                let keys: Vec<String> = self
-                    .filtered_todos()
-                    .into_iter()
-                    .map(|t| t.id.clone())
-                    .collect();
+                let keys: Vec<String> = self.todos.view_rows().map(|t| t.id.clone()).collect();
                 let before = self.selected_todos.len();
                 self.selected_todos.extend(keys);
                 self.selected_todos.len().saturating_sub(before)
@@ -5997,7 +5994,7 @@ impl App {
                 Tab::Pipelines => self.pipelines.state.selected(),
                 Tab::Jobs => self.jobs.cursor_pos(),
                 Tab::Branches => self.branches.cursor_pos(),
-                Tab::Todos => self.todos.state.selected(),
+                Tab::Todos => self.todos.cursor_pos(),
                 _ => None,
             };
             self.select_anchor = curr;
@@ -6089,14 +6086,15 @@ impl App {
                 }
             }
             Tab::Todos => {
-                if let Some(curr) = self.todos.state.selected() {
-                    let filtered = self.filtered_todos();
-                    if !filtered.is_empty() {
+                if let Some(curr) = self.todos.cursor_pos() {
+                    let rows: Vec<&crate::domain::notifications::Notification> =
+                        self.todos.view_rows().collect();
+                    if !rows.is_empty() {
                         let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(filtered.len().saturating_sub(1));
+                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
                         if start <= end {
                             self.selected_todos =
-                                filtered[start..=end].iter().map(|t| t.id.clone()).collect();
+                                rows[start..=end].iter().map(|t| t.id.clone()).collect();
                         }
                     }
                 }
@@ -6853,10 +6851,10 @@ impl App {
             Tab::Issues => Some(&mut self.issues.state),
             Tab::MergeRequests => Some(&mut self.mrs.state),
             Tab::Pipelines => Some(&mut self.pipelines.state),
-            Tab::Todos => Some(&mut self.todos.state),
             Tab::Milestones => Some(&mut self.milestones.state),
             Tab::Dashboard
             | Tab::Jobs
+            | Tab::Todos
             | Tab::Runners
             | Tab::Releases
             | Tab::Branches
@@ -6871,6 +6869,7 @@ impl App {
         self.sync_list_views();
         match tab {
             Tab::Jobs => Some(&mut self.jobs),
+            Tab::Todos => Some(&mut self.todos),
             Tab::Runners => Some(&mut self.runners),
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
@@ -6882,6 +6881,7 @@ impl App {
     fn list_navigation(&self, tab: Tab) -> Option<&dyn ListNavigation> {
         match tab {
             Tab::Jobs => Some(&self.jobs),
+            Tab::Todos => Some(&self.todos),
             Tab::Runners => Some(&self.runners),
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
@@ -6921,6 +6921,7 @@ impl App {
             });
         let Self {
             ref mut jobs,
+            ref mut todos,
             ref mut runners,
             ref mut releases,
             ref mut branches,
@@ -6948,6 +6949,7 @@ impl App {
         };
         match tab {
             Tab::Jobs => jobs.refresh(inputs),
+            Tab::Todos => todos.refresh(inputs),
             Tab::Runners => runners.refresh(inputs),
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
@@ -7020,7 +7022,7 @@ impl App {
             Tab::Pipelines => !self.pipelines.items.is_empty(),
             Tab::Runners => !self.runners.items().is_empty(),
             Tab::Releases => !self.releases.items().is_empty(),
-            Tab::Todos => !self.todos.items.is_empty(),
+            Tab::Todos => !self.todos.items().is_empty(),
             Tab::Milestones => !self.milestones.items.is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
@@ -7043,7 +7045,7 @@ impl App {
         self.pipelines.items = data.pipelines;
         self.runners.set_items(data.runners);
         self.releases.set_items(data.releases);
-        self.todos.items = data.todos;
+        self.todos.set_items(data.todos);
         self.milestones.items = data.milestones;
         self.pipeline_jobs = data.pipeline_jobs;
         self.branches.set_items(data.branches);
@@ -8630,149 +8632,8 @@ impl App {
         list
     }
 
-    pub fn filter_todos_list<'a>(
-        items: &'a [crate::domain::notifications::Notification],
-        query: &str,
-        enabled_cols: &std::collections::HashSet<String>,
-        kind: BackendKind,
-    ) -> Vec<&'a crate::domain::notifications::Notification> {
-        if query.trim().is_empty() {
-            return items.iter().collect();
-        }
-        let matcher = &*FUZZY_MATCHER;
-        let mut scored: Vec<(i64, &'a crate::domain::notifications::Notification)> = items
-            .iter()
-            .filter_map(|item| {
-                let mut best: i64 = i64::MIN;
-                let mut try_match = |text: &str| {
-                    if let Some((score, _)) = matcher.fuzzy_indices(text, query) {
-                        best = best.max(score);
-                    }
-                };
-                if enabled_cols.contains("State") {
-                    try_match(&item.state);
-                    try_match(if item.is_unread() { "NEW" } else { "READ" });
-                }
-                if enabled_cols.contains("Project") {
-                    try_match(&item.project_path);
-                }
-                if enabled_cols.contains("Type") {
-                    try_match(item.type_label(kind));
-                    try_match(&item.target_type);
-                }
-                if enabled_cols.contains("ID") {
-                    try_match(&item.target_iid.to_string());
-                    try_match(&format!("#{}", item.target_iid));
-                }
-                if enabled_cols.contains("Title") {
-                    try_match(&item.title);
-                }
-                if enabled_cols.contains("Updated") {
-                    try_match(&crate::utils::format::time_ago(&item.updated_at));
-                }
-                if best > i64::MIN {
-                    Some((best, item))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        scored.sort_by_key(|(score, _)| -(*score));
-        scored.into_iter().map(|(_, item)| item).collect()
-    }
-
-    pub fn filtered_todos_list<'a>(
-        items: &'a [crate::domain::notifications::Notification],
-        query: &str,
-        enabled_columns: &std::collections::HashMap<Tab, std::collections::HashSet<String>>,
-        ascending: bool,
-        group_by_column: &Option<String>,
-        kind: BackendKind,
-    ) -> Vec<&'a crate::domain::notifications::Notification> {
-        let default_set = std::collections::HashSet::new();
-        let enabled_cols = enabled_columns.get(&Tab::Todos).unwrap_or(&default_set);
-        let mut list = Self::filter_todos_list(items, query, enabled_cols, kind);
-        if let Some(col) = group_by_column {
-            list.sort_by(|a, b| {
-                let val_a = match col.as_str() {
-                    "State" => a.state.clone(),
-                    "Type" => a.type_label(kind).to_string(),
-                    "Project" => a.project_path.clone(),
-                    "ID" => a.target_iid.to_string(),
-                    "Title" => a.title.clone(),
-                    "Updated" => a.updated_at.clone(),
-                    _ => String::new(),
-                };
-                let val_b = match col.as_str() {
-                    "State" => b.state.clone(),
-                    "Type" => b.type_label(kind).to_string(),
-                    "Project" => b.project_path.clone(),
-                    "ID" => b.target_iid.to_string(),
-                    "Title" => b.title.clone(),
-                    "Updated" => b.updated_at.clone(),
-                    _ => String::new(),
-                };
-                let cmp = match (val_a.parse::<u64>(), val_b.parse::<u64>()) {
-                    (Ok(a), Ok(b)) => a.cmp(&b),
-                    _ => val_a.cmp(&val_b),
-                };
-                if !ascending { cmp.reverse() } else { cmp }
-            });
-        }
-        list
-    }
-
-    /// The Type column's values are the label it shows, then the raw type that
-    /// filters saved before the label still name.
-    pub fn todo_filter_values(
-        item: &crate::domain::notifications::Notification,
-        col: &str,
-        kind: BackendKind,
-    ) -> Vec<String> {
-        match col {
-            "State" => vec![if item.is_unread() {
-                "NEW".to_string()
-            } else {
-                "READ".to_string()
-            }],
-            "Project" => vec![item.project_path.clone()],
-            "Type" => {
-                let label = item.type_label(kind);
-                if label == item.target_type {
-                    vec![label.to_string()]
-                } else {
-                    vec![label.to_string(), item.target_type.clone()]
-                }
-            }
-            "ID" => vec![item.id.to_string()],
-            "Title" => vec![item.title.clone()],
-            "Updated" => vec![crate::utils::format::time_ago(&item.updated_at)],
-            _ => vec![],
-        }
-    }
-
-    pub fn filtered_todos(&self) -> Vec<&crate::domain::notifications::Notification> {
-        let kind = self.kind();
-        let mut list = Self::filtered_todos_list(
-            &self.todos.items,
-            &self.search_query,
-            &self.enabled_columns,
-            self.group_ascending
-                .get(&Tab::Todos)
-                .copied()
-                .unwrap_or(true),
-            self.group_by_column.get(&Tab::Todos).unwrap_or(&None),
-            kind,
-        );
-        Self::apply_column_filters(&mut list, &self.column_filters, Tab::Todos, |item, col| {
-            Self::todo_filter_values(item, col, kind)
-        });
-        list
-    }
-
     pub fn selected_todo(&self) -> Option<&crate::domain::notifications::Notification> {
-        let idx = self.todos.state.selected()?;
-        self.filtered_todos().get(idx).copied()
+        self.todos.cursor_row()
     }
 
     /// Whether the Todos tab lists read (GitHub) or done (GitLab) items too.
@@ -8801,7 +8662,7 @@ impl App {
         for todo in notifications.iter_mut().filter(|t| t.body.is_none()) {
             if let Some(known) = self
                 .todos
-                .items
+                .items()
                 .iter()
                 .find(|k| k.id == todo.id && k.updated_at == todo.updated_at)
             {
@@ -8810,7 +8671,7 @@ impl App {
             }
         }
         self.failed_todo_details.clear();
-        self.todos.items = notifications;
+        self.todos.set_items(notifications);
         self.prune_todo_selection();
     }
 
@@ -8835,7 +8696,7 @@ impl App {
                 .collect();
         }
         self.todos
-            .items
+            .items()
             .iter()
             .filter(|t| self.selected_todos.contains(&t.id))
             .map(|t| t.id.clone())
@@ -8848,7 +8709,7 @@ impl App {
         let mut ids = self.todo_ids_to_act_on();
         ids.retain(|id| {
             self.todos
-                .items
+                .items()
                 .iter()
                 .any(|t| &t.id == id && t.is_unread())
         });
@@ -8891,18 +8752,18 @@ impl App {
         result: Result<crate::domain::notifications::NotificationDetail, String>,
     ) {
         self.fetching_todo_details.remove(id);
-        let Some(todo) = self
+        let key = id.to_string();
+        let points_there = self
             .todos
-            .items
-            .iter_mut()
-            .find(|t| t.id == id && t.detail_api_path.as_deref() == Some(detail_api_path))
-        else {
+            .get(&key)
+            .is_some_and(|t| t.detail_api_path.as_deref() == Some(detail_api_path));
+        if !points_there {
             return;
-        };
+        }
         match result {
             Ok(detail) => {
                 self.failed_todo_details.remove(id);
-                todo.apply_detail(detail);
+                self.todos.update(&key, |todo| todo.apply_detail(detail));
             }
             Err(error) => {
                 self.failed_todo_details.insert(id.to_string(), error);
@@ -9043,15 +8904,19 @@ impl App {
                 self.settle_todos(ids, stays_listed.then_some(read_state));
             }
             TodoChange::MarkedAllRead if shows_read => {
-                for todo in self.todos.items.iter_mut().filter(|t| t.is_unread()) {
-                    todo.state = read_state.to_string();
-                }
+                let unread: Vec<String> = self
+                    .todos
+                    .items()
+                    .iter()
+                    .filter(|t| t.is_unread())
+                    .map(|t| t.id.clone())
+                    .collect();
+                self.settle_todos(&unread, Some(read_state));
             }
-            TodoChange::MarkedAllRead => self.todos.items.clear(),
+            TodoChange::MarkedAllRead => self.todos.set_items(Vec::new()),
             TodoChange::Unsubscribed(_) => {}
         }
         self.prune_todo_selection();
-        self.clamp_todo_selection();
     }
 
     /// Restates the todos `ids` as `state`, or drops them from the list for
@@ -9059,28 +8924,18 @@ impl App {
     fn settle_todos(&mut self, ids: &[String], state: Option<&str>) {
         match state {
             Some(state) => {
-                for todo in self.todos.items.iter_mut().filter(|t| ids.contains(&t.id)) {
-                    todo.state = state.to_string();
+                for id in ids {
+                    self.todos.update(id, |todo| todo.state = state.to_string());
                 }
             }
-            None => self.todos.items.retain(|t| !ids.contains(&t.id)),
+            None => self.todos.retain(|t| !ids.contains(&t.id)),
         }
     }
 
     fn prune_todo_selection(&mut self) {
-        let items = &self.todos.items;
+        let items = self.todos.items();
         self.selected_todos
             .retain(|id| items.iter().any(|todo| &todo.id == id));
-    }
-
-    fn clamp_todo_selection(&mut self) {
-        let len = self.filtered_todos().len();
-        let selected = match (len, self.todos.state.selected()) {
-            (0, _) => None,
-            (_, Some(idx)) => Some(idx.min(len - 1)),
-            (_, None) => Some(0),
-        };
-        self.todos.state.select(selected);
     }
 
     pub fn filter_milestones_list<'a>(
@@ -9506,7 +9361,7 @@ impl App {
             // Todos state
             "unread" | "done" => {
                 // Saved raw "unread"/"done" filters become "NEW"/"READ",
-                // the words `todo_filter_values` gives the State column
+                // the words `TodoColumn::State` shows
                 if v == "unread" { "NEW" } else { "READ" }
             }
             // Runners Active: bool strings saved before the YES/NO cell text
@@ -9595,14 +9450,6 @@ impl App {
                     }
                 }
             }
-            Tab::Todos => {
-                let kind = self.kind();
-                for item in &self.todos.items {
-                    if let Some(v) = Self::todo_filter_values(item, col, kind).into_iter().next() {
-                        values.insert(v);
-                    }
-                }
-            }
             Tab::Milestones => {
                 for item in &self.milestones.items {
                     for v in Self::milestone_filter_values(item, col) {
@@ -9612,6 +9459,7 @@ impl App {
             }
             Tab::Dashboard
             | Tab::Jobs
+            | Tab::Todos
             | Tab::Runners
             | Tab::Releases
             | Tab::Branches
@@ -9768,28 +9616,6 @@ impl App {
                 }
                 map
             }
-            Tab::Todos => {
-                let kind = self.kind();
-                let items = self.filtered_todos();
-                let mut map: std::collections::BTreeMap<String, Vec<usize>> =
-                    std::collections::BTreeMap::new();
-                for (idx, n) in items.iter().enumerate() {
-                    let key = match col.as_str() {
-                        "State" => n.state.clone(),
-                        "Type" => n.type_label(kind).to_string(),
-                        "Project" => n.project_path.clone(),
-                        "ID" => format!("#{}", n.target_iid),
-                        "Title" => {
-                            let c = n.title.chars().next().unwrap_or('?');
-                            c.to_uppercase().to_string()
-                        }
-                        "Updated" => crate::utils::format::time_ago(&n.updated_at),
-                        _ => "Unknown".to_string(),
-                    };
-                    map.entry(key).or_default().push(idx);
-                }
-                map
-            }
             Tab::Pipelines => {
                 let items = self.filtered_pipelines();
                 let mut map: std::collections::BTreeMap<String, Vec<usize>> =
@@ -9934,24 +9760,6 @@ impl App {
                     }
                 }
             }
-            Tab::Todos => {
-                let len = self.filtered_todos().len();
-                let sel = self.todos.state.selected();
-                if len == 0 {
-                    self.todos.state.select(None);
-                } else {
-                    match sel {
-                        Some(idx) => {
-                            if idx >= len {
-                                self.todos.state.select(Some(len - 1));
-                            }
-                        }
-                        None => {
-                            self.todos.state.select(Some(0));
-                        }
-                    }
-                }
-            }
             Tab::Milestones => {
                 let len = self.filtered_milestones().len();
                 let sel = self.milestones.state.selected();
@@ -9972,6 +9780,7 @@ impl App {
             }
             Tab::Dashboard
             | Tab::Jobs
+            | Tab::Todos
             | Tab::Runners
             | Tab::Releases
             | Tab::Branches
@@ -10492,11 +10301,13 @@ mod tests {
         use crate::ui::list_tab::runners::RunnerColumn;
 
         assert_eq!(
-            RunnerColumn::Active.filter_values(&runner(1, "a", "online", true)),
+            RunnerColumn::Active
+                .filter_values(&runner(1, "a", "online", true), BackendKind::GitLab),
             vec!["YES".to_string()]
         );
         assert_eq!(
-            RunnerColumn::Active.filter_values(&runner(2, "b", "paused", false)),
+            RunnerColumn::Active
+                .filter_values(&runner(2, "b", "paused", false), BackendKind::GitLab),
             vec!["NO".to_string()]
         );
     }
@@ -15054,7 +14865,7 @@ index 123456..789012 100644
             updated_at: "".to_string(),
             ..Default::default()
         };
-        app.todos.items = vec![t_unread, t_done];
+        app.todos.set_items(vec![t_unread, t_done]);
 
         // 3. Issues
         let i_open = crate::domain::issues::Issue {
@@ -17247,7 +17058,7 @@ index 123456..789012 100644
             ..Default::default()
         };
         let read_state = crate::domain::notifications::read_state(kind);
-        app.todos.items = serde_json::from_value(serde_json::json!([
+        app.todos.set_items(serde_json::from_value(serde_json::json!([
             {"id": "1", "project_path": "acme/api", "title": "One", "target_type": "Issue",
              "target_iid": 1, "state": "pending", "updated_at": ""},
             {"id": "2", "project_path": "acme/api", "title": "Two", "target_type": "MergeRequest",
@@ -17255,14 +17066,18 @@ index 123456..789012 100644
             {"id": "3", "project_path": "acme/api", "title": "Three", "target_type": "Issue",
              "target_iid": 3, "state": read_state, "updated_at": ""},
         ]))
-        .unwrap();
-        app.todos.state.select(Some(1));
+        .unwrap());
+        app.todos.select(&"2".to_string());
         app
+    }
+
+    fn highlighted_todo(app: &App) -> Option<&str> {
+        app.todos.cursor_row().map(|t| t.id.as_str())
     }
 
     fn todo_states(app: &App) -> Vec<(&str, &str)> {
         app.todos
-            .items
+            .items()
             .iter()
             .map(|t| (t.id.as_str(), t.state.as_str()))
             .collect()
@@ -17272,12 +17087,14 @@ index 123456..789012 100644
     fn marking_a_todo_read_drops_it_while_only_unread_todos_are_shown() {
         use crate::domain::notifications::TodoChange;
         let mut app = app_with_todos(BackendKind::GitHub, false);
-        app.todos.state.select(Some(2));
+        app.todos.select(&"3".to_string());
 
         app.apply_todo_change(&TodoChange::MarkedRead(vec!["1".to_string()]));
+        app.sync_list_views();
 
         assert_eq!(todo_states(&app), vec![("2", "pending"), ("3", "read")]);
-        assert_eq!(app.todos.state.selected(), Some(1));
+        assert_eq!(highlighted_todo(&app), Some("3"));
+        assert_eq!(app.todos.cursor_pos(), Some(1));
     }
 
     #[test]
@@ -17426,7 +17243,8 @@ index 123456..789012 100644
         let mut unread_only = app_with_todos(BackendKind::GitLab, false);
         unread_only.apply_todo_change(&TodoChange::MarkedAllRead);
         assert_eq!(todo_states(&unread_only), vec![]);
-        assert_eq!(unread_only.todos.state.selected(), None);
+        unread_only.sync_list_views();
+        assert_eq!(highlighted_todo(&unread_only), None);
 
         let mut full = app_with_todos(BackendKind::GitHub, true);
         full.apply_todo_change(&TodoChange::MarkedAllRead);
@@ -17445,7 +17263,7 @@ index 123456..789012 100644
             todo_states(&app),
             vec![("1", "pending"), ("2", "pending"), ("3", "done")]
         );
-        assert_eq!(app.todos.state.selected(), Some(1));
+        assert_eq!(highlighted_todo(&app), Some("2"));
     }
 
     #[test]
@@ -17454,7 +17272,7 @@ index 123456..789012 100644
         app.enabled_columns
             .insert(Tab::Todos, ["Title".to_string()].into_iter().collect());
         app.search_query = "Two".to_string();
-        app.todos.state.select(Some(0));
+        app.sync_list_views();
         assert_eq!(app.todo_ids_to_act_on(), vec!["2".to_string()]);
 
         app.selected_todos = ["3".to_string(), "1".to_string()].into_iter().collect();
@@ -17479,22 +17297,23 @@ index 123456..789012 100644
         let mut app = app_with_todos(BackendKind::GitHub, true);
         app.enabled_columns
             .insert(Tab::Todos, ["Type".to_string()].into_iter().collect());
-        let listed = |app: &App| -> Vec<String> {
-            app.filtered_todos().iter().map(|t| t.id.clone()).collect()
+        let listed = |app: &mut App| -> Vec<String> {
+            app.sync_list_views();
+            app.todos.view_rows().map(|t| t.id.clone()).collect()
         };
 
         app.search_query = "pr".to_string();
-        assert_eq!(listed(&app), vec!["2".to_string()]);
+        assert_eq!(listed(&mut app), vec!["2".to_string()]);
         app.search_query.clear();
 
         app.set_column_filter(Tab::Todos, "Type", ["PR".to_string()].into_iter().collect());
-        assert_eq!(listed(&app), vec!["2".to_string()]);
+        assert_eq!(listed(&mut app), vec!["2".to_string()]);
         app.set_column_filter(
             Tab::Todos,
             "Type",
             ["MergeRequest".to_string()].into_iter().collect(),
         );
-        assert_eq!(listed(&app), vec!["2".to_string()]);
+        assert_eq!(listed(&mut app), vec!["2".to_string()]);
         app.remove_column_filter(Tab::Todos, "Type");
 
         assert_eq!(
@@ -17507,18 +17326,18 @@ index 123456..789012 100644
     fn copying_a_reference_needs_a_target_with_a_view() {
         let (mut app, copied) = app_with_recording_clipboard();
         app.active_tab = Tab::Todos;
-        app.todos.items = serde_json::from_value(serde_json::json!([
+        app.todos.set_items(serde_json::from_value(serde_json::json!([
             {"id": "1", "project_path": "acme/api", "title": "CI", "target_type": "CheckSuite",
              "target_iid": 0, "state": "unread", "updated_at": ""},
             {"id": "2", "project_path": "acme/api", "title": "Fix parser", "target_type": "Issue",
              "target_iid": 7, "state": "unread", "updated_at": ""},
         ]))
-        .unwrap();
-        app.todos.state.select(Some(0));
+        .unwrap());
+        app.todos.select(&"1".to_string());
         assert!(app.copy_selected_todo_reference().is_err());
         assert_eq!(*copied.borrow(), None);
 
-        app.todos.state.select(Some(1));
+        app.todos.select(&"2".to_string());
         app.copy_selected_todo_reference().unwrap();
         assert_eq!(copied.borrow().as_deref(), Some("#7"));
     }
@@ -17535,16 +17354,19 @@ index 123456..789012 100644
     #[test]
     fn visual_select_covers_the_todos_between_the_anchor_and_the_cursor() {
         let mut app = app_with_todos(BackendKind::GitLab, true);
-        app.todos.state.select(Some(0));
+        app.todos.select(&"1".to_string());
+        app.sync_list_views();
         app.toggle_select_mode();
-        app.todos.state.select(Some(2));
+        app.todos.select(&"3".to_string());
+        app.sync_list_views();
         app.update_visual_selection();
         assert_eq!(
             app.selected_todos,
             ["1", "2", "3"].map(String::from).into_iter().collect()
         );
 
-        app.todos.state.select(Some(1));
+        app.todos.select(&"2".to_string());
+        app.sync_list_views();
         app.update_visual_selection();
         assert_eq!(
             app.selected_todos,
@@ -17563,17 +17385,20 @@ index 123456..789012 100644
             "2".to_string(),
         ]));
 
+        app.sync_list_views();
         assert_eq!(todo_states(&app), vec![("3", "read")]);
         assert!(app.selected_todos.is_empty());
-        assert_eq!(app.todos.state.selected(), Some(0));
+        assert_eq!(highlighted_todo(&app), Some("3"));
     }
 
     #[test]
     fn a_refetch_keeps_a_fetched_body_until_the_notification_changes() {
         use crate::domain::notifications::NotificationDetail;
         let mut app = app_with_todos(BackendKind::GitHub, true);
-        app.todos.items[0].detail_api_path = Some("repos/acme/api/issues/1".to_string());
-        let listed = app.todos.items.clone();
+        app.todos.update(&"1".to_string(), |t| {
+            t.detail_api_path = Some("repos/acme/api/issues/1".to_string());
+        });
+        let listed = app.todos.items().to_vec();
         app.fetching_todo_details.insert("1".to_string());
 
         app.apply_todo_detail(
@@ -17587,20 +17412,22 @@ index 123456..789012 100644
         assert!(app.fetching_todo_details.is_empty());
 
         app.set_todos(listed.clone());
-        assert_eq!(app.todos.items[0].body.as_deref(), Some("Please look"));
-        assert_eq!(app.todos.items[0].author, "alice");
+        assert_eq!(app.todos.items()[0].body.as_deref(), Some("Please look"));
+        assert_eq!(app.todos.items()[0].author, "alice");
 
         let mut updated = listed;
         updated[0].updated_at = "2026-07-07T00:00:00Z".to_string();
         app.set_todos(updated);
-        assert_eq!(app.todos.items[0].body, None);
+        assert_eq!(app.todos.items()[0].body, None);
     }
 
     #[test]
     fn a_detail_fetched_for_a_path_the_notification_left_is_dropped() {
         use crate::domain::notifications::NotificationDetail;
         let mut app = app_with_todos(BackendKind::GitHub, true);
-        app.todos.items[0].detail_api_path = Some("repos/acme/api/issues/comments/2".to_string());
+        app.todos.update(&"1".to_string(), |t| {
+            t.detail_api_path = Some("repos/acme/api/issues/comments/2".to_string());
+        });
 
         app.fetching_todo_details.insert("1".to_string());
         app.apply_todo_detail(
@@ -17618,8 +17445,8 @@ index 123456..789012 100644
         );
 
         assert!(app.fetching_todo_details.is_empty());
-        assert_eq!(app.todos.items[0].body, None);
-        assert_eq!(app.todos.items[0].author, "");
+        assert_eq!(app.todos.items()[0].body, None);
+        assert_eq!(app.todos.items()[0].author, "");
         assert!(!app.failed_todo_details.contains_key("1"));
     }
 

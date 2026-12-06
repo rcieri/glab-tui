@@ -8,6 +8,7 @@
 //! re-running the pipeline.
 
 pub mod branches;
+pub mod cache;
 pub mod environments;
 pub mod jobs;
 pub mod releases;

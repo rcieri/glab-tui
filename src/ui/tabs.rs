@@ -114,6 +114,20 @@ fn group_scope_unavailable<'a>(
     [list, preview]
 }
 
+/// Draws only the list placeholder of `group_scope_unavailable`, for a tab
+/// with no preview pane.
+pub(super) fn render_group_scope_unavailable(
+    f: &mut Frame,
+    ctx: &RenderCtx<'_>,
+    app: &App,
+    area: Rect,
+    tab_name: &str,
+    main_block: Block<'_>,
+) {
+    let [list, _] = group_scope_unavailable(app, &ctx.theme, ctx.icons, tab_name, main_block);
+    f.render_widget(list, area);
+}
+
 pub(crate) fn render_tab_issues(
     f: &mut Frame,
     ctx: &RenderCtx<'_>,

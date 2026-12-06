@@ -678,6 +678,75 @@ fn run_submit_action(
                 fx,
             );
         }
+        crate::app::ConfirmAction::DeleteCaches(caches) => {
+            let Some(client) = app.gitlab_client.clone() else {
+                return;
+            };
+            let deleted: std::collections::HashSet<u64> =
+                caches.iter().map(|cache| cache.id).collect();
+            app.selected_caches.clear();
+            app.ci_caches.retain(|cache| !deleted.contains(&cache.id));
+            app.update_filter_selection();
+            let tx = app.scoped_sender(tx);
+            fx.spawn(async move {
+                let mut errors = Vec::new();
+                let mut freed_bytes = 0;
+                let mut deleted_count = 0;
+                for (i, cache) in caches.iter().enumerate() {
+                    if i > 0 {
+                        crate::backend::rate_limit::pace_bulk_operation().await;
+                    }
+                    match crate::domain::ci_caches::delete_cache(&client, &project_path, cache.id)
+                        .await
+                    {
+                        Ok(()) => {
+                            freed_bytes += cache.size_in_bytes;
+                            deleted_count += 1;
+                        }
+                        Err(e) => errors.push(format!("{}: {e}", cache.key)),
+                    }
+                }
+                let _ = tx.send_unscoped(Event::CommandCompleted(
+                    crate::app::Tab::Cache,
+                    Ok(CommandOutcome::Mutated),
+                ));
+                if deleted_count > 0 {
+                    let noun = if deleted_count == 1 {
+                        "cache"
+                    } else {
+                        "caches"
+                    };
+                    let _ = tx.send_unscoped(Event::Notice(format!(
+                        "Deleted {deleted_count} {noun}, freed {}",
+                        crate::domain::ci_caches::format_bytes(freed_bytes)
+                    )));
+                }
+                if !errors.is_empty() {
+                    let _ = tx.send_unscoped(Event::CommandCompleted(
+                        crate::app::Tab::Cache,
+                        Err(format!("Failed to delete caches: {}", errors.join(", "))),
+                    ));
+                }
+            });
+        }
+        crate::app::ConfirmAction::ClearRunnerCaches => {
+            let Some(client) = app.gitlab_client.clone() else {
+                return;
+            };
+            let tx = app.scoped_sender(tx);
+            fx.spawn(async move {
+                let result = crate::domain::ci_caches::clear_runner_caches(&client, &project_path)
+                    .await
+                    .map_err(|e| format!("Failed to clear runner caches: {e}"))
+                    .map(|()| CommandOutcome::Mutated);
+                let is_cleared = result.is_ok();
+                let _ = tx.send_unscoped(Event::CommandCompleted(crate::app::Tab::Cache, result));
+                if is_cleared {
+                    let _ =
+                        tx.send_unscoped(Event::Notice("Cleared the runner caches".to_string()));
+                }
+            });
+        }
         crate::app::ConfirmAction::StopEnvironment(environment) => {
             let Some(client) = app.gitlab_client.clone() else {
                 return;

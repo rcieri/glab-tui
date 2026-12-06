@@ -101,7 +101,7 @@ impl ColumnDef for JobColumn {
         }
     }
 
-    fn text(self, row: &Job) -> Cow<'_, str> {
+    fn text(self, row: &Job, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Id => Cow::Owned(row.id().to_string()),
             Self::Stage => Cow::Borrowed(row.stage()),
@@ -119,24 +119,24 @@ impl ColumnDef for JobColumn {
     }
 
     /// Status is found by the word the cell shows and by the raw status.
-    fn search_text(self, row: &Job) -> Cow<'_, str> {
+    fn search_text(self, row: &Job, kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Status if status_display(row.status()) != row.status() => {
                 Cow::Owned(format!("{} {}", status_display(row.status()), row.status()))
             }
-            _ => self.text(row),
+            _ => self.text(row, kind),
         }
     }
 
-    fn sort_key(self, row: &Job) -> SortKey {
+    fn sort_key(self, row: &Job, kind: BackendKind) -> SortKey {
         match self {
             Self::Id => SortKey::Number(row.id()),
             Self::Duration => SortKey::Number(row.duration_seconds().unwrap_or(0)),
-            _ => SortKey::Text(self.text(row).into_owned()),
+            _ => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 
-    fn filter_values(self, row: &Job) -> Vec<String> {
+    fn filter_values(self, row: &Job, kind: BackendKind) -> Vec<String> {
         match self {
             Self::Needs => row.needs().to_vec(),
             // Filters hold the duration in seconds.
@@ -145,7 +145,7 @@ impl ColumnDef for JobColumn {
                 .map(|seconds| vec![seconds.to_string()])
                 .unwrap_or_default(),
             Self::Id | Self::Stage | Self::Status | Self::Name | Self::Matrix | Self::Runner => {
-                cell_filter_values(self.text(row))
+                cell_filter_values(self.text(row, kind))
             }
         }
     }
@@ -204,7 +204,7 @@ impl ColumnDef for JobColumn {
                 )
             }
             Self::Runner => fuzzy(
-                &truncate(&self.text(row), RUNNER_MAX_CHARS),
+                &truncate(&self.text(row, ctx.kind), RUNNER_MAX_CHARS),
                 Style::default().fg(theme.text_normal),
                 Alignment::Left,
             ),
@@ -212,7 +212,7 @@ impl ColumnDef for JobColumn {
                 let needs = if row.needs().is_empty() {
                     Cow::Borrowed(NO_VALUE)
                 } else {
-                    self.text(row)
+                    self.text(row, ctx.kind)
                 };
                 Cell::from(Span::styled(
                     truncate(&needs, NEEDS_MAX_CHARS),
@@ -220,7 +220,7 @@ impl ColumnDef for JobColumn {
                 ))
             }
             Self::Duration => Cell::from(Span::styled(
-                self.text(row).into_owned(),
+                self.text(row, ctx.kind).into_owned(),
                 Style::default().fg(theme.text_normal),
             )),
         }
@@ -370,7 +370,7 @@ mod tests {
         ] {
             let row = job(serde_json::json!({"id": 1, "status": status, "stage": "", "name": ""}));
             let (text, ..) = pipeline_status_badge(status, &icons, &theme);
-            let filter = JobColumn::Status.filter_values(&row);
+            let filter = JobColumn::Status.filter_values(&row, BackendKind::GitLab);
             assert_eq!(
                 text.split_once(' ').map(|(_, word)| word.to_string()),
                 filter.first().cloned(),

@@ -220,7 +220,7 @@ fn test_diff_custom_command_gets_the_file_and_line_under_the_cursor() {
     let config = format!(
         r#"
 [[custom_keybindings.diff]]
-key = "o"
+key = "S"
 name = "open in editor"
 command = "printf '%s:%s %s' {{{{.FilePath}}}} {{{{.LineNumber}}}} {{{{.HeadRefName}}}} > {OUTPUT_FILE}"
 "#
@@ -239,7 +239,7 @@ command = "printf '%s:%s %s' {{{{.FilePath}}}} {{{{.LineNumber}}}} {{{{.HeadRefN
         pump_output(&mut session, Duration::from_millis(150));
     }
     pump_output(&mut session, Duration::from_millis(300));
-    session.send_input(b"o");
+    session.send_input(b"S");
 
     let output_path = session.sandbox.repo_dir.join(OUTPUT_FILE);
     let output = wait_for_file(&mut session, &output_path, 10000)

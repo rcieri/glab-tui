@@ -2649,6 +2649,59 @@ pub(crate) fn render_tab_environments(
     }
 }
 
+pub(crate) fn render_tab_packages(
+    f: &mut Frame,
+    ctx: &RenderCtx<'_>,
+    app: &mut App,
+    content_area: Rect,
+    detail_rect: Rect,
+    main_block: Block<'_>,
+) {
+    let theme = &ctx.theme;
+    let icons = ctx.icons;
+    if !Tab::Packages.is_listable_with(app.capabilities()) {
+        let [list, preview] = group_scope_unavailable(app, theme, icons, "Packages", main_block);
+        f.render_widget(list, content_area);
+        f.render_widget(preview, detail_rect);
+        return;
+    }
+    if app.packages.rows.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+        f.render_widget(
+            Paragraph::new(format!("\n\n {} Loading packages...", icons.label_loading))
+                .alignment(Alignment::Center)
+                .block(main_block)
+                .style(Style::default().fg(theme.text_muted)),
+            content_area,
+        );
+        return;
+    }
+    app.packages.render(
+        f,
+        content_area,
+        TableContext {
+            block: main_block,
+            header_style: ctx.header_style(),
+            highlight_style: ctx.highlight_style(),
+            theme,
+            icons,
+            query: &app.search_query,
+            is_checked: None,
+        },
+    );
+    let can_download = app
+        .capabilities()
+        .contains(crate::backend::Capabilities::DOWNLOAD_PACKAGES);
+    let doc = app.packages.selected_line().map(|line| {
+        crate::entity_editor::build_package_document(
+            line.package(),
+            line.version(),
+            &app.config.keybindings,
+            can_download,
+        )
+    });
+    render_list_preview(f, ctx, app, detail_rect, doc, &icons.tab_package);
+}
+
 /// Rows the deployments table takes in the detail pane: all of them when
 /// they fit in half the pane, so the selected deployment's details always
 /// keep the other half.
@@ -3980,6 +4033,89 @@ mod tests {
                 "N/A",
                 "https://prod.example"
             ],
+        );
+    }
+
+    #[test]
+    fn render_tab_packages_draws_the_versions_and_files_of_an_open_package_under_its_row() {
+        let backend = TestBackend::new(120, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.active_tab = Tab::Packages;
+        let version = |name: &str, files: serde_json::Value| {
+            serde_json::json!({"id": 1, "name": name, "created_at": "", "files": files,
+                               "files_loaded": true})
+        };
+        app.packages.set_items(
+            serde_json::from_value(serde_json::json!([
+                {"kind": "Generic", "name": "glab-tui", "source": "GitLabRegistry",
+                 "versions": [
+                    version("0.9.3", serde_json::json!([
+                        {"id": 1, "name": "a.tgz", "size_bytes": 4_300_000},
+                        {"id": 2, "name": "b.tgz", "size_bytes": 4_000_000}])),
+                    version("0.9.2", serde_json::json!([])),
+                    version("0.9.1", serde_json::json!([])),
+                    version("0.9.0", serde_json::json!([]))],
+                 "version_count": 4, "updated_at": "", "location": null, "web_url": null},
+                {"kind": "Npm", "name": "app-frontend", "source": "GitLabRegistry",
+                 "versions": [version("2.14.0", serde_json::json!([]))],
+                 "version_count": 1, "updated_at": "", "location": null, "web_url": null}
+            ]))
+            .expect("package fixture parses"),
+        );
+        app.sync_list_views();
+        app.packages.toggle_expanded();
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_tab_packages(
+                    f,
+                    ctx,
+                    &mut app,
+                    Rect::new(0, 0, area.width, 10),
+                    Rect::new(0, 10, area.width, 10),
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let icons = ctx.icons;
+        let rows = buffer_rows(&terminal);
+        let words: Vec<Vec<&str>> = rows[..9]
+            .iter()
+            .map(|row| row.split_whitespace().collect())
+            .collect();
+        assert_eq!(
+            words,
+            vec![
+                vec!["Name", "Type", "Latest", "Versions", "Size", "Updated"],
+                vec![
+                    icons.highlight_arrow.as_str(),
+                    icons.folder_expanded.as_str(),
+                    "glab-tui",
+                    "generic",
+                    "0.9.3",
+                    "4",
+                    "7.9",
+                    "MB"
+                ],
+                vec!["0.9.3", "a.tgz", "4.1", "MB"],
+                vec!["0.9.3", "b.tgz", "3.8", "MB"],
+                vec!["0.9.2"],
+                vec!["0.9.1"],
+                vec![icons.sort_desc.as_str(), "1", "more", "versions"],
+                vec![
+                    icons.folder_collapsed.as_str(),
+                    "app-frontend",
+                    "npm",
+                    "2.14.0",
+                    "1"
+                ],
+                vec![],
+            ]
         );
     }
 

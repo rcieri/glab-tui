@@ -4,6 +4,7 @@ pub mod diff_view;
 pub mod editor_result;
 pub mod mouse;
 pub mod overlays;
+pub mod packages;
 pub mod refresh;
 pub mod review_submit;
 pub mod scope;

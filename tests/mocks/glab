@@ -127,6 +127,8 @@ if [[ "$*" == *"api"* ]]; then
     fi
     if [[ "$2" == runners/* ]]; then
         cat "$FIXTURES_DIR/runner_${2#runners/}.json"
+    elif [[ "$*" =~ /packages/([0-9]+)/package_files ]]; then
+        cat "$FIXTURES_DIR/package_files_${BASH_REMATCH[1]}.json"
     elif [[ "$*" =~ /events\?(.*\&)?page=1([^0-9]|$) ]]; then
         cat_relative "$FIXTURES_DIR/events.json"
     elif [[ "$*" == *"/events?"* ]]; then
@@ -242,6 +244,19 @@ EOF
     else
         unhandled "$@"
     fi
+elif [[ "$*" == "packages list "* ]]; then
+    # One page, like a project whose packages fit in it.
+    if [[ " $* " == *" --page 1 "* ]]; then
+        cat "$FIXTURES_DIR/packages.json"
+    else
+        echo "[]"
+    fi
+elif [[ "$*" == "container-registry repository list "* ]]; then
+    cat "$FIXTURES_DIR/container_repositories.json"
+elif [[ "$*" == "packages download "* ]]; then
+    # Saves the file named by --filename in the working directory, as glab does.
+    filename=$(sed -n 's/.* --filename \([^ ]*\).*/\1/p' <<< "$*")
+    echo "mock package file" > "$filename"
 elif [[ "$*" == *"ci list"* && "$*" == *"--ref refs/merge-requests/"* ]]; then
     # Newer than every pipelines.json id, so the Jobs tab must pick it.
     echo '[{"id": 99999, "status": "success", "ref": "refs/merge-requests/2/head"}]'
@@ -295,7 +310,8 @@ elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* 
         || "$*" == "ci cancel pipeline "* || "$*" == "release delete "* \
         || "$*" == "runner update "* || "$*" == "mr merge "* \
         || "$*" == "issue update "* || "$*" == "mr update "* \
-        || "$*" == "milestone edit "* || "$*" == "milestone delete "* ]]; then
+        || "$*" == "milestone edit "* || "$*" == "milestone delete "* \
+        || "$*" == "packages delete "* || "$*" == "container-registry tag delete "* ]]; then
     # Mutations whose output glab-tui does not read.
     :
 else

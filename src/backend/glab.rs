@@ -3,7 +3,7 @@ use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, PackageOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
@@ -19,6 +19,10 @@ use crate::domain::mr::{
     ensure_complete_diff,
 };
 use crate::domain::notifications::{Notification, NotificationDetail, NotificationTarget};
+use crate::domain::packages::{
+    Package, PackageFile, PackageSource, PackageVersion, group_gitlab_packages,
+    parse_gitlab_container_repositories, parse_gitlab_package_entries, parse_gitlab_package_files,
+};
 use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
@@ -3643,6 +3647,167 @@ impl RepoOps for GlabBackend {
         }
         out.truncate(page_size);
         Ok(out)
+    }
+}
+
+/// How many pages of 100 package entries the Packages tab reads. GitLab lists
+/// a package per version, so a repository with long histories is cut here.
+const PACKAGE_PAGE_LIMIT: usize = 5;
+
+#[async_trait]
+impl PackageOps for GlabBackend {
+    async fn list_packages(&self, scope: &Scope, page_size: usize) -> Result<Vec<Package>> {
+        let project = match scope {
+            Scope::Repository(p) => p,
+            Scope::Group(_) => return Err(anyhow::anyhow!("Group-level packages not supported")),
+        };
+        let per_page = GITLAB_MAX_PER_PAGE.to_string();
+        let mut entries = Vec::new();
+        for page in 1..=PACKAGE_PAGE_LIMIT {
+            let raw = self
+                .cli
+                .run(
+                    &[
+                        "packages",
+                        "list",
+                        "-R",
+                        project,
+                        "--per-page",
+                        &per_page,
+                        "--page",
+                        &page.to_string(),
+                    ],
+                    "Fetching Packages",
+                )
+                .await?;
+            let batch = parse_gitlab_package_entries(&raw)?;
+            let is_last_page = batch.len() < GITLAB_MAX_PER_PAGE;
+            entries.extend(batch);
+            if is_last_page {
+                break;
+            }
+        }
+        let host = tokio::task::spawn_blocking(gitlab_host_or_default)
+            .await
+            .unwrap_or_else(|_| DEFAULT_GITLAB_HOST.to_string());
+        let mut packages = group_gitlab_packages(entries, Some(&format!("https://{host}")));
+        // A project with the container registry turned off still lists its packages.
+        if let Ok(raw) = self
+            .cli
+            .run(
+                &[
+                    "container-registry",
+                    "repository",
+                    "list",
+                    "-R",
+                    project,
+                    "--output",
+                    "json",
+                    "--include-tags",
+                    "--per-page",
+                    &page_size.clamp(1, GITLAB_MAX_PER_PAGE).to_string(),
+                ],
+                "Fetching Container Repositories",
+            )
+            .await
+        {
+            packages.extend(parse_gitlab_container_repositories(&raw)?);
+        }
+        packages.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(packages)
+    }
+
+    async fn list_package_files(&self, project: &str, package_id: u64) -> Result<Vec<PackageFile>> {
+        let endpoint = format!(
+            "/projects/{}/packages/{package_id}/package_files?per_page={GITLAB_MAX_PER_PAGE}",
+            Self::encode_path(project)
+        );
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Package Files")
+            .await?;
+        parse_gitlab_package_files(&raw)
+    }
+
+    async fn delete_package_version(
+        &self,
+        project: &str,
+        package: &Package,
+        version: &PackageVersion,
+    ) -> Result<()> {
+        match (&package.source, version.id) {
+            (PackageSource::GitLabContainer { repository_id }, _) => {
+                self.cli
+                    .run(
+                        &[
+                            "container-registry",
+                            "tag",
+                            "delete",
+                            "-R",
+                            project,
+                            "--yes",
+                            "--",
+                            &repository_id.to_string(),
+                            &version.name,
+                        ],
+                        "DELETING CONTAINER TAG",
+                    )
+                    .await?;
+            }
+            (PackageSource::GitLabRegistry, Some(id)) => {
+                self.cli
+                    .run(
+                        &[
+                            "packages",
+                            "delete",
+                            &id.to_string(),
+                            "-R",
+                            project,
+                            "--yes",
+                        ],
+                        "DELETING PACKAGE VERSION",
+                    )
+                    .await?;
+            }
+            _ => anyhow::bail!("{} {} has no GitLab package id", package.name, version.name),
+        }
+        Ok(())
+    }
+
+    async fn download_package_file(
+        &self,
+        project: &str,
+        package: &Package,
+        version: &PackageVersion,
+        file: &PackageFile,
+    ) -> Result<()> {
+        if !package.is_generic() {
+            anyhow::bail!("glab downloads generic packages only");
+        }
+        if file.name.contains(['/', '\\']) || file.name == ".." {
+            anyhow::bail!(
+                "refusing to save package file {:?} outside the working directory",
+                file.name
+            );
+        }
+        self.cli
+            .run(
+                &[
+                    "packages",
+                    "download",
+                    "-R",
+                    project,
+                    "--name",
+                    &package.name,
+                    "--version",
+                    &version.name,
+                    "--filename",
+                    &file.name,
+                ],
+                "DOWNLOADING PACKAGE FILE",
+            )
+            .await?;
+        Ok(())
     }
 }
 

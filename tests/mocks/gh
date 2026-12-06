@@ -271,6 +271,29 @@ fi
 if [[ "$*" == *"api"* ]]; then
     if [[ "$*" == "api user "* ]]; then
         echo "test-user"
+    elif [[ "$*" == *"/packages"* ]]; then
+        # The owner's packages by type, one package's versions, and deleting
+        # a version. Only npm and container packages exist.
+        if [[ " $* " == *" -X DELETE "* ]]; then
+            :
+        else
+            if [[ "$*" == *"/tool/versions"* ]]; then
+                fixture=gh_package_versions_tool.json
+            elif [[ "$*" == *"/image/versions"* ]]; then
+                fixture=gh_package_versions_image.json
+            elif [[ "$*" == *"package_type=npm"* ]]; then
+                fixture=gh_packages_npm.json
+            elif [[ "$*" == *"package_type=container"* ]]; then
+                fixture=gh_packages_container.json
+            else
+                fixture=""
+            fi
+            if [[ -z "$fixture" ]]; then
+                echo '[]'
+            else
+                cat "$FIXTURES_DIR/$fixture"
+            fi
+        fi
     elif [[ "$*" == "api /repos/test-owner/test-repo" ]]; then
         # Repository info: the branch list reads the default branch from it.
         echo '{"default_branch": "main"}'

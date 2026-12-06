@@ -149,6 +149,15 @@ pub enum Event {
     MrDeleted,
     BranchesFetched(Vec<crate::domain::branches::Branch>),
     EnvironmentsFetched(Vec<crate::domain::deployments::Environment>),
+    PackagesFetched(Vec<crate::domain::packages::Package>),
+    /// The files GitLab lists for versions of a generic package, by version
+    /// name.
+    PackageFilesFetched {
+        package: crate::domain::packages::PackageKey,
+        files: Vec<(String, Vec<crate::domain::packages::PackageFile>)>,
+    },
+    /// How a package download is going.
+    PackageDownload(PackageDownloadEvent),
     /// The lists a Dashboard refresh fetched have all reported through their
     /// own events.
     DashboardRefreshed,
@@ -220,6 +229,17 @@ pub enum Event {
         request: crate::tab_fetches::RequestId,
         reply: Box<Event>,
     },
+}
+
+/// A step of the package download the header bar reports.
+#[derive(Clone, Debug)]
+pub enum PackageDownloadEvent {
+    /// The files to save are known: `total` of them.
+    Listed { total: usize },
+    /// `name` is being saved, as file `index` counted from 1.
+    Saving { index: usize, name: String },
+    /// Every file was saved, or the download stopped with a reason.
+    Finished(Result<Vec<String>, String>),
 }
 
 /// What a command that succeeded did, which decides whether the lists it

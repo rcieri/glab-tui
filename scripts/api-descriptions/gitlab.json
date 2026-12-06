@@ -365,6 +365,18 @@
     },
     {
       "method": "get",
+      "path": "/api/v4/projects/{id}/packages/{package_id}/package_files",
+      "code": [
+        "GlabBackend::list_package_files, domain::packages::parse_gitlab_package_files"
+      ],
+      "read": {
+        "id": {},
+        "file_name": {},
+        "size": {}
+      }
+    },
+    {
+      "method": "get",
       "path": "/api/v4/projects/{id}/pipelines",
       "code": [
         "GlabBackend::list_pipelines, GiPipe"

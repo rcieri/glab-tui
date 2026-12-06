@@ -69,6 +69,51 @@
     },
     {
       "method": "get",
+      "path": "/orgs/{org}/packages",
+      "code": [
+        "GhBackend::list_packages, domain::packages::parse_github_packages"
+      ],
+      "read": {
+        "name": {},
+        "package_type": {},
+        "version_count": {},
+        "html_url": {},
+        "updated_at": {},
+        "repository": {
+          "full_name": {}
+        }
+      }
+    },
+    {
+      "method": "get",
+      "path": "/orgs/{org}/packages/{package_type}/{package_name}/versions",
+      "code": [
+        "GhBackend::list_packages, domain::packages::parse_github_package_versions"
+      ],
+      "read": {
+        "id": {},
+        "name": {},
+        "created_at": {},
+        "metadata": {
+          "container": {
+            "tags": {}
+          },
+          "docker": {
+            "tag": {}
+          }
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/orgs/{org}/packages/{package_type}/{package_name}/versions/{package_version_id}",
+      "code": [
+        "GhBackend::delete_package_version"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
       "path": "/orgs/{org}/repos",
       "code": [
         "GhBackend::list_pipelines, --jq .[].full_name",
@@ -621,6 +666,51 @@
       "read": {
         "login": {}
       }
+    },
+    {
+      "method": "get",
+      "path": "/users/{username}/packages",
+      "code": [
+        "GhBackend::list_packages, domain::packages::parse_github_packages"
+      ],
+      "read": {
+        "name": {},
+        "package_type": {},
+        "version_count": {},
+        "html_url": {},
+        "updated_at": {},
+        "repository": {
+          "full_name": {}
+        }
+      }
+    },
+    {
+      "method": "get",
+      "path": "/users/{username}/packages/{package_type}/{package_name}/versions",
+      "code": [
+        "GhBackend::list_packages, domain::packages::parse_github_package_versions"
+      ],
+      "read": {
+        "id": {},
+        "name": {},
+        "created_at": {},
+        "metadata": {
+          "container": {
+            "tags": {}
+          },
+          "docker": {
+            "tag": {}
+          }
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/users/{username}/packages/{package_type}/{package_name}/versions/{package_version_id}",
+      "code": [
+        "GhBackend::delete_package_version"
+      ],
+      "read": {}
     },
     {
       "method": "get",

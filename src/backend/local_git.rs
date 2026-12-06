@@ -332,6 +332,8 @@ mod tests {
             &[
                 "clone",
                 "-q",
+                "--config",
+                "core.autocrlf=false",
                 origin.to_str().unwrap(),
                 clone.to_str().unwrap(),
             ],

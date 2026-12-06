@@ -2,19 +2,16 @@
 language: "en-US"
 reviews:
   profile: "chill"
-  request_changes_workflow: false
   high_level_summary: true
   collapse_walkthrough: true
   auto_review:
     enabled: true
     drafts: false
   path_filters:
-    - "!docs/api-descriptions/**"
-    - "!assets/**"
+    - "!tests/api-descriptions/**"
   path_instructions:
-    - path: "src/**/*.rs"
+    - path: "src/{update,handlers}/**/*.rs"
       instructions: |
-        Follow AGENTS.md: keep update/handlers pure (no tokio::spawn or .await inside update/handlers; return Effects instead),
-        route GitHub/GitLab API differences through Backend/Capabilities, and avoid duplicating logic.
+        Flag tokio::spawn, std::thread::spawn or .await outside a task body: background work is queued on Effects (fx.spawn, fx.spawn_thread, fx.suspend) and only run_effects in src/main.rs executes it.
 chat:
   auto_reply: true

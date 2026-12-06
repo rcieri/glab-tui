@@ -15,6 +15,7 @@ mod edit_people;
 mod environments;
 mod gitlab_merge;
 mod group_scope_actions;
+mod issue_classification;
 mod job_trace;
 mod keybindings;
 mod layout;

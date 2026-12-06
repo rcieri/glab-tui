@@ -52,6 +52,11 @@ pub enum Event {
         request: crate::notice::RequestTag,
         items: Result<Vec<String>, String>,
     },
+    /// The epics (GitHub: parent issues) the Epic selector asked for.
+    EpicsFetched {
+        request: crate::notice::RequestTag,
+        epics: Result<Vec<crate::domain::issues::EpicRef>, String>,
+    },
     RepoAttributesFetched {
         labels: Vec<crate::domain::labels::Label>,
         members: Vec<String>,

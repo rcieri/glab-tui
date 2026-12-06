@@ -191,10 +191,183 @@ pub fn milestone_fields(
     fields
 }
 
+/// What a row of the edit menu shows for a value that is not set.
+pub const NO_VALUE: &str = "--";
+
+/// Which classification rows `issue_document` draws.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClassificationRows {
+    /// Those the issue has a value for.
+    WhenSet,
+    /// Those the host can set, with a value or not: the edit menu.
+    AllEditable(crate::backend::Capabilities),
+}
+
+/// The Type, Severity, Weight and Epic rows of an issue. Weight is GitLab's
+/// alone, and the Epic row needs `ISSUE_EPICS`.
+fn classification_fields(
+    issue: &Issue,
+    is_github: bool,
+    rows: ClassificationRows,
+) -> Vec<crate::app::Field> {
+    use crate::app::Field;
+    let (offers_all, epics) = match rows {
+        ClassificationRows::WhenSet => (false, true),
+        ClassificationRows::AllEditable(caps) => (
+            true,
+            caps.contains(crate::backend::Capabilities::ISSUE_EPICS),
+        ),
+    };
+    let kind = if is_github {
+        crate::backend::BackendKind::GitHub
+    } else {
+        crate::backend::BackendKind::GitLab
+    };
+    let mut fields = Vec::new();
+    if offers_all || issue.issue_type.is_some() {
+        fields.push(Field::multi_select(
+            "Type",
+            issue
+                .issue_type
+                .as_ref()
+                .map_or_else(|| NO_VALUE.to_string(), |t| t.name().to_string()),
+        ));
+    }
+    if offers_all || issue.shows_severity() {
+        fields.push(Field::multi_select(
+            "Severity",
+            issue
+                .severity
+                .map_or_else(|| NO_VALUE.to_string(), |s| s.label().to_string()),
+        ));
+    }
+    if !is_github && (offers_all || issue.weight.is_some()) {
+        fields.push(Field::ref_field(
+            "Weight",
+            issue
+                .weight
+                .map_or_else(|| NO_VALUE.to_string(), |w| w.to_string()),
+        ));
+    }
+    if epics && (offers_all || issue.epic.is_some()) {
+        fields.push(Field::multi_select(
+            "Epic",
+            issue.epic.as_ref().map_or_else(
+                || NO_VALUE.to_string(),
+                |epic| epic.label(kind.epic_reference_prefix()),
+            ),
+        ));
+    }
+    fields
+}
+
+/// What the issue edit menu changed in the rows that are no plain text.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ClassificationEdit {
+    pub issue_type: Option<crate::backend::Reassign<crate::domain::issues::IssueType>>,
+    pub severity: Option<crate::backend::Reassign<crate::domain::issues::Severity>>,
+    pub epic: Option<crate::backend::Reassign<crate::domain::issues::EpicRef>>,
+}
+
+/// Compares the Type, Severity and Epic rows of the edit menu of `issue` with
+/// what they showed when it opened. `epic_choices` are the epics the Epic
+/// selector listed, which the picked line is looked up in. The error names
+/// what the host would refuse.
+pub fn classification_edit(
+    issue: &Issue,
+    fields: &[crate::app::Field],
+    initial_fields: &std::collections::HashMap<String, String>,
+    epic_choices: &[crate::domain::issues::EpicRef],
+    is_github: bool,
+) -> Result<ClassificationEdit, String> {
+    use crate::backend::Reassign;
+    use crate::domain::issues::{EpicRef, IssueType, Severity};
+    let changed = |label: &str| -> Option<String> {
+        let value = fields.iter().find(|f| f.label == label)?.value.trim();
+        let initial = initial_fields.get(label).map(|v| v.trim());
+        (initial != Some(value)).then(|| value.to_string())
+    };
+    let mut edit = ClassificationEdit::default();
+    if let Some(value) = changed("Type") {
+        let to = (value != NO_VALUE).then(|| IssueType::from(value));
+        edit.issue_type = Reassign::between(issue.issue_type.clone(), to);
+    }
+    if let Some(value) = changed("Severity") {
+        let to = (value != NO_VALUE)
+            .then(|| Severity::parse(&value).ok_or_else(|| format!("unknown severity {value}")))
+            .transpose()?;
+        edit.severity = Reassign::between(issue.severity, to);
+        let becomes_incident = edit.issue_type.as_ref().map_or_else(
+            || issue.is_incident(),
+            |change| {
+                change.to.as_ref().is_some_and(|to| {
+                    to.category() == crate::domain::issues::IssueCategory::Incident
+                })
+            },
+        );
+        if !is_github && to.is_some() && !becomes_incident {
+            return Err("GitLab sets a severity on incidents only".to_string());
+        }
+    }
+    if let Some(value) = changed("Epic") {
+        let to = if value == NO_VALUE {
+            None
+        } else {
+            let iid =
+                EpicRef::iid_in_label(&value).ok_or_else(|| format!("{value} names no epic"))?;
+            let epic = epic_choices
+                .iter()
+                .find(|epic| epic.iid == iid)
+                .ok_or_else(|| format!("{value} is not among the epics listed"))?;
+            if is_github && epic.iid == issue.iid {
+                return Err("an issue cannot be its own parent".to_string());
+            }
+            Some(epic.clone())
+        };
+        edit.epic = Reassign::between(issue.epic.clone(), to);
+    }
+    Ok(edit)
+}
+
 pub fn build_issue_document(
     issue: &crate::domain::issues::Issue,
     is_github: bool,
     fetching_related_mrs: bool,
+) -> crate::app::EntityDocument {
+    issue_document(
+        issue,
+        is_github,
+        fetching_related_mrs,
+        ClassificationRows::WhenSet,
+    )
+}
+
+/// The issue edit menu's document: the preview, every classification row the
+/// host can set, and the Description.
+pub fn build_issue_edit_document(
+    issue: &crate::domain::issues::Issue,
+    is_github: bool,
+    capabilities: crate::backend::Capabilities,
+    fetching_related_mrs: bool,
+) -> crate::app::EntityDocument {
+    let mut doc = issue_document(
+        issue,
+        is_github,
+        fetching_related_mrs,
+        ClassificationRows::AllEditable(capabilities),
+    );
+    doc.fields.push(crate::app::Field::text(
+        "Description",
+        issue.description.clone().unwrap_or_default(),
+    ));
+    doc
+}
+
+fn issue_document(
+    issue: &crate::domain::issues::Issue,
+    is_github: bool,
+    fetching_related_mrs: bool,
+    rows: ClassificationRows,
 ) -> crate::app::EntityDocument {
     let mut fields = vec![
         crate::app::Field::read_only("ID", format!("#{}", issue.iid)),
@@ -238,6 +411,7 @@ pub fn build_issue_document(
             },
         ),
     ];
+    fields.extend(classification_fields(issue, is_github, rows));
     if let Some(due) = &issue.due_date {
         fields.push(crate::app::Field::date("Due Date", due.clone()));
     }
@@ -1652,15 +1826,12 @@ pub fn rebuild_edit_menu(app: &mut App, entity_type: &str, entity_iid: u64) {
             let selected_idx = app.edit_menu().map(|m| m.selected_idx).unwrap_or(0);
             let is_github = app.is_github();
 
-            let mut doc = build_issue_document(
+            let doc = build_issue_edit_document(
                 &issue,
                 is_github,
+                app.capabilities(),
                 app.fetching_related_mrs.contains(&issue.iid),
             );
-            doc.fields.push(crate::app::Field::text(
-                "Description",
-                issue.description.clone().unwrap_or_default(),
-            ));
 
             app.open_edit_menu(crate::app::EditMenu {
                 title: format!("Edit Issue #{}", issue.iid),
@@ -1824,6 +1995,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         }
     }
 
@@ -2003,6 +2178,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         app.issues.items = vec![issue];
 
@@ -2150,6 +2329,10 @@ mod tests {
             project_path: "group/my-project".into(),
             web_url: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         let doc = build_issue_document(&issue, false, false);
         assert!(
@@ -2216,6 +2399,10 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         let issue2 = crate::domain::issues::Issue {
             iid: 2,
@@ -2235,6 +2422,10 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         let doc_issues = build_milestone_document(&milestone, Some(&[issue1, issue2]), None, false);
         let progress_issues_field = doc_issues
@@ -2312,6 +2503,10 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         let doc = build_milestone_document(&milestone, Some(&[issue]), None, false);
         // The build step hands the description and issues off to the
@@ -2487,5 +2682,216 @@ mod tests {
         } else {
             panic!("Expected Markdown content for commit message");
         }
+    }
+
+    fn epic(id: u64, iid: u64, title: &str) -> crate::domain::issues::EpicRef {
+        crate::domain::issues::EpicRef {
+            id,
+            iid,
+            title: title.into(),
+            url: String::new(),
+        }
+    }
+
+    fn edit_rows(values: &[(&str, &str)]) -> Vec<crate::app::Field> {
+        values
+            .iter()
+            .map(|(label, value)| crate::app::Field::multi_select(label, value.to_string()))
+            .collect()
+    }
+
+    fn opened_with(values: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+        values
+            .iter()
+            .map(|(label, value)| (label.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn the_preview_lists_classification_rows_only_for_the_values_the_issue_has() {
+        let mut issue = mk_issue();
+        issue.issue_type = Some(crate::domain::issues::IssueType::Incident);
+        issue.severity = Some(crate::domain::issues::Severity::S2);
+        issue.weight = Some(3);
+        issue.epic = Some(epic(33, 12, "Auth hardening"));
+
+        let doc = build_issue_document(&issue, false, false);
+
+        let rows: Vec<(&str, &str)> = field_values(&doc)
+            .into_iter()
+            .filter(|(label, _)| ["Type", "Severity", "Weight", "Epic"].contains(label))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Type", "incident"),
+                ("Severity", "S2"),
+                ("Weight", "3"),
+                ("Epic", "&12 Auth hardening")
+            ]
+        );
+        let plain = build_issue_document(&mk_issue(), false, false);
+        assert!(
+            field_values(&plain)
+                .iter()
+                .all(|(label, _)| !["Type", "Severity", "Weight", "Epic"].contains(label))
+        );
+    }
+
+    #[test]
+    fn the_edit_menu_offers_every_row_the_host_can_set() {
+        let all = crate::backend::Capabilities::all();
+        let gitlab = build_issue_edit_document(&mk_issue(), false, all, false);
+        let github = build_issue_edit_document(&mk_issue(), true, all, false);
+        let github_org = build_issue_edit_document(
+            &mk_issue(),
+            true,
+            crate::backend::Capabilities::LIST_PIPELINES,
+            false,
+        );
+        let labels = |doc: &crate::app::EntityDocument| -> Vec<String> {
+            doc.fields
+                .iter()
+                .map(|f| f.label.clone())
+                .filter(|label| ["Type", "Severity", "Weight", "Epic"].contains(&label.as_str()))
+                .collect()
+        };
+
+        assert_eq!(labels(&gitlab), ["Type", "Severity", "Weight", "Epic"]);
+        assert_eq!(labels(&github), ["Type", "Severity", "Epic"]);
+        assert_eq!(labels(&github_org), ["Type", "Severity"]);
+    }
+
+    #[test]
+    fn an_unchanged_edit_menu_changes_no_classification() {
+        let mut issue = mk_issue();
+        issue.issue_type = Some(crate::domain::issues::IssueType::Issue);
+        let rows = [("Type", "issue"), ("Severity", "--"), ("Epic", "--")];
+
+        let edit = classification_edit(&issue, &edit_rows(&rows), &opened_with(&rows), &[], false)
+            .unwrap();
+
+        assert_eq!(edit, ClassificationEdit::default());
+    }
+
+    #[test]
+    fn picking_incident_and_s1_changes_type_and_severity_together() {
+        let issue = mk_issue();
+        let opened = [("Type", "issue"), ("Severity", "--")];
+        let now = [("Type", "incident"), ("Severity", "S1")];
+
+        let edit = classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], false)
+            .unwrap();
+
+        assert_eq!(
+            edit.issue_type.map(|c| c.to),
+            Some(Some(crate::domain::issues::IssueType::Incident))
+        );
+        assert_eq!(
+            edit.severity.map(|c| c.to),
+            Some(Some(crate::domain::issues::Severity::S1))
+        );
+    }
+
+    #[test]
+    fn gitlab_refuses_a_severity_on_an_issue_that_is_no_incident() {
+        let mut issue = mk_issue();
+        issue.issue_type = Some(crate::domain::issues::IssueType::Issue);
+        let opened = [("Severity", "--")];
+        let now = [("Severity", "S1")];
+
+        let result =
+            classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], false);
+
+        assert_eq!(
+            result,
+            Err("GitLab sets a severity on incidents only".to_string())
+        );
+    }
+
+    #[test]
+    fn github_takes_a_severity_on_any_issue() {
+        let issue = mk_issue();
+        let opened = [("Severity", "--")];
+        let now = [("Severity", "S3")];
+
+        let edit = classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], true)
+            .unwrap();
+
+        assert_eq!(
+            edit.severity.map(|c| c.to),
+            Some(Some(crate::domain::issues::Severity::S3))
+        );
+    }
+
+    #[test]
+    fn picking_an_epic_looks_up_the_epic_the_selector_listed() {
+        let issue = mk_issue();
+        let choices = [epic(33, 12, "Auth hardening"), epic(40, 15, "Docs")];
+        let opened = [("Epic", "--")];
+        let now = [("Epic", "&15 Docs")];
+
+        let edit = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &choices,
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(edit.epic.map(|c| c.to), Some(Some(epic(40, 15, "Docs"))));
+    }
+
+    #[test]
+    fn clearing_the_epic_row_removes_the_issue_from_its_epic() {
+        let mut issue = mk_issue();
+        issue.epic = Some(epic(33, 12, "Auth hardening"));
+        let opened = [("Epic", "&12 Auth hardening")];
+        let now = [("Epic", "--")];
+
+        let edit = classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], false)
+            .unwrap();
+
+        assert_eq!(
+            edit.epic,
+            Some(crate::backend::Reassign {
+                from: Some(epic(33, 12, "Auth hardening")),
+                to: None
+            })
+        );
+    }
+
+    #[test]
+    fn an_epic_the_selector_did_not_list_is_refused() {
+        let issue = mk_issue();
+        let opened = [("Epic", "--")];
+        let now = [("Epic", "&99 Ghost")];
+
+        let result =
+            classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], false);
+
+        assert_eq!(
+            result,
+            Err("&99 Ghost is not among the epics listed".to_string())
+        );
+    }
+
+    #[test]
+    fn a_github_issue_cannot_be_its_own_parent() {
+        let issue = mk_issue();
+        let choices = [epic(0, 7, "Itself")];
+        let opened = [("Epic", "--")];
+        let now = [("Epic", "#7 Itself")];
+
+        let result = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &choices,
+            true,
+        );
+
+        assert_eq!(result, Err("an issue cannot be its own parent".to_string()));
     }
 }

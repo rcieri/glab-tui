@@ -234,6 +234,8 @@ registry! {
     IssuesSelectAll => ActionSpec::new(ISSUES, "select_all", &["Ctrl+a"], "Select all filtered issues (in select mode)");
     IssuesDrillIntoScope => ActionSpec::new(ISSUES, "drill_into_scope", &["G"], "Narrow a group scope to the selected issue's project");
     IssuesJumpRelatedMrs => ActionSpec::new(ISSUES, "jump_related_mrs", &["M"], "Jump to related {merge_request}s");
+    IssuesEditClassification => ActionSpec::new(ISSUES, "edit_classification", &["T"], "Open the edit menu on the type, severity and epic rows");
+    IssuesToggleEpicTree => ActionSpec::new(ISSUES, "toggle_epic_tree", &["E"], "Toggle the epic tree view (issues grouped under their epic)").on_github("Toggle the epic tree view (issues grouped under their parent issue)");
 
     MrsCreateMr => ActionSpec::new(MRS, "create_mr", &["n"], "Create new {merge_request}");
     MrsApproveMr => ActionSpec::new(MRS, "approve_mr", &["a"], "Approve selected {mr}");

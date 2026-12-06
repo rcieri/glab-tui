@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+- **Issue types, severity, weight and epics**: The Issues tab gains `Type`, `Severity`, `Epic` and (GitLab) `Weight` columns, each one glyph or value plus text, with `Type` and `Severity` shown by default on GitLab. They filter and sort like any column, and the search takes `type:`, `sev:` and `epic:` qualifiers (`type:incident sev:s1`, `none` for issues without one). `T` opens the issue edit menu on the new Type, Severity, Weight and Epic rows, and `E` switches the table to an epic tree, issues grouped under their epic. On GitLab the type, severity and epic are read from the issue and set with one `PUT projects/:id/issues/:iid` (`issue_type`, `severity` for incidents, `epic_id`), the epic selector lists `groups/:id/epics` and the weight goes through `glab issue update --weight`. On GitHub the type is the repository's Issue Type (`gh issue edit --type`, read with `issueType`) or, where it has none, a `type::` label, the severity a `severity::S1` to `S4` label created when missing, and the epic the parent issue (`--parent`, `--remove-parent`, read with `parent`). A GitHub organization lists issue types but no epics.
+
 ## [0.10.0] - 2026-12-05
 
 ### Features

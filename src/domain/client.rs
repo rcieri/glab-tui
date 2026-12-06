@@ -109,6 +109,17 @@ impl GitlabClient {
         self.backend.fetch_labels(scope, self.api_per_page).await
     }
 
+    pub async fn list_epics(&self, project: &str) -> Result<Vec<crate::domain::issues::EpicRef>> {
+        self.backend.list_epics(project).await
+    }
+
+    pub async fn list_issue_types(
+        &self,
+        project: &str,
+    ) -> Result<Vec<crate::domain::issues::IssueType>> {
+        self.backend.list_issue_types(project).await
+    }
+
     pub async fn fetch_members(&self, scope: &crate::scope::Scope) -> Result<Vec<String>> {
         self.backend.fetch_members(scope).await
     }

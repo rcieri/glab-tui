@@ -11,7 +11,10 @@ use crate::command_log::{Invocation, Program};
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
-use crate::domain::issues::{Issue, RelatedMrRef};
+use crate::domain::issues::{
+    EpicRef, Issue, IssueType, RelatedMrRef, SEVERITY_LABEL_PREFIX, Severity, TYPE_LABEL_PREFIX,
+    scoped_label_value,
+};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
 use crate::domain::milestones::Milestone;
@@ -65,6 +68,24 @@ struct GhIssueJson {
     assignees: Vec<GhIssueLogin>,
     #[serde(rename = "closedByPullRequestsReferences", default)]
     closed_by_pull_requests_references: Option<Vec<GhIssuePrRef>>,
+    #[serde(rename = "issueType", default)]
+    issue_type: Option<GhIssueTypeName>,
+    #[serde(default)]
+    parent: Option<GhIssueParent>,
+}
+
+#[derive(Deserialize)]
+struct GhIssueTypeName {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GhIssueParent {
+    number: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    url: String,
 }
 
 #[derive(Deserialize)]
@@ -104,7 +125,7 @@ fn issue_from_gh_json(issue: GhIssueJson) -> Issue {
         "closed"
     }
     .to_string();
-    let labels = issue
+    let labels: Vec<String> = issue
         .labels
         .iter()
         .filter_map(|value| value.get("name")?.as_str().map(String::from))
@@ -130,6 +151,15 @@ fn issue_from_gh_json(issue: GhIssueJson) -> Issue {
                     .collect(),
             )
         }
+    });
+
+    let issue_type = classify_gh_issue_type(issue.issue_type.map(|t| t.name), &labels);
+    let severity = classify_gh_severity(&labels);
+    let epic = issue.parent.map(|parent| EpicRef {
+        id: 0,
+        iid: parent.number,
+        title: parent.title,
+        url: parent.url,
     });
 
     Issue {
@@ -163,7 +193,90 @@ fn issue_from_gh_json(issue: GhIssueJson) -> Issue {
         web_url: issue.url,
         project_path: String::new(),
         related_mrs,
+        issue_type,
+        severity,
+        weight: None,
+        epic,
     }
+}
+
+/// The repository's Issue Type, else the `type::` label standing in for it.
+fn classify_gh_issue_type(issue_type_name: Option<String>, labels: &[String]) -> Option<IssueType> {
+    issue_type_name
+        .or_else(|| scoped_label_value(labels, TYPE_LABEL_PREFIX).map(String::from))
+        .filter(|name| !name.is_empty())
+        .map(IssueType::from)
+}
+
+fn classify_gh_severity(labels: &[String]) -> Option<Severity> {
+    scoped_label_value(labels, SEVERITY_LABEL_PREFIX).and_then(Severity::parse)
+}
+
+/// Issue Types listed for the Type selector. GitHub allows 50 per repository.
+const ISSUE_TYPES_MAX: usize = 50;
+/// Open issues offered as a parent by the Epic selector.
+const PARENT_CHOICES_MAX: &str = "100";
+/// Grey, the color GitHub gives a label made without one.
+const SCOPED_LABEL_COLOR: &str = "ededed";
+
+fn scoped_label_description(name: &str) -> &'static str {
+    if name.starts_with(SEVERITY_LABEL_PREFIX) {
+        "Severity of an incident, S1 being the worst"
+    } else {
+        "Type of an issue"
+    }
+}
+
+/// `--add-label to` and `--remove-label from`, for the label that stands in
+/// for a classification the host has no field for.
+fn label_swap_args(from: Option<String>, to: Option<String>) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(from) = from.filter(|from| Some(from) != to.as_ref()) {
+        args.extend(["--remove-label".into(), from]);
+    }
+    if let Some(to) = to {
+        args.extend(["--add-label".into(), to]);
+    }
+    args
+}
+
+fn issue_types_graphql_query(owner: &str, repo: &str) -> String {
+    let owner = owner.replace('\\', "\\\\").replace('"', "\\\"");
+    let repo = repo.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "{{ repository(owner:\"{owner}\",name:\"{repo}\") {{ \
+         issueTypes(first:{ISSUE_TYPES_MAX}) {{ nodes {{ name }} }} }} }}"
+    )
+}
+
+fn parse_issue_type_names(raw: &str) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Reply {
+        data: Option<Data>,
+    }
+    #[derive(Deserialize)]
+    struct Data {
+        repository: Option<Repository>,
+    }
+    #[derive(Deserialize)]
+    struct Repository {
+        #[serde(rename = "issueTypes")]
+        issue_types: Option<Connection>,
+    }
+    #[derive(Deserialize)]
+    struct Connection {
+        #[serde(default)]
+        nodes: Vec<GhIssueTypeName>,
+    }
+    let reply: Reply = serde_json::from_str(raw)?;
+    let repository = reply
+        .data
+        .and_then(|data| data.repository)
+        .ok_or_else(|| anyhow::anyhow!("the repository's issue types could not be read"))?;
+    Ok(repository
+        .issue_types
+        .map(|connection| connection.nodes.into_iter().map(|node| node.name).collect())
+        .unwrap_or_default())
 }
 
 fn parse_gh_issue(raw: &str) -> Result<Issue> {
@@ -586,6 +699,72 @@ impl GhBackend {
     /// Mirrors `GlabBackend::encode_path` (`src/backend/glab.rs:412`).
     fn encode_branch(name: &str) -> String {
         name.replace('/', "%2F")
+    }
+
+    /// The names of the repository's Issue Types, none when it has them
+    /// switched off.
+    async fn repository_issue_type_names(&self, project: &str) -> Result<Vec<String>> {
+        let (owner, repo) = project.split_once('/').ok_or_else(|| {
+            anyhow::anyhow!("expected a repository of the form owner/repo: {project}")
+        })?;
+        let query = issue_types_graphql_query(owner, repo);
+        let raw = self
+            .cli
+            .run(
+                &["api", "graphql", "-f", &format!("query={query}")],
+                "Fetching Issue Types",
+            )
+            .await?;
+        parse_issue_type_names(&raw)
+    }
+
+    async fn repository_has_issue_types(&self, project: &str) -> Result<bool> {
+        Ok(!self.repository_issue_type_names(project).await?.is_empty())
+    }
+
+    /// Creates the scoped labels `names` that `project` lacks, so that
+    /// `gh issue edit --add-label` finds them.
+    async fn ensure_labels_exist(&self, project: &str, names: &[String]) -> Result<()> {
+        #[derive(Deserialize)]
+        struct ListedLabel {
+            name: String,
+        }
+        for name in names {
+            let raw = self
+                .cli
+                .run(
+                    &[
+                        "label", "list", "--json", "name", "-R", project, "--search", name,
+                        "--limit", "100",
+                    ],
+                    "Checking Label",
+                )
+                .await?;
+            let listed: Vec<ListedLabel> = serde_json::from_str(&raw)?;
+            if listed
+                .iter()
+                .any(|label| label.name.eq_ignore_ascii_case(name))
+            {
+                continue;
+            }
+            self.cli
+                .run(
+                    &[
+                        "label",
+                        "create",
+                        name,
+                        "-R",
+                        project,
+                        "--color",
+                        SCOPED_LABEL_COLOR,
+                        "--description",
+                        scoped_label_description(name),
+                    ],
+                    "Creating Label",
+                )
+                .await?;
+        }
+        Ok(())
     }
 
     /// The method is always passed explicitly so `gh pr merge` never falls
@@ -2011,7 +2190,7 @@ impl IssueOps for GhBackend {
                     "issue",
                     "list",
                     "--json",
-                    "number,title,state,labels,author,body,createdAt,updatedAt,closedAt,milestone,assignees,url,closedByPullRequestsReferences",
+                    "number,title,state,labels,author,body,createdAt,updatedAt,closedAt,milestone,assignees,url,closedByPullRequestsReferences,issueType,parent",
                     "-R",
                     project,
                     "--state",
@@ -2077,6 +2256,8 @@ impl IssueOps for GhBackend {
                     repository_url: Option<String>,
                     #[serde(default)]
                     pull_request: Option<serde_json::Value>,
+                    #[serde(rename = "type", default)]
+                    issue_type: Option<GhIssueTypeName>,
                 }
                 #[derive(Deserialize)]
                 struct GhSearchResponse {
@@ -2106,11 +2287,19 @@ impl IssueOps for GhBackend {
                             })
                             .unwrap_or_default();
 
+                        let labels: Vec<String> = item.labels.into_iter().map(|l| l.name).collect();
                         Issue {
                             iid: item.number,
                             title: item.title,
                             state: item.state.to_lowercase(),
-                            labels: item.labels.into_iter().map(|l| l.name).collect(),
+                            issue_type: classify_gh_issue_type(
+                                item.issue_type.map(|t| t.name),
+                                &labels,
+                            ),
+                            severity: classify_gh_severity(&labels),
+                            weight: None,
+                            epic: None,
+                            labels,
                             updated_at: item.updated_at,
                             created_at: item.created_at,
                             closed_at: item.closed_at,
@@ -2147,13 +2336,52 @@ impl IssueOps for GhBackend {
             "view",
             &iid.to_string(),
             "--json",
-            "number,title,state,labels,author,body,createdAt,updatedAt,closedAt,milestone,assignees,url,closedByPullRequestsReferences",
+            "number,title,state,labels,author,body,createdAt,updatedAt,closedAt,milestone,assignees,url,closedByPullRequestsReferences,issueType,parent",
             "-R",
             project,
         ],
         "Fetching Issue",)
             .await?;
         parse_gh_issue(&raw)
+    }
+
+    async fn list_epics(&self, project: &str) -> Result<Vec<EpicRef>> {
+        let raw = self
+            .cli
+            .run(
+                &[
+                    "issue",
+                    "list",
+                    "--json",
+                    "number,title,url",
+                    "-R",
+                    project,
+                    "--state",
+                    "open",
+                    "--limit",
+                    PARENT_CHOICES_MAX,
+                ],
+                "Fetching Parent Issues",
+            )
+            .await?;
+        let parents: Vec<GhIssueParent> = serde_json::from_str(&raw)?;
+        Ok(parents
+            .into_iter()
+            .map(|parent| EpicRef {
+                id: 0,
+                iid: parent.number,
+                title: parent.title,
+                url: parent.url,
+            })
+            .collect())
+    }
+
+    async fn list_issue_types(&self, project: &str) -> Result<Vec<IssueType>> {
+        let names = self.repository_issue_type_names(project).await?;
+        if names.is_empty() {
+            return Ok(IssueType::STANDARD.to_vec());
+        }
+        Ok(names.into_iter().map(IssueType::Named).collect())
     }
 
     async fn close_issue(&self, project: &str, iid: u64) -> Result<()> {
@@ -2290,6 +2518,7 @@ impl IssueOps for GhBackend {
         if !project.is_empty() {
             args.extend(["-R".into(), project.into()]);
         }
+        let base_args_len = args.len();
         if let Some(ref title) = update.title {
             args.extend(["--title".into(), title.clone()]);
         }
@@ -2323,9 +2552,43 @@ impl IssueOps for GhBackend {
             && update.add_assignees.is_empty()
             && update.remove_assignees.is_empty()
             && update.milestone.is_none()
+            && update.issue_type.is_none()
+            && update.severity.is_none()
+            && update.epic.is_none()
         {
             anyhow::bail!("GitHub issues do not support due dates");
         }
+        let mut scoped_labels = Vec::new();
+        if let Some(change) = &update.issue_type {
+            if self.repository_has_issue_types(project).await? {
+                match &change.to {
+                    Some(issue_type) => args.extend(["--type".into(), issue_type.name().into()]),
+                    None => args.push("--remove-type".into()),
+                }
+            } else {
+                scoped_labels.extend(change.to.iter().map(IssueType::label_name));
+                args.extend(label_swap_args(
+                    change.from.as_ref().map(IssueType::label_name),
+                    change.to.as_ref().map(IssueType::label_name),
+                ));
+            }
+        }
+        if let Some(change) = &update.severity {
+            scoped_labels.extend(change.to.map(Severity::label_name));
+            args.extend(label_swap_args(
+                change.from.map(Severity::label_name),
+                change.to.map(Severity::label_name),
+            ));
+        }
+        match update.epic.as_ref().map(|change| change.to.as_ref()) {
+            Some(Some(parent)) => args.extend(["--parent".into(), parent.iid.to_string()]),
+            Some(None) => args.push("--remove-parent".into()),
+            None => {}
+        }
+        if args.len() == base_args_len {
+            return Ok(());
+        }
+        self.ensure_labels_exist(project, &scoped_labels).await?;
         let args_refs: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
         self.cli.run(&args_refs, "UPDATING ISSUE").await?;
         Ok(())
@@ -6710,5 +6973,101 @@ mod tests {
         );
         assert_eq!(clone_state(&clone), before);
         git(&clone, &["cat-file", "-e", &format!("{head}^{{commit}}")]);
+    }
+
+    #[test]
+    fn github_issue_json_carries_issue_type_parent_and_severity_label() {
+        let issues = parse_gh_issues(
+            r#"[{"number": 7, "title": "Outage", "state": "OPEN",
+                 "url": "https://github.com/acme/app/issues/7",
+                 "labels": [{"name": "Severity::S1"}],
+                 "author": {"login": "ana"}, "body": "", "createdAt": "2026-07-01T00:00:00Z",
+                 "updatedAt": "2026-07-02T00:00:00Z", "closedAt": null, "milestone": null,
+                 "assignees": [],
+                 "issueType": {"id": "IT_1", "name": "Incident", "color": "RED"},
+                 "parent": {"id": "I_9", "number": 3, "state": "OPEN", "title": "Reliability",
+                            "url": "https://github.com/acme/app/issues/3"}}]"#,
+        )
+        .unwrap();
+
+        let issue = &issues[0];
+        assert_eq!(issue.issue_type, Some(IssueType::Named("Incident".into())));
+        assert!(issue.is_incident());
+        assert_eq!(issue.severity, Some(Severity::S1));
+        assert_eq!(
+            issue.epic,
+            Some(EpicRef {
+                id: 0,
+                iid: 3,
+                title: "Reliability".into(),
+                url: "https://github.com/acme/app/issues/3".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_type_label_stands_in_for_an_issue_type_the_repository_lacks() {
+        let issues = parse_gh_issues(
+            r#"[{"number": 8, "title": "Chore", "state": "OPEN", "url": "u",
+                 "labels": [{"name": "type::task"}], "author": null, "body": null,
+                 "createdAt": "2026-07-01T00:00:00Z", "updatedAt": "2026-07-02T00:00:00Z",
+                 "issueType": null, "parent": null}]"#,
+        )
+        .unwrap();
+
+        assert_eq!(issues[0].issue_type, Some(IssueType::Task));
+        assert_eq!(issues[0].epic, None);
+    }
+
+    #[test]
+    fn the_issue_types_query_names_the_repository() {
+        assert_eq!(
+            issue_types_graphql_query("acme", "app"),
+            "{ repository(owner:\"acme\",name:\"app\") { issueTypes(first:50) { nodes { name } } } }"
+        );
+    }
+
+    #[test]
+    fn issue_type_names_are_read_from_the_reply() {
+        let names = parse_issue_type_names(
+            r#"{"data":{"repository":{"issueTypes":{"nodes":[{"name":"Task"},{"name":"Bug"}]}}}}"#,
+        )
+        .unwrap();
+
+        assert_eq!(names, ["Task", "Bug"]);
+    }
+
+    #[test]
+    fn a_repository_without_issue_types_lists_none() {
+        let names =
+            parse_issue_type_names(r#"{"data":{"repository":{"issueTypes":null}}}"#).unwrap();
+
+        assert!(names.is_empty());
+    }
+
+    #[test]
+    fn a_reply_without_the_repository_is_an_error() {
+        assert!(parse_issue_type_names(r#"{"data":{"repository":null}}"#).is_err());
+    }
+
+    #[test]
+    fn swapping_a_label_removes_the_old_one_and_adds_the_new_one() {
+        assert_eq!(
+            label_swap_args(Some("severity::S1".into()), Some("severity::S3".into())),
+            [
+                "--remove-label",
+                "severity::S1",
+                "--add-label",
+                "severity::S3"
+            ]
+        );
+        assert_eq!(
+            label_swap_args(Some("severity::S1".into()), None),
+            ["--remove-label", "severity::S1"]
+        );
+        assert_eq!(
+            label_swap_args(Some("severity::S1".into()), Some("severity::S1".into())),
+            ["--add-label", "severity::S1"]
+        );
     }
 }

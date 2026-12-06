@@ -10,7 +10,7 @@ use crate::command_log::Program;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
-use crate::domain::issues::{Issue, RelatedMrRef};
+use crate::domain::issues::{EpicRef, Issue, IssueType, RelatedMrRef, Severity};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
 use crate::domain::milestones::Milestone;
@@ -38,6 +38,29 @@ const GITLAB_TRACE_RANGE_MAX_BYTES: usize = 500 * 1024;
 
 /// GitLab caps `per_page` at 100.
 const GITLAB_MAX_PER_PAGE: usize = 100;
+
+/// Epics offered by the Epic selector. One REST page.
+const EPIC_CHOICES_MAX: usize = 100;
+
+/// The JSON body of the REST update that sets what `glab issue update` has
+/// no flag for: the issue type, the severity and the epic. `None` when the
+/// update changes none of them.
+fn classification_body(update: &super::IssueUpdate) -> Option<String> {
+    let mut body = serde_json::Map::new();
+    if let Some(change) = &update.issue_type {
+        let issue_type = change.to.clone().unwrap_or(IssueType::Issue);
+        body.insert("issue_type".into(), issue_type.api_value().into());
+    }
+    if let Some(change) = &update.severity {
+        let severity = change.to.map_or("unknown", Severity::api_value);
+        body.insert("severity".into(), severity.into());
+    }
+    if let Some(change) = &update.epic {
+        let epic_id = change.to.as_ref().map_or(0, |epic| epic.id);
+        body.insert("epic_id".into(), epic_id.into());
+    }
+    (!body.is_empty()).then(|| serde_json::Value::Object(body).to_string())
+}
 
 fn parse_glab_issue(raw: &str) -> Result<Issue> {
     Ok(serde_json::from_str(raw)?)
@@ -1361,6 +1384,31 @@ impl IssueOps for GlabBackend {
         parse_glab_issue(&raw)
     }
 
+    async fn list_epics(&self, project: &str) -> Result<Vec<EpicRef>> {
+        let (group, _) = project
+            .rsplit_once('/')
+            .filter(|(group, _)| !group.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("{project} has no group to list epics of"))?;
+        let endpoint = format!(
+            "groups/{}/epics?state=opened&include_ancestor_groups=true&per_page={EPIC_CHOICES_MAX}",
+            Self::encode_path(group)
+        );
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Epics")
+            .await?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    async fn list_issue_types(&self, _project: &str) -> Result<Vec<IssueType>> {
+        Ok(vec![
+            IssueType::Issue,
+            IssueType::Incident,
+            IssueType::Task,
+            IssueType::TestCase,
+        ])
+    }
+
     async fn close_issue(&self, project: &str, iid: u64) -> Result<()> {
         self.cli
             .run(
@@ -1475,6 +1523,7 @@ impl IssueOps for GlabBackend {
         if !project.is_empty() {
             args.extend(["-R".into(), project.into()]);
         }
+        let base_args_len = args.len();
         if let Some(ref title) = update.title {
             args.extend(["--title".into(), title.clone()]);
         }
@@ -1518,8 +1567,21 @@ impl IssueOps for GlabBackend {
                 args.push("--public".into());
             }
         }
-        let args_refs: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
-        self.cli.run(&args_refs, "UPDATING ISSUE").await?;
+        if args.len() > base_args_len {
+            let args_refs: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+            self.cli.run(&args_refs, "UPDATING ISSUE").await?;
+        }
+        if let Some(body) = classification_body(update) {
+            let endpoint = format!("projects/{}/issues/{iid}", Self::encode_path(project));
+            self.cli
+                .raw_api(
+                    &endpoint,
+                    "PUT",
+                    Some(&body),
+                    "UPDATING ISSUE CLASSIFICATION",
+                )
+                .await?;
+        }
         Ok(())
     }
 }
@@ -3744,7 +3806,7 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
         Scope::Repository(_) => Capabilities::all(),
-        Scope::Group(_) => Capabilities::LIST_MILESTONES,
+        Scope::Group(_) => Capabilities::LIST_MILESTONES | Capabilities::ISSUE_EPICS,
     }
 }
 
@@ -4970,5 +5032,87 @@ mod tests {
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
         );
+    }
+
+    #[test]
+    fn classification_body_sends_only_what_changed() {
+        let update = super::super::IssueUpdate {
+            issue_type: Some(super::super::Reassign {
+                from: Some(IssueType::Issue),
+                to: Some(IssueType::Incident),
+            }),
+            severity: Some(super::super::Reassign {
+                from: None,
+                to: Some(Severity::S1),
+            }),
+            ..Default::default()
+        };
+
+        let body: serde_json::Value =
+            serde_json::from_str(&classification_body(&update).unwrap()).unwrap();
+
+        assert_eq!(
+            body,
+            serde_json::json!({ "issue_type": "incident", "severity": "critical" })
+        );
+    }
+
+    #[test]
+    fn clearing_an_epic_sends_epic_id_zero_and_clearing_a_severity_sends_unknown() {
+        let update = super::super::IssueUpdate {
+            severity: Some(super::super::Reassign {
+                from: Some(Severity::S4),
+                to: None,
+            }),
+            epic: Some(super::super::Reassign {
+                from: Some(EpicRef {
+                    id: 33,
+                    iid: 12,
+                    title: String::new(),
+                    url: String::new(),
+                }),
+                to: None,
+            }),
+            ..Default::default()
+        };
+
+        let body: serde_json::Value =
+            serde_json::from_str(&classification_body(&update).unwrap()).unwrap();
+
+        assert_eq!(
+            body,
+            serde_json::json!({ "severity": "unknown", "epic_id": 0 })
+        );
+    }
+
+    #[test]
+    fn setting_an_epic_sends_its_global_id() {
+        let update = super::super::IssueUpdate {
+            epic: Some(super::super::Reassign {
+                from: None,
+                to: Some(EpicRef {
+                    id: 33,
+                    iid: 12,
+                    title: "Auth".into(),
+                    url: String::new(),
+                }),
+            }),
+            ..Default::default()
+        };
+
+        let body: serde_json::Value =
+            serde_json::from_str(&classification_body(&update).unwrap()).unwrap();
+
+        assert_eq!(body, serde_json::json!({ "epic_id": 33 }));
+    }
+
+    #[test]
+    fn an_update_that_changes_no_classification_sends_no_body() {
+        let update = super::super::IssueUpdate {
+            title: Some("renamed".into()),
+            ..Default::default()
+        };
+
+        assert_eq!(classification_body(&update), None);
     }
 }

@@ -40,11 +40,33 @@
         "due_date": {},
         "web_url": {},
         "project_path": {},
-        "related_mrs": {}
+        "related_mrs": {},
+        "issue_type": {},
+        "severity": {},
+        "weight": {},
+        "epic": {
+          "id": {},
+          "iid": {},
+          "title": {},
+          "url": {}
+        }
       },
       "absent_ok": {
         "project_path": "cache-only field: the domain struct doubles as the offline-cache record (serde default), never sent by the API",
         "related_mrs": "cache-only field: the domain struct doubles as the offline-cache record (serde default), never sent by the API"
+      }
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/groups/{id}/epics",
+      "code": [
+        "GlabBackend::list_epics, EpicRef"
+      ],
+      "read": {
+        "id": {},
+        "iid": {},
+        "title": {},
+        "web_url": {}
       }
     },
     {
@@ -261,6 +283,14 @@
       "absent_ok": {
         "note.position.new_path": "the spec does not describe a note's position, but a DiffNote event carries it: new_path names the file a thread comment was made on"
       }
+    },
+    {
+      "method": "put",
+      "path": "/api/v4/projects/{id}/issues/{issue_iid}",
+      "code": [
+        "GlabBackend::update_issue (response not parsed)"
+      ],
+      "read": {}
     },
     {
       "method": "get",

@@ -3475,23 +3475,13 @@ impl CiOps for GhBackend {
             #[serde(default)]
             conclusion: Option<String>,
         }
+        let endpoint = format!("repos/{project}/actions/runs/{pipeline_id}");
         let raw = self
             .cli
-            .run(
-                &[
-                    "run",
-                    "view",
-                    &pipeline_id.to_string(),
-                    "--json",
-                    "status,conclusion",
-                    "-R",
-                    project,
-                ],
-                "Fetching Run Status",
-            )
+            .raw_api(&endpoint, "GET", None, "Fetching Run Status")
             .await?;
         let run: RunStatus =
-            serde_json::from_str(raw.trim()).context("parsing `gh run view` output")?;
+            serde_json::from_str(raw.trim()).context("parsing the workflow run status")?;
         Ok(github_run_status(&run.status, run.conclusion.as_deref()).to_string())
     }
 

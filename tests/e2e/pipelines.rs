@@ -279,10 +279,7 @@ fn a_watched_github_run_is_announced_once_it_stops_running() {
 
     session.press_keys(b"w");
     session
-        .wait_for_cli_call(
-            "run view 12345 --json status,conclusion -R test-owner/test-repo",
-            5000,
-        )
+        .wait_for_cli_call("api repos/test-owner/test-repo/actions/runs/12345", 5000)
         .expect("the watched run is polled");
     session
         .wait_for_cli_call("Action #12345 on main failed test-owner/test-repo", 5000)

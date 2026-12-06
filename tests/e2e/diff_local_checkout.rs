@@ -377,6 +377,10 @@ fn worktree_action_refuses_a_directory_that_is_no_worktree_of_the_checkout() {
         !screen.contains("Checking out MR !2 in"),
         "the progress notice is taken down with the failure:\n{screen}"
     );
+    assert!(
+        !screen.contains("Full details in the terminal log below"),
+        "a refusal ran no failing command, so the toast does not point at the log:\n{screen}"
+    );
 
     let entries: Vec<_> = std::fs::read_dir(&directory)
         .unwrap()

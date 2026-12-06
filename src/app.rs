@@ -6610,6 +6610,12 @@ impl App {
         }
     }
 
+    /// Whether `tab` is a list with a highlighted row.
+    pub fn has_cursor_row(&self, tab: Tab) -> bool {
+        self.list_navigation(tab)
+            .is_some_and(|list| list.has_cursor_row())
+    }
+
     fn list_navigation(&self, tab: Tab) -> Option<&dyn ListNavigation> {
         match tab {
             Tab::Issues => Some(&self.issues),

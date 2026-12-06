@@ -7,9 +7,9 @@
 //! expired, then `gcp-sa.json`, which never expires) for `securefile list`,
 //! and the job `rspec` with its 4.1 MB `artifacts.zip` for the pipeline jobs,
 //! in pipeline 99999: the open merge request's pipeline is newer than the
-//! branch's own. Its downloads write `<file name>` for a secure file and
-//! `artifact-of-<job>.txt` for an artifact into the working directory, the
-//! sandbox's repository.
+//! branch's own. Its downloads write `<file name>` for a secure file, and
+//! glab-tui saves an artifact's archive as `<job id>-<job>.zip`, both into
+//! the working directory, the sandbox's repository.
 //!
 //! The mock `gh` serves two artifacts for run 12345 (`dist`, and
 //! `coverage-report`, which expired), and `run download` writes a directory
@@ -115,7 +115,7 @@ fn downloads_run_one_after_another_into_the_current_directory() {
         .expect("the tab lists the rows");
 
     session.press_keys(b"d");
-    wait_for_file(&mut session, "artifact-of-rspec.txt");
+    wait_for_file(&mut session, "54321-rspec.zip");
     session.press_keys(b"J");
     session.press_keys(b"d");
     wait_for_file(&mut session, "ios-distribution.p12");
@@ -133,7 +133,7 @@ fn downloads_run_one_after_another_into_the_current_directory() {
             .unwrap_or_else(|| panic!("no call {needle:?}:\n{calls}"))
     };
     assert!(
-        position("job artifact -R test-owner/test-repo -- main rspec")
+        position("api /projects/test-owner%2Ftest-repo/jobs/54321/artifacts")
             < position("securefile download --id 1 --path ./ios-distribution.p12"),
         "{calls}"
     );
@@ -162,7 +162,7 @@ fn a_second_download_stays_queued_while_the_first_one_runs() {
     wait_for_row(&mut session, "rspec", |row| row.contains("queued"));
     session.settle(500);
     let calls = session.get_cli_calls();
-    assert!(!calls.contains("job artifact"), "{calls}");
+    assert!(!calls.contains("/jobs/54321/artifacts"), "{calls}");
     let running_row = row_containing(&session, "ios-distribution.p12");
     assert!(
         !running_row.contains("saved") && !running_row.contains("queued"),

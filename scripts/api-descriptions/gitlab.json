@@ -275,6 +275,14 @@
       }
     },
     {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/jobs/{job_id}/artifacts",
+      "code": [
+        "GlabBackend::download_pipeline_artifact (zip archive, read as bytes)"
+      ],
+      "read": {}
+    },
+    {
       "method": "post",
       "path": "/api/v4/projects/{id}/jobs/{job_id}/artifacts/keep",
       "code": [

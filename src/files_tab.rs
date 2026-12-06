@@ -17,10 +17,9 @@
 //!   `FilesTab::mark_rows`, which copies each row's state into the row, since
 //!   the table cells read their row only. `App::tick` advances the animation of
 //!   the running download (`FilesTab::advance_download_animation`).
-//! * Downloads land in the current directory: the CLIs are not given a path.
-//!   GitLab downloads an artifact with `glab job artifact <ref> <job>`, which
-//!   serves the newest successful job of that ref, so the archive of a
-//!   pipeline that is not its ref's newest may differ from the row.
+//! * Downloads land in the current directory. GitLab artifacts are fetched by
+//!   job id and saved as `<job id>-<job>.zip` (`job_archive_file_name`), so a
+//!   row's download is always that row's archive.
 
 use std::collections::{HashMap, VecDeque};
 

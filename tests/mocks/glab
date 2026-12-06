@@ -180,6 +180,9 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/artifacts/keep"* ]]; then
         # Must precede /jobs: a keep URL contains it.
         echo '{"id": 54321}'
+    elif [[ "$*" == *"/jobs/"*"/artifacts"* ]]; then
+        # Must precede /jobs: the job's archive, which glab-tui saves itself.
+        echo "mock artifact archive"
     elif [[ "$*" == *"/trace"* ]]; then
         # Must precede /jobs: a trace URL contains it.
         if [[ -n "$TEST_GLAB_TRACE_FILE" ]]; then

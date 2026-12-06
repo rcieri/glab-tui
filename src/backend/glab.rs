@@ -11,7 +11,8 @@ use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::files::{
-    Artifact, ArtifactListing, ArtifactPipeline, SecureFile, is_plain_file_name,
+    ARTIFACT_MAX_BYTES, Artifact, ArtifactListing, ArtifactPipeline, SecureFile,
+    is_plain_file_name, job_archive_file_name,
 };
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
@@ -2818,11 +2819,31 @@ impl FileOps for GlabBackend {
     async fn download_pipeline_artifact(
         &self,
         project: &str,
-        pipeline: &ArtifactPipeline,
+        _pipeline: &ArtifactPipeline,
         artifact: &Artifact,
     ) -> Result<()> {
-        self.download_artifact(project, &pipeline.ref_name, &artifact.job_name)
+        let encoded = Self::encode_path(project);
+        let endpoint = format!("/projects/{encoded}/jobs/{}/artifacts", artifact.id);
+        let archive = self
+            .cli
+            .run_capped(
+                &["api", &endpoint],
+                "Downloading Artifact",
+                ARTIFACT_MAX_BYTES,
+            )
+            .await?;
+        if archive.is_truncated {
+            anyhow::bail!(
+                "the archive of job {} is larger than {} MiB, the most glab-tui saves of an artifact",
+                artifact.id,
+                ARTIFACT_MAX_BYTES / (1024 * 1024)
+            );
+        }
+        let file_name = job_archive_file_name(artifact.id, &artifact.job_name);
+        tokio::fs::write(&file_name, archive.bytes)
             .await
+            .with_context(|| format!("saving {file_name}"))?;
+        Ok(())
     }
 
     async fn keep_artifact(&self, project: &str, artifact: &Artifact) -> Result<()> {

@@ -2,12 +2,12 @@
 //! artifacts of one pipeline, plus what a download of either needs.
 //!
 //! An artifact row is one downloadable archive. On GitLab it is the archive
-//! of a job (`Artifact::id` is the job id, the key `keep_artifact` and
-//! `glab job artifact` address it by, and `Artifact::job_name` the job), on
-//! GitHub one artifact of a workflow run (`Artifact::id` is the artifact id
-//! and `Artifact::job_name` is empty: GitHub ties artifacts to runs, not
-//! jobs). GitLab report artifacts (JUnit, coverage and the like) are not rows:
-//! the CLI downloads the job archive only.
+//! of a job (`Artifact::id` is the job id, the key `keep_artifact` and the
+//! download address it by, and `Artifact::job_name` the job), on GitHub one
+//! artifact of a workflow run (`Artifact::id` is the artifact id and
+//! `Artifact::job_name` is empty: GitHub ties artifacts to runs, not jobs).
+//! GitLab report artifacts (JUnit, coverage and the like) are not rows: only
+//! the job archive is downloaded.
 //!
 //! Expiry is read against a caller supplied clock (`Expiry::at`), so what
 //! counts as expiring soon is a pure decision: `Expiry::is_soon` holds for
@@ -20,6 +20,10 @@ use serde::Deserialize;
 
 /// How close to expiring a file or artifact is highlighted.
 pub const EXPIRY_WARNING_DAYS: i64 = 7;
+
+/// The largest GitLab job archive glab-tui saves. The archive is read whole
+/// before it is written, as `glab job artifact` read it too.
+pub const ARTIFACT_MAX_BYTES: usize = 1024 * 1024 * 1024;
 
 const BYTES_PER_STEP: u64 = 1024;
 const SIZE_UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
@@ -226,6 +230,13 @@ pub fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
 }
 
+/// The file a GitLab job archive is saved as. The job id leads because every
+/// job names its archive `artifacts.zip`, and path separators in the job name
+/// become `_`, so the file is always a plain file name.
+pub fn job_archive_file_name(job_id: u64, job_name: &str) -> String {
+    format!("{job_id}-{}.zip", job_name.replace(['/', '\\'], "_"))
+}
+
 pub async fn list_secure_files(client: &GitlabClient, project: &str) -> Result<Vec<SecureFile>> {
     client
         .backend
@@ -416,5 +427,15 @@ mod tests {
         for name in ["key.pem", ".env", "a..b", "..p12"] {
             assert!(is_plain_file_name(name), "{name:?} was refused");
         }
+    }
+
+    #[test]
+    fn a_job_archive_is_saved_under_its_job_id_and_name() {
+        assert_eq!(job_archive_file_name(54321, "rspec"), "54321-rspec.zip");
+        assert_eq!(
+            job_archive_file_name(7, "deploy/prod: [eu\\west]"),
+            "7-deploy_prod: [eu_west].zip"
+        );
+        assert!(is_plain_file_name(&job_archive_file_name(7, "..")));
     }
 }

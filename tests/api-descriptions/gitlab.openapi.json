@@ -6240,6 +6240,95 @@
         ]
       }
     },
+    "/api/v4/projects/{id}/jobs/{job_id}/artifacts": {
+      "get": {
+        "operationId": "GetApiV4ProjectsIdJobsJobIdArtifacts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download_mode",
+            "schema": {
+              "enum": [
+                "proxy",
+                "direct"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file_type",
+            "schema": {
+              "enum": [
+                "accessibility",
+                "api_fuzzing",
+                "archive",
+                "cobertura",
+                "jacoco",
+                "codequality",
+                "container_scanning",
+                "dast",
+                "dependency_scanning",
+                "dotenv",
+                "junit",
+                "license_scanning",
+                "lsif",
+                "metrics",
+                "performance",
+                "browser_performance",
+                "load_performance",
+                "sast",
+                "secret_detection",
+                "requirements",
+                "requirements_v2",
+                "cluster_image_scanning",
+                "cyclonedx",
+                "sarif"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "job_token",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "No content"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::download_pipeline_artifact (zip archive, read as bytes)"
+        ]
+      }
+    },
     "/api/v4/projects/{id}/jobs/{job_id}/artifacts/keep": {
       "post": {
         "operationId": "PostApiV4ProjectsIdJobsJobIdArtifactsKeep",

@@ -334,3 +334,52 @@ fn worktree_action_is_unbound_until_configured() {
 
     assert!(!worktree.exists(), "no worktree without a binding");
 }
+
+#[test]
+fn worktree_action_refuses_a_directory_that_is_no_worktree_of_the_checkout() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let repo = sandbox.repo_dir.clone();
+    let (_base, head) = commit_pr(&repo);
+    write_config(&sandbox, "[keybindings.mrs]\nadd_worktree = \"W\"\n");
+    let checkout = std::fs::canonicalize(&repo).unwrap();
+    let directory = worktree_beside(&repo, "repo-mr-2");
+    write(&directory, "kept.txt", "not a worktree\n");
+    let mut session = TestSession::launch(
+        sandbox,
+        40,
+        220,
+        &[
+            ("TEST_GLAB_MR_HEAD_SHA", &head),
+            ("GIT_SSH_COMMAND", "false"),
+        ],
+    );
+
+    session
+        .wait_for_screen_contains("Issues", 30000)
+        .expect("app should reach the Issues tab");
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains(MR_TITLE, 15000)
+        .expect("MRs tab should list the fixture MR");
+    press_keys(&mut session, b"W");
+    session
+        .wait_for_screen_contains(
+            &format!(
+                "Could not check out MR !2 in a worktree: {} exists and is not a worktree of {}",
+                directory.display(),
+                checkout.display()
+            ),
+            15000,
+        )
+        .expect("the directory is refused with a toast");
+
+    let entries: Vec<_> = std::fs::read_dir(&directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["kept.txt"]);
+    assert_eq!(
+        std::fs::read_to_string(directory.join("kept.txt")).unwrap(),
+        "not a worktree\n"
+    );
+}

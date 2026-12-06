@@ -1,0 +1,29 @@
+{
+  "data": {
+    "currentUser": { "username": "test-user" },
+    "project": {
+      "mergeRequests": {
+        "nodes": [
+          {
+            "iid": "2",
+            "approved": false,
+            "approvalsLeft": 1,
+            "approvalsRequired": 1,
+            "conflicts": false,
+            "shouldBeRebased": false,
+            "detailedMergeStatus": "NOT_APPROVED",
+            "headPipeline": {
+              "id": "gid://gitlab/Ci::Pipeline/12345",
+              "status": "FAILED",
+              "ref": "refs/merge-requests/2/head",
+              "updatedAt": "2026-11-30T10:00:00Z"
+            },
+            "userPermissions": { "canApprove": true },
+            "approvedBy": { "nodes": [] },
+            "reviewers": { "nodes": [] }
+          }
+        ]
+      }
+    }
+  }
+}

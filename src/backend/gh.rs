@@ -1102,14 +1102,14 @@ fn parse_pr_state_response(raw: &str, current_user: Option<&str>) -> Result<MrSt
             nodes(&node.latest_opinionated_reviews),
             nodes(&node.latest_reviews),
         );
-        let state = gh_state_from_fields(
+        let (approval, mergeability) = gh_state_from_fields(
             node.review_decision.as_deref(),
             node.mergeable.as_deref(),
             node.merge_state_status.as_deref(),
             &reviews,
             current_user,
         );
-        map.insert(node.number, state);
+        map.insert(node.number, (approval, mergeability, None));
     }
     Ok(map)
 }

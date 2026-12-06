@@ -6,6 +6,7 @@ use ratatui::{
 };
 
 use crate::config::{Icons, Theme};
+use crate::domain::pipelines::status_display;
 use crate::ui::render_ctx::RenderCtx;
 use crate::utils::format::{sanitize_untrusted, truncate};
 use fuzzy_matcher::FuzzyMatcher;
@@ -464,6 +465,28 @@ pub(crate) fn append_job_summaries(
             ),
         ]));
     }
+}
+
+/// The badge text, foreground and background of a pipeline or job status.
+/// The text is the icon and `status_display`'s word for the status, which
+/// is what the Jobs tab's Status filter matches.
+pub(crate) fn pipeline_status_badge(
+    status: &str,
+    icons: &Icons,
+    theme: &Theme,
+) -> (String, Color, Color) {
+    let word = status_display(status);
+    let (icon, fg, bg) = match word {
+        "SUCCESS" => (&icons.status_success, theme.green, theme.green_bg),
+        "FAILED" => (&icons.status_failed, theme.red, theme.red_bg),
+        "RUNNING" => (&icons.status_running, theme.blue, theme.blue_bg),
+        "CANCEL" => (&icons.status_canceled, theme.text_muted, theme.inactive_bg),
+        "PENDING" => (&icons.status_pending, theme.yellow, theme.yellow_bg),
+        "SKIP" => (&icons.status_skipped, theme.text_muted, theme.inactive_bg),
+        "MANUAL" => (&icons.status_manual, theme.text_muted, theme.inactive_bg),
+        _ => (&icons.status_unknown, theme.text_muted, theme.inactive_bg),
+    };
+    (format!("{icon} {word}"), fg, bg)
 }
 
 /// Badge text and color of a terminal-log entry's status.

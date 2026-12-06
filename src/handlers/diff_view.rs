@@ -1,4 +1,5 @@
 use crate::app::App;
+use crate::backend::WorktreeCheckout;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
@@ -71,10 +72,10 @@ fn local_file_at_cursor(
     Ok((path, line))
 }
 
-/// Adds a worktree with the head of MR/PR `iid` of `project` beside the
-/// project's checkout, in the background. Refuses at once when there is no
-/// checkout or the worktree's path is taken.
-pub(crate) fn spawn_add_mr_worktree(
+/// Checks the head of MR/PR `iid` of `project` out in its worktree beside the
+/// project's checkout, in the background: adds the worktree, or moves the
+/// existing one to the head. Refuses at once when there is no checkout.
+pub(crate) fn spawn_check_out_mr_worktree(
     app: &mut App,
     project: String,
     iid: u64,
@@ -93,30 +94,34 @@ pub(crate) fn spawn_add_mr_worktree(
     let paths = crate::local_checkout::for_project(&app.scope, &project).and_then(|checkout| {
         let worktree = crate::local_checkout::mr_worktree_path(Path::new(&checkout), kind, iid)
             .ok_or_else(|| format!("{checkout} has no directory name to name a worktree after"))?;
-        if worktree.exists() {
-            return Err(format!("{} already exists", worktree.display()));
-        }
         Ok((checkout, worktree.to_string_lossy().into_owned()))
     });
     let (checkout, worktree) = match paths {
         Ok(paths) => paths,
         Err(reason) => {
-            app.show_error(format!("Cannot add a worktree for {reference}: {reason}"));
+            app.show_error(format!(
+                "Cannot check out {reference} in a worktree: {reason}"
+            ));
             return;
         }
     };
-    app.show_notice(format!("Adding a worktree for {reference}..."));
+    app.show_notice(format!("Checking out {reference} in {worktree}..."));
     let tx = tx.clone();
     fx.spawn(async move {
         let event = match client
-            .add_mr_worktree(&project, iid, &checkout, &worktree)
+            .check_out_mr_worktree(&project, iid, &checkout, &worktree)
             .await
         {
-            Ok(()) => Event::Notice(format!("Checked out {reference} in {worktree}")),
+            Ok(WorktreeCheckout::Added) => {
+                Event::Notice(format!("Checked out {reference} in {worktree}"))
+            }
+            Ok(WorktreeCheckout::Moved) => {
+                Event::Notice(format!("Moved the {reference} worktree to its head: {worktree}"))
+            }
             Err(error) => Event::CommandCompleted(
                 app::Tab::MergeRequests,
                 Err(format!(
-                    "Could not add a worktree for {reference}: {error:#}"
+                    "Could not check out {reference} in a worktree: {error:#}"
                 )),
             ),
         };
@@ -697,7 +702,7 @@ pub fn handle_key(
             let project = diff_view.project_path.clone();
             let mr_iid = diff_view.mr_iid;
             app.push_modal(crate::app::Modal::Diff(diff_view));
-            spawn_add_mr_worktree(app, project, mr_iid, tx, fx);
+            spawn_check_out_mr_worktree(app, project, mr_iid, tx, fx);
         }
         _ => {
             app.push_modal(crate::app::Modal::Diff(diff_view));

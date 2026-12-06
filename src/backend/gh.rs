@@ -2779,13 +2779,13 @@ impl MrOps for GhBackend {
         }
     }
 
-    async fn add_mr_worktree(
+    async fn check_out_mr_worktree(
         &self,
         project: &str,
         iid: u64,
         checkout: &str,
         worktree: &str,
-    ) -> Result<()> {
+    ) -> Result<super::WorktreeCheckout> {
         #[derive(Deserialize)]
         struct GhPrHead {
             head: GhCommitRef,
@@ -2807,7 +2807,7 @@ impl MrOps for GhBackend {
             .with_context(|| format!("parsing the head commit of PR #{iid}"))?
             .head
             .sha;
-        super::local_git::add_detached_worktree(
+        super::local_git::check_out_detached_worktree(
             self.cli.tx(),
             checkout,
             &pr_head_ref(iid),

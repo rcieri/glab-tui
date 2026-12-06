@@ -1444,7 +1444,7 @@ pub fn handle_active_tab_key(
                             } else {
                                 app.scope.as_str().to_string()
                             };
-                            crate::handlers::diff_view::spawn_add_mr_worktree(
+                            crate::handlers::diff_view::spawn_check_out_mr_worktree(
                                 app, project, mr_iid, tx, fx,
                             );
                         }

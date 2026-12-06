@@ -65,7 +65,7 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
     * [cli_runner.rs](src/backend/cli_runner.rs): `CliRunner`, the shared `glab`/`gh`/`git` command runner with Terminal logging and rate-limit retry; see its module doc.
     * [cli_args.rs](src/backend/cli_args.rs): `strip_ats` and `normalize_labels`, the list values both backends pass to their CLI.
     * [capabilities.rs](src/backend/capabilities.rs): `Capabilities`, the bitflags of what a backend can do in a scope; see its module doc.
-    * [local_git.rs](src/backend/local_git.rs): `list_branches` / `list_tags` of the working checkout (the edit menu's branch and tag selectors), and the `git -C` calls in a clone (`run_git_command`, `add_detached_worktree` behind `MrOps::add_mr_worktree`).
+    * [local_git.rs](src/backend/local_git.rs): `list_branches` / `list_tags` of the working checkout (the edit menu's branch and tag selectors), and the `git -C` calls in a clone (`run_git_command`, `check_out_detached_worktree` behind `MrOps::check_out_mr_worktree`).
     * [glab.rs](src/backend/glab.rs): `GlabBackend` — shells out to `glab` CLI.
     * [gh.rs](src/backend/gh.rs): `GhBackend` — shells out to `gh` CLI.
 * [src/domain/](src/domain/): Domain models and top-level API functions.

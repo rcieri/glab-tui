@@ -33,7 +33,8 @@ pub fn mr_worktree_path(checkout: &Path, kind: BackendKind, iid: u64) -> Option<
 }
 
 /// Where the files of MR/PR `iid` are opened from: its worktree once one was
-/// added (it sits at the MR/PR head), else `checkout`.
+/// added, else `checkout`. The worktree holds the head it was last checked
+/// out at, which the worktree action moves to the current head.
 pub fn mr_files_root(checkout: &Path, kind: BackendKind, iid: u64) -> PathBuf {
     mr_worktree_path(checkout, kind, iid)
         .filter(|worktree| worktree.is_dir())

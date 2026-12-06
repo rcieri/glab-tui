@@ -127,6 +127,15 @@ pub struct MergeOptions<'a> {
     pub squashes_every_merge: bool,
 }
 
+/// What checking an MR/PR head out into its worktree did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeCheckout {
+    /// The worktree was added.
+    Added,
+    /// The worktree existed and was moved to the head.
+    Moved,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IssueUpdate {
     pub title: Option<String>,
@@ -447,17 +456,18 @@ pub trait MrOps: Send + Sync {
     async fn get_mr(&self, project: &str, iid: u64) -> Result<MergeRequest>;
 
     async fn get_mr_diff(&self, project: &str, iid: u64) -> Result<String>;
-    /// Adds a worktree at `worktree` with the head commit of MR/PR `iid`
-    /// checked out detached, fetching that commit into `checkout` first when
-    /// it lacks it. Leaves the branch, index and working tree of `checkout`
-    /// alone.
-    async fn add_mr_worktree(
+    /// Checks the head commit of MR/PR `iid` out detached at `worktree`,
+    /// fetching that commit into `checkout` first when it lacks it. Adds the
+    /// worktree when the path is free, else moves the existing one, which
+    /// must be a worktree of `checkout`. Leaves the branch, index and working
+    /// tree of `checkout` alone.
+    async fn check_out_mr_worktree(
         &self,
         project: &str,
         iid: u64,
         checkout: &str,
         worktree: &str,
-    ) -> Result<()>;
+    ) -> Result<WorktreeCheckout>;
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn reopen_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn delete_mr(&self, project: &str, iid: u64) -> Result<()>;

@@ -209,6 +209,60 @@ fn gitlab_mrs_tab_adds_an_mr_worktree_without_touching_the_checkout() {
 }
 
 #[test]
+fn worktree_action_moves_an_existing_mr_worktree_to_the_head() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let repo = sandbox.repo_dir.clone();
+    let (base, head) = commit_pr(&repo);
+    let worktree = worktree_beside(&repo, "repo-mr-2");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            worktree.to_str().unwrap(),
+            &base,
+        ],
+    );
+    write(&worktree, "review.txt", "review notes\n");
+    let before = clone_state(&repo);
+    write_config(&sandbox, "[keybindings.mrs]\nadd_worktree = \"W\"\n");
+    let mut session = TestSession::launch(
+        sandbox,
+        40,
+        140,
+        &[
+            ("TEST_GLAB_MR_HEAD_SHA", &head),
+            ("GIT_SSH_COMMAND", "false"),
+        ],
+    );
+
+    session
+        .wait_for_screen_contains("Issues", 30000)
+        .expect("app should reach the Issues tab");
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains(MR_TITLE, 15000)
+        .expect("MRs tab should list the fixture MR");
+    press_keys(&mut session, b"W");
+    session
+        .wait_for_screen_contains("Moved the MR !2 worktree to its head", 15000)
+        .expect("the move is announced");
+
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), head);
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("src/new.rs")).unwrap(),
+        "pub fn run() {}\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("review.txt")).unwrap(),
+        "review notes\n"
+    );
+    assert_eq!(clone_state(&repo), before);
+}
+
+#[test]
 fn worktree_action_is_unbound_until_configured() {
     let sandbox = Sandbox::new(false).unwrap();
     let repo = sandbox.repo_dir.clone();

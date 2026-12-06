@@ -6,6 +6,7 @@ use anyhow::{Context, Result};
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::WorktreeCheckout;
 use super::bounded_output::{CapturedStdout, output_bounded};
 use super::cli_runner::CliRunner;
 use super::logged_command::LoggedCommand;
@@ -94,33 +95,41 @@ pub(crate) async fn run_git_command(
     }
 }
 
-/// Adds a worktree at `worktree` with `head`, an MR/PR head commit, checked
-/// out detached. The commit is fetched from `origin`'s `head_ref` only when
-/// `checkout` lacks it. A fetch without a destination ref writes nothing but
-/// `FETCH_HEAD`, and the new worktree has its own `HEAD` and index, so the
-/// branches, index and working tree of `checkout` are left as they were.
-pub(crate) async fn add_detached_worktree(
+/// Checks `head`, an MR/PR head commit, out detached at `worktree`: adds the
+/// worktree when the path is free, else moves the existing one, which must be
+/// a worktree of `checkout`, to `head`. The commit is fetched from `origin`'s
+/// `head_ref` only when `checkout` lacks it. A fetch without a destination
+/// ref writes nothing but `FETCH_HEAD`, and the worktree has its own `HEAD`
+/// and index, so the branches, index and working tree of `checkout` are left
+/// as they were. `git switch` refuses to move a worktree whose uncommitted
+/// edits the head would overwrite.
+pub(crate) async fn check_out_detached_worktree(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
     head_ref: &str,
     head: &str,
     worktree: &str,
-) -> Result<()> {
+) -> Result<WorktreeCheckout> {
     if !is_object_id(head) {
         anyhow::bail!("unexpected head commit id {head:?}");
     }
-    if !has_commit(checkout, head).await {
+    let exists = tokio::fs::try_exists(worktree)
+        .await
+        .with_context(|| format!("reading {worktree}"))?;
+    if exists && !is_worktree_of(tx, checkout, worktree).await? {
+        anyhow::bail!("{worktree} exists and is not a worktree of {checkout}");
+    }
+    ensure_commit(tx, checkout, head_ref, head).await?;
+    if exists {
         run_git_command(
             tx,
-            checkout,
-            &["fetch", "--no-tags", "origin", head_ref],
-            "Fetching Head Commit",
+            worktree,
+            &["switch", "--detach", head],
+            "Moving Worktree",
             None,
         )
         .await?;
-        if !has_commit(checkout, head).await {
-            anyhow::bail!("origin's {head_ref} has moved past {head}; refresh and retry");
-        }
+        return Ok(WorktreeCheckout::Moved);
     }
     run_git_command(
         tx,
@@ -130,7 +139,56 @@ pub(crate) async fn add_detached_worktree(
         None,
     )
     .await?;
+    Ok(WorktreeCheckout::Added)
+}
+
+/// Fetches `head` from `origin`'s `head_ref` when `checkout` lacks it.
+async fn ensure_commit(
+    tx: Option<&UnboundedSender<Event>>,
+    checkout: &str,
+    head_ref: &str,
+    head: &str,
+) -> Result<()> {
+    if has_commit(checkout, head).await {
+        return Ok(());
+    }
+    run_git_command(
+        tx,
+        checkout,
+        &["fetch", "--no-tags", "origin", head_ref],
+        "Fetching Head Commit",
+        None,
+    )
+    .await?;
+    if !has_commit(checkout, head).await {
+        anyhow::bail!("origin's {head_ref} has moved past {head}; refresh and retry");
+    }
     Ok(())
+}
+
+/// Whether `path` is one of the worktrees `git worktree list` reports for
+/// `checkout`.
+async fn is_worktree_of(
+    tx: Option<&UnboundedSender<Event>>,
+    checkout: &str,
+    path: &str,
+) -> Result<bool> {
+    let path = tokio::fs::canonicalize(path)
+        .await
+        .with_context(|| format!("resolving {path}"))?;
+    let listed = run_git_command(
+        tx,
+        checkout,
+        &["worktree", "list", "--porcelain"],
+        "Listing Worktrees",
+        None,
+    )
+    .await?;
+    let listed = String::from_utf8_lossy(&listed.bytes);
+    Ok(listed
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .any(|worktree| std::path::Path::new(worktree) == path))
 }
 
 #[cfg(test)]
@@ -240,7 +298,7 @@ mod tests {
             let before = clone_state(&clone);
             let worktree = root.path().join("clone-review-7");
 
-            add_detached_worktree(
+            let checked_out = check_out_detached_worktree(
                 None,
                 clone.to_str().unwrap(),
                 head_ref,
@@ -249,6 +307,8 @@ mod tests {
             )
             .await
             .unwrap();
+
+            assert_eq!(checked_out, WorktreeCheckout::Added);
 
             assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), head);
             assert_eq!(
@@ -266,7 +326,7 @@ mod tests {
         let stale = "0123456789abcdef0123456789abcdef01234567";
         let worktree = root.path().join("clone-pr-7");
 
-        let error = add_detached_worktree(
+        let error = check_out_detached_worktree(
             None,
             clone.to_str().unwrap(),
             "refs/pull/7/head",
@@ -281,5 +341,109 @@ mod tests {
             format!("origin's refs/pull/7/head has moved past {stale}; refresh and retry")
         );
         assert!(!worktree.exists());
+    }
+
+    /// Commits `path` with `contents` in the author repository beside the
+    /// clone and pushes it to `head_ref`, as a push to the MR/PR would.
+    fn push_to_head(root: &std::path::Path, head_ref: &str, path: &str, contents: &str) -> String {
+        let author = root.join("author");
+        std::fs::write(author.join(path), contents).unwrap();
+        git(&author, &["add", path]);
+        git(&author, &["commit", "-q", "-m", "push"]);
+        git(
+            &author,
+            &["push", "-q", "origin", &format!("HEAD:{head_ref}")],
+        );
+        git(&author, &["rev-parse", "HEAD"]).trim().to_string()
+    }
+
+    #[tokio::test]
+    async fn existing_worktree_moves_to_a_newer_head_keeping_its_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let head_ref = "refs/pull/7/head";
+        let (clone, first) = clone_without_head(root.path(), head_ref);
+        let worktree = root.path().join("clone-pr-7");
+        let (clone_path, worktree_path) = (clone.to_str().unwrap(), worktree.to_str().unwrap());
+        check_out_detached_worktree(None, clone_path, head_ref, &first, worktree_path)
+            .await
+            .unwrap();
+        let second = push_to_head(root.path(), head_ref, "pushed.txt", "pushed\n");
+        std::fs::write(worktree.join("kept.txt"), "edit in the worktree\n").unwrap();
+        std::fs::write(worktree.join("notes.txt"), "review notes\n").unwrap();
+        let before = clone_state(&clone);
+
+        let checked_out =
+            check_out_detached_worktree(None, clone_path, head_ref, &second, worktree_path)
+                .await
+                .unwrap();
+
+        assert_eq!(checked_out, WorktreeCheckout::Moved);
+        assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), second);
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("pushed.txt")).unwrap(),
+            "pushed\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("kept.txt")).unwrap(),
+            "edit in the worktree\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("notes.txt")).unwrap(),
+            "review notes\n"
+        );
+        assert_eq!(clone_state(&clone), before);
+    }
+
+    #[tokio::test]
+    async fn worktree_is_not_moved_over_edits_the_newer_head_would_overwrite() {
+        let root = tempfile::tempdir().unwrap();
+        let head_ref = "refs/merge-requests/7/head";
+        let (clone, first) = clone_without_head(root.path(), head_ref);
+        let worktree = root.path().join("clone-mr-7");
+        let (clone_path, worktree_path) = (clone.to_str().unwrap(), worktree.to_str().unwrap());
+        check_out_detached_worktree(None, clone_path, head_ref, &first, worktree_path)
+            .await
+            .unwrap();
+        let second = push_to_head(root.path(), head_ref, "kept.txt", "pushed\n");
+        std::fs::write(worktree.join("kept.txt"), "edit in the worktree\n").unwrap();
+
+        check_out_detached_worktree(None, clone_path, head_ref, &second, worktree_path)
+            .await
+            .unwrap_err();
+
+        assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), first);
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("kept.txt")).unwrap(),
+            "edit in the worktree\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn directory_that_is_no_worktree_of_the_clone_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let head_ref = "refs/pull/7/head";
+        let (clone, head) = clone_without_head(root.path(), head_ref);
+        let directory = root.path().join("clone-pr-7");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("mine.txt"), "mine\n").unwrap();
+        let (clone_path, directory_path) = (clone.to_str().unwrap(), directory.to_str().unwrap());
+
+        let error = check_out_detached_worktree(None, clone_path, head_ref, &head, directory_path)
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            format!("{directory_path} exists and is not a worktree of {clone_path}")
+        );
+        assert_eq!(
+            std::fs::read_dir(&directory).unwrap().count(),
+            1,
+            "nothing is checked out into the directory"
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.join("mine.txt")).unwrap(),
+            "mine\n"
+        );
     }
 }

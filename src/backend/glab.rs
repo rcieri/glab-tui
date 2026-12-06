@@ -1881,15 +1881,15 @@ impl MrOps for GlabBackend {
         Ok(String::from_utf8(diff.bytes)?)
     }
 
-    async fn add_mr_worktree(
+    async fn check_out_mr_worktree(
         &self,
         project: &str,
         iid: u64,
         checkout: &str,
         worktree: &str,
-    ) -> Result<()> {
+    ) -> Result<super::WorktreeCheckout> {
         let head = self.mr_diff_refs(project, iid).await?.head_sha;
-        super::local_git::add_detached_worktree(
+        super::local_git::check_out_detached_worktree(
             self.cli.tx(),
             checkout,
             &format!("refs/merge-requests/{iid}/head"),

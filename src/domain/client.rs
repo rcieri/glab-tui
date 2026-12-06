@@ -180,15 +180,15 @@ impl GitlabClient {
         self.backend.get_mr_diff(project, iid).await
     }
 
-    pub async fn add_mr_worktree(
+    pub async fn check_out_mr_worktree(
         &self,
         project: &str,
         iid: u64,
         checkout: &str,
         worktree: &str,
-    ) -> Result<()> {
+    ) -> Result<crate::backend::WorktreeCheckout> {
         self.backend
-            .add_mr_worktree(project, iid, checkout, worktree)
+            .check_out_mr_worktree(project, iid, checkout, worktree)
             .await
     }
 

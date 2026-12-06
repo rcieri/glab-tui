@@ -479,7 +479,7 @@
       "method": "get",
       "path": "/repos/{owner}/{repo}/pulls/{pull_number}",
       "code": [
-        "GhBackend::add_mr_worktree, GhPrHead/GhCommitRef"
+        "GhBackend::check_out_mr_worktree, GhPrHead/GhCommitRef"
       ],
       "read": {
         "head": {

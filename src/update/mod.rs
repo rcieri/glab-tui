@@ -781,6 +781,40 @@ mod tests {
     }
 
     #[test]
+    fn a_highlighted_watched_pipeline_that_finished_refetches_its_jobs_at_once() {
+        let _guard = crate::config::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(home.path());
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipelines.items = vec![pipeline(7, "running")];
+        app.pipelines.state.select(Some(0));
+        app.pipeline_jobs.insert(7, Vec::new());
+        crate::handlers::pipeline_watch::toggle(&mut app, 7);
+        let interval = app.config.watch_interval();
+        let polls: Vec<_> = app
+            .pipeline_watches
+            .take_due_polls(std::time::Instant::now(), interval)
+            .map(|poll| poll.number)
+            .collect();
+        let [poll] = polls[..] else {
+            panic!("expected one due poll, got {} polls", polls.len());
+        };
+
+        update(
+            &mut app,
+            Event::WatchedPipelinePolled(crate::pipeline_watch::PollReply {
+                pipeline_id: 7,
+                poll,
+                result: Ok("success".to_string()),
+            }),
+        );
+
+        assert!(!app.pipeline_jobs.contains_key(&7));
+        assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
+    }
+
+    #[test]
     fn entering_a_pipeline_again_drops_the_cached_jobs_of_its_children() {
         let _guard = crate::config::lock_test_env();
         let home = tempfile::tempdir().unwrap();

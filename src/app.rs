@@ -4758,6 +4758,8 @@ pub struct App {
     /// still go out, and a reopened diff waits for the request the closed one
     /// sent.
     pub viewed_syncs: HashMap<String, PullRequestViewedSync>,
+    /// Pipelines watched with `w`, for the session: a scope switch keeps them.
+    pub pipeline_watches: crate::pipeline_watch::PipelineWatches,
     /// Viewed-sync requests settled this session, across pull requests. A
     /// diff fetch carries the count it started at back on `DiffFetched`.
     pub viewed_settles: SettleCount,
@@ -4939,6 +4941,7 @@ impl App {
             hide_reviewed_files: false,
             diff_layout: DiffLayout::Auto,
             viewed_syncs: HashMap::new(),
+            pipeline_watches: crate::pipeline_watch::PipelineWatches::default(),
             viewed_settles: SettleCount::default(),
             draft_comments: Vec::new(),
             stale_draft_comments: Vec::new(),

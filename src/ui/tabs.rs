@@ -1339,6 +1339,11 @@ pub(crate) fn render_tab_pipelines(
             let is_row_highlighted = app.pipelines.state.selected() == Some(idx);
             let (status_text, status_color, bg_color) =
                 super::helpers::pipeline_status_badge(p.status(), icons, theme);
+            let status_text = if app.pipeline_watches.is_watched(p.id()) {
+                format!("{} {status_text}", icons.watching)
+            } else {
+                status_text
+            };
             let stages_dots = if let Some(jobs) = app.pipeline_jobs.get(&p.id()) {
                 super::helpers::get_stages_dots(jobs, ctx.icons)
             } else {

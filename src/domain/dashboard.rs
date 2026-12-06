@@ -531,8 +531,10 @@ impl PipelineOutcome {
             | "pending"
             | "created"
             | "waiting_for_resource"
+            | "waiting_for_callback"
             | "preparing"
-            | "scheduled" => Self::InProgress,
+            | "scheduled"
+            | "canceling" => Self::InProgress,
             _ => Self::Inconclusive,
         }
     }

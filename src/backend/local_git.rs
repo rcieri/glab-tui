@@ -184,20 +184,7 @@ async fn remote_of_project(checkout: &str, project: &str) -> Option<String> {
         .output()
         .await
         .ok()?;
-    remote_for_project(&String::from_utf8_lossy(&output.stdout), project)
-}
-
-/// Reads the first remote whose URL names `project` out of `git config
-/// --get-regexp` output. Remote names may themselves contain dots, so the
-/// name is whatever sits between the `remote.` prefix and the `.url` suffix.
-fn remote_for_project(config_output: &str, project: &str) -> Option<String> {
-    config_output.lines().find_map(|line| {
-        let (key, url) = line.trim().split_once(' ')?;
-        let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
-        crate::git_helpers::parse_project_path(url)
-            .is_some_and(|path| path.eq_ignore_ascii_case(project))
-            .then(|| name.to_string())
-    })
+    crate::git_helpers::remote_for_project(&String::from_utf8_lossy(&output.stdout), project)
 }
 
 async fn is_worktree_of(
@@ -262,18 +249,6 @@ mod tests {
     /// The project the MR/PR heads belong to. No remote of the test clones
     /// names it unless a test adds one, so fetches fall back to `origin`.
     const PROJECT: &str = "acme/app";
-
-    #[test]
-    fn remote_of_the_project_is_the_first_whose_url_names_it_in_any_case() {
-        let config = "remote.origin.url git@github.com:me/app.git\n\
-                      remote.up.stream.url https://github.com/Acme/App.git\n\
-                      remote.mirror.url https://github.com/acme/app.git\n";
-        assert_eq!(
-            remote_for_project(config, PROJECT),
-            Some("up.stream".to_string())
-        );
-        assert_eq!(remote_for_project(config, "other/app"), None);
-    }
 
     #[test]
     fn branch_names_keep_only_local_heads_without_a_detached_checkout() {

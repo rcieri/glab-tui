@@ -8,19 +8,45 @@ use crate::scope::Scope;
 use std::path::{Component, Path, PathBuf};
 
 /// Local checkout of `project`. In repository scope that is the checkout
-/// glab-tui runs in, even when `gh` points it at an upstream of the fork;
-/// in group scope it is the recently used checkout whose remote matches.
+/// glab-tui runs in when it belongs to `project` (`checkout_names_project`):
+/// the scope can name another project after drilling into one from a group,
+/// or with `--repo`. Otherwise, and in group scope, it is the recently used
+/// checkout whose `origin` matches.
 /// Only local `git` reads, so it may run on the UI thread.
 pub fn for_project(scope: &Scope, project: &str) -> Result<String, String> {
-    if scope.is_repository() {
-        return crate::git_helpers::repo_root()
-            .ok_or_else(|| "the working directory is not inside a git checkout".to_string());
+    if scope.is_repository()
+        && let Some(root) = crate::git_helpers::repo_root()
+        && checkout_names_project(&root, project)
+    {
+        return Ok(root);
     }
     crate::utils::cache::find_local_checkout(project).ok_or_else(|| {
         format!(
             "no local checkout of {project} is known; open it once with the repository switcher"
         )
     })
+}
+
+/// Whether `checkout` belongs to `project`: one of its remotes (`origin`, or
+/// the `upstream` of a fork clone) has `project` in its URL, or `gh repo
+/// set-default` points it at `project`, which in a fork clone may be no
+/// remote at all.
+fn checkout_names_project(checkout: &str, project: &str) -> bool {
+    let Ok(output) = std::process::Command::new("git")
+        .arg("-C")
+        .arg(checkout)
+        .args(["config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"])
+        .output()
+    else {
+        return false;
+    };
+    let config = String::from_utf8_lossy(&output.stdout);
+    crate::git_helpers::remote_for_project(&config, project).is_some()
+        || matches!(
+            crate::git_helpers::parse_gh_resolved(&config),
+            Some(crate::git_helpers::GhDefaultRepo::Project(path))
+                if path.eq_ignore_ascii_case(project)
+        )
 }
 
 /// The worktree of MR/PR `iid` beside `checkout`: `<checkout>-pr-<iid>` on
@@ -106,6 +132,62 @@ mod tests {
         std::fs::create_dir(path).unwrap();
         git(path, &["init", "-q"]);
         git(path, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    }
+
+    #[test]
+    fn checkout_belongs_to_the_project_a_remote_or_gh_set_default_names() {
+        let root = tempfile::tempdir().unwrap();
+        let checkout = root.path();
+        let path = checkout.to_str().unwrap();
+        git(checkout, &["init", "-q"]);
+        git(
+            checkout,
+            &["remote", "add", "origin", "git@github.com:me/app.git"],
+        );
+        assert!(checkout_names_project(path, "me/app"));
+        assert!(!checkout_names_project(path, "acme/app"));
+
+        git(
+            checkout,
+            &[
+                "remote",
+                "add",
+                "upstream",
+                "https://github.com/Acme/App.git",
+            ],
+        );
+        assert!(checkout_names_project(path, "acme/app"));
+        assert!(!checkout_names_project(path, "acme/other"));
+
+        git(
+            checkout,
+            &["config", "remote.origin.gh-resolved", "acme/other"],
+        );
+        assert!(checkout_names_project(path, "acme/other"));
+    }
+
+    #[test]
+    fn repository_scope_uses_the_working_checkout_only_for_its_own_project() {
+        let _config = crate::config::isolate_config();
+        let cwd = std::env::current_dir().unwrap();
+        git(&cwd, &["init", "-q"]);
+        git(
+            &cwd,
+            &["remote", "add", "origin", "git@gitlab.com:org/a.git"],
+        );
+        let working_checkout = crate::git_helpers::repo_root().unwrap();
+
+        assert_eq!(
+            for_project(&Scope::Repository("org/a".to_string()), "org/a"),
+            Ok(working_checkout)
+        );
+        assert_eq!(
+            for_project(&Scope::Repository("org/b".to_string()), "org/b"),
+            Err(
+                "no local checkout of org/b is known; open it once with the repository switcher"
+                    .to_string()
+            )
+        );
     }
 
     #[test]

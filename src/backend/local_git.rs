@@ -9,7 +9,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::WorktreeCheckout;
 use super::bounded_output::{CapturedStdout, output_bounded};
 use super::cli_runner::CliRunner;
-use super::logged_command::LoggedCommand;
+use super::logged_command::{CommandFailed, LoggedCommand};
 use crate::command_log::{Invocation, Program};
 use crate::event::Event;
 
@@ -91,7 +91,7 @@ pub(crate) async fn run_git_command(
         let child_output = output.child_output();
         let reason = logged.failure_reason(&child_output);
         logged.finish(tx, format!("Failed: {reason}"), child_output);
-        anyhow::bail!("git command failed: {reason}")
+        Err(CommandFailed(format!("git command failed: {reason}")).into())
     }
 }
 

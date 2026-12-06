@@ -2,7 +2,7 @@ use crate::app::App;
 use crate::backend::WorktreeCheckout;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
-use crate::event::{CommandOutcome, Event};
+use crate::event::{CommandOutcome, Event, WorktreeFailure};
 use crate::keybinding::{KeyPress, is_shortcut};
 use crate::keymap::{Action, KeyContext};
 use crate::{app, handlers};
@@ -122,9 +122,10 @@ pub(crate) fn spawn_check_out_mr_worktree(
             Ok(WorktreeCheckout::Moved) => Ok(format!(
                 "Moved the {reference} worktree to its head: {worktree}"
             )),
-            Err(error) => Err(format!(
-                "Could not check out {reference} in a worktree: {error:#}"
-            )),
+            Err(error) => Err(WorktreeFailure {
+                message: format!("Could not check out {reference} in a worktree: {error:#}"),
+                failed_call_logged: crate::backend::logged_command::CommandFailed::caused(&error),
+            }),
         };
         let _ = tx.send(Event::MrWorktreeCheckedOut { worktree, result });
     });

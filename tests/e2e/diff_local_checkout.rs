@@ -384,3 +384,40 @@ fn worktree_action_refuses_a_directory_that_is_no_worktree_of_the_checkout() {
         "not a worktree\n"
     );
 }
+
+#[test]
+fn worktree_action_points_a_failed_git_call_at_the_terminal_log() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let repo = sandbox.repo_dir.clone();
+    commit_pr(&repo);
+    write_config(&sandbox, "[keybindings.mrs]\nadd_worktree = \"W\"\n");
+    let worktree = worktree_beside(&repo, "repo-mr-2");
+    let mut session = TestSession::launch(
+        sandbox,
+        40,
+        220,
+        &[
+            (
+                "TEST_GLAB_MR_HEAD_SHA",
+                "0123456789abcdef0123456789abcdef01234567",
+            ),
+            ("GIT_SSH_COMMAND", "false"),
+        ],
+    );
+
+    session
+        .wait_for_screen_contains("Issues", 30000)
+        .expect("app should reach the Issues tab");
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains(MR_TITLE, 15000)
+        .expect("MRs tab should list the fixture MR");
+    press_keys(&mut session, b"W");
+    session
+        .wait_for_screen_contains("Could not check out MR !2 in a worktree:", 15000)
+        .expect("the failed fetch is raised with a toast");
+    session
+        .wait_for_screen_contains("Full details in the terminal log below", 5000)
+        .expect("the fetch ran and failed, so the toast points at its log row");
+    assert!(!worktree.exists(), "no worktree is added without the head");
+}

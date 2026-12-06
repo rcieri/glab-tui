@@ -110,10 +110,10 @@ pub enum Event {
     /// Non-error feedback from a background task, shown in the header bar.
     Notice(String),
     /// Checking an MR/PR head out in `worktree` finished: the notice to show,
-    /// or the error.
+    /// or why it failed.
     MrWorktreeCheckedOut {
         worktree: String,
-        result: Result<String, String>,
+        result: Result<String, WorktreeFailure>,
     },
     /// A custom command, run in the background or the foreground, finished all its runs.
     CustomCommandFinished(crate::handlers::custom_commands::RunReport),
@@ -237,6 +237,15 @@ pub enum CommandOutcome {
     /// It changed nothing glab-tui lists, such as opening a page in the
     /// browser.
     ReadOnly,
+}
+
+/// Why checking an MR/PR head out in a worktree failed.
+#[derive(Clone, Debug)]
+pub struct WorktreeFailure {
+    pub message: String,
+    /// A `glab`, `gh` or `git` call ran and failed, so its stderr is in the
+    /// Terminal tab. A refusal made before any call has none to point at.
+    pub failed_call_logged: bool,
 }
 
 impl CommandOutcome {

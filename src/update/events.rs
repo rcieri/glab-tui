@@ -892,7 +892,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.clear_info_notices();
             match result {
                 Ok(notice) => app.show_notice(notice),
-                Err(err) => app.show_error(err),
+                Err(failure) if failure.failed_call_logged => app.show_cli_error(failure.message),
+                Err(failure) => app.show_error(failure.message),
             }
         }
         Event::PipelineStatusRevert {

@@ -27,6 +27,7 @@ All notable changes to this project will be documented in this file.
 ---
 
 ### Bug Fixes
+- **Fix GitLab review thread resolve/reopen argument order**: `GlabBackend::set_thread_resolved` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of `<discussion-id> <iid>` (#827).
 - **No job cancel on GitHub**: Cancelling a job on the Jobs tab (`c`) always failed on GitHub with `Not Found` and the job's status flipped back, because GitHub has no endpoint to cancel one job, only whole runs. Like `start_job`, the `cancel` key is now GitLab only: the help leaves it out on GitHub, and pressing it there does nothing (#781).
 
 ## [0.9.5] - 2026-11-15

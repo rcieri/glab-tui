@@ -10,7 +10,9 @@ use crate::command_log::Program;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
-use crate::domain::files::{Artifact, ArtifactListing, ArtifactPipeline, SecureFile};
+use crate::domain::files::{
+    Artifact, ArtifactListing, ArtifactPipeline, SecureFile, is_plain_file_name,
+};
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
@@ -2722,7 +2724,7 @@ impl FileOps for GlabBackend {
     }
 
     async fn download_secure_file(&self, project: &str, file: &SecureFile) -> Result<()> {
-        if file.name.is_empty() || file.name == ".." || file.name.contains(['/', '\\']) {
+        if !is_plain_file_name(&file.name) {
             anyhow::bail!(
                 "secure file {:?} is not a plain file name, so it is not saved",
                 file.name

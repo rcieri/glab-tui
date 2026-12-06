@@ -219,6 +219,13 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+/// Whether a name from the server is one file in the current directory: not
+/// empty, not `.` or `..`, and free of both path separators, so saving it
+/// can never write outside that directory.
+pub fn is_plain_file_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
+}
+
 pub async fn list_secure_files(client: &GitlabClient, project: &str) -> Result<Vec<SecureFile>> {
     client
         .backend
@@ -399,5 +406,15 @@ mod tests {
 
         assert_eq!(request.target(), DownloadTarget::SecureFile(9));
         assert_eq!(request.name(), "key.pem");
+    }
+
+    #[test]
+    fn only_a_single_path_component_is_a_plain_file_name() {
+        for name in ["", ".", "..", "a/b", "a\\b", "../key.pem", "/etc/passwd"] {
+            assert!(!is_plain_file_name(name), "{name:?} was accepted");
+        }
+        for name in ["key.pem", ".env", "a..b", "..p12"] {
+            assert!(is_plain_file_name(name), "{name:?} was refused");
+        }
     }
 }

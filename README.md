@@ -806,7 +806,7 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 | `R` | Retry only the failed jobs of the selected pipeline (or all checked pipelines) | `retry_failed` |
 | `s` | Filter by status: All → Running → Failed → Success → All | `cycle_status_filter` |
 | `i` | Show / hide the inspector: triggering commit, who triggered it, and each failed job with its failure reason | `toggle_preview` |
-| `w` | Watch / unwatch the selected pipeline: it is polled every `watch_interval_seconds` (one `glab ci get` / `gh run view` per poll) and announced with the bell and a desktop notification (`watch_notification`) once it stops running. Watched rows show an eye (`@` in ASCII mode) in the Status column, and watches survive a repository switch | `toggle_watch` |
+| `w` | Watch / unwatch the selected pipeline: it is polled every `watch_interval_seconds` (one API call per poll) and announced with the bell and a desktop notification (`watch_notification`) once it stops running. Watched rows show an eye (`@` in ASCII mode) in the Status column, and watches survive a repository switch | `toggle_watch` |
 | `d` | Cancel selected pipeline | `cancel` |
 | `y` | Copy selected pipeline URL | `copy_url` |
 | `Y` | Copy selected pipeline ID (`#123`) | `copy_id` |

@@ -86,12 +86,12 @@ fn github_branch_create_resolves_the_base_then_creates_the_ref() {
 #[test]
 fn gitlab_branch_create_sends_branch_and_ref_as_query_parameters() {
     let mut session = session_on_branches(false);
-    create_branch(&mut session, "feature-created");
+    create_branch(&mut session, "feature/created");
     session
         .wait_for_cli_call(
-            "glab api -X POST /projects/test-owner%2Ftest-repo/repository/branches?branch=feature-created&ref=main\n",
+            "glab api -X POST /projects/test-owner%2Ftest-repo/repository/branches?branch=feature%2Fcreated&ref=main\n",
             5000,
         )
         .expect("the branch is created from the highlighted one");
-    wait_for_branch_row(&mut session, "feature-created");
+    wait_for_branch_row(&mut session, "feature/created");
 }

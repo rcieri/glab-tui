@@ -104,7 +104,8 @@ pub(crate) async fn run_git_command(
 /// refspecs. The worktree has its own `HEAD` and index, so the branches,
 /// index and working tree of `checkout` are left as they were. `git switch`
 /// refuses to move a worktree whose uncommitted edits the head would
-/// overwrite.
+/// overwrite, and, with `--no-overwrite-ignore`, whose ignored files it
+/// would: by default it replaces those silently.
 pub(crate) async fn check_out_detached_worktree(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
@@ -127,7 +128,7 @@ pub(crate) async fn check_out_detached_worktree(
         run_git_command(
             tx,
             worktree,
-            &["switch", "--detach", head],
+            &["switch", "--detach", "--no-overwrite-ignore", head],
             "Moving Worktree",
             None,
         )
@@ -511,6 +512,32 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(worktree.join("kept.txt")).unwrap(),
             "edit in the worktree\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn worktree_is_not_moved_over_an_ignored_file_the_newer_head_tracks() {
+        let root = tempfile::tempdir().unwrap();
+        let head_ref = "refs/pull/7/head";
+        let (clone, first) = clone_without_head(root.path(), head_ref);
+        let worktree = root.path().join("clone-pr-7");
+        let (clone_path, worktree_path) = (clone.to_str().unwrap(), worktree.to_str().unwrap());
+        check_out_detached_worktree(None, clone_path, PROJECT, head_ref, &first, worktree_path)
+            .await
+            .unwrap();
+        let second = push_to_head(root.path(), head_ref, "secret.env", "pushed\n");
+        std::fs::create_dir_all(clone.join(".git/info")).unwrap();
+        std::fs::write(clone.join(".git/info/exclude"), "secret.env\n").unwrap();
+        std::fs::write(worktree.join("secret.env"), "local secret\n").unwrap();
+
+        check_out_detached_worktree(None, clone_path, PROJECT, head_ref, &second, worktree_path)
+            .await
+            .unwrap_err();
+
+        assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), first);
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("secret.env")).unwrap(),
+            "local secret\n"
         );
     }
 

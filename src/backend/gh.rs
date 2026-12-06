@@ -4,7 +4,7 @@ use super::cli_runner::CliRunner;
 use super::logged_command::LoggedCommand;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, VariableOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::{Invocation, Program};
@@ -25,8 +25,12 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
+use crate::domain::variables::{
+    Variable, VariableKind, VariableWrite, parse_github_variables, parse_variable_value,
+};
 use crate::event::Event;
 use crate::scope::Scope;
+use crate::secret::SecretText;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -3793,6 +3797,137 @@ impl RunnerOps for GhBackend {
     }
 }
 
+/// The `--json` fields of a repository or environment variable or secret
+/// list. Never `value`: it would reach the Terminal tab.
+const VARIABLE_LIST_FIELDS: &str = "name,updatedAt";
+
+/// The same for an organization's, which also tells who can read them.
+const ORG_VARIABLE_LIST_FIELDS: &str = "name,updatedAt,visibility";
+
+/// The `gh` subcommand family that stores `kind`.
+fn variable_family(kind: VariableKind) -> &'static str {
+    match kind {
+        VariableKind::Variable => "variable",
+        VariableKind::Secret => "secret",
+    }
+}
+
+/// Selects the repository, environment or organization a `gh variable` or
+/// `gh secret` command acts on.
+fn variable_target<'a>(scope: &'a Scope, environment: Option<&'a str>) -> Vec<&'a str> {
+    match scope {
+        Scope::Repository(project) => {
+            let mut target = vec!["-R", project.as_str()];
+            if let Some(environment) = environment {
+                target.extend(["--env", environment]);
+            }
+            target
+        }
+        Scope::Group(organization) => vec!["--org", organization.as_str()],
+    }
+}
+
+/// The arguments of `gh variable set` or `gh secret set` for `write`,
+/// without its value, which goes on stdin. Setting an existing name updates
+/// it, so creating and updating are the same call.
+fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a str> {
+    let variable = &write.variable;
+    let mut args = vec![variable_family(variable.kind), "set", variable.key.as_str()];
+    args.extend(variable_target(scope, variable.environment.as_deref()));
+    if scope.is_group()
+        && let Some(visibility) = variable.visibility
+    {
+        args.extend(["--visibility", visibility.flag_value()]);
+    }
+    args
+}
+
+#[async_trait]
+impl VariableOps for GhBackend {
+    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<Vec<Variable>> {
+        let environments: Vec<String> = match scope {
+            Scope::Repository(_) => self
+                .list_environments(scope, page_size)
+                .await?
+                .into_iter()
+                .map(|environment| environment.name)
+                .collect(),
+            Scope::Group(_) => Vec::new(),
+        };
+        let fields = if scope.is_group() {
+            ORG_VARIABLE_LIST_FIELDS
+        } else {
+            VARIABLE_LIST_FIELDS
+        };
+        let places =
+            std::iter::once(None).chain(environments.iter().map(|name| Some(name.as_str())));
+        let mut listed: Vec<(VariableKind, Option<&str>)> = Vec::new();
+        let mut requests: Vec<Vec<String>> = Vec::new();
+        for environment in places {
+            for kind in [VariableKind::Variable, VariableKind::Secret] {
+                let mut args = vec![variable_family(kind), "list", "--json", fields];
+                args.extend(variable_target(scope, environment));
+                requests.push(args.into_iter().map(str::to_string).collect());
+                listed.push((kind, environment));
+            }
+        }
+        let replies = self
+            .cli
+            .run_concurrent(requests, "Fetching Variables")
+            .await;
+        let mut variables = Vec::new();
+        for ((_, reply), (kind, environment)) in replies.into_iter().zip(listed) {
+            variables.extend(parse_github_variables(&reply?, kind, environment)?);
+        }
+        Ok(variables)
+    }
+
+    async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText> {
+        if variable.is_write_only {
+            anyhow::bail!("GitHub never returns the value of secret {}", variable.key);
+        }
+        let mut args = vec!["variable", "get", variable.key.as_str(), "--json", "value"];
+        args.extend(variable_target(scope, variable.environment.as_deref()));
+        let printed = self
+            .cli
+            .run_secret(&args, None, &format!("Reading Variable {}", variable.key))
+            .await?;
+        parse_variable_value(printed.expose())
+    }
+
+    async fn save_variable(&self, scope: &Scope, write: &VariableWrite) -> Result<()> {
+        let args = variable_save_args(scope, write);
+        self.cli
+            .run_secret(
+                &args,
+                Some(&write.value),
+                &format!(
+                    "Saving {} {}",
+                    write.variable.kind.label(),
+                    write.variable.key
+                ),
+            )
+            .await
+            .map(drop)
+    }
+
+    async fn delete_variable(&self, scope: &Scope, variable: &Variable) -> Result<()> {
+        let mut args = vec![
+            variable_family(variable.kind),
+            "delete",
+            variable.key.as_str(),
+        ];
+        args.extend(variable_target(scope, variable.environment.as_deref()));
+        self.cli
+            .run(
+                &args,
+                &format!("Deleting {} {}", variable.kind.label(), variable.key),
+            )
+            .await
+            .map(drop)
+    }
+}
+
 #[async_trait]
 impl ReleaseOps for GhBackend {
     async fn list_releases(&self, scope: &Scope, page_size: usize) -> Result<Vec<Release>> {
@@ -4703,7 +4838,7 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
         Scope::Repository(_) => Capabilities::all() - Capabilities::MANAGE_RUNNERS,
-        Scope::Group(_) => Capabilities::LIST_PIPELINES,
+        Scope::Group(_) => Capabilities::LIST_PIPELINES | Capabilities::PICK_VARIABLE_ENVIRONMENT,
     }
 }
 

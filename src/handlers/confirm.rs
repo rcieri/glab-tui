@@ -31,6 +31,7 @@ pub fn confirmation(app: &mut App, action: Action) {
         Action::BranchesDeleteBranch => delete_branch(app),
         Action::EnvironmentsStopEnvironment => stop_environment(app),
         Action::EnvironmentsRollbackDeployment => rollback_deployment(app),
+        Action::VariablesDelete => delete_variable(app),
         Action::TodosMarkAllAsRead => crate::handlers::todos::confirm_mark_all_read(app),
         _ => {}
     }
@@ -190,6 +191,20 @@ fn stop_environment(app: &mut App) {
     };
     app.open_submit_dialog(SubmitDialog::build(
         ConfirmAction::StopEnvironment(Box::new(environment)),
+        app,
+    ));
+}
+
+fn delete_variable(app: &mut App) {
+    let Some(variable) = app.variables.cursor_row().cloned() else {
+        return;
+    };
+    if let Some(reason) = crate::handlers::variables::delete_blocker(app, &variable) {
+        app.show_error(reason);
+        return;
+    }
+    app.open_submit_dialog(SubmitDialog::build(
+        ConfirmAction::DeleteVariable(Box::new(variable)),
         app,
     ));
 }

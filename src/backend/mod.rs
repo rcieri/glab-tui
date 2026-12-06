@@ -24,8 +24,10 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
+use crate::domain::variables::{Variable, VariableWrite};
 use crate::event::Event;
 use crate::scope::Scope;
+use crate::secret::SecretText;
 use anyhow::Result;
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -261,6 +263,7 @@ pub trait Backend:
     + CiOps
     + DeploymentOps
     + RunnerOps
+    + VariableOps
     + ReleaseOps
     + MilestoneOps
     + NotificationOps
@@ -761,6 +764,21 @@ pub trait RunnerOps: Send + Sync {
         runner_id: u64,
         description: &str,
     ) -> Result<()>;
+}
+
+#[async_trait]
+pub trait VariableOps: Send + Sync {
+    /// Every variable and secret of the scope, values left out: a project or
+    /// group on GitLab, a repository with each of its environments or an
+    /// organization on GitHub.
+    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<Vec<Variable>>;
+    /// The current value of a variable the host returns one for.
+    async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText>;
+    /// Creates or updates a variable, passing its value on stdin. The call
+    /// is logged without the value and cannot be replayed from the Terminal
+    /// tab.
+    async fn save_variable(&self, scope: &Scope, write: &VariableWrite) -> Result<()>;
+    async fn delete_variable(&self, scope: &Scope, variable: &Variable) -> Result<()>;
 }
 
 #[async_trait]

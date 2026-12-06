@@ -12,6 +12,7 @@ pub mod environments;
 pub mod jobs;
 pub mod releases;
 pub mod runners;
+pub mod variables;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};

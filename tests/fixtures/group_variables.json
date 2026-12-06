@@ -1,0 +1,22 @@
+[
+  {
+    "key": "GROUP_REGISTRY",
+    "variable_type": "env_var",
+    "protected": false,
+    "masked": false,
+    "hidden": false,
+    "raw": true,
+    "environment_scope": "*",
+    "description": ""
+  },
+  {
+    "key": "GROUP_SIGNING_KEY",
+    "variable_type": "env_var",
+    "protected": true,
+    "masked": true,
+    "hidden": false,
+    "raw": true,
+    "environment_scope": "production",
+    "description": ""
+  }
+]

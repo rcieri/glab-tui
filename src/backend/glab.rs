@@ -3,7 +3,7 @@ use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, VariableOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
@@ -24,8 +24,12 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::{Runner, RunnerType};
 use crate::domain::state_query::StateQuery;
+use crate::domain::variables::{
+    Variable, VariableWrite, WriteMode, parse_gitlab_variables, parse_variable_value,
+};
 use crate::event::Event;
 use crate::scope::Scope;
+use crate::secret::SecretText;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -2800,6 +2804,124 @@ impl RunnerOps for GlabBackend {
             .raw_api(&endpoint, "PUT", Some(&body), "UPDATING RUNNER DESCRIPTION")
             .await?;
         Ok(())
+    }
+}
+
+/// Drops each variable's value from `glab variable list --output json`, so
+/// it never reaches the Terminal tab's copy of the reply.
+const VARIABLE_LIST_WITHOUT_VALUES: &str = "map(del(.value))";
+
+/// Selects the project or group a `glab variable` command acts on.
+fn variable_target(scope: &Scope) -> [&str; 2] {
+    match scope {
+        Scope::Repository(project) => ["-R", project],
+        Scope::Group(group) => ["--group", group],
+    }
+}
+
+/// The arguments of `glab variable set` or `update` for `write`, without its
+/// value, which goes on stdin. `glab variable update` takes no `--scope` for
+/// a group variable and keeps the scope it finds, so only a project update
+/// or any `set` names one.
+fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a str> {
+    let variable = &write.variable;
+    let subcommand = match write.mode {
+        WriteMode::Create => "set",
+        WriteMode::Update => "update",
+    };
+    let mut args = vec!["variable", subcommand, variable.key.as_str()];
+    args.extend(variable_target(scope));
+    let names_scope = write.mode == WriteMode::Create || scope.is_repository();
+    if let Some(environment) = variable.environment.as_deref().filter(|_| names_scope) {
+        args.extend(["--scope", environment]);
+    }
+    if variable.is_masked {
+        args.push("--masked");
+    }
+    if variable.is_protected {
+        args.push("--protected");
+    }
+    if !variable.is_expanded {
+        args.push("--raw");
+    }
+    if variable.is_file {
+        args.extend(["--type", "file"]);
+    }
+    if !variable.description.is_empty() {
+        args.extend(["--description", variable.description.as_str()]);
+    }
+    args
+}
+
+#[async_trait]
+impl VariableOps for GlabBackend {
+    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<Vec<Variable>> {
+        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
+        let per_page_arg = per_page.to_string();
+        let mut variables = Vec::new();
+        for page in 1.. {
+            let page_arg = page.to_string();
+            let mut args = vec![
+                "variable",
+                "list",
+                "--output",
+                "json",
+                "--jq",
+                VARIABLE_LIST_WITHOUT_VALUES,
+            ];
+            args.extend(variable_target(scope));
+            args.extend(["--per-page", &per_page_arg, "--page", &page_arg]);
+            let raw = self.cli.run(&args, "Fetching Variables").await?;
+            let listed = parse_gitlab_variables(&raw)?;
+            let is_last_page = listed.len() < per_page;
+            variables.extend(listed);
+            if is_last_page || variables.len() >= page_size {
+                break;
+            }
+        }
+        Ok(variables)
+    }
+
+    async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText> {
+        let mut args = vec!["variable", "get", variable.key.as_str()];
+        args.extend(variable_target(scope));
+        args.extend(["--output", "json"]);
+        if let Some(environment) = variable.environment.as_deref() {
+            args.extend(["--scope", environment]);
+        }
+        let printed = self
+            .cli
+            .run_secret(&args, None, &format!("Reading Variable {}", variable.key))
+            .await?;
+        parse_variable_value(printed.expose())
+    }
+
+    async fn save_variable(&self, scope: &Scope, write: &VariableWrite) -> Result<()> {
+        let args = variable_save_args(scope, write);
+        self.cli
+            .run_secret(
+                &args,
+                Some(&write.value),
+                &format!("Saving Variable {}", write.variable.key),
+            )
+            .await
+            .map(drop)
+    }
+
+    async fn delete_variable(&self, scope: &Scope, variable: &Variable) -> Result<()> {
+        let mut args = vec!["variable", "delete", variable.key.as_str()];
+        args.extend(variable_target(scope));
+        if let Some(environment) = variable
+            .environment
+            .as_deref()
+            .filter(|_| scope.is_repository())
+        {
+            args.extend(["--scope", environment]);
+        }
+        self.cli
+            .run(&args, &format!("Deleting Variable {}", variable.key))
+            .await
+            .map(drop)
     }
 }
 

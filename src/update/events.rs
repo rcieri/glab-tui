@@ -707,19 +707,39 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 Some(Err(err)) => (None, Some(err)),
                 None => (None, None),
             };
-            diff_view.restore_review_state(
-                &app.review_marks_for_mr(&diff_view.project_path, mr_iid),
-                server_state,
-                app.hide_reviewed_files,
-            );
-            app.reload_viewed_sync(&mut diff_view, fetched_at);
-            app.store_review_marks(&diff_view.project_path, mr_iid, diff_view.review_marks());
-            let changed = diff_view.changed_since_review.len();
-            if reopened && changed > 0 {
-                app.show_notice(format!(
-                    "{changed} reviewed file(s) changed since you reviewed them"
-                ));
+            if diff_view.persists_review_marks() {
+                let project_path = diff_view.project_path.clone();
+                diff_view.restore_review_state(
+                    &app.review_marks_for_mr(&project_path, mr_iid),
+                    server_state,
+                    app.hide_reviewed_files,
+                );
+                app.reload_viewed_sync(&mut diff_view, fetched_at);
+                app.store_review_marks(&project_path, mr_iid, diff_view.review_marks());
+                diff_view.restore_hunk_marks(&app.hunk_marks_for_mr(&project_path, mr_iid));
+                app.store_hunk_marks(&project_path, mr_iid, diff_view.hunk_marks());
+                let changed = diff_view.changed_since_review.len();
+                if reopened && changed > 0 {
+                    app.show_notice(format!(
+                        "{changed} reviewed file(s) changed since you reviewed them"
+                    ));
+                }
+            } else {
+                let (file_marks, hunk_marks) = match app.diff_view() {
+                    Some(open) if !reopened => (open.review_marks(), open.hunk_marks()),
+                    _ => Default::default(),
+                };
+                diff_view.restore_review_state(&file_marks, None, app.hide_reviewed_files);
+                diff_view.restore_hunk_marks(&hunk_marks);
+                if reopened && let Some(range) = &diff_view.since_review {
+                    app.show_notice(format!(
+                        "Showing the changes since your last review ({}). Review marks made \
+                         here last for this session only",
+                        range.label()
+                    ));
+                }
             }
+            app.apply_diff_folds(&mut diff_view);
             app.open_diff_view(diff_view);
             let set_aside = match held_back {
                 0 => None,
@@ -940,8 +960,14 @@ fn refetch_after_mutation(
     if let Some(client) = app.gitlab_client.clone() {
         refetch_tab(app, &client.muted(), tab, tx, fx);
     }
-    let (Some((project_context, mr_iid)), Some(client)) = (
-        app.diff_view().map(|d| (d.project_path.clone(), d.mr_iid)),
+    let (Some((project_context, mr_iid, scope)), Some(client)) = (
+        app.diff_view().map(|d| {
+            let scope = d.since_review.clone().map_or(
+                crate::fetch::DiffScope::Whole,
+                crate::fetch::DiffScope::Range,
+            );
+            (d.project_path.clone(), d.mr_iid, scope)
+        }),
         app.gitlab_client.clone(),
     ) else {
         return;
@@ -951,7 +977,8 @@ fn refetch_after_mutation(
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         if let Ok((diff_view, comments, viewed_files)) =
-            crate::fetch::fetch_diff_view(&client, &project_context, mr_iid, sync_viewed).await
+            crate::fetch::fetch_diff_view(&client, &project_context, mr_iid, scope, sync_viewed)
+                .await
         {
             let _ = tx.send(Event::DiffFetched {
                 diff_view,

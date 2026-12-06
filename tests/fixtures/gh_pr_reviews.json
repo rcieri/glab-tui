@@ -1,0 +1,49 @@
+{
+  "headRefOid": "3333333333333333333333333333333333333333",
+  "reviews": [
+    {
+      "id": "PRR_other_reviewer",
+      "author": { "login": "reviewer-user" },
+      "authorAssociation": "MEMBER",
+      "body": "Looks fine to me.",
+      "submittedAt": "2026-07-06T10:00:00Z",
+      "includesCreatedEdit": false,
+      "reactionGroups": [],
+      "state": "APPROVED",
+      "commit": { "oid": "3333333333333333333333333333333333333333" }
+    },
+    {
+      "id": "PRR_viewer_first",
+      "author": { "login": "test-user" },
+      "authorAssociation": "OWNER",
+      "body": "",
+      "submittedAt": "2026-07-06T08:30:00Z",
+      "includesCreatedEdit": false,
+      "reactionGroups": [],
+      "state": "COMMENTED",
+      "commit": { "oid": "1111111111111111111111111111111111111111" }
+    },
+    {
+      "id": "PRR_viewer_latest",
+      "author": { "login": "test-user" },
+      "authorAssociation": "OWNER",
+      "body": "A few remarks.",
+      "submittedAt": "2026-07-06T09:30:00Z",
+      "includesCreatedEdit": false,
+      "reactionGroups": [],
+      "state": "CHANGES_REQUESTED",
+      "commit": { "oid": "2222222222222222222222222222222222222222" }
+    },
+    {
+      "id": "PRR_viewer_pending",
+      "author": { "login": "test-user" },
+      "authorAssociation": "OWNER",
+      "body": "",
+      "submittedAt": null,
+      "includesCreatedEdit": false,
+      "reactionGroups": [],
+      "state": "PENDING",
+      "commit": { "oid": "3333333333333333333333333333333333333333" }
+    }
+  ]
+}

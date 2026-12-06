@@ -13,6 +13,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List MRs | `glab mr list --output json -R <repo> [--all] --page N --per-page <api_per_page>` (`--all` unless only open MRs are requested) | Loops up to `page_size/api_per_page` pages |
 | Get single MR | `glab mr view <iid> --output json -R <repo>` | N/A |
 | Get MR diff | `glab mr diff <iid> -R <repo>` | N/A |
+| MR diff since the last review | In the clone: `git fetch --no-tags origin <reviewed_sha> refs/merge-requests/<iid>/head` (skipped when both commits are local), `git diff <reviewed_sha> <head_sha>` | N/A |
 | List MR notes | `glab mr note list <iid> --output json -R <repo>` (prints discussions `{id, notes: [...]}`, which `parse_mr_discussions` flattens into notes tagged with their discussion id) | glab fetches every page itself |
 | Current branch's pipeline (Jobs tab) | `glab ci list --output json -R <repo> --ref <branch> --per-page 1` and `glab mr list --output json -R <repo> --source-branch <branch> --per-page 1`, then `glab ci list … --ref refs/merge-requests/<iid>/head --per-page 1` when the branch has an open MR. Newest id wins | Single targeted calls, never a full MR or pipeline listing |
 | List runners | `glab runner list --output json -R <repo> --per-page <N>` | Single call (then one GraphQL query fills tags, version, last contact and IP — see Runner details below) |
@@ -78,6 +79,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
 | List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
 | Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
+| MR diff versions | `GET /projects/{}/merge_requests/{}/versions?per_page=100`, `api graphql` `currentUser` | No native command |
 
 ## GhBackend (`src/backend/gh.rs`)
 
@@ -91,6 +93,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Get single PR | `gh pr view <iid> --json ... -R <repo>` | N/A |
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
 | Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
+| PR diff since the last review | `gh pr view <iid> -R <repo> --json reviews,headRefOid`, then in the clone `git fetch --no-tags origin <reviewed_sha> pull/<iid>/head` (skipped when both commits are local), `git diff <reviewed_sha> <head_sha>` | N/A |
 | PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
 | Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId` | Single call. PR runs carry the head branch |
 | List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |

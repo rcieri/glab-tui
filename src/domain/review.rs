@@ -58,3 +58,28 @@ pub fn draft_comments_phrase(count: usize) -> String {
         format!("{count} draft comments")
     }
 }
+
+/// The head commit the viewer last submitted a review on, and the MR/PR's current head commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewedRange {
+    pub reviewed_sha: String,
+    pub head_sha: String,
+}
+
+impl ReviewedRange {
+    /// `reviewed..head`, each commit abbreviated the way the hosts show them.
+    pub fn label(&self) -> String {
+        format!(
+            "{}..{}",
+            short_sha(&self.reviewed_sha),
+            short_sha(&self.head_sha)
+        )
+    }
+}
+
+/// A commit id abbreviated the way the hosts show it.
+pub fn short_sha(sha: &str) -> &str {
+    sha.get(..SHORT_SHA_LEN).unwrap_or(sha)
+}
+
+const SHORT_SHA_LEN: usize = 8;

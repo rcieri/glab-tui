@@ -122,10 +122,18 @@ pub enum EditPurpose {
         mr_iid: u64,
         comment: Box<DiscussionNote>,
     },
-    /// A new comment on the open diff, anchored like `draft`.
-    DiffComment { draft: DraftComment },
+    /// A new comment on the open diff, anchored like `draft`, tagged with
+    /// `comment_type` when one was picked. Boxed, like the suggestion's, to
+    /// keep `Event::EditorClosed` small.
+    DiffComment {
+        draft: Box<DraftComment>,
+        comment_type: Option<String>,
+    },
     /// A code suggestion on the open diff, anchored like `draft`.
-    DiffSuggestion { draft: DraftComment },
+    DiffSuggestion {
+        draft: Box<DraftComment>,
+        comment_type: Option<String>,
+    },
     /// The line input at `path` in the open confirmation dialog's form.
     DialogField { path: crate::form::GroupPath },
 }

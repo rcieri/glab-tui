@@ -6490,11 +6490,7 @@ impl App {
         let diff_view = self
             .diff_view()
             .ok_or_else(|| anyhow::anyhow!("no diff is open"))?;
-        let reference = if self.is_github() {
-            format!("#{}", diff_view.mr_iid)
-        } else {
-            format!("!{}", diff_view.mr_iid)
-        };
+        let reference = format!("{}{}", self.kind().mr_reference_prefix(), diff_view.mr_iid);
         let threads = group_threads(&self.current_comments, |position| {
             diff_view.contains_anchor(position)
         });

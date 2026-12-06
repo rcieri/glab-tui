@@ -88,10 +88,7 @@ async fn find_range_since_last_review(
     project_path: &str,
     mr_iid: u64,
 ) -> anyhow::Result<domain::review::ReviewedRange> {
-    let reference = match client.kind() {
-        crate::backend::BackendKind::GitLab => format!("!{mr_iid}"),
-        crate::backend::BackendKind::GitHub => format!("#{mr_iid}"),
-    };
+    let reference = format!("{}{mr_iid}", client.kind().mr_reference_prefix());
     let range = client
         .find_reviewed_range(project_path, mr_iid)
         .await?

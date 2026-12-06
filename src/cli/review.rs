@@ -364,11 +364,9 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<ReviewO
                 .into_iter()
                 .filter(|draft| diff.contains_draft_anchor(draft))
                 .collect();
-            let marker = if client.is_github { '#' } else { '!' };
+            let reference = format!("{}{iid}", client.kind().mr_reference_prefix());
             Ok(ReviewOutput::Markdown(review_markdown(
-                &format!("{marker}{iid}"),
-                &drafts,
-                &threads,
+                &reference, &drafts, &threads,
             )))
         }
     }

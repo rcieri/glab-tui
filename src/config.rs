@@ -1764,7 +1764,7 @@ person = "me"
 mr_idle_days = 7
 issue_idle_days = 14
 
-[review]
+# [review]
 # Tags offered before each diff comment. The one picked prefixes the comment as
 # "[nit] ...". Empty (the default) asks nothing.
 # comment_types = ["nit", "question", "suggestion", "issue"]

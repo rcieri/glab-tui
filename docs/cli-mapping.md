@@ -47,7 +47,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | MR diff refs (review anchors) | `glab mr view <iid> --output json -R <repo>` (`diff_refs`) |
 | Review summary note | `glab mr note create <iid> -R <repo> -m <body>` |
 | Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
-| Resolve/reopen review thread | `glab mr note resolve\|reopen <discussion-id> <iid> -R <repo>` |
+| Resolve/reopen review thread | `glab mr note resolve\|reopen <iid> <discussion-id> -R <repo>` |
 
 ### Data Fetching — Raw API
 

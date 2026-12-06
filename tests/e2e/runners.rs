@@ -138,19 +138,25 @@ fn test_runners_preview_shows_metadata_and_s_cycles_the_status_filter() {
             screen.contains("Docker Runner 2"),
         )
     };
-    let mut steps = Vec::new();
-    for notice in [
-        "Runners: ONLINE only",
-        "Runners: PAUSED only",
-        "Runners: OFFLINE only",
-        "Runners: all statuses",
+    // The notice and the filtered rows arrive in one frame, but the header is
+    // written before the list, so a read right after the notice can still see
+    // the previous step's rows.
+    for (notice, expected) in [
+        ("Runners: ONLINE only", (true, false)),
+        ("Runners: PAUSED only", (false, false)),
+        ("Runners: OFFLINE only", (false, true)),
+        ("Runners: all statuses", (true, true)),
     ] {
         session.press_keys(b"s");
         session.wait_for_screen_contains(notice, 5_000).unwrap();
-        steps.push(shown(&session));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while shown(&session) != expected {
+            assert!(
+                Instant::now() < deadline,
+                "{notice} should show (Shared Runner 1, Docker Runner 2) = {expected:?}:\n{}",
+                session.emulator.get_text()
+            );
+            session.settle(50);
+        }
     }
-    assert_eq!(
-        steps,
-        [(true, false), (false, false), (false, true), (true, true)]
-    );
 }

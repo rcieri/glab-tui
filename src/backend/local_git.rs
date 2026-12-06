@@ -98,11 +98,13 @@ pub(crate) async fn run_git_command(
 /// Checks `head`, an MR/PR head commit, out detached at `worktree`: adds the
 /// worktree when the path is free, else moves the existing one, which must be
 /// a worktree of `checkout`, to `head`. The commit is fetched from `head_ref`
-/// only when `checkout` lacks it. A fetch without a destination
-/// ref writes nothing but `FETCH_HEAD`, and the worktree has its own `HEAD`
-/// and index, so the branches, index and working tree of `checkout` are left
-/// as they were. `git switch` refuses to move a worktree whose uncommitted
-/// edits the head would overwrite.
+/// only when `checkout` lacks it. A fetch with an empty `--refmap` and no
+/// destination ref writes nothing but `FETCH_HEAD`: without `--refmap=` git
+/// still maps the fetched ref through the configured `remote.<name>.fetch`
+/// refspecs. The worktree has its own `HEAD` and index, so the branches,
+/// index and working tree of `checkout` are left as they were. `git switch`
+/// refuses to move a worktree whose uncommitted edits the head would
+/// overwrite.
 pub(crate) async fn check_out_detached_worktree(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
@@ -163,7 +165,7 @@ async fn ensure_commit(
     run_git_command(
         tx,
         checkout,
-        &["fetch", "--no-tags", &remote, head_ref],
+        &["fetch", "--no-tags", "--refmap=", &remote, head_ref],
         "Fetching Head Commit",
         None,
     )
@@ -372,6 +374,38 @@ mod tests {
             );
             assert_eq!(clone_state(&clone), before, "{head_ref}");
         }
+    }
+
+    #[tokio::test]
+    async fn head_fetch_writes_no_ref_a_configured_fetch_refspec_maps_it_to() {
+        let root = tempfile::tempdir().unwrap();
+        let head_ref = "refs/pull/7/head";
+        let (clone, head) = clone_without_head(root.path(), head_ref);
+        git(
+            &clone,
+            &[
+                "config",
+                "--add",
+                "remote.origin.fetch",
+                "+refs/pull/*/head:refs/heads/review/*",
+            ],
+        );
+        let before = clone_state(&clone);
+        let worktree = root.path().join("clone-pr-7");
+
+        check_out_detached_worktree(
+            None,
+            clone.to_str().unwrap(),
+            PROJECT,
+            head_ref,
+            &head,
+            worktree.to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), head);
+        assert_eq!(clone_state(&clone), before);
     }
 
     #[tokio::test]

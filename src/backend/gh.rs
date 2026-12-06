@@ -771,9 +771,10 @@ fn pr_head_ref(pr_number: u64) -> String {
 }
 
 /// Diffs a PR with git in `checkout`, fetching its base and head commits from
-/// `origin` only when the clone lacks them. Fetching without a destination
-/// ref writes nothing but `FETCH_HEAD`, so the clone's branches, index and
-/// working tree are left as they were.
+/// `origin` only when the clone lacks them. Fetching with an empty `--refmap`
+/// and no destination ref writes nothing but `FETCH_HEAD` (without it, git
+/// maps fetched refs through the configured `remote.origin.fetch` refspecs),
+/// so the clone's branches, index and working tree are left as they were.
 async fn diff_pr_in_checkout(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
@@ -790,7 +791,14 @@ async fn diff_pr_in_checkout(
         run_git_command(
             tx,
             checkout,
-            &["fetch", "--no-tags", "origin", &commits.base, &pr_head],
+            &[
+                "fetch",
+                "--no-tags",
+                "--refmap=",
+                "origin",
+                &commits.base,
+                &pr_head,
+            ],
             "Fetching PR Commits",
             None,
         )

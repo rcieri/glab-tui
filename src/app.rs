@@ -4783,6 +4783,9 @@ pub struct App {
     pub milestone_progress_cache: std::collections::HashMap<u64, (usize, usize)>,
     pub terminal_scroll: usize,
     pub dashboard: crate::dashboard::DashboardState,
+    /// The moment the Dashboard's cards and queue tables count from, moved
+    /// on by `advance_dashboard_clock` once a minute.
+    pub dashboard_clock: crate::domain::dashboard::Now,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
     pub environment_deployments: Option<EnvironmentDeployments>,
@@ -4955,6 +4958,7 @@ impl App {
             milestone_progress_cache: std::collections::HashMap::new(),
             terminal_scroll: 0,
             dashboard: crate::dashboard::DashboardState::default(),
+            dashboard_clock: crate::domain::dashboard::Now::current(config.dashboard.idle_days()),
             branches: ListTab::default(),
             environments: ListTab::default(),
             environment_deployments: None,

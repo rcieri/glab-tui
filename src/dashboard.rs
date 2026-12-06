@@ -38,6 +38,10 @@
 //!   `Loading` or `TabFetches::failure_reason` (which `dashboard_card_shows_failure`
 //!   suppresses duplicate toasts for) and `App::dashboard_count_cut`
 //!   (`StateFilter` or `FetchLimit` at `Backend::max_listed_rows`).
+//! * **Clock:** `App::dashboard_now()` reads `App::dashboard_clock`, which
+//!   `advance_dashboard_clock` moves on from `Event::Tick` once the minute
+//!   or the local date changed, so the cards and the queue tables count from
+//!   one moment.
 //! * **Queue tables:** `Enter` on an MR/PR or Issues queue row calls
 //!   `App::open_queue_table`, setting `DashboardState::queue_table`
 //!   (`QueueTable::Mrs` / `Issues`) and switching to that tab while keeping
@@ -539,10 +543,37 @@ impl DashboardState {
     }
 }
 
+/// Whole minutes since the epoch: the dashboard clock moves on when they
+/// change.
+fn minute_of(instant: DateTime<Utc>) -> i64 {
+    instant.timestamp().div_euclid(60)
+}
+
 impl App {
-    /// The current moment, with the configured idle thresholds.
+    /// The dashboard clock, with the configured idle thresholds.
     pub fn dashboard_now(&self) -> Now {
-        Now::current(self.config.dashboard.idle_days())
+        Now {
+            idle: self.config.dashboard.idle_days(),
+            ..self.dashboard_clock
+        }
+    }
+
+    /// Moves the dashboard clock to the current moment once the minute or
+    /// the local date changed. Called on every tick.
+    pub fn advance_dashboard_clock(&mut self) {
+        self.advance_dashboard_clock_to(Now::current(self.config.dashboard.idle_days()));
+    }
+
+    /// Moves the dashboard clock to `current` once the minute or the local
+    /// date differs from the clock's. Returns whether it moved.
+    pub(crate) fn advance_dashboard_clock_to(&mut self, current: Now) -> bool {
+        let clock = self.dashboard_clock;
+        let moved =
+            current.today != clock.today || minute_of(current.instant) != minute_of(clock.instant);
+        if moved {
+            self.dashboard_clock = current;
+        }
+        moved
     }
 
     /// The tab the sidebar and the title show: the Dashboard while one of
@@ -1230,6 +1261,33 @@ mod tests {
         let state = DashboardState::default();
         state.grid_columns.set(2);
         state
+    }
+
+    #[test]
+    fn the_dashboard_clock_moves_on_with_the_minute_or_the_local_date() {
+        use chrono::{NaiveDate, TimeZone};
+        let at = |minute, second, day| Now {
+            instant: Utc
+                .with_ymd_and_hms(2026, 12, 6, 15, minute, second)
+                .unwrap(),
+            today: NaiveDate::from_ymd_opt(2026, 12, day).unwrap(),
+            idle: dashboard::IdleDays::default(),
+        };
+        let mut app = App::default();
+        app.dashboard_clock = at(37, 10, 6);
+
+        assert!(!app.advance_dashboard_clock_to(at(37, 59, 6)));
+        assert_eq!(app.dashboard_now().instant, at(37, 10, 6).instant);
+        assert!(app.advance_dashboard_clock_to(at(38, 0, 6)));
+        assert_eq!(app.dashboard_now().instant, at(38, 0, 6).instant);
+        assert!(
+            app.advance_dashboard_clock_to(at(38, 1, 7)),
+            "the local date changed within the minute"
+        );
+        assert_eq!(app.dashboard_now().today, at(38, 1, 7).today);
+
+        app.config.dashboard.issue_idle_days = 3;
+        assert_eq!(app.dashboard_now().idle.issues, 3);
     }
 
     #[test]

@@ -166,8 +166,6 @@ async fn ensure_commit(
     Ok(())
 }
 
-/// Whether `path` is one of the worktrees `git worktree list` reports for
-/// `checkout`.
 async fn is_worktree_of(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,

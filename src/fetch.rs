@@ -811,19 +811,24 @@ fn fetches_mr_state(client: &domain::client::GitlabClient, scope: &crate::scope:
     !client.is_github || scope.is_repository()
 }
 
-/// Puts the fetched approval and mergeability on `mr`. On GitHub a review
-/// requested again from the signed-in user is owed, whatever they reviewed
-/// before (`reopen_requested_review`).
+/// Puts the fetched approval, mergeability and head pipeline on `mr`. A
+/// head pipeline the state query did not report leaves the listed one. On
+/// GitHub a review requested again from the signed-in user is owed, whatever
+/// they reviewed before (`reopen_requested_review`).
 fn apply_mr_state(
     is_github: bool,
     mr: &mut domain::mr::MergeRequest,
-    (approval, mergeability): &(
+    (approval, mergeability, head_pipeline): &(
         Option<domain::mr_state::ApprovalState>,
         Option<domain::mr_state::MergeabilityState>,
+        Option<domain::pipelines::Pipeline>,
     ),
 ) {
     mr.approval = approval.clone();
     mr.mergeability = mergeability.clone();
+    if head_pipeline.is_some() {
+        mr.head_pipeline = head_pipeline.clone();
+    }
     if is_github {
         crate::backend::gh::reopen_requested_review(mr.approval.as_mut(), &mr.reviewers);
     }
@@ -1893,13 +1898,43 @@ mod tests {
     fn reviewed_by_octocat() -> (
         Option<ApprovalState>,
         Option<domain::mr_state::MergeabilityState>,
+        Option<domain::pipelines::Pipeline>,
     ) {
         let approval = ApprovalState {
             you_reviewed: true,
             current_user: Some("octocat".to_string()),
             ..ApprovalState::default()
         };
-        (Some(approval), None)
+        (Some(approval), None, None)
+    }
+
+    fn head_pipeline(id: u64) -> domain::pipelines::Pipeline {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "status": "failed",
+            "ref": "refs/merge-requests/1/head",
+            "updated_at": "2026-11-30T10:00:00Z",
+        }))
+        .expect("pipeline fixture")
+    }
+
+    #[test]
+    fn a_head_pipeline_from_the_state_query_lands_on_the_mr() {
+        let mut mr = mr_fixture(1, "author", None);
+
+        apply_mr_state(false, &mut mr, &(None, None, Some(head_pipeline(12345))));
+
+        assert_eq!(mr.head_pipeline.map(|p| p.id), Some(12345));
+    }
+
+    #[test]
+    fn a_state_without_a_head_pipeline_keeps_the_listed_one() {
+        let mut mr = mr_fixture(1, "author", None);
+        mr.head_pipeline = Some(head_pipeline(777));
+
+        apply_mr_state(true, &mut mr, &(None, None, None));
+
+        assert_eq!(mr.head_pipeline.map(|p| p.id), Some(777));
     }
 
     #[test]

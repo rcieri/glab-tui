@@ -47,7 +47,7 @@ Otherwise the line must be opened in a worktree of the PR branch, or definitions
 [[custom_keybindings.diff]]
 key = "o"
 name = "open in nvim (worktree)"
-command = "lazyworktree create --from-pr {{.PrNumber}} --update-on-existing --exec 'nvim +{{.LineNumber}} -- \"$GLAB_TUI_FILE_PATH\"'"
+command = "cd \"${GLAB_TUI_REPO_PATH:?}\" && lazyworktree create --from-pr {{.PrNumber}} --update-on-existing --exec 'nvim +{{.LineNumber}} -- \"$GLAB_TUI_FILE_PATH\"'"
 ```
 
 A built-in diff view key that opens the line in `$EDITOR`, and an opt-in action that checks the PR/MR head out into a worktree, are tracked in [#602](https://github.com/rcieri/glab-tui/issues/602). They are the documented alternative to go to definition inside glab-tui.

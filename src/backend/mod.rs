@@ -697,10 +697,11 @@ pub trait CiOps: Send + Sync {
         per_request: usize,
     ) -> Result<Vec<Pipeline>>;
 
-    /// Id of the newest pipeline built for `branch`, counting GitLab's
+    /// The newest pipeline built for `branch`, counting GitLab's
     /// merge-request pipelines (`refs/merge-requests/<iid>/head`) of the open
-    /// MR whose source branch it is. `Ok(None)` when no pipeline exists.
-    async fn find_branch_pipeline_id(&self, project: &str, branch: &str) -> Result<Option<u64>>;
+    /// MR whose source branch it is, as far as its listing reports it (no
+    /// actor, no duration). `Ok(None)` when no pipeline exists.
+    async fn find_branch_pipeline(&self, project: &str, branch: &str) -> Result<Option<Pipeline>>;
 
     async fn list_pipeline_jobs(
         &self,

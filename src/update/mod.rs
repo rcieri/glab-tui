@@ -63,6 +63,7 @@ mod tests {
     use crate::event::CommandOutcome;
     use crate::keybinding::KeyPress;
     use crate::tab_fetches::minutes;
+    use crate::ui::list_tab::ListNavigation;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     fn app_with_client() -> App {
@@ -1064,6 +1065,106 @@ mod tests {
         app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(80));
         assert!(app.job_trace.is_none());
+    }
+
+    fn failed(id: u64) -> crate::domain::pipelines::Job {
+        let mut job = job(id);
+        job.status = "failed".to_string();
+        job
+    }
+
+    #[test]
+    fn a_pipeline_with_failures_opens_on_its_first_failed_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(8, vec![job(80), failed(81), failed(82), job(83)]),
+        );
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(81));
+    }
+
+    #[test]
+    fn a_pipeline_without_failures_opens_on_its_first_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+
+        update(&mut app, Event::JobsTabFetched(8, jobs(&[80, 81])));
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(80));
+    }
+
+    #[test]
+    fn refreshing_the_shown_pipeline_does_not_move_the_cursor_to_a_failed_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(7, vec![failed(70), job(71)]),
+        );
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(71));
+    }
+
+    #[test]
+    fn opening_the_pipeline_already_listed_starts_the_tab_over_on_its_first_failed_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+
+        app.open_pipeline_in_jobs_tab(7);
+        update(
+            &mut app,
+            Event::JobsTabFetched(7, vec![job(70), failed(71)]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(71));
+        assert!(!app.jobs_opened_afresh);
+    }
+
+    #[test]
+    fn a_new_pipeline_opens_with_every_stage_unfolded() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.sync_list_views();
+        app.jobs.toggle_all_groups();
+
+        update(&mut app, Event::JobsTabFetched(8, jobs(&[80, 81])));
+
+        app.sync_list_views();
+        let listed: Vec<u64> = (0..2)
+            .filter_map(|row| {
+                app.jobs.select_visible_row(row);
+                app.selected_job().map(|job| job.id)
+            })
+            .collect();
+        assert_eq!(listed, [80, 81]);
+    }
+
+    #[test]
+    fn a_fetched_log_tail_is_kept_only_for_the_highlighted_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.fetching_job_tail = Some(71);
+        let tail = |job_id| Event::JobTailFetched {
+            job_id,
+            status: "running".to_string(),
+            result: Ok(Box::new(
+                crate::domain::job_trace::JobTrace::from_read(b"a\nb\n", false).tail(1),
+            )),
+        };
+
+        update(&mut app, tail(70));
+        assert!(app.job_tail.is_none(), "job 70 is not the highlighted one");
+        assert_eq!(app.fetching_job_tail, Some(71));
+
+        update(&mut app, tail(71));
+        let shown = app.job_tail.as_ref().expect("the highlighted job's tail");
+        assert_eq!(shown.job_id, 71);
+        assert_eq!(shown.outcome.as_ref().unwrap().total_lines, 2);
+        assert_eq!(app.fetching_job_tail, None);
     }
 
     #[test]

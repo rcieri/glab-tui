@@ -223,12 +223,27 @@ impl PipelineRetry {
     }
 }
 
-/// Retries every selected pipeline, or `pipe_id` when none is selected,
-/// showing them running until the refresh that follows.
+/// Retries every selected pipeline, or `pipe_id` when none is selected.
 fn spawn_pipeline_retry(
     app: &mut App,
     tx: &UnboundedSender<Event>,
     pipe_id: u64,
+    retry: PipelineRetry,
+    fx: &mut Effects,
+) {
+    let pipe_ids: Vec<u64> = if app.selected_pipelines.is_empty() {
+        vec![pipe_id]
+    } else {
+        app.selected_pipelines.drain().collect()
+    };
+    spawn_retry_of_pipelines(app, tx, pipe_ids, retry, fx);
+}
+
+/// Retries `pipe_ids`, showing them running until the refresh that follows.
+fn spawn_retry_of_pipelines(
+    app: &mut App,
+    tx: &UnboundedSender<Event>,
+    pipe_ids: Vec<u64>,
     retry: PipelineRetry,
     fx: &mut Effects,
 ) {
@@ -237,11 +252,7 @@ fn spawn_pipeline_retry(
     };
     let tab = app.active_tab;
     let tx = app.scoped_sender(tx.clone());
-    let pipe_ids: Vec<u64> = if app.selected_pipelines.is_empty() {
-        vec![pipe_id]
-    } else {
-        app.selected_pipelines.drain().collect()
-    };
+
     let projects: std::collections::HashMap<u64, String> = pipe_ids
         .iter()
         .map(|&id| (id, app.project_path_for_pipeline(id)))
@@ -2006,6 +2017,41 @@ pub fn handle_active_tab_key(
                     _ if app
                         .config
                         .keybindings
+                        .matches(Action::JobsRetryPipeline, key_event) =>
+                    {
+                        if let Some(pipe_id) = app.active_pipeline_id {
+                            spawn_retry_of_pipelines(
+                                app,
+                                tx,
+                                vec![pipe_id],
+                                PipelineRetry::Pipeline,
+                                fx,
+                            );
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsToggleStage, key_event) =>
+                    {
+                        if !app.is_github() {
+                            app.jobs.toggle_cursor_group();
+                            app.sync_list_views();
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsToggleAllStages, key_event) =>
+                    {
+                        if !app.is_github() {
+                            app.jobs.toggle_all_groups();
+                            app.sync_list_views();
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
                         .matches(Action::JobsStartJob, key_event) =>
                     {
                         // GitHub cannot start a manual job. The key is still
@@ -2174,6 +2220,9 @@ pub fn handle_active_tab_key(
                             app.job_trace_follow = !app.job_trace_follow;
                             if app.job_trace_follow {
                                 app.detail_scroll_to_bottom = true;
+                                if app.job_trace.is_none() && !app.job_trace_loading {
+                                    spawn_job_trace_fetch(app, tx, job_id, fx);
+                                }
                             }
                         }
                     }
@@ -2883,7 +2932,7 @@ pub fn handle_active_tab_key(
                     if app.active_tab == crate::app::Tab::Jobs {
                         app.close_job_trace();
                     }
-                } else if app.detail_visible {
+                } else if app.detail_visible && app.active_tab != crate::app::Tab::Jobs {
                     app.detail_visible = false;
                 } else if app.active_tab == crate::app::Tab::Jobs {
                     if app.job_trace.is_some() {
@@ -3634,7 +3683,7 @@ pub fn apply_opened_pipeline(
                 app.jobs.set_items(jobs);
                 app.tab_fetches.succeed(crate::app::Tab::Jobs);
                 app.open_pipeline_in_jobs_tab(pipeline_id);
-                app.jobs.reset_cursor();
+                app.open_jobs_on_first_failure();
                 app.detail_scroll = 0;
                 app.close_job_trace();
                 app.set_active_tab_keeping_preview(crate::app::Tab::Jobs);

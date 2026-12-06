@@ -139,6 +139,16 @@ pub enum Event {
     JobTraceFetched(u64, Result<crate::domain::job_trace::JobTrace, String>),
     /// What a followed job log gained since it was last read.
     JobTraceFollowed(u64, Result<crate::domain::job_trace::TraceUpdate, String>),
+    /// The newest pipeline of the checked-out branch, sent ahead of its jobs
+    /// for the Jobs tab's header.
+    BranchPipelineFetched(Box<crate::domain::pipelines::Pipeline>),
+    /// The last lines of a job's log, read for the Jobs pane's preview of
+    /// the job with that id, which had `status` when they were requested.
+    JobTailFetched {
+        job_id: u64,
+        status: String,
+        result: Result<Box<crate::domain::job_trace::LogTail>, String>,
+    },
     MilestoneUpdated,
     MilestoneClosed,
     MilestoneReopened,

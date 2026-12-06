@@ -770,10 +770,24 @@ impl GlabBackend {
 
     /// Newest pipeline built for `git_ref`. `glab ci list` orders by id,
     /// newest first, so the first row is the one wanted.
-    async fn find_latest_pipeline_id(&self, project: &str, git_ref: &str) -> Result<Option<u64>> {
+    async fn find_latest_pipeline(&self, project: &str, git_ref: &str) -> Result<Option<Pipeline>> {
         #[derive(Deserialize)]
         struct ListedPipeline {
             id: u64,
+            #[serde(default)]
+            status: String,
+            #[serde(default, rename = "ref")]
+            pipeline_ref: String,
+            #[serde(default)]
+            sha: String,
+            #[serde(default)]
+            source: Option<String>,
+            #[serde(default)]
+            created_at: Option<String>,
+            #[serde(default)]
+            updated_at: String,
+            #[serde(default)]
+            web_url: Option<String>,
         }
         let raw = self
             .cli
@@ -795,7 +809,23 @@ impl GlabBackend {
             .await?;
         let pipeline: Option<ListedPipeline> =
             first_listed(&raw).context("parsing `glab ci list` output")?;
-        Ok(pipeline.map(|p| p.id))
+        Ok(pipeline.map(|p| Pipeline {
+            id: p.id,
+            status: p.status,
+            r#ref: p.pipeline_ref,
+            updated_at: p.updated_at,
+            name: String::new(),
+            display_title: String::new(),
+            event: p.source.clone().unwrap_or_default(),
+            head_sha: p.sha,
+            actor_login: String::new(),
+            duration_seconds: None,
+            created_at: p.created_at,
+            source: p.source,
+            project_path: project.to_string(),
+            web_url: p.web_url,
+            commit: None,
+        }))
     }
 
     async fn find_open_mr_iid(&self, project: &str, source_branch: &str) -> Result<Option<u64>> {
@@ -2424,19 +2454,22 @@ impl CiOps for GlabBackend {
         }
     }
 
-    async fn find_branch_pipeline_id(&self, project: &str, branch: &str) -> Result<Option<u64>> {
+    async fn find_branch_pipeline(&self, project: &str, branch: &str) -> Result<Option<Pipeline>> {
         let (branch_pipeline, mr_iid) = tokio::try_join!(
-            self.find_latest_pipeline_id(project, branch),
+            self.find_latest_pipeline(project, branch),
             self.find_open_mr_iid(project, branch),
         )?;
         let mr_pipeline = match mr_iid {
             Some(iid) => {
                 let mr_head_ref = format!("refs/merge-requests/{iid}/head");
-                self.find_latest_pipeline_id(project, &mr_head_ref).await?
+                self.find_latest_pipeline(project, &mr_head_ref).await?
             }
             None => None,
         };
-        Ok(branch_pipeline.max(mr_pipeline))
+        Ok([branch_pipeline, mr_pipeline]
+            .into_iter()
+            .flatten()
+            .max_by_key(|pipeline| pipeline.id))
     }
 
     async fn list_pipeline_jobs(
@@ -2510,6 +2543,7 @@ impl CiOps for GlabBackend {
                     .filter(|file_type| file_type != "trace")
                     .collect(),
                 commit: j.commit,
+                steps: Vec::new(),
             })
             .collect();
         Ok(crate::domain::pipelines::process_pipeline_jobs(all_jobs))

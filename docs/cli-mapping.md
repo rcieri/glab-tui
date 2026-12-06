@@ -92,7 +92,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
 | Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
 | PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
-| Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId` | Single call. PR runs carry the head branch |
+| Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId,status,conclusion,headBranch,headSha,event,name,displayTitle,createdAt,startedAt,updatedAt,url` | Single call. PR runs carry the head branch |
 | List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |
 | Get job trace | `gh run view --job <id> --log -R <repo>` | N/A |
 | List milestone issues | `gh issue list --milestone <id> --state all --json ... -R <repo> --limit <N>` | Single call |

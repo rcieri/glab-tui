@@ -276,8 +276,11 @@ registry! {
     JobsEnterPipeline => ActionSpec::new(JOBS, "enter_pipeline", &["p"], "Switch to pipeline selector");
     JobsSelectJob => ActionSpec::new(JOBS, "select_job", &["Space"], "Check / uncheck job for bulk retry/cancel");
     JobsRetry => ActionSpec::new(JOBS, "retry", &["r"], "Retry selected job(s)");
+    JobsRetryPipeline => ActionSpec::new(JOBS, "retry_pipeline", &["R"], "Retry the whole pipeline these jobs belong to");
     JobsStartJob => ActionSpec::new(JOBS, "start_job", &["S"], "Start manual job").only(Support::GitLab);
     JobsSelectStage => ActionSpec::new(JOBS, "select_stage", &["s"], "Select all jobs in stage");
+    JobsToggleStage => ActionSpec::new(JOBS, "toggle_stage", &["z"], "Fold / unfold the stage of the selected job").only(Support::GitLab);
+    JobsToggleAllStages => ActionSpec::new(JOBS, "toggle_all_stages", &["Z"], "Fold every stage, or unfold them all when any is folded").only(Support::GitLab);
     JobsCancel => ActionSpec::new(JOBS, "cancel", &["c"], "Cancel selected job(s)").destructive();
     JobsDownloadArtifact => ActionSpec::new(JOBS, "download_artifact", &["d"], "Download job artifact");
     JobsOpenInBrowser => ActionSpec::new(JOBS, "open_in_browser", &["o"], "Open selected job in browser");
@@ -286,7 +289,7 @@ registry! {
     JobsToggleTraceWrap => ActionSpec::new(JOBS, "toggle_trace_wrap", &["w"], "Toggle trace word wrap / clipped view");
     JobsTraceSearch => ActionSpec::new(JOBS, "trace_search", &["/"], "Search within job trace");
     JobsClearTraceSearch => ActionSpec::new(JOBS, "clear_trace_search", &["Esc"], "Clear the job trace search");
-    JobsToggleTraceFollow => ActionSpec::new(JOBS, "toggle_trace_follow", &["f"], "Toggle trace auto-follow mode").only(Support::GitLab);
+    JobsToggleTraceFollow => ActionSpec::new(JOBS, "toggle_trace_follow", &["f", "F"], "Toggle trace auto-follow mode").only(Support::GitLab);
     JobsJumpToFailure => ActionSpec::new(JOBS, "jump_to_failure", &["E"], "Jump to the next failure line in the job trace");
     JobsCopyUrl => ActionSpec::new(JOBS, "copy_url", &["y"], "Copy job web URL");
     JobsCopyId => ActionSpec::new(JOBS, "copy_id", &["Y"], "Copy job ID");

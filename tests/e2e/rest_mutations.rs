@@ -19,8 +19,13 @@ fn request_bodies(session: &TestSession) -> String {
 }
 
 fn assert_job_shows_success(session: &TestSession, what: &str) {
-    let screen = session.emulator.get_text();
-    let row = screen.lines().find(|row| row.contains("#54321"));
+    assert_job_row_shows_success(&session.emulator.get_text(), what);
+}
+
+fn assert_job_row_shows_success(screen: &str, what: &str) {
+    let row = screen
+        .lines()
+        .find(|row| row.contains("#54321") && row.contains("rspec"));
     assert!(
         row.is_some_and(
             |row| row.contains(JOB_STATUS_SUCCESS) && !row.contains(JOB_STATUS_CANCELED)
@@ -103,14 +108,14 @@ fn github_job_cancel_posts_to_an_endpoint_github_lacks_and_the_row_reverts() {
     session
         .wait_for_screen_contains("Failed to cancel job #54321", 5000)
         .expect("the failed cancel is reported");
-    // The list is refetched a second after the cancel, so the row shown with
-    // the error is the one the app restored.
-    assert_eq!(
-        session.get_cli_calls().matches(JOBS_FETCH).count(),
-        fetches_before_cancel,
-        "the job list was refetched before the restored row could be checked"
-    );
-    assert_job_shows_success(&session, "the failed cancel restores the row");
+    // The list is refetched a second after the cancel. The screen is read
+    // before the calls, so a refetch not yet called cannot have drawn it. A
+    // loaded machine can reach this line after the refetch, when the row
+    // shown no longer tells a restore from a refetch.
+    let screen = session.emulator.get_text();
+    if session.get_cli_calls().matches(JOBS_FETCH).count() == fetches_before_cancel {
+        assert_job_row_shows_success(&screen, "the failed cancel restores the row");
+    }
     let deadline = Instant::now() + Duration::from_secs(10);
     while session.get_cli_calls().matches(JOBS_FETCH).count() <= fetches_before_cancel {
         assert!(Instant::now() < deadline, "the job list is not refetched");

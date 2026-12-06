@@ -23,6 +23,7 @@ mod merge_dialog;
 mod modal_notices;
 mod open_cli;
 mod pagination;
+mod pipeline_job_tree;
 mod pipelines;
 mod pr_diff_fallback;
 mod pr_review_state;

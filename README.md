@@ -808,10 +808,13 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 
 > Remappable via `[keybindings.jobs]` in `config.toml`.
 
+The preview beside the jobs shows the last 200 lines of the highlighted job's log once the highlight rests (not for a manual, skipped or queued job). A pipeline opens on its first failed job, and the line above the table names the pipeline, its trigger and how many jobs failed. GitLab lists jobs under their stage, GitHub lists the highlighted job's steps. `Enter` opens the whole log (`l` cycles tabs), and `S` starts a manual job (`p` is taken by the pipeline selector).
+
 | Key | Action | Config |
 |---|---|---|
 | `Enter` | Fetch and display job trace (toggle zoom when trace is open) | `view_trace` |
 | `r` | Retry selected job (or all checked jobs) | `retry` |
+| `R` | Retry the whole pipeline the jobs belong to | `retry_pipeline` |
 | `S` | Start manual (blocked) job. GitLab only: hidden on GitHub | `start_job` |
 | `c` | Cancel selected job (or all checked jobs), after a confirmation | `cancel` |
 | `d` | Download job artifact | `download_artifact` |
@@ -824,7 +827,9 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 | `p` | Switch to pipeline selector | `enter_pipeline` |
 | `s` | Select all jobs in the current stage | `select_stage` |
 | `w` | Toggle trace word wrap | `toggle_trace_wrap` |
-| `f` | Follow the trace of a running job: every 5 seconds, append what the log gained (GitLab asks only for the new bytes) | `toggle_trace_follow` |
+| `z` | Fold or unfold the stage of the selected job into its first job (GitLab; not while a search or sort reorders the rows) | `toggle_stage` |
+| `Z` | Fold every stage, or unfold them all when any is folded (GitLab) | `toggle_all_stages` |
+| `f` / `F` | Follow the trace of a running job: every 5 seconds, append what the log gained (GitLab asks only for the new bytes) | `toggle_trace_follow` |
 | `Space` | Check/uncheck job for bulk retry/cancel | `select_job` |
 | `Esc` | Clear the job trace search (before going back) | `clear_trace_search` |
 | `Esc` / `Backspace` | Go back (trace → jobs → pipelines) | `list.back` |

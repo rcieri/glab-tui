@@ -20,7 +20,7 @@ use crate::domain::mr::{
     NotePosition, ReviewState, ensure_complete_diff,
 };
 use crate::domain::notifications::{Notification, NotificationDetail};
-use crate::domain::pipelines::{CommitSummary, Job, Pipeline};
+use crate::domain::pipelines::{CommitSummary, Job, JobStep, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
@@ -3450,11 +3450,33 @@ impl CiOps for GhBackend {
 
     /// `gh run list` lists newest first. Pull-request runs carry the head
     /// branch too, so one query covers them.
-    async fn find_branch_pipeline_id(&self, project: &str, branch: &str) -> Result<Option<u64>> {
+    async fn find_branch_pipeline(&self, project: &str, branch: &str) -> Result<Option<Pipeline>> {
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct ListedRun {
-            #[serde(rename = "databaseId")]
-            id: u64,
+            database_id: u64,
+            #[serde(default)]
+            status: String,
+            #[serde(default)]
+            conclusion: Option<String>,
+            #[serde(default)]
+            head_branch: String,
+            #[serde(default)]
+            head_sha: String,
+            #[serde(default)]
+            event: String,
+            #[serde(default)]
+            name: String,
+            #[serde(default)]
+            display_title: String,
+            #[serde(default)]
+            created_at: Option<String>,
+            #[serde(default)]
+            started_at: Option<String>,
+            #[serde(default)]
+            updated_at: String,
+            #[serde(default)]
+            url: Option<String>,
         }
         let raw = self
             .cli
@@ -3469,14 +3491,33 @@ impl CiOps for GhBackend {
                     "--limit",
                     "1",
                     "--json",
-                    "databaseId",
+                    "databaseId,status,conclusion,headBranch,headSha,event,name,displayTitle,createdAt,startedAt,updatedAt,url",
                 ],
                 "Finding Branch Run",
             )
             .await?;
         let runs: Vec<ListedRun> =
             serde_json::from_str(raw.trim()).context("parsing `gh run list` output")?;
-        Ok(runs.first().map(|run| run.id))
+        Ok(runs.into_iter().next().map(|run| Pipeline {
+            id: run.database_id,
+            status: github_status(&run.status, run.conclusion.as_deref()),
+            r#ref: run.head_branch,
+            duration_seconds: run
+                .started_at
+                .as_deref()
+                .and_then(|started| chrono_duration(started, &run.updated_at)),
+            updated_at: run.updated_at,
+            name: run.name,
+            display_title: run.display_title,
+            source: Some(run.event.clone()),
+            event: run.event,
+            head_sha: run.head_sha,
+            actor_login: String::new(),
+            created_at: run.created_at,
+            project_path: project.to_string(),
+            web_url: run.url,
+            commit: None,
+        }))
     }
 
     async fn list_pipeline_jobs(
@@ -3527,27 +3568,32 @@ impl CiOps for GhBackend {
         #[derive(Deserialize)]
         struct GhStep {
             name: String,
+            #[serde(default)]
+            status: String,
             conclusion: Option<String>,
+            #[serde(default, rename = "startedAt")]
+            started_at: Option<String>,
+            #[serde(default, rename = "completedAt")]
+            completed_at: Option<String>,
         }
 
         let jobs: Vec<GhJob> = serde_json::from_str(&raw)?;
         let all_jobs: Vec<Job> = jobs
             .into_iter()
             .map(|j| {
-                let status = match j.status.as_str() {
-                    "completed" | "COMPLETED" => match j.conclusion.as_deref() {
-                        Some("success") | Some("SUCCESS") => "success",
-                        Some("failure") | Some("FAILURE") => "failed",
-                        Some("cancelled") | Some("CANCELLED") | Some("canceled")
-                        | Some("CANCELED") => "canceled",
-                        Some("skipped") | Some("SKIPPED") => "skipped",
-                        _ => "failed",
-                    },
-                    "in_progress" | "IN_PROGRESS" => "running",
-                    "queued" | "QUEUED" | "waiting" | "WAITING" => "pending",
-                    _ => "pending",
-                }
-                .to_string();
+                let status = github_status(&j.status, j.conclusion.as_deref());
+                let steps: Vec<JobStep> = j
+                    .steps
+                    .iter()
+                    .map(|step| JobStep {
+                        name: step.name.clone(),
+                        status: github_status(&step.status, step.conclusion.as_deref()),
+                        duration_seconds: match (&step.started_at, &step.completed_at) {
+                            (Some(start), Some(end)) => chrono_duration(start, end),
+                            _ => None,
+                        },
+                    })
+                    .collect();
                 let duration = match (&j.started_at, &j.completed_at) {
                     (Some(start), Some(end)) => chrono_duration(start, end),
                     _ => None,
@@ -3580,6 +3626,7 @@ impl CiOps for GhBackend {
                     failure_reason,
                     artifact_file_types: Vec::new(),
                     commit: None,
+                    steps,
                 }
             })
             .collect();
@@ -4738,6 +4785,25 @@ fn github_milestone_url(project: &str, iid: u64) -> Result<String> {
         anyhow::bail!("project path required to open milestone in browser");
     }
     Ok(format!("https://github.com/{project}/milestone/{iid}"))
+}
+
+/// The status word glab-tui uses for a GitHub job or step, from the
+/// `status` and `conclusion` `gh run view --json jobs` reports.
+fn github_status(status: &str, conclusion: Option<&str>) -> String {
+    match status {
+        "completed" | "COMPLETED" => match conclusion {
+            Some("success") | Some("SUCCESS") => "success",
+            Some("failure") | Some("FAILURE") => "failed",
+            Some("cancelled") | Some("CANCELLED") | Some("canceled") | Some("CANCELED") => {
+                "canceled"
+            }
+            Some("skipped") | Some("SKIPPED") => "skipped",
+            _ => "failed",
+        },
+        "in_progress" | "IN_PROGRESS" => "running",
+        _ => "pending",
+    }
+    .to_string()
 }
 
 /// Why a failed GitHub job failed: its timeout, else the first failed step.

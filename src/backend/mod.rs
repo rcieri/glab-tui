@@ -638,7 +638,7 @@ pub trait ReviewOps: Send + Sync {
     async fn list_mr_notes(&self, project: &str, mr_iid: u64) -> Result<Vec<DiscussionNote>>;
     /// The head commit the viewer last reviewed and the current head commit.
     /// `None` when the viewer never reviewed it. On GitLab, which has no
-    /// review object, the viewer's latest note counts as the review.
+    /// review object, the viewer's latest note or approval counts as the review.
     async fn find_reviewed_range(&self, project: &str, iid: u64) -> Result<Option<ReviewedRange>>;
     /// The viewer's "Viewed" state of every file of a pull request. GitHub
     /// only: GitLab keeps it in browser storage, out of reach of the API.

@@ -2238,8 +2238,11 @@ fn parse_current_username(raw: &str) -> Result<Option<String>> {
     Ok(reply.data.current_user.map(|user| user.username))
 }
 
-/// GitLab has no review object, so the viewer's latest note stands for one:
-/// the reviewed commit is the head the MR had when that note was written.
+/// The system note GitLab writes for the approver when an MR is approved.
+const APPROVAL_NOTE_BODY: &str = "approved this merge request";
+
+/// GitLab has no review object, so the viewer's latest note or approval stands
+/// for one: the reviewed commit is the head the MR had when it was written.
 fn viewer_reviewed_range(
     viewer: &str,
     notes: &[DiscussionNote],
@@ -2248,7 +2251,10 @@ fn viewer_reviewed_range(
     use crate::utils::format::parse_rfc3339;
     let reviewed_at = notes
         .iter()
-        .filter(|note| !note.system && note.author.username.eq_ignore_ascii_case(viewer))
+        .filter(|note| {
+            note.author.username.eq_ignore_ascii_case(viewer)
+                && (!note.system || note.body == APPROVAL_NOTE_BODY)
+        })
         .filter_map(|note| parse_rfc3339(&note.created_at))
         .max()?;
     let dated: Vec<_> = versions
@@ -5129,6 +5135,27 @@ mod tests {
             viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
                 .map(|range| range.reviewed_sha),
             Some("aaaa".to_string())
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_counts_the_approval_of_the_viewer_as_a_review() {
+        let approval: DiscussionNote = serde_json::from_value(serde_json::json!({
+            "id": 2,
+            "body": APPROVAL_NOTE_BODY,
+            "author": { "username": "test-user" },
+            "created_at": "2026-07-02T10:00:00Z",
+            "system": true,
+        }))
+        .expect("valid note");
+        let notes = [
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+            approval,
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
+                .map(|range| range.reviewed_sha),
+            Some("bbbb".to_string())
         );
     }
 

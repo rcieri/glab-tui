@@ -223,6 +223,21 @@ if [[ "$*" == "api graphql"*"markFileAsViewed"* ]]; then
     exit 0
 fi
 
+# Resolving or reopening a review thread: the reply carries the thread in the
+# state the mutation left it in. The reply check refuses keys the mutation
+# does not select.
+if [[ "$*" == "api graphql"*"resolveReviewThread"* ]]; then
+    thread_id=$(grep -oE ' thread=[A-Za-z0-9_]+' <<<"$*" | head -1)
+    thread_id=${thread_id# thread=}
+    if [[ "$*" == *"unresolveReviewThread"* ]]; then
+        field=unresolveReviewThread is_resolved=false
+    else
+        field=resolveReviewThread is_resolved=true
+    fi
+    echo "{\"data\":{\"$field\":{\"thread\":{\"id\":\"$thread_id\",\"isResolved\":$is_resolved}}}}"
+    exit 0
+fi
+
 # Pull requests. MOCK_GH_PR_DIFF_ERROR makes `pr diff` fail the way GitHub
 # does: `too_large` for a diff over 20,000 lines, `not_found` otherwise.
 # MOCK_GH_BASE_OID / MOCK_GH_HEAD_OID answer the commit-id lookup.

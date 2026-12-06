@@ -545,11 +545,8 @@ pub fn handle_key(
                                     .iter()
                                     .find(|c| c.id == Some(comment_id))
                                     .cloned()
-                                    && let Some(actions) = crate::app::Selector::comment_actions(
-                                        &comment,
-                                        mr_iid,
-                                        app.is_github(),
-                                    )
+                                    && let Some(actions) =
+                                        crate::app::Selector::comment_actions(&comment, mr_iid)
                                 {
                                     app.open_selector(actions);
                                     return;
@@ -628,33 +625,22 @@ pub fn handle_key(
                                         ));
                                     }
                                     "Resolve Thread" | "Unresolve Thread" => {
-                                        let is_resolve = action_str == "Resolve Thread";
-                                        if let Some(client) = app.gitlab_client.clone() {
-                                            let project = app.project_path_for_open_mr(mr_iid);
-                                            let thread_id =
-                                                comment.discussion_id.clone().unwrap_or_default();
-                                            let status_desc = if is_resolve {
-                                                "Resolving"
-                                            } else {
-                                                "Unresolving"
-                                            };
-                                            let tx = tx.clone();
-                                            let _ = tx.send(Event::CommandStarted(format!(
-                                                "{status_desc} thread MR #{mr_iid}"
-                                            )));
-                                            handlers::diff_view::spawn_mr_review_task(
-                                                fx,
-                                                &tx,
-                                                async move {
-                                                    client
-                                                        .set_thread_resolved(
-                                                            &project, mr_iid, &thread_id,
-                                                            is_resolve,
-                                                        )
-                                                        .await
-                                                },
-                                            );
-                                        }
+                                        let request = handlers::diff_threads::ResolutionRequest {
+                                            project: app.project_path_for_open_mr(mr_iid),
+                                            mr_iid,
+                                            discussion_id: comment
+                                                .discussion_id
+                                                .clone()
+                                                .unwrap_or_default(),
+                                            resolution_id: comment
+                                                .resolution_id()
+                                                .unwrap_or_default()
+                                                .to_string(),
+                                            resolved: action_str == "Resolve Thread",
+                                        };
+                                        handlers::diff_threads::request_resolution(
+                                            app, request, tx, fx,
+                                        );
                                     }
                                     "Edit Comment" => {
                                         app.show_notice("Opening editor to edit comment...");

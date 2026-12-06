@@ -209,6 +209,13 @@ pub enum Event {
         job_id: u64,
         status: String,
     },
+    /// An optimistic thread resolve/reopen failed; put the thread back in its
+    /// prior state and report `error`.
+    ThreadResolutionFailed {
+        thread_id: String,
+        was_resolved: bool,
+        error: String,
+    },
     /// A background fetch result, tagged with the scope generation that was
     /// current when the fetch started. Built only by `ScopedSender`.
     Scoped(ScopeGeneration, Box<Event>),

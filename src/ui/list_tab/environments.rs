@@ -1,42 +1,15 @@
 use std::borrow::Cow;
 
 use ratatui::layout::{Alignment, Constraint};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::Span;
 use ratatui::widgets::Cell;
 
-use super::{CellContext, ColumnDef, Row};
+use super::{CellContext, ColumnDef, Row, badge_cell};
 use crate::backend::BackendKind;
 use crate::domain::deployments::Environment;
-use crate::ui::helpers::{badge_style_for, render_fuzzy_cell};
+use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::sanitize_untrusted;
-
-/// `value` as the pill `badge_style_for` gives `label`, or plain text for
-/// a value it has no pill for.
-fn badge_cell(label: &str, value: &str, ctx: &CellContext) -> Cell<'static> {
-    let row_bg = ctx.row_style.bg.unwrap_or(Color::Reset);
-    let (fg, bg, is_bold, text) = badge_style_for(
-        label,
-        value,
-        ctx.is_highlighted,
-        row_bg,
-        ctx.theme,
-        ctx.icons,
-    );
-    let mut style = ctx.row_style.fg(fg).bg(bg.unwrap_or(row_bg));
-    if is_bold {
-        style = style.add_modifier(Modifier::BOLD);
-    }
-    render_fuzzy_cell(
-        &text.unwrap_or_else(|| value.to_string()),
-        ctx.query,
-        ctx.is_highlighted,
-        false,
-        style,
-        Alignment::Left,
-        ctx.theme,
-    )
-}
 
 impl Row for Environment {
     type Key = u64;
@@ -115,8 +88,13 @@ impl ColumnDef for EnvironmentColumn {
                 Alignment::Left,
                 ctx.theme,
             ),
-            Self::State => badge_cell("State", &row.state, ctx),
-            Self::DeploymentStatus => badge_cell("Deploy Status", &self.text(row, ctx.kind), ctx),
+            Self::State => badge_cell("State", &row.state, Alignment::Left, ctx),
+            Self::DeploymentStatus => badge_cell(
+                "Deploy Status",
+                &self.text(row, ctx.kind),
+                Alignment::Left,
+                ctx,
+            ),
         }
     }
 

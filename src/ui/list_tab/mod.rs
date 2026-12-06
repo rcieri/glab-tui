@@ -12,6 +12,7 @@ pub mod environments;
 pub mod jobs;
 pub mod releases;
 pub mod runners;
+pub mod todos;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -19,13 +20,13 @@ use std::hash::Hash;
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Row as TableRow, Table, TableState};
 
 use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};
-use crate::ui::helpers::sort_header_label;
+use crate::ui::helpers::{badge_style_for, render_fuzzy_cell, sort_header_label};
 
 /// A row with a natural key that survives refreshes, sorts and filters.
 pub trait Row {
@@ -54,6 +55,38 @@ pub struct CellContext<'a> {
     pub is_highlighted: bool,
     /// The style of the whole row: the highlight style on the cursor row.
     pub row_style: Style,
+}
+
+/// `value` as the pill `badge_style_for` gives `label`, or plain text for
+/// a value it has no pill for, on the row's style.
+pub(super) fn badge_cell(
+    label: &str,
+    value: &str,
+    alignment: Alignment,
+    ctx: &CellContext,
+) -> Cell<'static> {
+    let row_bg = ctx.row_style.bg.unwrap_or(Color::Reset);
+    let (fg, bg, is_bold, text) = badge_style_for(
+        label,
+        value,
+        ctx.is_highlighted,
+        row_bg,
+        ctx.theme,
+        ctx.icons,
+    );
+    let mut style = ctx.row_style.fg(fg).bg(bg.unwrap_or(row_bg));
+    if is_bold {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    render_fuzzy_cell(
+        &text.unwrap_or_else(|| value.to_string()),
+        ctx.query,
+        ctx.is_highlighted,
+        false,
+        style,
+        alignment,
+        ctx.theme,
+    )
 }
 
 /// Values a column filter offers and matches for a cell showing `text`; an

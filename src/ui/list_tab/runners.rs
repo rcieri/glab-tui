@@ -4,10 +4,10 @@ use ratatui::layout::{Alignment, Constraint};
 use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Cell;
 
-use super::{CellContext, ColumnDef, Row, SortKey, cell_filter_values};
+use super::{CellContext, ColumnDef, Row, SortKey, badge_cell, cell_filter_values};
 use crate::backend::BackendKind;
 use crate::domain::runners::Runner;
-use crate::ui::helpers::{badge_style_for, render_fuzzy_cell};
+use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::truncate;
 
 const DESCRIPTION_MAX_CHARS: usize = 100;
@@ -126,23 +126,12 @@ impl ColumnDef for RunnerColumn {
                 Style::default().fg(theme.text_normal),
                 Alignment::Left,
             ),
-            Self::Status => {
-                let status = row.status_kind().label();
-                let row_bg = ctx.row_style.bg.unwrap_or(theme.bg);
-                let (fg, badge_bg, is_bold, pill) = badge_style_for(
-                    self.label(),
-                    status,
-                    ctx.is_highlighted,
-                    row_bg,
-                    theme,
-                    ctx.icons,
-                );
-                let mut style = Style::default().fg(fg).bg(badge_bg.unwrap_or(row_bg));
-                if is_bold {
-                    style = style.add_modifier(Modifier::BOLD);
-                }
-                fuzzy(pill.as_deref().unwrap_or(status), style, Alignment::Center)
-            }
+            Self::Status => badge_cell(
+                self.label(),
+                row.status_kind().label(),
+                Alignment::Center,
+                ctx,
+            ),
             Self::Active => {
                 let active_text = crate::app::runner_active_display(row.active);
                 let (active_text, active_style) = if row.active {

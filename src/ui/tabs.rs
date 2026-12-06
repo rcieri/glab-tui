@@ -1971,7 +1971,7 @@ pub(crate) fn render_tab_todos(
     let header_style = ctx.header_style();
     let theme = &ctx.theme;
     let icons = ctx.icons;
-    if app.todos.items.is_empty() {
+    if app.todos.items().is_empty() {
         let entity_label = if ctx.kind.is_github() {
             "notifications"
         } else {
@@ -2010,168 +2010,20 @@ pub(crate) fn render_tab_todos(
         );
     } else {
         let kind = ctx.kind;
-        let mut filtered_todos = App::filtered_todos_list(
-            &app.todos.items,
-            &app.search_query,
-            &app.enabled_columns,
-            app.group_ascending
-                .get(&Tab::Todos)
-                .copied()
-                .unwrap_or(true),
-            app.group_by_column.get(&Tab::Todos).unwrap_or(&None),
-            kind,
+        app.todos.render(
+            f,
+            content_area,
+            TableContext {
+                kind,
+                block: main_block,
+                header_style,
+                highlight_style: ctx.highlight_style(),
+                theme,
+                icons,
+                query: &app.search_query,
+                is_checked: Some(&|todo| app.selected_todos.contains(&todo.id)),
+            },
         );
-        App::apply_column_filters(
-            &mut filtered_todos,
-            &app.column_filters,
-            Tab::Todos,
-            |n, col| App::todo_filter_values(n, col, kind),
-        );
-        let permutation = app.column_permutation(Tab::Todos);
-        let shown = app.shown_columns(Tab::Todos);
-        let rows = filtered_todos.iter().enumerate().map(|(idx, n)| {
-            let is_row_highlighted = app.todos.state.selected() == Some(idx);
-            let is_checked = app.selected_todos.contains(&n.id);
-            let row_bg = if is_row_highlighted {
-                theme.highlight_bg
-            } else {
-                ratatui::style::Color::Reset
-            };
-            let badge_cell = |label: &str, value: &str| {
-                let (fg, bg, is_bold, text) = super::helpers::badge_style_for(
-                    label,
-                    value,
-                    is_row_highlighted,
-                    row_bg,
-                    theme,
-                    icons,
-                );
-                let mut style = Style::default().fg(fg).bg(bg.unwrap_or(row_bg));
-                if is_bold {
-                    style = style.add_modifier(Modifier::BOLD);
-                }
-                super::helpers::render_fuzzy_cell(
-                    &text.unwrap_or_else(|| value.to_string()),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    style,
-                    Alignment::Center,
-                    &ctx.theme,
-                )
-            };
-
-            let mut row_cells = vec![Cell::from(ratatui::text::Span::styled(
-                " ",
-                if is_checked {
-                    Style::default().bg(theme.checked_bg)
-                } else {
-                    Style::default()
-                },
-            ))];
-            if shown.contains("State") {
-                row_cells.push(badge_cell("State", &n.state));
-            }
-            if shown.contains("Project") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &n.project_path,
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_muted),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Type") {
-                row_cells.push(badge_cell("Type", n.type_label(kind)));
-            }
-            if shown.contains("ID") {
-                let reference = n.reference(kind).unwrap_or_else(|| "—".to_string());
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &reference,
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.blue),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Title") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&n.title, 80),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Updated") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &time_ago(&n.updated_at),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.yellow),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            let row_style = if is_row_highlighted {
-                Style::default().bg(theme.highlight_bg)
-            } else {
-                Style::default()
-            };
-            let row_cells = crate::column_order::permute_after(row_cells, 1, &permutation);
-            Row::new(row_cells).style(row_style).height(1)
-        });
-
-        let mut header_cells = vec![Cell::from("")];
-        let mut widths = vec![Constraint::Length(1)];
-
-        let sort = app.sort_for(Tab::Todos);
-        let header_line = |name: &str| Line::from(sort_header_label(name, sort, icons));
-        let header = |name: &str| Cell::from(header_line(name));
-
-        if shown.contains("State") {
-            header_cells.push(Cell::from(
-                header_line("State").alignment(Alignment::Center),
-            ));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("Project") {
-            header_cells.push(header("Project"));
-            widths.push(Constraint::Length(24));
-        }
-        if shown.contains("Type") {
-            header_cells.push(Cell::from(header_line("Type").alignment(Alignment::Center)));
-            widths.push(Constraint::Length(14));
-        }
-        if shown.contains("ID") {
-            header_cells.push(header("ID"));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("Title") {
-            header_cells.push(header("Title"));
-            widths.push(Constraint::Fill(1));
-        }
-        if shown.contains("Updated") {
-            header_cells.push(header("Updated"));
-            widths.push(Constraint::Length(16));
-        }
-        let header_cells = crate::column_order::permute_after(header_cells, 1, &permutation);
-        let widths = crate::column_order::permute_after(widths, 1, &permutation);
-
-        let table = Table::new(rows, widths)
-            .header(Row::new(header_cells).style(header_style).height(1))
-            .block(main_block)
-            .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", icons.highlight_arrow));
-
-        f.render_stateful_widget(table, content_area, &mut app.todos.state);
 
         let preview_block = Block::default()
             .borders(Borders::ALL)
@@ -2182,28 +2034,24 @@ pub(crate) fn render_tab_todos(
                     .add_modifier(Modifier::BOLD),
             )
             .border_style(Style::default().fg(theme.border));
-        if let Some(selected) = app.todos.state.selected() {
-            if let Some(n) = filtered_todos.get(selected) {
-                let doc = crate::entity_editor::build_todo_document(
-                    n,
-                    kind,
-                    app.failed_todo_details.get(&n.id).map(String::as_str),
-                );
-                let max_detail_scroll = super::inspector::render_entity_inspector(
-                    f,
-                    ctx,
-                    &doc,
-                    detail_rect,
-                    super::inspector::InspectorMode::ReadOnly {
-                        scroll: app.detail_scroll,
-                        title_suffix: "",
-                    },
-                    &app.label_colors,
-                );
-                settle_detail_scroll(app, max_detail_scroll);
-            } else {
-                f.render_widget(Paragraph::new("").block(preview_block), detail_rect);
-            }
+        if let Some(n) = app.todos.cursor_row() {
+            let doc = crate::entity_editor::build_todo_document(
+                n,
+                kind,
+                app.failed_todo_details.get(&n.id).map(String::as_str),
+            );
+            let max_detail_scroll = super::inspector::render_entity_inspector(
+                f,
+                ctx,
+                &doc,
+                detail_rect,
+                super::inspector::InspectorMode::ReadOnly {
+                    scroll: app.detail_scroll,
+                    title_suffix: "",
+                },
+                &app.label_colors,
+            );
+            settle_detail_scroll(app, max_detail_scroll);
         } else {
             f.render_widget(
                 Paragraph::new("Select an item to view preview...")
@@ -3948,10 +3796,11 @@ mod tests {
                         );
                     }
                     Tab::Todos => {
-                        app.todos.items = vec![crate::domain::notifications::Notification {
-                            title: CELL.to_string(),
-                            ..Default::default()
-                        }];
+                        app.todos
+                            .set_items(vec![crate::domain::notifications::Notification {
+                                title: CELL.to_string(),
+                                ..Default::default()
+                            }]);
                     }
                     Tab::Milestones => {
                         app.milestones.items = vec![crate::domain::milestones::Milestone {

@@ -1,0 +1,421 @@
+//! The Keys tab: the signed-in account's SSH and GPG keys on one screen, in
+//! two sections.
+//!
+//! * The tab is account scoped. `Tab::listing_capability` takes no flag, so it
+//!   is listed in every scope, and the header names `user@host`
+//!   (`KeysTabState::identity`) where other tabs name the repository.
+//! * `Event::KeysFetched` carries everything one refresh read
+//!   (`GitlabClient::fetch_account_keys`) and `App::apply_account_keys` sets
+//!   both lists, the local keys and the account. A section the host failed to
+//!   list keeps its rows and records its error for the section to show.
+//!   `spawn_refresh_all_tabs` leaves the tab out, so nothing is read until it
+//!   is opened.
+//! * `KeysTabState::section` is the section the keys act on: the row cursor
+//!   (`App::list_navigation_mut`), the preview, delete, copy and `a`. `J` and
+//!   `K` flip it (`KeysSection::flip`).
+//! * `a` offers `App::local_key_choices` in a selector (`SelectorPurpose::LocalKey`):
+//!   `~/.ssh/*.pub` in the SSH section, the local keyring in the GPG one. An
+//!   SSH choice asks for its title next, prefilled from the key comment
+//!   (`TextInputAction::KeyTitle`), a GPG one is added at once. `A` reads the
+//!   clipboard (`Event::ClipboardKeyRead`) and takes whichever kind it holds.
+//!   Both end in `GitlabClient::add_key`, which passes key material to the CLI
+//!   by file path only.
+//! * Delete is `Action::KeysDelete`, a destructive row, so its dialog
+//!   (`ConfirmAction::DeleteKey`) always shows the fingerprint.
+//! * The Local line under the tables is `domain::keys::ssh_local_notes` and
+//!   `gpg_local_notes`: what each local key is on the server, or that it is
+//!   missing.
+//!
+//! Rendering is `ui::keys`, key handling `handlers::keys`. E2E tests:
+//! `tests/e2e/keys.rs`.
+
+use ratatui::layout::{Position, Rect};
+
+use crate::app::{App, Tab};
+use crate::domain::keys::{
+    AccountIdentity, AccountKeys, KeyTarget, LocalGpgKey, LocalSshKey, abbreviate_ssh_fingerprint,
+};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum KeysSection {
+    #[default]
+    Ssh,
+    Gpg,
+}
+
+impl KeysSection {
+    pub fn flip(self) -> Self {
+        match self {
+            Self::Ssh => Self::Gpg,
+            Self::Gpg => Self::Ssh,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Ssh => "SSH keys",
+            Self::Gpg => "GPG keys",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct KeysTabState {
+    pub section: KeysSection,
+    pub identity: Option<AccountIdentity>,
+    pub local_ssh: Vec<LocalSshKey>,
+    pub local_gpg: Vec<LocalGpgKey>,
+    pub ssh_error: Option<String>,
+    pub gpg_error: Option<String>,
+    /// Where the last draw put each section's table, header row first, for
+    /// the mouse handler.
+    pub ssh_rect: Rect,
+    pub gpg_rect: Rect,
+}
+
+/// A key of this machine `a` offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalKeyChoice {
+    /// The selector row.
+    pub label: String,
+    pub key: LocalKey,
+    /// The title of the server key with the same fingerprint, when there is
+    /// one: adding it again would fail.
+    pub on_server_as: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalKey {
+    Ssh(LocalSshKey),
+    Gpg(LocalGpgKey),
+}
+
+impl App {
+    pub fn apply_account_keys(&mut self, keys: AccountKeys) {
+        self.tab_fetches.succeed(Tab::Keys);
+        self.keys.identity = keys.identity;
+        self.keys.local_ssh = keys.local_ssh;
+        self.keys.local_gpg = keys.local_gpg;
+        match keys.ssh {
+            Ok(listed) => {
+                self.ssh_keys.set_items(listed);
+                self.keys.ssh_error = None;
+            }
+            Err(error) => {
+                self.show_cli_error(format!("Failed to fetch SSH keys: {error}"));
+                self.keys.ssh_error = Some(error);
+            }
+        }
+        match keys.gpg {
+            Ok(listed) => {
+                self.gpg_keys.set_items(listed);
+                self.keys.gpg_error = None;
+            }
+            Err(error) => {
+                self.show_cli_error(format!("Failed to fetch GPG keys: {error}"));
+                self.keys.gpg_error = Some(error);
+            }
+        }
+        self.update_filter_selection();
+    }
+
+    /// Moves the cursor to the row of a Keys table drawn at `row`, `col`, and
+    /// makes that table's section the active one. False when the click is
+    /// on neither table.
+    pub fn click_keys_row(&mut self, row: u16, col: u16) -> bool {
+        let position = Position::new(col, row);
+        for (section, rect) in [
+            (KeysSection::Ssh, self.keys.ssh_rect),
+            (KeysSection::Gpg, self.keys.gpg_rect),
+        ] {
+            if rect.contains(position) && row > rect.y {
+                self.keys.section = section;
+                self.click_active_table_row(usize::from(row - rect.y - 1));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The server key under the cursor of the active section.
+    pub fn selected_key_target(&self) -> Option<KeyTarget> {
+        match self.keys.section {
+            KeysSection::Ssh => self
+                .ssh_keys
+                .cursor_row()
+                .map(|key| KeyTarget::Ssh(Box::new(key.clone()))),
+            KeysSection::Gpg => self
+                .gpg_keys
+                .cursor_row()
+                .map(|key| KeyTarget::Gpg(Box::new(key.clone()))),
+        }
+    }
+
+    pub fn local_key_choices(&self) -> Vec<LocalKeyChoice> {
+        match self.keys.section {
+            KeysSection::Ssh => self
+                .keys
+                .local_ssh
+                .iter()
+                .map(|key| {
+                    let on_server_as = key
+                        .on_server(self.ssh_keys.items())
+                        .map(|listed| listed.title.clone());
+                    let suffix = on_server_as
+                        .as_deref()
+                        .map(|title| format!("  (on the server as {title})"))
+                        .unwrap_or_default();
+                    LocalKeyChoice {
+                        label: format!(
+                            "{}  {}  {}{suffix}",
+                            key.file_name,
+                            key.key_type,
+                            abbreviate_ssh_fingerprint(&key.fingerprint)
+                        ),
+                        key: LocalKey::Ssh(key.clone()),
+                        on_server_as,
+                    }
+                })
+                .collect(),
+            KeysSection::Gpg => self
+                .keys
+                .local_gpg
+                .iter()
+                .map(|key| {
+                    let on_server = key.is_on_server(self.gpg_keys.items());
+                    let emails = key.emails.join(", ");
+                    LocalKeyChoice {
+                        label: format!(
+                            "{}  {emails}{}",
+                            key.key_id,
+                            if on_server { "  (on the server)" } else { "" }
+                        ),
+                        key: LocalKey::Gpg(key.clone()),
+                        on_server_as: on_server.then(|| key.key_id.clone()),
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::TextInputAction;
+    use crate::domain::keys::{
+        KeyAddition, KeyMaterial, parse_github_gpg_keys, parse_gitlab_ssh_keys,
+    };
+    use crate::effect::Effects;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    const WORK_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHzlhNEe/cI2qV2NKWnq5nIFBBz+8uVIw4vA1EFys22L work-laptop";
+    const NEW_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIImL2q9YoKLUuF7pHajCMw+pLEL9ZPWqFwxWs0pDJNuq rc@example.com";
+
+    fn account_keys() -> AccountKeys {
+        let ssh = serde_json::json!([
+            {"id": 1, "title": "work-laptop", "key": WORK_KEY},
+            {"id": 2, "title": "other", "key": WORK_KEY.replace("IHzl", "IPv9")}
+        ])
+        .to_string();
+        let gpg = r#"[{"key_id": "3AA5C34371567BD2", "emails": [], "revoked": false}]"#;
+        AccountKeys {
+            identity: Some(AccountIdentity {
+                host: "gitlab.com".into(),
+                user: "rc".into(),
+            }),
+            ssh: Ok(parse_gitlab_ssh_keys(&ssh).unwrap()),
+            gpg: Ok(parse_github_gpg_keys(gpg, chrono::Utc::now()).unwrap()),
+            local_ssh: vec![
+                LocalSshKey::from_file(std::path::Path::new("/h/.ssh/id_work.pub"), WORK_KEY)
+                    .unwrap(),
+                LocalSshKey::from_file(std::path::Path::new("/h/.ssh/id_new.pub"), NEW_KEY)
+                    .unwrap(),
+            ],
+            local_gpg: vec![LocalGpgKey {
+                key_id: "3AA5C34371567BD2".into(),
+                fingerprint: "AAAABBBBCCCCDDDDEEEE3AA5C34371567BD2".into(),
+                emails: vec!["rc@example.com".into()],
+            }],
+        }
+    }
+
+    fn keys_app() -> App {
+        let mut app = App::default();
+        app.active_tab = Tab::Keys;
+        app.apply_account_keys(account_keys());
+        app
+    }
+
+    fn press(app: &mut App, key: char) {
+        let modifiers = if key.is_uppercase() {
+            KeyModifiers::SHIFT
+        } else {
+            KeyModifiers::NONE
+        };
+        crate::handlers::tabs::tests::dispatch(app, &KeyEvent::new(KeyCode::Char(key), modifiers));
+    }
+
+    #[tokio::test]
+    async fn j_and_k_jump_between_the_sections_and_the_cursor_follows() {
+        let mut app = keys_app();
+        assert_eq!(app.keys.section, KeysSection::Ssh);
+
+        press(&mut app, 'J');
+        assert_eq!(app.keys.section, KeysSection::Gpg);
+        press(&mut app, 'K');
+        assert_eq!(app.keys.section, KeysSection::Ssh);
+        press(&mut app, 'j');
+
+        assert_eq!(app.ssh_keys.cursor_row().map(|key| key.id), Some(2));
+        assert_eq!(
+            app.gpg_keys.cursor_row().map(|key| key.id.as_str()),
+            Some("3AA5C34371567BD2")
+        );
+    }
+
+    #[tokio::test]
+    async fn clicking_a_row_of_either_table_selects_it_and_its_section() {
+        let mut app = keys_app();
+        app.keys.ssh_rect = Rect::new(0, 3, 80, 3);
+        app.keys.gpg_rect = Rect::new(0, 7, 80, 2);
+
+        assert!(app.click_keys_row(5, 10));
+        assert_eq!(app.ssh_keys.cursor_row().map(|key| key.id), Some(2));
+        assert!(app.click_keys_row(8, 10));
+        assert_eq!(app.keys.section, KeysSection::Gpg);
+        assert!(!app.click_keys_row(6, 10));
+        assert!(!app.click_keys_row(3, 10));
+    }
+
+    #[tokio::test]
+    async fn a_failed_section_keeps_its_rows_and_records_its_error() {
+        let mut app = keys_app();
+        let mut refresh = account_keys();
+        refresh.ssh = Err("HTTP 403".to_string());
+
+        app.apply_account_keys(refresh);
+
+        assert_eq!(app.ssh_keys.items().len(), 2);
+        assert_eq!(app.keys.ssh_error.as_deref(), Some("HTTP 403"));
+        assert_eq!(app.keys.gpg_error, None);
+    }
+
+    #[tokio::test]
+    async fn header_names_user_and_host_only_while_the_keys_tab_is_shown() {
+        let mut app = keys_app();
+        assert_eq!(app.header_context(), "rc@gitlab.com");
+
+        app.active_tab = Tab::Issues;
+
+        assert_eq!(app.header_context(), app.scope_label());
+    }
+
+    #[tokio::test]
+    async fn local_choices_mark_the_keys_the_account_already_has() {
+        let mut app = keys_app();
+
+        let ssh: Vec<(String, Option<String>)> = app
+            .local_key_choices()
+            .into_iter()
+            .map(|choice| (choice.label, choice.on_server_as))
+            .collect();
+        app.keys.section = KeysSection::Gpg;
+        let gpg: Vec<Option<String>> = app
+            .local_key_choices()
+            .into_iter()
+            .map(|choice| choice.on_server_as)
+            .collect();
+
+        assert_eq!(
+            ssh,
+            [
+                (
+                    "id_work.pub  ed25519  SHA256:Lh3yz…wvj0  (on the server as work-laptop)"
+                        .to_string(),
+                    Some("work-laptop".to_string())
+                ),
+                ("id_new.pub  ed25519  SHA256:4TRKA…AwN4".to_string(), None),
+            ]
+        );
+        assert_eq!(gpg, [Some("3AA5C34371567BD2".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn pasted_ssh_key_asks_for_a_title_prefilled_from_its_comment() {
+        let mut app = keys_app();
+        let mut fx = Effects::default();
+        let tx = app.tx.clone();
+
+        crate::handlers::keys::apply_clipboard_key(
+            &mut app,
+            KeyMaterial::detect(NEW_KEY),
+            &tx,
+            &mut fx,
+        );
+
+        let input = app.text_input().expect("a title is asked for");
+        assert_eq!(input.value(), "rc@example.com");
+        assert!(matches!(
+            &input.action,
+            TextInputAction::KeyTitle(KeyAddition::Pasted { .. })
+        ));
+        assert!(fx.into_vec().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pasted_ssh_key_the_account_has_is_refused_without_asking_for_a_title() {
+        let mut app = keys_app();
+        let mut fx = Effects::default();
+        let tx = app.tx.clone();
+
+        crate::handlers::keys::apply_clipboard_key(
+            &mut app,
+            KeyMaterial::detect(WORK_KEY),
+            &tx,
+            &mut fx,
+        );
+
+        assert!(app.text_input().is_none());
+        assert_eq!(
+            app.toast_notice().map(|notice| notice.text()),
+            Some("That key is already on the account (work-laptop)")
+        );
+    }
+
+    #[tokio::test]
+    async fn clipboard_that_is_no_public_key_raises_why() {
+        let mut app = keys_app();
+        let mut fx = Effects::default();
+        let tx = app.tx.clone();
+
+        crate::handlers::keys::apply_clipboard_key(
+            &mut app,
+            KeyMaterial::detect("-----BEGIN OPENSSH PRIVATE KEY-----"),
+            &tx,
+            &mut fx,
+        );
+
+        assert_eq!(
+            app.toast_notice().map(|notice| notice.text()),
+            Some(
+                "Cannot add the clipboard key: the clipboard holds a private key, not a public one"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_opens_a_destructive_dialog_for_the_highlighted_key() {
+        let mut app = keys_app();
+
+        press(&mut app, 'j');
+        press(&mut app, 'd');
+
+        let dialog = app.submit_dialog().expect("the delete asks first");
+        assert!(dialog.action.is_destructive());
+        assert!(matches!(
+            &dialog.action,
+            crate::app::ConfirmAction::DeleteKey(KeyTarget::Ssh(key)) if key.title == "other"
+        ));
+    }
+}

@@ -10,8 +10,8 @@
 //! * `open_url` runs `git web--browse` (logged, no timeout or rate-limit slot).
 //! * `open_with_cli` has the CLI open a page itself, with the backend's web
 //!   flag (`-w` for glab, `--web` for gh).
-//! * `CliRunner::git()` builds the runner for `git`; each backend holds one in
-//!   its `cli` field.
+//! * `CliRunner::git()` and `CliRunner::gpg()` build the runners for `git` and
+//!   `gpg`; each backend holds one in its `cli` field.
 
 use anyhow::Result;
 use tokio::process::Command;
@@ -46,6 +46,14 @@ impl CliRunner {
     pub(crate) fn git(&self) -> Self {
         Self {
             program: Program::Git,
+            tx: self.tx.clone(),
+        }
+    }
+
+    /// The same Terminal tab, running the local `gpg`.
+    pub(crate) fn gpg(&self) -> Self {
+        Self {
+            program: Program::Gpg,
             tx: self.tx.clone(),
         }
     }
@@ -99,9 +107,9 @@ impl CliRunner {
         .await
     }
 
-    /// Local `git` reads reach no API, so they take no rate-limit slot.
+    /// Local `git` and `gpg` calls reach no API, so they take no rate-limit slot.
     fn is_api_client(&self) -> bool {
-        self.program != Program::Git
+        matches!(self.program, Program::Glab | Program::Gh)
     }
 
     async fn run_once(
@@ -240,8 +248,8 @@ impl CliRunner {
     }
 
     /// `<subcommand> [-R <project>] <web flag>`, logged under `label`. The web
-    /// flag is `-w` for glab and `--web` for gh; the git runner has none and
-    /// fails. An empty `project` leaves out `-R`.
+    /// flag is `-w` for glab and `--web` for gh; the git and gpg runners have
+    /// none and fail. An empty `project` leaves out `-R`.
     pub(crate) async fn open_with_cli(
         &self,
         subcommand: &[&str],
@@ -252,6 +260,7 @@ impl CliRunner {
             Program::Glab => "-w",
             Program::Gh => "--web",
             Program::Git => anyhow::bail!("git has no page to open"),
+            Program::Gpg => anyhow::bail!("gpg has no page to open"),
         };
         let mut args = subcommand.to_vec();
         if !project.is_empty() {

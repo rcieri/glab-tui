@@ -700,6 +700,9 @@ fn run_submit_action(
                 ));
             });
         }
+        crate::app::ConfirmAction::DeleteKey(target) => {
+            crate::handlers::keys::delete_selected(app, target, &tx, fx);
+        }
         crate::app::ConfirmAction::RollbackDeployment {
             environment,
             deployment,

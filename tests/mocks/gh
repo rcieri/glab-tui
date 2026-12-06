@@ -268,6 +268,35 @@ if [[ "$1" == "pr" && "$2" == "view" && " $* " == *" --web "* ]]; then
     exit 0
 fi
 
+# The account's keys. An add keeps the key file it was given, under
+# <log>.added.<kind>, so a test can check what was uploaded by path.
+if [[ "$1 $2" == "ssh-key add" || "$1 $2" == "gpg-key add" ]]; then
+    cp "$3" "$LOG_FILE.added.${1%-key}"
+    exit 0
+fi
+if [[ "$1 $2" == "ssh-key delete" || "$1 $2" == "gpg-key delete" ]]; then
+    exit 0
+fi
+if [[ "$*" == "api user" ]]; then
+    echo '{"login": "octocat", "html_url": "https://github.com/octocat"}'
+    exit 0
+fi
+if [[ "$*" == "api user/keys?per_page=100" ]]; then
+    cat "$FIXTURES_DIR/gh_ssh_keys.json"
+    exit 0
+fi
+if [[ "$*" == "api user/ssh_signing_keys?per_page=100" ]]; then
+    cat "$FIXTURES_DIR/gh_ssh_signing_keys.json"
+    exit 0
+fi
+if [[ "$*" == "api user/gpg_keys?per_page=100" ]]; then
+    cat "$FIXTURES_DIR/gh_gpg_keys.json"
+    exit 0
+fi
+if [[ "$*" == "api -X DELETE user/ssh_signing_keys/"* ]]; then
+    exit 0
+fi
+
 if [[ "$*" == *"api"* ]]; then
     if [[ "$*" == "api user "* ]]; then
         echo "test-user"

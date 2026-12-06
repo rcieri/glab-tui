@@ -5,6 +5,7 @@ pub(crate) mod form;
 mod helpers;
 pub(crate) mod inspector;
 pub mod job_trace;
+mod keys;
 pub mod layout;
 pub mod list_tab;
 pub(crate) mod modal;
@@ -473,7 +474,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            format!(" {} {} ", ctx.icons.separator, app.scope_label()),
+            format!(" {} {} ", ctx.icons.separator, app.header_context()),
             Style::default()
                 .fg(ctx.theme.text_normal)
                 .add_modifier(Modifier::BOLD),
@@ -703,6 +704,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 detail_rect,
                 main_block.clone(),
             ),
+            Tab::Keys => {
+                keys::render_tab_keys(f, ctx, app, content_area, detail_rect, main_block.clone())
+            }
             Tab::Terminal => tabs::render_tab_terminal(f, ctx, app, content_area),
             Tab::Dashboard => {
                 dashboard::render_tab_dashboard(f, ctx, app, content_area, main_block.clone());

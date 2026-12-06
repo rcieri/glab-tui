@@ -20,6 +20,7 @@ pub mod git_helpers;
 pub mod handlers;
 pub mod keybinding;
 pub mod keymap;
+pub mod keys_tab;
 pub mod notice;
 pub mod review_submit;
 pub mod scope;

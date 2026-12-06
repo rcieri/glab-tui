@@ -537,6 +537,17 @@
         "target.iid": "APIEntitiesTodo.target is a bare {type: object} (polymorphic Issue/MergeRequest/...): the spec cannot describe its fields",
         "target.description": "APIEntitiesTodo.target is a bare {type: object} (polymorphic Issue/MergeRequest/...): the spec cannot describe its fields"
       }
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/user",
+      "code": [
+        "GlabBackend::account_identity, parse_account_identity"
+      ],
+      "read": {
+        "username": {},
+        "web_url": {}
+      }
     }
   ],
   "graphql": {

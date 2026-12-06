@@ -5,6 +5,7 @@ mod cli_runner;
 pub mod gh;
 pub mod glab;
 mod local_git;
+pub(crate) mod local_keys;
 pub(crate) mod logged_command;
 pub mod rate_limit;
 pub mod subprocess;
@@ -16,6 +17,7 @@ use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JobTrace, TraceCursor, TraceUpdate};
+use crate::domain::keys::{AccountIdentity, GpgKey, LocalGpgKey, SshKey};
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::{DiscussionNote, MergeRequest};
 use crate::domain::notifications::{Notification, NotificationDetail};
@@ -264,6 +266,7 @@ pub trait Backend:
     + ReleaseOps
     + MilestoneOps
     + NotificationOps
+    + KeyOps
     + RepoOps
     + Send
     + Sync
@@ -833,6 +836,25 @@ pub trait NotificationOps: Send + Sync {
     /// `detail_api_path`. Only GitHub notifications need it: GitLab todos
     /// carry their body in the list.
     async fn get_notification_detail(&self, detail_api_path: &str) -> Result<NotificationDetail>;
+}
+
+/// The account's own SSH and GPG keys. None of it depends on the scope.
+#[async_trait]
+pub trait KeyOps: Send + Sync {
+    /// The host and login the CLI is signed in as.
+    async fn account_identity(&self) -> Result<AccountIdentity>;
+    async fn list_ssh_keys(&self) -> Result<Vec<SshKey>>;
+    async fn list_gpg_keys(&self) -> Result<Vec<GpgKey>>;
+    /// Adds the public key `key_file` holds. Key material goes by path, never
+    /// through the arguments.
+    async fn add_ssh_key(&self, key_file: &std::path::Path, title: &str) -> Result<()>;
+    async fn add_gpg_key(&self, key_file: &std::path::Path) -> Result<()>;
+    async fn delete_ssh_key(&self, key: &SshKey) -> Result<()>;
+    async fn delete_gpg_key(&self, key: &GpgKey) -> Result<()>;
+    /// The keys of the local GPG keyring, from `gpg --list-keys`.
+    async fn list_local_gpg_keys(&self) -> Result<Vec<LocalGpgKey>>;
+    /// The armored public key of the local key with `fingerprint`.
+    async fn export_local_gpg_key(&self, fingerprint: &str) -> Result<String>;
 }
 
 #[async_trait]

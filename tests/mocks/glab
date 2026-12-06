@@ -264,8 +264,6 @@ elif [[ "$*" == "securefile download "* ]]; then
 elif [[ "$*" == "job artifact "* ]]; then
     # The job's artifacts, saved under the job name (the last argument).
     echo "mock artifact" > "artifact-of-${@: -1}.txt"
-elif [[ "$*" == "todo list"* ]]; then
-    cat "$FIXTURES_DIR/todos.json"
 elif [[ "$*" == *"mr list"* && "$*" == *"--source-branch"* ]]; then
     cat "$FIXTURES_DIR/mrs.json"
 elif [[ "$*" == *"mr list"* ]]; then

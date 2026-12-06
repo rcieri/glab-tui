@@ -623,7 +623,7 @@ fn test_gitlab_mrs_tab_reads_the_head_pipeline_from_the_mr_state_query() {
 }
 
 #[test]
-fn test_gitlab_jobs_help_offers_start_job() {
+fn test_gitlab_jobs_help_offers_start_job_and_cancel() {
     let mut session = TestSession::new(false, 60, 100);
     open_jobs_tab(&mut session, false);
 
@@ -631,6 +631,42 @@ fn test_gitlab_jobs_help_offers_start_job() {
     session
         .wait_for_screen_contains("Start manual job", 3000)
         .expect("start job is offered on GitLab");
+    session
+        .wait_for_screen_contains("Cancel selected job(s)", 3000)
+        .expect("cancel is offered on GitLab");
+}
+
+/// GitHub cancels only whole runs, so the help does not offer the job cancel
+/// key there, and pressing it asks nothing and calls nothing.
+#[test]
+fn test_github_jobs_tab_does_not_offer_cancel() {
+    let mut session = TestSession::new(true, 60, 100);
+    let calls_before = open_jobs_tab(&mut session, true);
+
+    session.send_input(b"?");
+    session
+        .wait_for_screen_contains("Select all jobs in stage", 3000)
+        .expect("the Jobs help is shown");
+    assert!(
+        !session
+            .emulator
+            .get_text()
+            .contains("Cancel selected job(s)"),
+        "cancel is not offered on GitHub"
+    );
+
+    session.send_input(b"\x1b");
+    session
+        .wait_for_screen_without("Select all jobs in stage", 3000)
+        .expect("the help closes");
+    session.press_keys(b"c");
+    session.settle(500);
+    assert!(
+        !session.emulator.get_text().contains("Cancel Job"),
+        "c opens no confirmation on GitHub"
+    );
+    let calls = session.get_cli_calls()[calls_before..].to_string();
+    assert!(!calls.contains("cancel"), "nothing is cancelled:\n{calls}");
 }
 
 /// The Terminal tab's log is narrowed by the standard search bar and emptied

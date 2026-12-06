@@ -43,6 +43,26 @@ pub fn toggle(app: &mut App, pipeline_id: u64) {
     );
 }
 
+/// Stops the GitLab watches when a repository switch moved the working
+/// directory's remote from `previous_host` to `host`, since their polls
+/// would reach `host` from then on.
+pub fn stop_watches_after_host_change(
+    app: &mut App,
+    previous_host: Option<&str>,
+    host: Option<&str>,
+) {
+    if previous_host == host {
+        return;
+    }
+    let labels = app.pipeline_watches.stop_gitlab_watches();
+    if !labels.is_empty() {
+        app.raise_error_toast(format!(
+            "Stopped watching {}: this repository is on another host",
+            labels.join(", ")
+        ));
+    }
+}
+
 /// Starts the polls of the watched pipelines that are due.
 pub fn spawn_due_polls(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     let interval = app.config.watch_interval();
@@ -118,10 +138,10 @@ mod tests {
     use crate::effect::Effect;
     use crate::pipeline_watch::PollNumber;
 
-    fn client() -> crate::domain::client::GitlabClient {
+    fn client(is_github: bool) -> crate::domain::client::GitlabClient {
         crate::domain::client::GitlabClient {
-            is_github: false,
-            backend: crate::backend::create_backend(false),
+            is_github,
+            backend: crate::backend::create_backend(is_github),
             tx: None,
             page_size: 30,
             api_per_page: 30,
@@ -143,7 +163,7 @@ mod tests {
 
     fn app_listing(pipelines: Vec<Pipeline>) -> App {
         let mut app = App::default();
-        app.gitlab_client = Some(client());
+        app.gitlab_client = Some(client(false));
         app.active_tab = Tab::Pipelines;
         app.pipelines.items = pipelines;
         app
@@ -320,5 +340,46 @@ mod tests {
             Some("Stopped watching Pipeline #7 on main: HTTP 404")
         );
         assert!(!app.pipeline_watches.is_watched(7));
+    }
+
+    fn watch_on_each_host(app: &mut App) {
+        toggle(app, 7);
+        app.gitlab_client = Some(client(true));
+        toggle(app, 8);
+    }
+
+    #[test]
+    fn a_repository_switch_to_another_host_stops_the_gitlab_watches_only() {
+        let mut app = app_listing(vec![pipeline(7, "running"), pipeline(8, "running")]);
+        watch_on_each_host(&mut app);
+
+        stop_watches_after_host_change(
+            &mut app,
+            Some("gitlab.one.example"),
+            Some("gitlab.two.example"),
+        );
+
+        assert!(!app.pipeline_watches.is_watched(7));
+        assert!(app.pipeline_watches.is_watched(8));
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some("Stopped watching Pipeline #7 on main: this repository is on another host")
+        );
+    }
+
+    #[test]
+    fn a_repository_switch_on_the_same_host_keeps_every_watch() {
+        let mut app = app_listing(vec![pipeline(7, "running"), pipeline(8, "running")]);
+        watch_on_each_host(&mut app);
+
+        stop_watches_after_host_change(
+            &mut app,
+            Some("gitlab.one.example"),
+            Some("gitlab.one.example"),
+        );
+
+        assert!(app.pipeline_watches.is_watched(7));
+        assert!(app.pipeline_watches.is_watched(8));
+        assert!(app.toast_notice().is_none());
     }
 }

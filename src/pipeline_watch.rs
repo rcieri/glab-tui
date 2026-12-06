@@ -7,8 +7,13 @@
 //! drops a reply whose number its watch no longer waits for, so a poll of a
 //! watch that was stopped and started again cannot end the new watch's poll.
 //! Each watch keeps the client and project it was started with and keeps
-//! polling after a repository or group switch, so its replies travel on the
-//! raw event sender, never through a `ScopedSender`.
+//! polling after a group switch, and after a repository switch that stays
+//! on the same host, so its replies travel on the raw event sender, never
+//! through a `ScopedSender`. `glab api` takes its host from the working
+//! directory's remote, so a repository switch to another host stops every
+//! GitLab watch (`stop_gitlab_watches`) instead of letting its polls reach
+//! that host. `gh api` does not read the working directory's host, so
+//! GitHub watches carry on.
 
 use crate::domain::client::GitlabClient;
 use crate::domain::dashboard::PipelineOutcome;
@@ -116,6 +121,17 @@ impl PipelineWatches {
         self.watches
             .remove(&pipeline_id)
             .map(|watch| watch.target.label)
+    }
+
+    /// Stops every GitLab watch. Returns their labels, sorted.
+    pub fn stop_gitlab_watches(&mut self) -> Vec<String> {
+        let mut labels: Vec<String> = self
+            .watches
+            .extract_if(|_, watch| !watch.target.client.is_github)
+            .map(|(_, watch)| watch.target.label)
+            .collect();
+        labels.sort();
+        labels
     }
 
     /// Starts the polls due at `now`: of each watch with no poll in flight

@@ -311,6 +311,7 @@ pub fn handle_key(
                             }
 
                             if crate::utils::cache::is_git_repo(&target_path_str) {
+                                let previous_host = crate::git_helpers::remote_host("origin");
                                 if std::env::set_current_dir(&target_path).is_ok() {
                                     crate::utils::cache::add_recent_repo(&target_path_str);
                                     app.config = crate::config::Config::load();
@@ -365,6 +366,11 @@ pub fn handle_key(
                                     if !app.has_rows(app.active_tab) {
                                         app.tab_fetches.start(app.active_tab);
                                     }
+                                    handlers::pipeline_watch::stop_watches_after_host_change(
+                                        app,
+                                        previous_host.as_deref(),
+                                        crate::git_helpers::remote_host("origin").as_deref(),
+                                    );
                                     handlers::scope::spawn_client_for_scope(app, tx, fx);
                                 } else {
                                     app.show_error(format!(

@@ -233,6 +233,7 @@ registry! {
     IssuesSelectionToggle => ActionSpec::new(ISSUES, "selection_toggle", &["v"], "Toggle select mode (paint selection while navigating)");
     IssuesSelectAll => ActionSpec::new(ISSUES, "select_all", &["Ctrl+a"], "Select all filtered issues (in select mode)");
     IssuesDrillIntoScope => ActionSpec::new(ISSUES, "drill_into_scope", &["G"], "Narrow a group scope to the selected issue's project");
+    IssuesToggleLock => ActionSpec::new(ISSUES, "toggle_lock", &["L"], "Lock or unlock the conversation of the selected Issue");
     IssuesJumpRelatedMrs => ActionSpec::new(ISSUES, "jump_related_mrs", &["M"], "Jump to related {merge_request}s");
 
     MrsCreateMr => ActionSpec::new(MRS, "create_mr", &["n"], "Create new {merge_request}");
@@ -254,6 +255,7 @@ registry! {
     MrsDrillIntoScope => ActionSpec::new(MRS, "drill_into_scope", &["G"], "Narrow a group scope to the selected {mr}'s project");
     MrsCopyReference => ActionSpec::new(MRS, "copy_reference", &["y"], "Copy selected {mr} as Markdown link");
     MrsViewStack => ActionSpec::new(MRS, "view_stack", &["Y"], "Browse the stack of the selected stacked PR").only(Support::GitHub);
+    MrsToggleLock => ActionSpec::new(MRS, "toggle_lock", &["L"], "Lock or unlock the conversation of the selected {mr}");
     MrsJumpLinkedIssues => ActionSpec::new(MRS, "jump_linked_issues", &["I"], "Jump to linked Issues");
 
     PipelinesTriggerPipeline => ActionSpec::new(PIPELINES, "trigger_pipeline", &["p"], "Trigger a new pipeline from the current branch");

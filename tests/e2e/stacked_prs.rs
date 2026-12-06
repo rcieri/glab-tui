@@ -60,9 +60,9 @@ fn wait_for_calls(session: &mut TestSession, pattern: &str, count: usize) {
 /// Ctrl+r, then wait until the PR list has been fetched again and every
 /// follow-up of that fetch had its chance to run.
 fn refresh_prs(session: &mut TestSession) {
-    let listed = calls_matching(session, "pr list").len();
+    let listed = calls_matching(session, "pr list --json").len();
     session.send_input(b"\x12");
-    wait_for_calls(session, "pr list", listed + 1);
+    wait_for_calls(session, "pr list --json", listed + 1);
     session.settle(FOLLOW_UP_WINDOW_MS);
 }
 
@@ -151,7 +151,7 @@ fn visible_stack_column_costs_one_batch_query_per_list_fetch() {
 
     assert_eq!(
         batch_stack_calls(&session),
-        calls_matching(&session, "pr list").len()
+        calls_matching(&session, "pr list --json").len()
     );
     assert_eq!(
         calls_matching(&session, "entries(first"),

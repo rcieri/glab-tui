@@ -75,6 +75,10 @@ pub struct Issue {
     /// Cache of the related-MRs/PRs fetch.
     #[serde(default)]
     pub related_mrs: Option<RelatedMrsState>,
+    /// Whether the conversation is locked: GitLab's `discussion_locked`.
+    /// `None` while unknown, never "unlocked".
+    #[serde(default, alias = "discussion_locked")]
+    pub is_locked: Option<bool>,
 }
 
 impl Issue {
@@ -198,6 +202,7 @@ mod tests {
     #[test]
     fn test_related_mrs_serialized_and_deserialized() {
         let issue = Issue {
+            is_locked: None,
             iid: 7,
             title: "x".into(),
             state: "opened".into(),
@@ -230,5 +235,27 @@ mod tests {
 
         let round_trip: Issue = serde_json::from_str(&serialized).unwrap();
         assert_eq!(round_trip, issue);
+    }
+
+    #[test]
+    fn gitlab_discussion_locked_reads_as_the_lock_state() {
+        let issue = |extra: &str| -> Issue {
+            serde_json::from_str(&format!(
+                r#"{{"iid": 1, "title": "t", "state": "opened", "updated_at": "2026-07-03T00:00:00Z",
+                    "created_at": null, "closed_at": null, "author": {{"username": "a"}},
+                    "milestone": null, "description": null {extra}}}"#
+            ))
+            .unwrap()
+        };
+
+        assert_eq!(
+            issue(r#", "discussion_locked": true"#).is_locked,
+            Some(true)
+        );
+        assert_eq!(
+            issue(r#", "discussion_locked": false"#).is_locked,
+            Some(false)
+        );
+        assert_eq!(issue("").is_locked, None);
     }
 }

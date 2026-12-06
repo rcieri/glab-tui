@@ -850,6 +850,7 @@ fn submit_dialog_icon<'a>(action: &crate::app::ConfirmAction, icons: &'a Icons) 
         | ConfirmAction::BulkMergeMrs(_) => &icons.action_merge,
         ConfirmAction::RevokeMr(_) | ConfirmAction::SubmitReview(_) => &icons.action_review,
         ConfirmAction::RebaseMr(_) => &icons.merge_rebase,
+        ConfirmAction::LockThread(..) | ConfirmAction::UnlockThread(..) => &icons.lock,
         ConfirmAction::MarkAllTodosRead => &icons.tab_todo,
         ConfirmAction::CancelPipeline(_) | ConfirmAction::CancelJobs { .. } => {
             &icons.status_canceled

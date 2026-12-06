@@ -110,6 +110,16 @@ branches_json() {
     fi
 }
 
+# Prints the fixture on stdin, with the item TEST_GLAB_LOCKED_IID marked as
+# a locked discussion.
+mark_locked() {
+    if [[ -n "$TEST_GLAB_LOCKED_IID" ]]; then
+        sed "s/\"iid\": $TEST_GLAB_LOCKED_IID,/& \"discussion_locked\": true,/"
+    else
+        cat
+    fi
+}
+
 # Match arguments to determine response
 if [[ "$*" == *"api"* ]]; then
     if [[ "$2" == "graphql" && "$*" == *"runners(first"* ]]; then
@@ -257,14 +267,14 @@ elif [[ "$*" == *"mr list"* ]]; then
     if [[ " $* " == *" --page 1 "* && -n "$TEST_GLAB_MR_SQUASH" ]]; then
         sed 's/"squash": false/"squash": true/' "$FIXTURES_DIR/mrs.json"
     elif [[ " $* " == *" --page 1 "* ]]; then
-        cat "$FIXTURES_DIR/mrs.json"
+        mark_locked < "$FIXTURES_DIR/mrs.json"
     else
         echo "[]"
     fi
 elif [[ "$*" == *"issue list"* ]]; then
     # TEST_GLAB_ISSUES names another fixture, for tests that need other issues.
     if [[ " $* " == *" --page 1 "* ]]; then
-        cat "$FIXTURES_DIR/${TEST_GLAB_ISSUES:-custom_command_issues.json}"
+        mark_locked < "$FIXTURES_DIR/${TEST_GLAB_ISSUES:-custom_command_issues.json}"
     else
         echo "[]"
     fi
@@ -295,6 +305,7 @@ elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* 
         || "$*" == "ci cancel pipeline "* || "$*" == "release delete "* \
         || "$*" == "runner update "* || "$*" == "mr merge "* \
         || "$*" == "issue update "* || "$*" == "mr update "* \
+        || "$*" == "issue note "* || "$*" == "mr note create "* \
         || "$*" == "milestone edit "* || "$*" == "milestone delete "* ]]; then
     # Mutations whose output glab-tui does not read.
     :

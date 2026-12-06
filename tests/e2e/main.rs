@@ -35,6 +35,7 @@ mod secondary_tabs;
 mod stacked_prs;
 mod state_filter;
 mod tabs;
+mod thread_lock;
 mod todos;
 mod unhandled_calls;
 mod viewed_files;

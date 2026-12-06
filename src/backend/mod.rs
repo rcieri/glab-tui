@@ -24,6 +24,7 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
+use crate::domain::thread_lock::LockChange;
 use crate::event::Event;
 use crate::scope::Scope;
 use anyhow::Result;
@@ -306,6 +307,8 @@ pub trait IssueOps: Send + Sync {
 
     async fn close_issue(&self, project: &str, iid: u64) -> Result<()>;
     async fn reopen_issue(&self, project: &str, iid: u64) -> Result<()>;
+    /// Locks or unlocks the issue's conversation.
+    async fn set_issue_lock(&self, project: &str, iid: u64, change: &LockChange) -> Result<()>;
     async fn delete_issue(&self, project: &str, iid: u64) -> Result<()>;
     /// Fetch MRs/PRs that close or otherwise reference an issue. Returns the
     /// closing relationship (GitLab `closed_by`, GitHub
@@ -449,6 +452,8 @@ pub trait MrOps: Send + Sync {
     async fn get_mr_diff(&self, project: &str, iid: u64) -> Result<String>;
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn reopen_mr(&self, project: &str, iid: u64) -> Result<()>;
+    /// Locks or unlocks the MR/PR's conversation.
+    async fn set_mr_lock(&self, project: &str, iid: u64, change: &LockChange) -> Result<()>;
     async fn delete_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn approve_mr(&self, project: &str, iid: u64) -> Result<()>;
     /// Revoke your own approval. GitLab only — see the GhBackend impl.

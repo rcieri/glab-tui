@@ -584,7 +584,7 @@ pub(crate) fn build_field_list_items(
                     "Tags" => icons.tag.as_str(),
                     "Author" | "Assignees" | "Reviewers" | "Deployer" => icons.user.as_str(),
                     "Default" => icons.radio_on.as_str(),
-                    "Protected" => icons.lock.as_str(),
+                    "Protected" | "Locked" => icons.lock.as_str(),
                     "Can Push" => icons.check_on.as_str(),
                     "URL" => icons.link.as_str(),
                     "Milestone" => icons.label_milestone.as_str(),
@@ -1978,6 +1978,7 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         let closed = crate::domain::issues::Issue {
             iid: 34,
@@ -1997,6 +1998,7 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         let content = InspectorContent::MilestoneRelated {
             description: "Release 1.0".to_string(),

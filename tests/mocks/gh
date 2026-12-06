@@ -82,6 +82,17 @@ if [[ "$*" == *"run view"* ]] && [[ "$*" == *"--log"* ]]; then
     exit 0
 fi
 
+# The numbers `issue list` and `pr list` find under `--search is:locked`:
+# the comma separated TEST_GH_LOCKED_NUMBERS.
+if [[ "$*" == "issue list --search is:locked "* || "$*" == "pr list --search is:locked "* ]]; then
+    numbers=()
+    for number in ${TEST_GH_LOCKED_NUMBERS//,/ }; do
+        numbers+=("{\"number\":$number}")
+    done
+    (IFS=,; echo "[${numbers[*]}]")
+    exit 0
+fi
+
 # `pr list --state merged` serves only merged PRs, so a test can tell a list
 # refetched for that state from one that was not.
 if [[ "$*" == "pr list"* && " $* " == *" --state merged "* ]]; then
@@ -109,7 +120,9 @@ elif [[ "$*" == "auth status"* ]]; then
         exit 1
     fi
     exit 0
-elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* ]]; then
+elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* \
+        || "$*" == "issue lock "* || "$*" == "issue unlock "* || "$*" == "issue comment "* \
+        || "$*" == "pr lock "* || "$*" == "pr unlock "* || "$*" == "pr comment "* ]]; then
     # Mutations whose output glab-tui does not read.
     exit 0
 fi

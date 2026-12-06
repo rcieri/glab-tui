@@ -93,8 +93,9 @@ command = "cd {{.RepoPath}} && git fetch --quiet origin {{.Sha}} && git --no-pag
 
 # --- Every tab ----------------------------------------------------------------
 
-# `g` is the built-in jump-to-ID key, so lazygit goes on `L`.
+# `g` is the built-in jump-to-ID key and `L` locks a conversation, so lazygit
+# goes on `Alt+g`.
 [[custom_keybindings.universal]]
-key = "L"
+key = "Alt+g"
 name = "lazygit"
 command = "cd {{.RepoPath}} && lazygit"

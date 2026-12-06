@@ -149,6 +149,12 @@ pub trait ColumnDef: Copy + Eq + 'static {
         true
     }
 
+    /// The text is an age relative to the current time ("5 mins ago"), so
+    /// it changes while the rows stay the same.
+    fn shows_age(self) -> bool {
+        false
+    }
+
     /// Values the column filter offers and matches; an empty cell offers none.
     fn filter_values(self, row: &Self::Row, kind: BackendKind) -> Vec<String> {
         cell_filter_values(self.text(row, kind))
@@ -191,10 +197,12 @@ struct ViewSpec {
     column_order: Option<Vec<String>>,
     column_filters: HashMap<String, HashSet<String>>,
     sort: Option<(String, bool)>,
+    /// What `age_texts` returned when the view was built.
+    ages: Vec<String>,
 }
 
 impl ViewSpec {
-    fn from_inputs(inputs: ViewInputs) -> Self {
+    fn from_inputs(inputs: ViewInputs, ages: Vec<String>) -> Self {
         Self {
             kind: inputs.kind,
             query: inputs.query.to_string(),
@@ -202,6 +210,7 @@ impl ViewSpec {
             column_order: inputs.column_order.map(<[String]>::to_vec),
             column_filters: inputs.column_filters.cloned().unwrap_or_default(),
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
+            ages,
         }
     }
 
@@ -295,12 +304,18 @@ impl<C: ColumnDef> ListTab<C> {
         true
     }
 
-    /// Rebuild the view if the rows or `inputs` changed since the last build.
+    /// Rebuild the view if the rows, `inputs` or an age the view reads
+    /// changed since the last build.
     pub fn refresh(&mut self, inputs: ViewInputs) {
-        if self.spec.as_ref().is_some_and(|spec| spec.matches(inputs)) {
+        let ages = age_texts::<C>(&self.items, inputs);
+        if self
+            .spec
+            .as_ref()
+            .is_some_and(|spec| spec.matches(inputs) && spec.ages == ages)
+        {
             return;
         }
-        let spec = ViewSpec::from_inputs(inputs);
+        let spec = ViewSpec::from_inputs(inputs, ages);
         self.view = build_view::<C>(&self.items, &spec);
         self.spec = Some(spec);
         self.settle_cursor();
@@ -465,6 +480,35 @@ pub struct TableContext<'a, R = ()> {
     pub icons: &'a Icons,
     pub query: &'a str,
     pub is_checked: Option<&'a dyn Fn(&R) -> bool>,
+}
+
+/// The text of every `shows_age` column of every row, when a search, a
+/// filter or a sort can read it; empty otherwise.
+fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> {
+    let reads_text = !inputs.query.trim().is_empty()
+        || inputs
+            .column_filters
+            .is_some_and(|filters| filters.values().any(|selected| !selected.is_empty()))
+        || inputs.sort.is_some();
+    if !reads_text {
+        return Vec::new();
+    }
+    let columns: Vec<C> = C::ALL
+        .iter()
+        .copied()
+        .filter(|col| col.shows_age() && col.is_available_on(inputs.kind))
+        .collect();
+    if columns.is_empty() {
+        return Vec::new();
+    }
+    items
+        .iter()
+        .flat_map(|row| {
+            columns
+                .iter()
+                .map(|col| col.text(row, inputs.kind).into_owned())
+        })
+        .collect()
 }
 
 fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
@@ -645,6 +689,55 @@ mod tests {
     use super::releases::ReleaseColumn;
     use super::*;
     use crate::domain::branches::Branch;
+
+    #[test]
+    fn a_changed_age_rebuilds_a_view_that_reads_it() {
+        let mut list: ListTab<BranchColumn> = ListTab::default();
+        let rows: Vec<Branch> = serde_json::from_value(serde_json::json!([
+            {"name": "main", "default": true, "protected": true, "web_url": "",
+             "commit_date": "2020-01-01T00:00:00Z"}
+        ]))
+        .expect("branch fixture");
+        list.set_items(rows);
+        let inputs = ViewInputs {
+            kind: BackendKind::GitLab,
+            query: "main",
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            sort: None,
+        };
+        list.refresh(inputs);
+        assert_eq!(list.view, [0]);
+
+        list.view.clear();
+        list.refresh(inputs);
+        assert!(list.view.is_empty(), "unchanged ages keep the built view");
+
+        list.spec.as_mut().expect("built").ages = vec!["just now".to_string()];
+        list.refresh(inputs);
+        assert_eq!(list.view, [0], "a changed age rebuilds the view");
+    }
+
+    #[test]
+    fn a_view_reading_no_text_records_no_ages() {
+        let mut list: ListTab<BranchColumn> = ListTab::default();
+        let rows: Vec<Branch> = serde_json::from_value(serde_json::json!([
+            {"name": "main", "default": true, "protected": true, "web_url": "",
+             "commit_date": "2020-01-01T00:00:00Z"}
+        ]))
+        .expect("branch fixture");
+        list.set_items(rows);
+        list.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
+            query: "",
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            sort: None,
+        });
+        assert!(list.spec.as_ref().expect("built").ages.is_empty());
+    }
 
     fn releases(json: serde_json::Value) -> ListTab<ReleaseColumn> {
         let mut list = ListTab::default();

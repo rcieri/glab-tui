@@ -83,6 +83,10 @@ impl ColumnDef for BranchColumn {
         )
     }
 
+    fn shows_age(self) -> bool {
+        matches!(self, Self::Date)
+    }
+
     fn width(self) -> Constraint {
         match self {
             Self::Name => Constraint::Fill(1),

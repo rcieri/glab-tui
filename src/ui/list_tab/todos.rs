@@ -69,6 +69,10 @@ impl ColumnDef for TodoColumn {
         true
     }
 
+    fn shows_age(self) -> bool {
+        matches!(self, Self::Updated)
+    }
+
     fn width(self) -> Constraint {
         match self {
             Self::State | Self::Id => Constraint::Length(8),

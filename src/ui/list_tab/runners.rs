@@ -65,6 +65,10 @@ impl ColumnDef for RunnerColumn {
         !matches!(self, Self::Type | Self::Version | Self::LastContact)
     }
 
+    fn shows_age(self) -> bool {
+        matches!(self, Self::LastContact)
+    }
+
     fn width(self) -> Constraint {
         match self {
             Self::Id => Constraint::Length(8),

@@ -2714,6 +2714,8 @@ impl CiOps for GlabBackend {
 impl FileOps for GlabBackend {
     async fn list_secure_files(&self, project: &str, page_size: usize) -> Result<Vec<SecureFile>> {
         let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE).to_string();
+        // glab prints the JSON of `GET /projects/{id}/secure_files` unchanged,
+        // so the subcommand and the API call are interchangeable here.
         let raw = self
             .cli
             .run(
@@ -2733,6 +2735,8 @@ impl FileOps for GlabBackend {
         }
         let id = file.id.to_string();
         let path = format!("./{}", file.name);
+        // The subcommand verifies the download against the file's stored
+        // checksum, which a raw API read would leave to glab-tui.
         self.cli
             .run(
                 &[

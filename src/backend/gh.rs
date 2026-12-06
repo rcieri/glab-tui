@@ -3822,6 +3822,8 @@ impl FileOps for GhBackend {
         artifact: &Artifact,
     ) -> Result<()> {
         let run_id = pipeline.id.to_string();
+        // gh finds the artifact by name in the run, then downloads and unpacks
+        // its zip, which a raw API read would leave to glab-tui.
         self.cli
             .run(
                 &[

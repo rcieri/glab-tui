@@ -47,6 +47,7 @@ pub enum SortKey {
 
 /// What a column cell needs from the frame being drawn.
 pub struct CellContext<'a> {
+    pub kind: BackendKind,
     pub theme: &'a Theme,
     pub icons: &'a Icons,
     pub query: &'a str,
@@ -97,18 +98,18 @@ pub trait ColumnDef: Copy + Eq + 'static {
     }
 
     /// The value the column filter and the sort read, and the search unless
-    /// `search_text` says otherwise.
-    fn text(self, row: &Self::Row) -> Cow<'_, str>;
+    /// `search_text` says otherwise, for rows listed from `kind`'s host.
+    fn text(self, row: &Self::Row, kind: BackendKind) -> Cow<'_, str>;
 
     /// The value the search query matches.
-    fn search_text(self, row: &Self::Row) -> Cow<'_, str> {
-        self.text(row)
+    fn search_text(self, row: &Self::Row, kind: BackendKind) -> Cow<'_, str> {
+        self.text(row, kind)
     }
 
     fn cell(self, row: &Self::Row, ctx: &CellContext) -> Cell<'static>;
 
-    fn sort_key(self, row: &Self::Row) -> SortKey {
-        SortKey::Text(self.text(row).into_owned())
+    fn sort_key(self, row: &Self::Row, kind: BackendKind) -> SortKey {
+        SortKey::Text(self.text(row, kind).into_owned())
     }
 
     fn searchable(self) -> bool {
@@ -116,12 +117,17 @@ pub trait ColumnDef: Copy + Eq + 'static {
     }
 
     /// Values the column filter offers and matches; an empty cell offers none.
-    fn filter_values(self, row: &Self::Row) -> Vec<String> {
-        cell_filter_values(self.text(row))
+    fn filter_values(self, row: &Self::Row, kind: BackendKind) -> Vec<String> {
+        cell_filter_values(self.text(row, kind))
     }
 
-    fn matches_filter(self, row: &Self::Row, selected: &HashSet<String>) -> bool {
-        crate::app::column_filter_matches(self.label(), &self.filter_values(row), selected)
+    fn matches_filter(
+        self,
+        row: &Self::Row,
+        selected: &HashSet<String>,
+        kind: BackendKind,
+    ) -> bool {
+        crate::app::column_filter_matches(self.label(), &self.filter_values(row, kind), selected)
     }
 
     fn from_label(label: &str) -> Option<Self> {
@@ -344,7 +350,7 @@ impl<C: ColumnDef> ListTab<C> {
         let values: BTreeSet<String> = self
             .items
             .iter()
-            .flat_map(|row| col.filter_values(row))
+            .flat_map(|row| col.filter_values(row, kind))
             .collect();
         values.into_iter().collect()
     }
@@ -360,6 +366,7 @@ impl<C: ColumnDef> ListTab<C> {
                 Style::default()
             };
             let ctx = CellContext {
+                kind: table.kind,
                 theme: table.theme,
                 icons: table.icons,
                 query: table.query,
@@ -417,6 +424,7 @@ impl<C: ColumnDef> ListTab<C> {
 
 /// Everything a list-tab table needs from the frame being drawn.
 pub struct TableContext<'a, R = ()> {
+    pub kind: BackendKind,
     pub block: Block<'a>,
     pub header_style: Style,
     pub highlight_style: Style,
@@ -452,7 +460,7 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
                 for col in &searchable {
                     if let Some(score) = fuzzy_matcher::FuzzyMatcher::fuzzy_match(
                         matcher,
-                        &col.search_text(row),
+                        &col.search_text(row, spec.kind),
                         query,
                     ) {
                         best = Some(best.map_or(score, |b| b.max(score)));
@@ -465,7 +473,7 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
             let row = &items[*idx];
             filters
                 .iter()
-                .all(|(col, selected)| col.matches_filter(row, selected))
+                .all(|(col, selected)| col.matches_filter(row, selected, spec.kind))
         })
         .collect();
     if spec.sort.is_none() && !query.is_empty() {
@@ -479,7 +487,7 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
     if let Some((col, ascending)) = sort {
         let mut keyed: Vec<(SortKey, usize)> = view
             .into_iter()
-            .map(|idx| (col.sort_key(&items[idx]), idx))
+            .map(|idx| (col.sort_key(&items[idx], spec.kind), idx))
             .collect();
         keyed.sort_by(|(a, _), (b, _)| {
             let order = a.cmp(b);
@@ -785,7 +793,7 @@ mod tests {
             Constraint::Fill(1)
         }
 
-        fn text(self, row: &Numbered) -> Cow<'_, str> {
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
             TEXT_CALLS.with(|calls| calls.set(calls.get() + 1));
             Cow::Owned(row.0.to_string())
         }
@@ -850,7 +858,7 @@ mod tests {
             Constraint::Fill(1)
         }
 
-        fn text(self, row: &Numbered) -> Cow<'_, str> {
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
             let prefix = match self {
                 Self::Both => "both",
                 Self::GitLabOnly => "lab",
@@ -860,7 +868,7 @@ mod tests {
         }
 
         fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
-            Cell::from(self.text(row).into_owned()).style(ctx.row_style)
+            Cell::from(self.text(row, ctx.kind).into_owned()).style(ctx.row_style)
         }
     }
 

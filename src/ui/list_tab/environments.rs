@@ -88,7 +88,7 @@ impl ColumnDef for EnvironmentColumn {
         }
     }
 
-    fn text(self, row: &Environment) -> Cow<'_, str> {
+    fn text(self, row: &Environment, _kind: BackendKind) -> Cow<'_, str> {
         Cow::Borrowed(match self {
             Self::Name => &row.name,
             Self::State => &row.state,
@@ -103,11 +103,11 @@ impl ColumnDef for EnvironmentColumn {
     fn cell(self, row: &Environment, ctx: &CellContext) -> Cell<'static> {
         match self {
             Self::Url => Cell::from(Span::styled(
-                sanitize_untrusted(&self.text(row)).into_owned(),
+                sanitize_untrusted(&self.text(row, ctx.kind)).into_owned(),
                 Style::default().fg(ctx.theme.blue),
             )),
             Self::Name => render_fuzzy_cell(
-                &self.text(row),
+                &self.text(row, ctx.kind),
                 ctx.query,
                 ctx.is_highlighted,
                 false,
@@ -116,7 +116,7 @@ impl ColumnDef for EnvironmentColumn {
                 ctx.theme,
             ),
             Self::State => badge_cell("State", &row.state, ctx),
-            Self::DeploymentStatus => badge_cell("Deploy Status", &self.text(row), ctx),
+            Self::DeploymentStatus => badge_cell("Deploy Status", &self.text(row, ctx.kind), ctx),
         }
     }
 

@@ -5,6 +5,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey, cell_filter_values};
+use crate::backend::BackendKind;
 use crate::domain::runners::Runner;
 use crate::ui::helpers::{badge_style_for, render_fuzzy_cell};
 use crate::utils::format::truncate;
@@ -84,7 +85,7 @@ impl ColumnDef for RunnerColumn {
         }
     }
 
-    fn text(self, row: &Runner) -> Cow<'_, str> {
+    fn text(self, row: &Runner, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Id => Cow::Owned(row.id.to_string()),
             Self::Description => {
@@ -121,7 +122,7 @@ impl ColumnDef for RunnerColumn {
                 Alignment::Left,
             ),
             Self::Description => fuzzy(
-                &truncate(&self.text(row), DESCRIPTION_MAX_CHARS),
+                &truncate(&self.text(row, ctx.kind), DESCRIPTION_MAX_CHARS),
                 Style::default().fg(theme.text_normal),
                 Alignment::Left,
             ),
@@ -164,21 +165,27 @@ impl ColumnDef for RunnerColumn {
                 };
                 fuzzy(&active_text, active_style, Alignment::Center)
             }
-            Self::Type => optional_cell(&self.text(row), Style::default().fg(theme.purple), ctx),
+            Self::Type => optional_cell(
+                &self.text(row, ctx.kind),
+                Style::default().fg(theme.purple),
+                ctx,
+            ),
             Self::Tags => optional_cell(
-                &truncate(&self.text(row), TAGS_MAX_CHARS),
+                &truncate(&self.text(row, ctx.kind), TAGS_MAX_CHARS),
                 Style::default()
                     .fg(theme.purple)
                     .add_modifier(Modifier::BOLD),
                 ctx,
             ),
-            Self::Version | Self::LastContact => {
-                optional_cell(&self.text(row), Style::default().fg(theme.text_normal), ctx)
-            }
+            Self::Version | Self::LastContact => optional_cell(
+                &self.text(row, ctx.kind),
+                Style::default().fg(theme.text_normal),
+                ctx,
+            ),
         }
     }
 
-    fn sort_key(self, row: &Runner) -> SortKey {
+    fn sort_key(self, row: &Runner, kind: BackendKind) -> SortKey {
         match self {
             Self::Id => SortKey::Number(row.id),
             Self::LastContact => SortKey::Text(row.contacted_at.clone().unwrap_or_default()),
@@ -187,18 +194,23 @@ impl ColumnDef for RunnerColumn {
             | Self::Active
             | Self::Type
             | Self::Tags
-            | Self::Version => SortKey::Text(self.text(row).into_owned()),
+            | Self::Version => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 
-    fn filter_values(self, row: &Runner) -> Vec<String> {
+    fn filter_values(self, row: &Runner, kind: BackendKind) -> Vec<String> {
         match self {
             Self::Tags => row.tags.clone(),
-            _ => cell_filter_values(self.text(row)),
+            _ => cell_filter_values(self.text(row, kind)),
         }
     }
 
-    fn matches_filter(self, row: &Runner, selected: &std::collections::HashSet<String>) -> bool {
+    fn matches_filter(
+        self,
+        row: &Runner,
+        selected: &std::collections::HashSet<String>,
+        kind: BackendKind,
+    ) -> bool {
         match self {
             Self::Active => {
                 let legacy = if row.active { "true" } else { "false" };
@@ -211,9 +223,11 @@ impl ColumnDef for RunnerColumn {
             | Self::Status
             | Self::Type
             | Self::Version
-            | Self::LastContact => {
-                crate::app::column_filter_matches(self.label(), &self.filter_values(row), selected)
-            }
+            | Self::LastContact => crate::app::column_filter_matches(
+                self.label(),
+                &self.filter_values(row, kind),
+                selected,
+            ),
         }
     }
 }

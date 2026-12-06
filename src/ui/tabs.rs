@@ -1653,6 +1653,7 @@ pub(crate) fn render_tab_jobs(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block.clone().title(format!(" {jobs_title} ")),
                 header_style,
                 highlight_style: ctx.highlight_style(),
@@ -1881,6 +1882,7 @@ pub(crate) fn render_tab_runners(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block,
                 header_style,
                 highlight_style: ctx.highlight_style(),
@@ -1941,6 +1943,7 @@ pub(crate) fn render_tab_releases(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block,
                 header_style,
                 highlight_style: ctx.highlight_style(),
@@ -2498,6 +2501,7 @@ pub(crate) fn render_tab_branches(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block,
                 header_style,
                 highlight_style,
@@ -2549,6 +2553,7 @@ pub(crate) fn render_tab_environments(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block,
                 header_style,
                 highlight_style,

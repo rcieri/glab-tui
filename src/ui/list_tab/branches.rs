@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey};
+use crate::backend::BackendKind;
 use crate::domain::branches::Branch;
 use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::truncate;
@@ -101,7 +102,7 @@ impl ColumnDef for BranchColumn {
         }
     }
 
-    fn text(self, row: &Branch) -> Cow<'_, str> {
+    fn text(self, row: &Branch, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Name => Cow::Borrowed(&row.name),
             Self::Default | Self::Protected => Cow::Borrowed(yes_no(self.flag(row))),
@@ -119,7 +120,7 @@ impl ColumnDef for BranchColumn {
         }
     }
 
-    fn sort_key(self, row: &Branch) -> SortKey {
+    fn sort_key(self, row: &Branch, kind: BackendKind) -> SortKey {
         match self {
             Self::Date => SortKey::Number(
                 row.commit_date
@@ -130,7 +131,7 @@ impl ColumnDef for BranchColumn {
             Self::AheadBehind => {
                 SortKey::Number(row.ahead_behind.map_or(0, |(ahead, _)| ahead as u64))
             }
-            _ => SortKey::Text(self.text(row).into_owned()),
+            _ => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 
@@ -271,7 +272,7 @@ impl ColumnDef for BranchColumn {
         matches!(self, Self::Name | Self::Sha | Self::Author)
     }
 
-    fn matches_filter(self, row: &Branch, selected: &HashSet<String>) -> bool {
+    fn matches_filter(self, row: &Branch, selected: &HashSet<String>, kind: BackendKind) -> bool {
         match self {
             // Filters saved before these columns showed YES/NO hold the raw
             // "true"/"false" values.
@@ -281,7 +282,11 @@ impl ColumnDef for BranchColumn {
                 selected.contains(yes_no(flag)) || selected.contains(legacy)
             }
             Self::Name | Self::Sha | Self::Author | Self::Date | Self::AheadBehind => {
-                crate::app::column_filter_matches(self.label(), &self.filter_values(row), selected)
+                crate::app::column_filter_matches(
+                    self.label(),
+                    &self.filter_values(row, kind),
+                    selected,
+                )
             }
         }
     }

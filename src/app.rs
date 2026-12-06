@@ -10492,11 +10492,13 @@ mod tests {
         use crate::ui::list_tab::runners::RunnerColumn;
 
         assert_eq!(
-            RunnerColumn::Active.filter_values(&runner(1, "a", "online", true)),
+            RunnerColumn::Active
+                .filter_values(&runner(1, "a", "online", true), BackendKind::GitLab),
             vec!["YES".to_string()]
         );
         assert_eq!(
-            RunnerColumn::Active.filter_values(&runner(2, "b", "paused", false)),
+            RunnerColumn::Active
+                .filter_values(&runner(2, "b", "paused", false), BackendKind::GitLab),
             vec!["NO".to_string()]
         );
     }

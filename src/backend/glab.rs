@@ -2241,42 +2241,57 @@ fn parse_current_username(raw: &str) -> Result<Option<String>> {
 /// The system note GitLab writes for the approver when an MR is approved.
 const APPROVAL_NOTE_BODY: &str = "approved this merge request";
 
+/// How many of an MR's newest versions `find_reviewed_range` reads.
+const MR_VERSIONS_PER_PAGE: usize = 100;
+
 /// GitLab has no review object, so the viewer's latest note or approval stands
 /// for one: the reviewed commit is the head the MR had when it was written.
+/// `versions` are the newest `MR_VERSIONS_PER_PAGE` versions, so a review
+/// older than all of them is an error rather than "never reviewed".
 fn viewer_reviewed_range(
     viewer: &str,
     notes: &[DiscussionNote],
     versions: &[GiMrVersion],
-) -> Option<ReviewedRange> {
+) -> Result<Option<ReviewedRange>> {
     use crate::utils::format::parse_rfc3339;
-    let reviewed_at = notes
+    let Some(reviewed_at) = notes
         .iter()
         .filter(|note| {
             note.author.username.eq_ignore_ascii_case(viewer)
                 && (!note.system || note.body == APPROVAL_NOTE_BODY)
         })
         .filter_map(|note| parse_rfc3339(&note.created_at))
-        .max()?;
+        .max()
+    else {
+        return Ok(None);
+    };
     let dated: Vec<_> = versions
         .iter()
         .filter_map(|version| Some((parse_rfc3339(&version.created_at)?, version)))
         .collect();
-    let (_, newest) = dated.iter().max_by_key(|(created_at, _)| *created_at)?;
-    let (_, reviewed) = dated
+    let Some((_, newest)) = dated.iter().max_by_key(|(created_at, _)| *created_at) else {
+        return Ok(None);
+    };
+    let Some((_, reviewed)) = dated
         .iter()
         .filter(|(created_at, _)| *created_at <= reviewed_at)
-        .max_by_key(|(created_at, _)| *created_at)?;
-    Some(ReviewedRange {
+        .max_by_key(|(created_at, _)| *created_at)
+    else {
+        anyhow::bail!(
+            "your last note or approval predates the {MR_VERSIONS_PER_PAGE} newest versions of the MR, the most glab-tui reads"
+        );
+    };
+    Ok(Some(ReviewedRange {
         reviewed_sha: reviewed.head_commit_sha.clone(),
         head_sha: newest.head_commit_sha.clone(),
-    })
+    }))
 }
 
 #[async_trait]
 impl ReviewOps for GlabBackend {
     async fn find_reviewed_range(&self, project: &str, iid: u64) -> Result<Option<ReviewedRange>> {
         let versions_endpoint = format!(
-            "/projects/{}/merge_requests/{iid}/versions?per_page=100",
+            "/projects/{}/merge_requests/{iid}/versions?per_page={MR_VERSIONS_PER_PAGE}",
             Self::encode_path(project)
         );
         let user_query = format!("query={CURRENT_USER_QUERY}");
@@ -2292,7 +2307,7 @@ impl ReviewOps for GlabBackend {
         };
         let versions: Vec<GiMrVersion> = serde_json::from_str(&versions_reply)
             .with_context(|| format!("parsing the versions of MR !{iid}"))?;
-        Ok(viewer_reviewed_range(&viewer, &notes, &versions))
+        viewer_reviewed_range(&viewer, &notes, &versions)
     }
 
     async fn list_mr_notes(&self, project: &str, mr_iid: u64) -> Result<Vec<DiscussionNote>> {
@@ -5116,7 +5131,7 @@ mod tests {
             reviewed_note("test-user", false, "2026-07-02T10:00:00Z"),
         ];
         assert_eq!(
-            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)),
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap(),
             Some(ReviewedRange {
                 reviewed_sha: "bbbb".to_string(),
                 head_sha: "cccc".to_string(),
@@ -5133,6 +5148,7 @@ mod tests {
         ];
         assert_eq!(
             viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
+                .unwrap()
                 .map(|range| range.reviewed_sha),
             Some("aaaa".to_string())
         );
@@ -5154,6 +5170,7 @@ mod tests {
         ];
         assert_eq!(
             viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
+                .unwrap()
                 .map(|range| range.reviewed_sha),
             Some("bbbb".to_string())
         );
@@ -5167,17 +5184,19 @@ mod tests {
             "2026-07-02T10:00:00Z",
         )];
         assert_eq!(
-            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)),
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap(),
             None
         );
     }
 
     #[test]
-    fn viewer_reviewed_range_is_none_when_no_version_predates_the_note() {
+    fn viewer_reviewed_range_fails_when_the_note_predates_every_version_read() {
         let notes = [reviewed_note("test-user", false, "2026-06-30T10:00:00Z")];
+        let error =
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap_err();
         assert_eq!(
-            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)),
-            None
+            error.to_string(),
+            "your last note or approval predates the 100 newest versions of the MR, the most glab-tui reads"
         );
     }
 

@@ -37,7 +37,7 @@ pub fn mr_worktree_path(checkout: &Path, kind: BackendKind, iid: u64) -> Option<
 /// out at, which the worktree action moves to the current head.
 pub fn mr_files_root(checkout: &Path, kind: BackendKind, iid: u64) -> PathBuf {
     mr_worktree_path(checkout, kind, iid)
-        .filter(|worktree| worktree.is_dir())
+        .filter(|worktree| worktree.join(".git").is_file())
         .unwrap_or_else(|| checkout.to_path_buf())
 }
 
@@ -72,6 +72,9 @@ mod tests {
 
         let worktree = root.path().join("repo-pr-3");
         std::fs::create_dir(&worktree).unwrap();
+        assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), checkout);
+
+        std::fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
         assert_eq!(mr_files_root(&checkout, BackendKind::GitHub, 3), worktree);
         assert_eq!(mr_files_root(&checkout, BackendKind::GitLab, 3), checkout);
     }

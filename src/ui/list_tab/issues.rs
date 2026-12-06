@@ -64,11 +64,7 @@ fn is_open(issue: &Issue) -> bool {
 
 /// The word the State filter offers and matches.
 fn state_word(issue: &Issue) -> &'static str {
-    if issue.state == "opened" {
-        "OPEN"
-    } else {
-        "CLOSED"
-    }
+    if is_open(issue) { "OPEN" } else { "CLOSED" }
 }
 
 fn assignees_text(issue: &Issue) -> String {
@@ -420,5 +416,15 @@ mod tests {
         };
         assert!(key(&[]) < key(&[7]));
         assert!(key(&[99_999]) < key(&[100_000]));
+    }
+
+    #[test]
+    fn an_issue_listed_as_open_filters_as_open() {
+        let row = issue("open", &[]);
+        assert_eq!(IssueColumn::State.text(&row, BackendKind::GitHub), "OPEN");
+        assert_eq!(
+            IssueColumn::State.filter_values(&row, BackendKind::GitHub),
+            ["OPEN"]
+        );
     }
 }

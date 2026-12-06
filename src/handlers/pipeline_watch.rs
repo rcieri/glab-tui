@@ -74,16 +74,23 @@ pub fn apply_poll(app: &mut App, reply: PollReply, fx: &mut Effects) {
         PollVerdict::KeepWatching | PollVerdict::NotWatched => {}
         PollVerdict::GaveUp { message } => app.raise_error_toast(message),
         PollVerdict::Finished(finished) => {
-            if app.project_path_for_pipeline(pipeline_id) == finished.project
-                && let Some(listed) = app
-                    .pipelines
-                    .items
+            let scope = app.scope.as_str();
+            let levels = app.pipelines.items.iter_mut().chain(
+                app.pipeline_nav
                     .iter_mut()
-                    .find(|p| p.id() == pipeline_id)
-            {
-                listed.status = finished.status;
-                app.pipeline_jobs.remove(&pipeline_id);
+                    .flat_map(|frame| frame.items.iter_mut()),
+            );
+            for listed in levels.filter(|p| p.id() == pipeline_id) {
+                let project = if listed.project_path.is_empty() {
+                    scope
+                } else {
+                    listed.project_path.as_str()
+                };
+                if project == finished.project {
+                    listed.status = finished.status.clone();
+                }
             }
+            app.pipeline_jobs.remove(&pipeline_id);
             let notification = app.config.watch_notification;
             if notification.rings_bell() {
                 fx.ring_bell();
@@ -243,6 +250,28 @@ mod tests {
         assert_eq!(app.pipelines.items[0].status, "failed");
         assert!(!app.pipeline_jobs.contains_key(&7));
         assert!(!app.pipeline_watches.is_watched(7));
+    }
+
+    #[test]
+    fn a_watched_pipeline_left_behind_by_a_descent_shows_its_outcome_after_ascending() {
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+        app.pipeline_jobs.insert(7, Vec::new());
+        toggle(&mut app, 7);
+        app.descend_into(
+            7,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(8, "running")],
+                pending: Vec::new(),
+            },
+        );
+        let poll = start_poll(&mut app, Instant::now());
+
+        apply_poll(&mut app, reply(poll, Ok("failed")), &mut Effects::default());
+
+        assert_eq!(app.pipelines.items[0].status, "running");
+        assert!(!app.pipeline_jobs.contains_key(&7));
+        assert!(app.ascend());
+        assert_eq!(app.pipelines.items[0].status, "failed");
     }
 
     #[test]

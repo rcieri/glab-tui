@@ -98,14 +98,22 @@ impl ColumnDef for TodoColumn {
     }
 
     /// State is found by the shown word and the raw state, Type by the shown
-    /// label and the raw type, ID by `#` and the number.
+    /// label and the raw type, ID by the reference and by `#` and the number.
     fn search_text(self, row: &Notification, kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::State => Cow::Owned(format!("{} {}", state_word(row), row.state)),
             Self::Type if row.type_label(kind) != row.target_type => {
                 Cow::Owned(format!("{} {}", row.type_label(kind), row.target_type))
             }
-            Self::Id => Cow::Owned(format!("#{}", row.target_iid)),
+            Self::Id => {
+                let hash = format!("#{}", row.target_iid);
+                match row.reference(kind) {
+                    Some(reference) if reference != hash => {
+                        Cow::Owned(format!("{reference} {hash}"))
+                    }
+                    _ => Cow::Owned(hash),
+                }
+            }
             _ => self.text(row, kind),
         }
     }
@@ -121,15 +129,9 @@ impl ColumnDef for TodoColumn {
         }
     }
 
-    /// ID offers and matches the notification id.
-    fn filter_values(self, row: &Notification, kind: BackendKind) -> Vec<String> {
-        match self {
-            Self::Id => vec![row.id.clone()],
-            _ => super::cell_filter_values(self.text(row, kind)),
-        }
-    }
-
-    /// Filters saved before Type showed its label hold the raw type.
+    /// Filters saved before Type showed its label hold the raw type, and
+    /// ID filters saved before ID offered the reference hold the
+    /// notification id.
     fn matches_filter(
         self,
         row: &Notification,
@@ -137,8 +139,10 @@ impl ColumnDef for TodoColumn {
         kind: BackendKind,
     ) -> bool {
         let mut values = self.filter_values(row, kind);
-        if self == Self::Type {
-            values.push(row.target_type.clone());
+        match self {
+            Self::Type => values.push(row.target_type.clone()),
+            Self::Id => values.push(row.id.clone()),
+            Self::State | Self::Project | Self::Title | Self::Updated => {}
         }
         crate::app::column_filter_matches(self.label(), &values, selected)
     }
@@ -218,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn type_reads_the_host() {
+    fn type_and_id_read_the_host() {
         let list = todos();
         assert_eq!(
             list.distinct_filter_values("Type", BackendKind::GitLab),
@@ -228,12 +232,25 @@ mod tests {
             list.distinct_filter_values("Type", BackendKind::GitHub),
             ["CheckSuite", "Issue", "PR"]
         );
+        assert_eq!(
+            list.distinct_filter_values("ID", BackendKind::GitLab),
+            ["!3", "#7"]
+        );
+        assert_eq!(
+            list.distinct_filter_values("ID", BackendKind::GitHub),
+            ["#3", "#7"]
+        );
     }
 
     #[test]
-    fn filters_saved_with_the_raw_type_still_match() {
+    fn filters_saved_with_the_raw_type_or_the_notification_id_still_match() {
         let mut list = todos();
-        for (column, saved) in [("Type", "MergeRequest"), ("Type", "MR")] {
+        for (column, saved) in [
+            ("Type", "MergeRequest"),
+            ("Type", "MR"),
+            ("ID", "12"),
+            ("ID", "!3"),
+        ] {
             let filters = HashMap::from([(column.to_string(), HashSet::from([saved.to_string()]))]);
             refresh(&mut list, BackendKind::GitLab, "", Some(&filters), None);
             assert_eq!(ids(&list), ["12"], "{column} filter {saved}");
@@ -255,7 +272,12 @@ mod tests {
     #[test]
     fn a_search_finds_todos_by_the_shown_and_the_raw_words() {
         let mut list = todos();
-        for (query, expected) in [("READ", "12"), ("MergeRequest", "12"), ("Fix", "11")] {
+        for (query, expected) in [
+            ("READ", "12"),
+            ("MergeRequest", "12"),
+            ("Fix", "11"),
+            ("!3", "12"),
+        ] {
             refresh(&mut list, BackendKind::GitLab, query, None, None);
             assert_eq!(ids(&list), [expected], "query {query:?}");
         }

@@ -3480,8 +3480,7 @@ impl RepoOps for GlabBackend {
                 && let Ok(proj) = serde_json::from_str::<GiProj>(&proj_raw)
                 && let Some(def) = proj.default_branch
             {
-                let br_encoded = url_encode_branch(&def);
-                let br_endpoint = format!("/projects/{encoded}/repository/branches/{br_encoded}");
+                let br_endpoint = branch_endpoint(project, &def);
                 if let Ok(br_raw) = self
                     .cli
                     .raw_api(&br_endpoint, "GET", None, "Fetching Default Branch")
@@ -3521,10 +3520,7 @@ impl RepoOps for GlabBackend {
         branch_name: &str,
         ref_branch: &str,
     ) -> Result<()> {
-        let encoded = Self::encode_path(project);
-        let endpoint = format!(
-            "/projects/{encoded}/repository/branches?branch={branch_name}&ref={ref_branch}"
-        );
+        let endpoint = create_branch_endpoint(project, branch_name, ref_branch);
         self.cli
             .raw_api(&endpoint, "POST", None, "Creating Branch")
             .await?;
@@ -3532,8 +3528,7 @@ impl RepoOps for GlabBackend {
     }
 
     async fn delete_branch(&self, project: &str, branch_name: &str) -> Result<()> {
-        let encoded = Self::encode_path(project);
-        let endpoint = format!("/projects/{encoded}/repository/branches/{branch_name}");
+        let endpoint = branch_endpoint(project, branch_name);
         self.cli
             .raw_api(&endpoint, "DELETE", None, "Deleting Branch")
             .await?;
@@ -3814,10 +3809,25 @@ fn gitlab_host_or_default() -> String {
     crate::git_helpers::remote_host("origin").unwrap_or_else(|| DEFAULT_GITLAB_HOST.to_string())
 }
 
-/// Branch name for a GitLab API path segment: only `/` is escaped, the
-/// rest is passed through as the API request checks expect.
-fn url_encode_branch(name: &str) -> String {
-    name.replace('/', "%2F")
+/// The repository branch endpoint of `branch` in `project`, with the
+/// branch name percent-encoded as one path segment.
+fn branch_endpoint(project: &str, branch: &str) -> String {
+    format!(
+        "/projects/{}/repository/branches/{}",
+        GlabBackend::encode_path(project),
+        super::encode_path_segment(branch)
+    )
+}
+
+/// The endpoint creating `branch` from `ref_branch` in `project`. GitLab
+/// reads both names from the query string.
+fn create_branch_endpoint(project: &str, branch: &str, ref_branch: &str) -> String {
+    format!(
+        "/projects/{}/repository/branches?branch={}&ref={}",
+        GlabBackend::encode_path(project),
+        super::encode_path_segment(branch),
+        super::encode_path_segment(ref_branch)
+    )
 }
 
 /// The runner's settings page on `host`, under the project or group that
@@ -3962,10 +3972,35 @@ mod tests {
     }
 
     #[test]
-    fn url_encode_branch_escapes_slash() {
-        assert_eq!(url_encode_branch("main"), "main");
-        assert_eq!(url_encode_branch("feature/foo"), "feature%2Ffoo");
-        assert_eq!(url_encode_branch("a/b/c"), "a%2Fb%2Fc");
+    fn branch_endpoint_encodes_the_branch_name_as_one_path_segment() {
+        assert_eq!(
+            branch_endpoint("group/repo", "main"),
+            "/projects/group%2Frepo/repository/branches/main"
+        );
+        assert_eq!(
+            branch_endpoint("group/repo", "feature/foo"),
+            "/projects/group%2Frepo/repository/branches/feature%2Ffoo"
+        );
+        assert_eq!(
+            branch_endpoint("group/repo", "fix#1"),
+            "/projects/group%2Frepo/repository/branches/fix%231"
+        );
+        assert_eq!(
+            branch_endpoint("group/repo", "50%off"),
+            "/projects/group%2Frepo/repository/branches/50%25off"
+        );
+    }
+
+    #[test]
+    fn create_branch_endpoint_encodes_both_names_as_query_values() {
+        assert_eq!(
+            create_branch_endpoint("group/repo", "feature/foo", "main"),
+            "/projects/group%2Frepo/repository/branches?branch=feature%2Ffoo&ref=main"
+        );
+        assert_eq!(
+            create_branch_endpoint("group/repo", "fix#1", "a&b"),
+            "/projects/group%2Frepo/repository/branches?branch=fix%231&ref=a%26b"
+        );
     }
 
     #[test]

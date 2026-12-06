@@ -910,48 +910,15 @@ pub(crate) fn render_tab_merge_requests(
                 if let Some(pipe) = resolved_pipe {
                     let stages_dots = if let Some(jobs) = app.pipeline_jobs.get(&pipe.id()) {
                         super::helpers::get_stages_dots(jobs, ctx.icons)
-                    } else {
+                    } else if app.fetching_pipelines.contains(&pipe.id()) {
                         icons.label_loading.clone()
+                    } else {
+                        String::new()
                     };
 
                     if stages_dots.is_empty() {
-                        let (pipe_text, pipe_color, pipe_bg) = match pipe.status() {
-                            "success" => (
-                                format!("{} SUCCESS", icons.status_success),
-                                theme.green,
-                                theme.green_bg,
-                            ),
-                            "failed" => (
-                                format!("{} FAILED", icons.status_failed),
-                                theme.red,
-                                theme.red_bg,
-                            ),
-                            "running" => (
-                                format!("{} RUNNING", icons.status_running),
-                                theme.blue,
-                                theme.blue_bg,
-                            ),
-                            "canceled" => (
-                                format!("{} CANCEL", icons.status_canceled),
-                                theme.text_muted,
-                                theme.inactive_bg,
-                            ),
-                            "pending" => (
-                                format!("{} PENDING", icons.status_pending),
-                                theme.yellow,
-                                theme.yellow_bg,
-                            ),
-                            "skipped" => (
-                                format!("{} SKIP", icons.status_skipped),
-                                theme.text_muted,
-                                theme.inactive_bg,
-                            ),
-                            _ => (
-                                format!("{} UNKNOWN", icons.status_unknown),
-                                theme.text_muted,
-                                theme.inactive_bg,
-                            ),
-                        };
+                        let (pipe_text, pipe_color, pipe_bg) =
+                            super::helpers::pipeline_status_badge(pipe.status(), icons, theme);
                         let bg = if is_selected {
                             theme.highlight_bg
                         } else {
@@ -1370,48 +1337,8 @@ pub(crate) fn render_tab_pipelines(
         let shown = app.shown_columns(Tab::Pipelines);
         let rows = filtered_pipelines.iter().enumerate().map(|(idx, p)| {
             let is_row_highlighted = app.pipelines.state.selected() == Some(idx);
-            let (status_text, status_color, bg_color) = match p.status() {
-                "success" => (
-                    format!("{} SUCCESS", icons.status_success),
-                    theme.green,
-                    theme.green_bg,
-                ),
-                "failed" => (
-                    format!("{} FAILED", icons.status_failed),
-                    theme.red,
-                    theme.red_bg,
-                ),
-                "running" => (
-                    format!("{} RUNNING", icons.status_running),
-                    theme.blue,
-                    theme.blue_bg,
-                ),
-                "canceled" => (
-                    format!("{} CANCEL", icons.status_canceled),
-                    theme.text_muted,
-                    theme.inactive_bg,
-                ),
-                "pending" => (
-                    format!("{} PENDING", icons.status_pending),
-                    theme.yellow,
-                    theme.yellow_bg,
-                ),
-                "skipped" => (
-                    format!("{} SKIP", icons.status_skipped),
-                    theme.text_muted,
-                    theme.inactive_bg,
-                ),
-                "manual" => (
-                    format!("{} MANUAL", icons.status_manual),
-                    theme.text_muted,
-                    theme.inactive_bg,
-                ),
-                _ => (
-                    format!("{} UNKNOWN", icons.status_unknown),
-                    theme.text_muted,
-                    theme.inactive_bg,
-                ),
-            };
+            let (status_text, status_color, bg_color) =
+                super::helpers::pipeline_status_badge(p.status(), icons, theme);
             let status_text = if app.pipeline_watches.is_watched(p.id()) {
                 format!("{} {status_text}", icons.watching)
             } else {
@@ -3246,6 +3173,168 @@ mod tests {
         let buffer = terminal.backend().buffer();
         let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
         assert!(content.contains("Loading..."));
+    }
+
+    #[test]
+    fn mr_pipeline_cell_shows_the_status_while_no_jobs_are_fetched() {
+        let backend = TestBackend::new(160, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.active_tab = Tab::MergeRequests;
+        app.enabled_columns.insert(
+            Tab::MergeRequests,
+            ["ID", "Title", "Pipeline"].map(String::from).into(),
+        );
+        let mr = |iid: u64, title: &str, pipeline_id: u64, status: &str| {
+            serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u1" }, "target_branch": "main", "draft": false,
+                "head_pipeline": {
+                    "id": pipeline_id, "status": status,
+                    "ref": format!("refs/merge-requests/{iid}/head"), "updated_at": ""
+                }
+            })
+        };
+        app.mrs.items = serde_json::from_value(serde_json::json!([
+            mr(1, "fetching", 10, "success"),
+            mr(2, "idle", 20, "success"),
+            mr(3, "manual", 30, "manual"),
+            mr(4, "scheduled", 40, "scheduled")
+        ]))
+        .unwrap();
+        app.mrs.state.select(Some(0));
+        app.fetching_pipelines.insert(10);
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_tab_merge_requests(
+                    f,
+                    ctx,
+                    &mut app,
+                    Rect::new(0, 0, area.width, 10),
+                    Rect::new(0, 10, area.width, 10),
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rows = buffer_rows(&terminal);
+        let row = |title: &str| {
+            rows.iter()
+                .find(|row| row.contains(title))
+                .unwrap_or_else(|| panic!("no row for {title} in {rows:#?}"))
+                .clone()
+        };
+        assert!(row("fetching").contains(icons.label_loading.as_str()));
+        assert!(row("idle").contains("SUCCESS"));
+        assert!(row("manual").contains("MANUAL"));
+        assert!(row("scheduled").contains("PENDING"));
+    }
+
+    #[test]
+    fn mr_pipeline_cell_and_pipelines_tab_badge_a_status_alike() {
+        const WORDS: [&str; 8] = [
+            "SUCCESS", "FAILED", "RUNNING", "CANCEL", "PENDING", "SKIP", "MANUAL", "UNKNOWN",
+        ];
+        let statuses = [
+            "success",
+            "failed",
+            "running",
+            "canceled",
+            "canceling",
+            "pending",
+            "created",
+            "waiting_for_resource",
+            "waiting_for_callback",
+            "preparing",
+            "scheduled",
+            "skipped",
+            "manual",
+        ];
+        let badge_word = |terminal: &Terminal<TestBackend>, title: &str| -> &'static str {
+            let rows = buffer_rows(terminal);
+            let row = rows
+                .iter()
+                .find(|row| row.contains(title))
+                .unwrap_or_else(|| panic!("no row for {title} in {rows:#?}"));
+            WORDS
+                .into_iter()
+                .find(|word| row.contains(word))
+                .unwrap_or_else(|| panic!("no status badge in {row}"))
+        };
+        for status in statuses {
+            let title = format!("zz{status}");
+            let mut app = App::default();
+            app.gitlab_client = Some(crate::domain::client::GitlabClient {
+                is_github: false,
+                backend: crate::backend::create_backend(false),
+                tx: None,
+                page_size: 30,
+                api_per_page: 30,
+                show_read_notifications: false,
+                opened_pipeline: None,
+            });
+            app.enabled_columns.insert(
+                Tab::MergeRequests,
+                ["ID", "Title", "Pipeline"].map(String::from).into(),
+            );
+            app.enabled_columns.insert(
+                Tab::Pipelines,
+                ["ID", "Status", "Ref"].map(String::from).into(),
+            );
+            app.mrs.items = serde_json::from_value(serde_json::json!([{
+                "iid": 1, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u1" }, "target_branch": "main", "draft": false,
+                "head_pipeline": {
+                    "id": 10, "status": status,
+                    "ref": "refs/merge-requests/1/head", "updated_at": ""
+                }
+            }]))
+            .unwrap();
+            app.pipelines.items = serde_json::from_value(serde_json::json!([
+                { "id": 10, "status": status, "ref": title, "updated_at": "" }
+            ]))
+            .unwrap();
+
+            let mut words = Vec::new();
+            for (tab, render) in [
+                (Tab::MergeRequests, render_tab_merge_requests as TabRenderer),
+                (Tab::Pipelines, render_tab_pipelines),
+            ] {
+                app.active_tab = tab;
+                let mut terminal = Terminal::new(TestBackend::new(160, 20)).unwrap();
+                let icons = std::sync::Arc::clone(&app.icons);
+                let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+                terminal
+                    .draw(|f| {
+                        let area = f.area();
+                        render(
+                            f,
+                            ctx,
+                            &mut app,
+                            Rect::new(0, 0, area.width, 10),
+                            Rect::new(0, 10, area.width, 10),
+                            Block::default(),
+                        );
+                    })
+                    .unwrap();
+                words.push(badge_word(&terminal, &title));
+            }
+            assert_eq!(words[0], words[1], "{status}");
+            assert_ne!(words[0], "UNKNOWN", "{status}");
+        }
     }
 
     #[test]

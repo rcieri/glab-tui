@@ -1,15 +1,14 @@
 use std::borrow::Cow;
 
 use ratatui::layout::{Alignment, Constraint};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey, cell_filter_values};
 use crate::backend::BackendKind;
-use crate::config::{Icons, Theme};
 use crate::domain::pipelines::{Job, status_display};
-use crate::ui::helpers::render_fuzzy_cell;
+use crate::ui::helpers::{pipeline_status_badge, render_fuzzy_cell};
 use crate::utils::format::truncate;
 
 const RUNNER_MAX_CHARS: usize = 20;
@@ -34,23 +33,6 @@ pub enum JobColumn {
     Runner,
     Needs,
     Duration,
-}
-
-/// The status cell's text, foreground and badge background. The text is
-/// the word the Status filter matches.
-fn status_badge(status: &str, theme: &Theme, icons: &Icons) -> (String, Color, Color) {
-    let word = status_display(status);
-    let (icon, fg, bg) = match word {
-        "SUCCESS" => (&icons.status_success, theme.green, theme.green_bg),
-        "FAILED" => (&icons.status_failed, theme.red, theme.red_bg),
-        "RUNNING" => (&icons.status_running, theme.blue, theme.blue_bg),
-        "CANCEL" => (&icons.status_canceled, theme.text_muted, theme.inactive_bg),
-        "PENDING" => (&icons.status_pending, theme.yellow, theme.yellow_bg),
-        "SKIP" => (&icons.status_skipped, theme.text_muted, theme.inactive_bg),
-        "MANUAL" => (&icons.status_manual, theme.text_muted, theme.inactive_bg),
-        _ => (&icons.status_unknown, theme.text_muted, theme.inactive_bg),
-    };
-    (format!("{icon} {word}"), fg, bg)
 }
 
 fn duration_text(seconds: u64) -> String {
@@ -193,7 +175,7 @@ impl ColumnDef for JobColumn {
                 Alignment::Left,
             ),
             Self::Status => {
-                let (text, fg, badge_bg) = status_badge(row.status(), theme, ctx.icons);
+                let (text, fg, badge_bg) = pipeline_status_badge(row.status(), ctx.icons, theme);
                 let bg = if ctx.is_highlighted {
                     theme.highlight_bg
                 } else {
@@ -248,6 +230,7 @@ impl ColumnDef for JobColumn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Icons, Theme};
     use crate::ui::list_tab::{ListTab, ViewInputs};
 
     fn job(json: serde_json::Value) -> Job {
@@ -386,7 +369,7 @@ mod tests {
             "manual",
         ] {
             let row = job(serde_json::json!({"id": 1, "status": status, "stage": "", "name": ""}));
-            let (text, ..) = status_badge(status, &theme, &icons);
+            let (text, ..) = pipeline_status_badge(status, &icons, &theme);
             let filter = JobColumn::Status.filter_values(&row);
             assert_eq!(
                 text.split_once(' ').map(|(_, word)| word.to_string()),

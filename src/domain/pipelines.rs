@@ -204,11 +204,13 @@ pub fn status_display(raw: &str) -> &str {
         "success" => "SUCCESS",
         "failed" => "FAILED",
         "running" => "RUNNING",
-        "canceled" | "cancelled" => "CANCEL",
+        "canceled" | "cancelled" | "canceling" => "CANCEL",
         "pending" => "PENDING",
         "skipped" => "SKIP",
         "manual" => "MANUAL",
-        "created" | "waiting_for_resource" | "preparing" => "PENDING",
+        "created" | "waiting_for_resource" | "waiting_for_callback" | "preparing" | "scheduled" => {
+            "PENDING"
+        }
         other => other,
     }
 }

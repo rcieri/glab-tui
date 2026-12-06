@@ -540,16 +540,8 @@ fn two_drafts() -> Value {
     ])
 }
 
-#[test]
-fn test_review_export_on_gitlab_prints_cached_drafts_and_open_threads_as_markdown() {
-    let sandbox = Sandbox::new(false).unwrap();
-    seed_drafts(&sandbox, "test-owner/test-repo", &two_drafts());
-
-    let output = run_review(&sandbox, &["export", "2"], "", &[]);
-
-    assert_eq!(
-        stdout_text(&output),
-        "\
+/// `review export 2` on GitLab with `two_drafts` saved.
+const GITLAB_EXPORT: &str = "\
 # Review of !2
 
 ## Draft comments (2)
@@ -573,8 +565,33 @@ Was old_fetch still needed?
 ### `src/lib.rs:90` (outdated)
 
 > **@reviewer-user**: Outdated remark on a rebased line.
-"
-    );
+";
+
+/// `review export 2` on GitLab with no drafts saved.
+const GITLAB_EXPORT_WITHOUT_DRAFTS: &str = "\
+# Review of !2
+
+## Open threads (2)
+
+### `src/lib.rs:3`
+
+> **@reviewer-user**: Anchored question on this call.
+
+> **@test-user**: Answered in the next push.
+
+### `src/lib.rs:90` (outdated)
+
+> **@reviewer-user**: Outdated remark on a rebased line.
+";
+
+#[test]
+fn test_review_export_on_gitlab_prints_cached_drafts_and_open_threads_as_markdown() {
+    let sandbox = Sandbox::new(false).unwrap();
+    seed_drafts(&sandbox, "test-owner/test-repo", &two_drafts());
+
+    let output = run_review(&sandbox, &["export", "2"], "", &[]);
+
+    assert_eq!(stdout_text(&output), GITLAB_EXPORT);
 }
 
 #[test]
@@ -593,10 +610,7 @@ fn test_review_export_on_gitlab_reads_drafts_from_the_cache_of_a_group_above_the
 
     let markdown = stdout_text(&run_review(&sandbox, &["export", "2"], "", &[]));
 
-    assert!(
-        markdown.contains("## Draft comments (2)"),
-        "drafts saved under the group scope are found: {markdown}"
-    );
+    assert_eq!(markdown, GITLAB_EXPORT);
 }
 
 #[test]
@@ -605,8 +619,7 @@ fn test_review_export_without_drafts_lists_only_the_open_threads_and_writes_no_c
 
     let markdown = stdout_text(&run_review(&sandbox, &["export", "2"], "", &[]));
 
-    assert!(markdown.starts_with("# Review of !2\n\n## Open threads (2)\n"));
-    assert!(!markdown.contains("Draft comments"));
+    assert_eq!(markdown, GITLAB_EXPORT_WITHOUT_DRAFTS);
     assert!(
         !sandbox
             .home_dir

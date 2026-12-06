@@ -760,6 +760,22 @@ async fn refresh_list(
                 }
             }
         }
+        app::Tab::Snippets => {
+            match domain::snippets::list_snippets(&client, &scope, states.snippets).await {
+                Ok(snippets) => {
+                    let _ = tx.send(Event::SnippetsFetched {
+                        source: states.snippets,
+                        snippets,
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(Event::FetchFailed(
+                        tab,
+                        format!("Failed to fetch snippets: {e}"),
+                    ));
+                }
+            }
+        }
         app::Tab::Terminal => {}
     }
 }
@@ -1155,8 +1171,82 @@ pub fn prefetch_highlighted(
         app::Tab::Pipelines => prefetch_pipeline_jobs(app, tx, fx),
         app::Tab::MergeRequests => prefetch_mr_head_jobs(app, tx, fx),
         app::Tab::Milestones => select_milestone_issues(app, tx, fx),
+        app::Tab::Snippets => follow_highlighted_snippet(app, tx, fx),
         _ => {}
     }
+}
+
+/// Points the Snippets preview at the highlighted snippet, on its first file,
+/// and starts the read of a file whose debounce passed.
+fn follow_highlighted_snippet(
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    match app.snippets.cursor_row() {
+        Some(snippet)
+            if app
+                .snippet_viewer
+                .as_ref()
+                .is_some_and(|viewer| viewer.follows(snippet)) => {}
+        Some(snippet) => {
+            app.snippet_viewer = Some(crate::snippet_viewer::SnippetViewer::open(snippet));
+        }
+        None => app.snippet_viewer = None,
+    }
+    dispatch_due_snippet_read(fx, app, tx);
+}
+
+/// Starts the first read of the previewed snippet once it has stayed
+/// highlighted for `SnippetViewer::DEBOUNCE`. Called from `Event::Tick` too,
+/// since a highlight that stays put produces no other event.
+pub fn dispatch_due_snippet_read(
+    fx: &mut Effects,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    if app.active_tab != app::Tab::Snippets || app.gitlab_client.is_none() {
+        return;
+    }
+    let Some(viewer) = app.snippet_viewer.as_mut().filter(|viewer| viewer.is_due()) else {
+        return;
+    };
+    viewer.start_loading();
+    read_viewed_snippet_file(fx, app, tx);
+}
+
+/// Reads the file the Snippets preview is on, for `Event::SnippetFileFetched`.
+/// The caller has put the viewer in its loading state.
+pub fn read_viewed_snippet_file(
+    fx: &mut Effects,
+    app: &app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    let (Some(client), Some(viewer)) = (app.gitlab_client.clone(), app.snippet_viewer.as_ref())
+    else {
+        return;
+    };
+    let Some(snippet) = app.snippets.get(&viewer.snippet_id().to_string()).cloned() else {
+        return;
+    };
+    let file_index = viewer.file_index();
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        let result = match domain::snippets::read_snippet_file(&client, &snippet, file_index).await
+        {
+            Ok(content) => tokio::task::spawn_blocking(move || {
+                Box::new(crate::snippet_viewer::prepare_read(content))
+            })
+            .await
+            .map_err(|error| error.to_string()),
+            Err(error) => Err(format!("{error:#}")),
+        };
+        let _ = tx.send(Event::SnippetFileFetched {
+            snippet_id: snippet.id,
+            file_index,
+            result,
+        });
+    });
 }
 
 /// The highlighted pipeline's jobs, which the inspector's failed jobs and

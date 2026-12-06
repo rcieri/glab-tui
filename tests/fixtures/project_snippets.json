@@ -1,0 +1,14 @@
+[
+  {
+    "id": 7001,
+    "title": "release checklist",
+    "description": "",
+    "visibility": "private",
+    "updated_at": "2026-10-04T12:00:00.000Z",
+    "web_url": "https://gitlab.com/test-owner/test-repo/-/snippets/7001",
+    "file_name": "checklist.md",
+    "files": [
+      {"path": "checklist.md", "raw_url": "https://gitlab.com/test-owner/test-repo/-/snippets/7001/raw/main/checklist.md"}
+    ]
+  }
+]

@@ -12,6 +12,7 @@ pub mod environments;
 pub mod jobs;
 pub mod releases;
 pub mod runners;
+pub mod snippets;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -72,6 +73,10 @@ pub trait ColumnDef: Copy + Eq + 'static {
 
     /// Every column the tab can show, in display order.
     const ALL: &'static [Self];
+
+    /// Terminal lines one row takes; every cell of a taller row draws that
+    /// many lines.
+    const ROW_HEIGHT: u16 = 1;
 
     /// The header text, which is also the column's name in config files,
     /// the column picker and saved column filters.
@@ -380,7 +385,7 @@ impl<C: ColumnDef> ListTab<C> {
                 ));
                 cells.insert(0, bar_cell);
             }
-            TableRow::new(cells).style(row_style).height(1)
+            TableRow::new(cells).style(row_style).height(C::ROW_HEIGHT)
         });
         let sort = self
             .spec
@@ -497,7 +502,8 @@ pub trait ListNavigation {
     fn previous(&mut self);
     fn first(&mut self);
     fn last(&mut self);
-    /// Select the row drawn `row` lines below the first visible one.
+    /// Select the row drawn on the `row`th line below the first visible row's
+    /// first line.
     fn select_visible_row(&mut self, row: usize);
     /// Move one row without wrapping.
     fn step(&mut self, down: bool);
@@ -543,7 +549,7 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
     }
 
     fn select_visible_row(&mut self, row: usize) {
-        self.move_cursor_to(self.table_state.offset() + row);
+        self.move_cursor_to(self.table_state.offset() + row / usize::from(C::ROW_HEIGHT));
     }
 
     fn step(&mut self, down: bool) {

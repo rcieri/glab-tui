@@ -19,11 +19,14 @@ impl StateQuery {
     }
 }
 
-/// The state query for each tab whose list the server can narrow by state.
+/// What a tab's list request depends on beyond the scope: the state query
+/// for each tab whose list the server can narrow by state, and the snippets
+/// the Snippets tab lists.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StateQueries {
     pub issues: StateQuery,
     pub mrs: StateQuery,
+    pub snippets: crate::domain::snippets::SnippetSource,
 }
 
 #[cfg(test)]

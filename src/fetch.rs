@@ -1171,34 +1171,30 @@ fn prefetch_pipeline_jobs(
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    app.refresh_list_view(app::Tab::Pipelines);
     if let Some(client) = &app.gitlab_client {
         if !app::Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)) {
             return;
         }
-        if let Some(idx) = app.pipelines.state.selected() {
-            let pipe_id = app.filtered_pipelines().get(idx).map(|p| p.id());
-            if let Some(pipe_id) = pipe_id
-                && !app.pipeline_jobs.contains_key(&pipe_id)
-                && !app.fetching_pipelines.contains(&pipe_id)
-            {
-                app.fetching_pipelines.insert(pipe_id);
-                let client_clone = client.clone();
-                let project_context = app.project_path_for_pipeline(pipe_id);
-                let tx = app.scoped_sender(tx.clone());
-                fx.spawn(async move {
-                    if let Ok(jobs) = domain::pipelines::list_pipeline_jobs(
-                        &client_clone,
-                        &project_context,
-                        pipe_id,
-                    )
-                    .await
-                    {
-                        let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
-                    } else {
-                        let _ = tx.send(Event::PipelineJobs(pipe_id, vec![]));
-                    }
-                });
-            }
+        let pipe_id = app.pipelines.cursor_row().map(|p| p.id());
+        if let Some(pipe_id) = pipe_id
+            && !app.pipeline_jobs.contains_key(&pipe_id)
+            && !app.fetching_pipelines.contains(&pipe_id)
+        {
+            app.fetching_pipelines.insert(pipe_id);
+            let client_clone = client.clone();
+            let project_context = app.project_path_for_pipeline(pipe_id);
+            let tx = app.scoped_sender(tx.clone());
+            fx.spawn(async move {
+                if let Ok(jobs) =
+                    domain::pipelines::list_pipeline_jobs(&client_clone, &project_context, pipe_id)
+                        .await
+                {
+                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
+                } else {
+                    let _ = tx.send(Event::PipelineJobs(pipe_id, vec![]));
+                }
+            });
         }
     }
 }
@@ -1223,7 +1219,7 @@ fn prefetch_mr_head_jobs(
             let resolved_pipe = head_pipeline_id.or_else(|| {
                 if is_github {
                     app.pipelines
-                        .items
+                        .items()
                         .iter()
                         .find(|p| p.ref_branch() == source_branch)
                         .map(|p| p.id())

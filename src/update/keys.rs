@@ -225,6 +225,14 @@ pub(super) fn handle_key(
         app.config.layout.terminal_pane_visible = !app.config.layout.terminal_pane_visible;
         return;
     }
+    if app
+        .config
+        .keybindings
+        .matches(Action::GlobalFilterPresets, key_event)
+    {
+        app.open_filter_presets();
+        return;
+    }
 
     if app
         .config

@@ -170,8 +170,9 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/pulls"* ]] || [[ "$*" == *"/merge_requests"* ]]; then
         cat "$FIXTURES_DIR/mrs.json"
     elif [[ "$*" == *"/repository/branches?branch="* && " $* " == *" -X POST "* ]]; then
-        # The new branch's name is the `branch` query parameter.
-        sed -n 's/.*[?&]branch=\([^& ]*\)&ref=.*/\1/p' <<< "$*" > "$LOG_FILE.created_branch"
+        # The new branch's name is the percent-encoded `branch` query parameter.
+        created=$(sed -n 's/.*[?&]branch=\([^& ]*\)&ref=.*/\1/p' <<< "$*")
+        printf '%b\n' "${created//%/\\x}" > "$LOG_FILE.created_branch"
         echo '{}'
     elif [[ "$*" == *"/repository/branches/"* && " $* " == *" -X DELETE "* ]]; then
         # GitLab answers a branch deletion with 204 and no body.

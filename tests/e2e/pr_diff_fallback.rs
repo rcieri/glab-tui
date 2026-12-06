@@ -376,3 +376,27 @@ fn alt_d_opens_only_the_changes_since_the_last_review() {
         "the whole PR diff should not be fetched: {calls}"
     );
 }
+
+#[test]
+fn alt_d_without_the_github_login_names_the_failed_lookup() {
+    let sandbox = Sandbox::new(true).unwrap();
+    let mut session = TestSession::launch(sandbox, 40, 140, &[("TEST_GH_FAIL_MATCH", "api user")]);
+    session
+        .wait_for_screen_contains("Issues", 30000)
+        .expect("app should reach the Issues tab");
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains(PR_TITLE, 15000)
+        .expect("PRs tab should list the fixture PR");
+    press_keys(&mut session, ROWS_ABOVE_PR);
+
+    session.send_input(b"\x1bd");
+    session
+        .wait_for_screen_contains("could not read your GitHub login", 15000)
+        .expect("the toast should name the failed login lookup");
+    let screen = session.emulator.get_text();
+    assert!(
+        !screen.contains("you have not reviewed"),
+        "an unknown viewer is not a viewer who never reviewed:\n{screen}"
+    );
+}

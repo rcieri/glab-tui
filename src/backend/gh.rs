@@ -3164,9 +3164,9 @@ impl ReviewOps for GhBackend {
             self.cli.run(&args, "Fetching PR Reviews")
         );
         let raw = raw?;
-        let Some(viewer) = viewer else {
-            return Ok(None);
-        };
+        let viewer = viewer.ok_or_else(|| {
+            anyhow::anyhow!("could not read your GitHub login from `gh api user`")
+        })?;
         let pr: GhPrReviewedCommits = serde_json::from_str(&raw)
             .with_context(|| format!("parsing the reviews of PR #{iid}"))?;
         Ok(viewer_reviewed_range(viewer, pr))

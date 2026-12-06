@@ -302,6 +302,7 @@ elif [[ "$*" == "auth status"* ]]; then
 elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* \
         || "$*" == "issue unsubscribe "* || "$*" == "mr unsubscribe "* \
         || "$*" == "issue close "* || "$*" == "mr close "* \
+        || "$*" == "mr note resolve "* || "$*" == "mr note reopen "* \
         || "$*" == "ci cancel pipeline "* || "$*" == "release delete "* \
         || "$*" == "runner update "* || "$*" == "mr merge "* \
         || "$*" == "issue update "* || "$*" == "mr update "* \

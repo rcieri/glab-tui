@@ -756,16 +756,18 @@ pub trait CiOps: Send + Sync {
 /// current directory.
 #[async_trait]
 pub trait FileOps: Send + Sync {
-    /// The project's secure files. Needs `Capabilities::SECURE_FILES`.
-    async fn list_secure_files(&self, project: &str, per_page: usize) -> Result<Vec<SecureFile>>;
+    /// The project's secure files, at most `page_size` (one request). Needs
+    /// `Capabilities::SECURE_FILES`.
+    async fn list_secure_files(&self, project: &str, page_size: usize) -> Result<Vec<SecureFile>>;
     async fn download_secure_file(&self, project: &str, file: &SecureFile) -> Result<()>;
-    /// The downloadable archives of pipeline `pipeline_id`, with the ref and
-    /// start time the host reports for it.
+    /// The downloadable archives of pipeline `pipeline_id`, at most
+    /// `page_size` (one request), with the ref and start time the host
+    /// reports for it.
     async fn list_pipeline_artifacts(
         &self,
         project: &str,
         pipeline_id: u64,
-        per_page: usize,
+        page_size: usize,
     ) -> Result<ArtifactListing>;
     async fn download_pipeline_artifact(
         &self,

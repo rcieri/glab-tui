@@ -3735,7 +3735,11 @@ impl CiOps for GhBackend {
 
 #[async_trait]
 impl FileOps for GhBackend {
-    async fn list_secure_files(&self, _project: &str, _per_page: usize) -> Result<Vec<SecureFile>> {
+    async fn list_secure_files(
+        &self,
+        _project: &str,
+        _page_size: usize,
+    ) -> Result<Vec<SecureFile>> {
         anyhow::bail!("GitHub has no secure files")
     }
 
@@ -3747,7 +3751,7 @@ impl FileOps for GhBackend {
         &self,
         project: &str,
         pipeline_id: u64,
-        per_page: usize,
+        page_size: usize,
     ) -> Result<ArtifactListing> {
         #[derive(Deserialize)]
         struct GhArtifacts {
@@ -3773,7 +3777,7 @@ impl FileOps for GhBackend {
             #[serde(default)]
             head_branch: Option<String>,
         }
-        let per_page = per_page.clamp(1, GITHUB_MAX_PER_PAGE);
+        let per_page = page_size.clamp(1, GITHUB_MAX_PER_PAGE);
         let endpoint =
             format!("/repos/{project}/actions/runs/{pipeline_id}/artifacts?per_page={per_page}");
         let raw = self

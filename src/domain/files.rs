@@ -229,7 +229,7 @@ pub fn is_plain_file_name(name: &str) -> bool {
 pub async fn list_secure_files(client: &GitlabClient, project: &str) -> Result<Vec<SecureFile>> {
     client
         .backend
-        .list_secure_files(project, client.api_per_page)
+        .list_secure_files(project, client.page_size)
         .await
 }
 
@@ -240,7 +240,7 @@ pub async fn list_pipeline_artifacts(
 ) -> Result<ArtifactListing> {
     client
         .backend
-        .list_pipeline_artifacts(project, pipeline_id, client.api_per_page)
+        .list_pipeline_artifacts(project, pipeline_id, client.page_size)
         .await
 }
 

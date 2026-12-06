@@ -2711,8 +2711,8 @@ impl CiOps for GlabBackend {
 
 #[async_trait]
 impl FileOps for GlabBackend {
-    async fn list_secure_files(&self, project: &str, per_page: usize) -> Result<Vec<SecureFile>> {
-        let per_page = per_page.clamp(1, GITLAB_MAX_PER_PAGE).to_string();
+    async fn list_secure_files(&self, project: &str, page_size: usize) -> Result<Vec<SecureFile>> {
+        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE).to_string();
         let raw = self
             .cli
             .run(
@@ -2754,7 +2754,7 @@ impl FileOps for GlabBackend {
         &self,
         project: &str,
         pipeline_id: u64,
-        per_page: usize,
+        page_size: usize,
     ) -> Result<ArtifactListing> {
         #[derive(Deserialize)]
         struct GiJob {
@@ -2778,7 +2778,7 @@ impl FileOps for GlabBackend {
             filename: Option<String>,
         }
         let encoded = Self::encode_path(project);
-        let per_page = per_page.clamp(1, GITLAB_MAX_PER_PAGE);
+        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
         let endpoint =
             format!("/projects/{encoded}/pipelines/{pipeline_id}/jobs?per_page={per_page}");
         let raw = self

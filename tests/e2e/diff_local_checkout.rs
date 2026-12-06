@@ -23,7 +23,7 @@ fn install_argument_editor(sandbox: &Sandbox, received: &Path) -> String {
     let editor = sandbox.bin_dir.join("arg-editor");
     std::fs::write(
         &editor,
-        "#!/bin/sh\n[ \"$1\" = \"--into\" ] || exit 2\nout=$2\nshift 2\nprintf '%s\\n' \"$@\" > \"$out\"\n",
+        "#!/bin/sh\n[ \"$1\" = \"--into\" ] || exit 2\nout=$2\nshift 2\nprintf '%s\\n' \"$@\" > \"$out.tmp\" && mv \"$out.tmp\" \"$out\"\n",
     )
     .unwrap();
     std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();

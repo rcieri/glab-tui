@@ -379,7 +379,8 @@ search_previous = "Ctrl+p"
 # Named filter presets per tab (gh-dash's prSections / issuesSections): `F`
 # switches the tab to one, or saves the current view under a name. Saving
 # writes the tab's whole list back to the file it came from (the global file
-# when no file sets it). Tabs: issues, mrs, pipelines, jobs, runners,
+# when no file sets it). A preset's search applies to every tab, since the
+# search bar is shared. Tabs: issues, mrs, pipelines, jobs, runners,
 # releases, todos, milestones, branches, environments.
 # [[filter_presets.mrs]]
 # name = "open, needs review"

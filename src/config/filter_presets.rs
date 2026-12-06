@@ -2,6 +2,10 @@
 //! filters, grouping and its order), switched to or saved from the filter
 //! preset selector (`global.filter_presets`).
 //!
+//! The search text is the one search bar every tab shares, so switching to a
+//! preset replaces the search of every tab. Its column filters and grouping
+//! are the tab's own.
+//!
 //! A config file that sets a tab's list replaces the list of every file
 //! merged before it, since arrays are not merged. The list in memory is
 //! therefore exactly the list of the highest-precedence file setting it, and

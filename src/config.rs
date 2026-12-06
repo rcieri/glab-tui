@@ -1743,6 +1743,7 @@ issue_idle_days = 14
 
 # Named views of a tab: search text, column filters and grouping. `F`
 # (filter_presets) switches to one, or saves the current view under a name.
+# A preset's search applies to every tab, since the search bar is shared.
 # [[filter_presets.mrs]]
 # name = "open, mine"
 # search = "fix"

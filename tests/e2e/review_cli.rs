@@ -614,6 +614,21 @@ fn test_review_export_on_gitlab_reads_drafts_from_the_cache_of_a_group_above_the
 }
 
 #[test]
+fn test_review_export_leaves_out_drafts_whose_lines_left_the_diff() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let mut drafts = two_drafts();
+    drafts.as_array_mut().unwrap().push(serde_json::json!(
+        { "file_path": "src/lib.rs", "line_num": 90, "old_line_num": null,
+          "end_line_num": null, "end_old_line_num": null, "body": "On a line rebased away." }
+    ));
+    seed_drafts(&sandbox, "test-owner/test-repo", &drafts);
+
+    let markdown = stdout_text(&run_review(&sandbox, &["export", "2"], "", &[]));
+
+    assert_eq!(markdown, GITLAB_EXPORT);
+}
+
+#[test]
 fn test_review_export_without_drafts_lists_only_the_open_threads_and_writes_no_cache() {
     let sandbox = Sandbox::new(false).unwrap();
 

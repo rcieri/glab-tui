@@ -360,7 +360,10 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<ReviewO
             )?;
             let diff = DiffView::without_highlighting(iid, project.clone(), raw_diff);
             let threads = group_threads(&notes, |p| diff.contains_anchor(p));
-            let drafts = load_saved_drafts(&project, iid);
+            let drafts: Vec<DraftComment> = load_saved_drafts(&project, iid)
+                .into_iter()
+                .filter(|draft| diff.contains_draft_anchor(draft))
+                .collect();
             let marker = if client.is_github { '#' } else { '!' };
             Ok(ReviewOutput::Markdown(review_markdown(
                 &format!("{marker}{iid}"),

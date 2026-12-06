@@ -192,6 +192,17 @@ pub trait ColumnDef: Copy + Eq + 'static {
     fn from_label(label: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|c| c.label() == label)
     }
+
+    /// The column `kind`'s host has under `name`, or under the other
+    /// host's name for the same column (`MRs` / `PRs`), so a filter or sort
+    /// saved on one host holds on the other.
+    fn named_on(name: &str, kind: BackendKind) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .filter(|col| col.is_available_on(kind))
+            .find(|col| crate::column_order::same_column(col.label(), name))
+    }
 }
 
 /// The inputs a view is computed from, borrowed from the app state.
@@ -291,10 +302,10 @@ impl ViewSpec {
 
     fn is_column_visible<C: ColumnDef>(&self, col: C) -> bool {
         col.is_available(self.kind, self.is_group)
-            && self
-                .enabled_columns
-                .as_ref()
-                .is_none_or(|set| set.contains(col.label()))
+            && self.enabled_columns.as_ref().is_none_or(|set| {
+                set.iter()
+                    .any(|name| crate::column_order::same_column(name, col.label()))
+            })
     }
 }
 
@@ -477,7 +488,7 @@ impl<C: ColumnDef> ListTab<C> {
     /// Distinct column-filter values over every row, not just the view, so
     /// a value that the current filter hides can still be picked.
     pub fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String> {
-        let Some(col) = C::from_label(column).filter(|col| col.is_available_on(kind)) else {
+        let Some(col) = C::named_on(column, kind) else {
             return Vec::new();
         };
         let values: BTreeSet<String> = self
@@ -628,7 +639,7 @@ fn build_view<C: ColumnDef>(
         .column_filters
         .iter()
         .filter(|(_, selected)| !selected.is_empty())
-        .filter_map(|(label, selected)| C::from_label(label).map(|col| (col, selected)))
+        .filter_map(|(label, selected)| C::named_on(label, spec.kind).map(|col| (col, selected)))
         .filter(|(col, _)| col.is_available(spec.kind, spec.is_group))
         .collect();
     let matcher = &*crate::app::FUZZY_MATCHER;
@@ -664,10 +675,11 @@ fn build_view<C: ColumnDef>(
         scored.sort_by_key(|a| std::cmp::Reverse(a.1));
     }
     let mut view: Vec<usize> = scored.into_iter().map(|(idx, _)| idx).collect();
-    let sort = spec
-        .sort
-        .as_ref()
-        .and_then(|(label, asc)| C::from_label(label).map(|col| (col, *asc)));
+    let sort = spec.sort.as_ref().and_then(|(label, asc)| {
+        C::named_on(label, spec.kind)
+            .or_else(|| C::from_label(label))
+            .map(|col| (col, *asc))
+    });
     if let Some((col, ascending)) = sort {
         let mut keyed: Vec<(SortKey, usize)> = view
             .into_iter()
@@ -1466,5 +1478,74 @@ mod tests {
         );
         let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
         assert_eq!(shown, [1], "the Project filter did not apply in a group");
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum LinkColumn {
+        Mrs,
+        Prs,
+    }
+
+    impl ColumnDef for LinkColumn {
+        type Row = Numbered;
+        type Extra<'a> = ();
+
+        const ALL: &'static [Self] = &[Self::Mrs, Self::Prs];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::Mrs => "MRs",
+                Self::Prs => "PRs",
+            }
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn only_on(self) -> Option<BackendKind> {
+            match self {
+                Self::Mrs => Some(BackendKind::GitLab),
+                Self::Prs => Some(BackendKind::GitHub),
+            }
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            Cow::Owned(format!("#{}", row.0))
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
+            Cell::from(self.text(row, ctx.kind).into_owned())
+        }
+    }
+
+    #[test]
+    fn a_column_answers_to_the_other_hosts_name_for_it() {
+        let mut list: ListTab<LinkColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1), Numbered(2)]);
+        let enabled = HashSet::from(["Related MRs".to_string()]);
+        let filters = HashMap::from([("MRs".to_string(), HashSet::from(["#2".to_string()]))]);
+        let on_github = |filters, sort| ViewInputs {
+            kind: BackendKind::GitHub,
+            enabled_columns: Some(&enabled),
+            ..inputs("", filters, sort)
+        };
+
+        list.refresh(on_github(None, Some(("MRs", false))));
+        assert_eq!(list.visible_columns(), [LinkColumn::Prs]);
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [2, 1], "the MRs sort did not apply to PRs");
+        assert_eq!(
+            list.distinct_filter_values("MRs", BackendKind::GitHub),
+            ["#1", "#2"]
+        );
+
+        list.refresh(on_github(Some(&filters), None));
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [2], "the MRs filter did not apply to PRs");
     }
 }

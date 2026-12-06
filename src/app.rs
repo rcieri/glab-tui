@@ -6911,17 +6911,18 @@ impl App {
         }
         let kind = self.kind();
         let offered = tab.columns(kind, self.scope.is_group());
-        // A saved or default column the host offers no data for is not drawn.
+        // A saved or default column the host offers no data for, under
+        // neither host's name, is not drawn.
+        let is_offered = |col: &String| {
+            offered
+                .iter()
+                .any(|label| crate::column_order::same_column(label, col))
+        };
         let offered_enabled: Option<HashSet<String>> = self
             .enabled_columns
             .get(&tab)
-            .filter(|set| set.iter().any(|col| !offered.contains(&col.as_str())))
-            .map(|set| {
-                set.iter()
-                    .filter(|col| offered.contains(&col.as_str()))
-                    .cloned()
-                    .collect()
-            });
+            .filter(|set| !set.iter().all(is_offered))
+            .map(|set| set.iter().filter(|col| is_offered(col)).cloned().collect());
         let Self {
             ref mut jobs,
             ref mut todos,

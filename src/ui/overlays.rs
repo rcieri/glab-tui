@@ -11,7 +11,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table},
+    widgets::{Block, Borders, Cell, List, ListItem, Paragraph, Row, Table},
 };
 use std::borrow::Cow;
 
@@ -88,6 +88,7 @@ pub(crate) fn render_overlays(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App,
         // their rows.
         let mut lines: Vec<(Option<usize>, ListItem)> = Vec::new();
         let mut active_line: Option<usize> = None;
+        let mut active_heading: Option<usize> = None;
         let mut section = None;
         for (idx, row) in rows.iter().copied().enumerate() {
             if section != Some(row.section()) {
@@ -95,6 +96,9 @@ pub(crate) fn render_overlays(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App,
                     lines.push((None, ListItem::new("")));
                 }
                 section = Some(row.section());
+                if idx == active_idx {
+                    active_heading = Some(lines.len());
+                }
                 if let Some(heading) = configure_heading(ctx, row.section()) {
                     lines.push((None, heading));
                 }
@@ -135,12 +139,24 @@ pub(crate) fn render_overlays(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App,
         if let Some(layout) = form.layout {
             let targets: Vec<Option<usize>> = lines.iter().map(|(target, _)| *target).collect();
             let items: Vec<ListItem> = lines.into_iter().map(|(_, li)| li).collect();
-            let mut state = ListState::default();
+            let mut state = app.configure().map(|c| c.state).unwrap_or_default();
+            let max_offset = items
+                .len()
+                .saturating_sub(usize::from(layout.groups[0].height));
+            if state.offset() > max_offset {
+                *state.offset_mut() = max_offset;
+            }
+            if let Some(heading) = active_heading
+                && state.offset() > heading
+            {
+                *state.offset_mut() = heading;
+            }
             state.select(active_line);
             f.render_stateful_widget(List::new(items), layout.groups[0], &mut state);
             app.overlay_stack
                 .push((crate::app::OverlayKind::Configure, layout.area));
             if let Some(configure) = app.configure_mut() {
+                configure.state = state;
                 configure.visible_rows = targets
                     .into_iter()
                     .skip(state.offset())
@@ -1297,6 +1313,7 @@ mod tests {
     use crate::backend::create_backend;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::widgets::ListState;
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
         terminal
@@ -2115,6 +2132,142 @@ command = "true"
             Some(&crate::app::SelectorPurpose::Theme),
             "{text}"
         );
+    }
+
+    #[test]
+    fn configure_scroll_stays_stable_when_moving_up_from_bottom() {
+        let mut app = App::default();
+        app.open_configure();
+        let mut terminal = Terminal::new(TestBackend::new(120, 20)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        assert_eq!(app.configure().unwrap().state.offset(), 0);
+
+        let last = crate::configure_view::configure_rows(&app).len() - 1;
+        app.configure_mut().unwrap().focused_row = last;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let bottom_offset = app.configure().unwrap().state.offset();
+        assert!(
+            bottom_offset > 0,
+            "short viewport must scroll to show last row"
+        );
+
+        // Moving up within the viewport keeps the scroll offset stable instead
+        // of resetting and pinning the highlight to the bottom row.
+        app.configure_mut().unwrap().focused_row = last - 1;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        assert_eq!(app.configure().unwrap().state.offset(), bottom_offset);
+
+        app.configure_mut().unwrap().focused_row = last - 2;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        assert_eq!(app.configure().unwrap().state.offset(), bottom_offset);
+    }
+
+    #[test]
+    fn configure_scroll_resets_to_top_heading_on_first_row() {
+        let mut app = App::default();
+        app.open_configure();
+        let mut terminal = Terminal::new(TestBackend::new(120, 20)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+
+        let last = crate::configure_view::configure_rows(&app).len() - 1;
+        app.configure_mut().unwrap().focused_row = last;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        assert!(app.configure().unwrap().state.offset() > 0);
+
+        // Wrapping or jumping back to the first selectable row reveals the
+        // section heading above it at line 0.
+        app.configure_mut().unwrap().focused_row = 0;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        assert_eq!(app.configure().unwrap().state.offset(), 0);
+        let text = snapshot_text(&terminal);
+        assert!(text.contains("COLUMNS"), "{text}");
+    }
+
+    #[test]
+    fn configure_scroll_clamps_offset_when_rows_shrink_at_bottom() {
+        let mut app = App::default();
+        app.open_configure();
+        let mut terminal = Terminal::new(TestBackend::new(120, 20)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+
+        let last = crate::configure_view::configure_rows(&app).len() - 1;
+        app.configure_mut().unwrap().focused_row = last;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let offset_before = app.configure().unwrap().state.offset();
+        let viewport_height =
+            usize::from(app.configure().unwrap().layout.as_ref().unwrap().groups[0].height);
+
+        // Switching NavPosition to Top removes the NavWidth row, shrinking the list by 1.
+        app.config.layout.nav_position = crate::config::NavPosition::Top;
+        let new_last = crate::configure_view::configure_rows(&app).len() - 1;
+        app.configure_mut().unwrap().focused_row = new_last;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+
+        let cfg = app.configure().unwrap();
+        assert_eq!(cfg.state.offset(), offset_before - 1);
+        assert_eq!(cfg.visible_rows.len(), viewport_height);
+        assert_eq!(cfg.visible_rows.last().copied().flatten(), Some(new_last));
+    }
+
+    #[test]
+    fn configure_section_jump_up_keeps_its_heading_visible() {
+        let mut app = App::default();
+        app.open_configure();
+        let mut terminal = Terminal::new(TestBackend::new(120, 20)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+        let rows = crate::configure_view::configure_rows(&app);
+        let group_by = rows
+            .iter()
+            .position(|r| r.section() == crate::configure_view::ConfigureSection::GroupBy)
+            .unwrap();
+        app.configure_mut().unwrap().focused_row = rows.len() - 1;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        app.configure_mut().unwrap().focused_row = group_by;
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = snapshot_text(&terminal);
+        assert!(text.contains("GROUP BY"), "{text}");
     }
 
     /// The theme picker previews the screen behind it, so only it leaves

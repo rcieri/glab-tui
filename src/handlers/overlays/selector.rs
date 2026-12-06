@@ -386,6 +386,40 @@ pub fn handle_key(
                         }
                     }
 
+                    app::SelectorPurpose::ProjectPick => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = selector
+                            .selected_items
+                            .iter()
+                            .next()
+                            .cloned()
+                            .or_else(|| filtered_items.get(selector.cursor_idx).cloned());
+                        app.close_selector();
+                        match picked
+                            .as_deref()
+                            .and_then(crate::domain::projects::number_of_label)
+                        {
+                            Some(number) => {
+                                crate::handlers::projects::pick_project(app, number, tx, fx);
+                            }
+                            None => app.show_error("Pick one of the listed projects".to_string()),
+                        }
+                    }
+
+                    app::SelectorPurpose::ProjectField => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = selector
+                            .selected_items
+                            .iter()
+                            .next()
+                            .cloned()
+                            .or_else(|| filtered_items.get(selector.cursor_idx).cloned());
+                        app.close_selector();
+                        if let Some(name) = picked {
+                            crate::handlers::projects::open_field_dialog(app, &name);
+                        }
+                    }
+
                     app::SelectorPurpose::RelatedMrs => {
                         // Pick the iid from the formatted item
                         // ("!{iid} [{STATE}] {title}"). Falls

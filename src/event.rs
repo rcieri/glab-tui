@@ -46,6 +46,10 @@ pub enum Event {
     PipelinesFetched(Vec<crate::domain::pipelines::Pipeline>),
     RunnersFetched(Vec<crate::domain::runners::Runner>),
     ReleasesFetched(Vec<crate::domain::releases::Release>),
+    /// The Projects tab's board, fetched or refetched.
+    ProjectBoardFetched(Box<crate::domain::projects::ProjectBoard>),
+    /// The projects the owner has, for the picker `p` opens.
+    ProjectListFetched(Result<Vec<crate::domain::projects::ProjectSummary>, String>),
     /// The options a selector asked for, tagged with the request it started
     /// so a reply for a selector that has since closed is dropped.
     SelectorItemsFetched {

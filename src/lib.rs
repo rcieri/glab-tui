@@ -21,6 +21,7 @@ pub mod handlers;
 pub mod keybinding;
 pub mod keymap;
 pub mod notice;
+pub mod project_board;
 pub mod review_submit;
 pub mod scope;
 pub mod syntax;

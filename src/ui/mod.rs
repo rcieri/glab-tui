@@ -9,6 +9,7 @@ pub mod layout;
 pub mod list_tab;
 pub(crate) mod modal;
 mod overlays;
+pub(crate) mod project_board;
 pub(crate) mod render_ctx;
 mod review_submit;
 mod review_threads;
@@ -696,6 +697,14 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 main_block.clone(),
             ),
             Tab::Environments => tabs::render_tab_environments(
+                f,
+                ctx,
+                app,
+                content_area,
+                detail_rect,
+                main_block.clone(),
+            ),
+            Tab::Projects => tabs::render_tab_projects(
                 f,
                 ctx,
                 app,

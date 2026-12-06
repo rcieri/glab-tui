@@ -11,6 +11,7 @@ pub mod mr;
 pub mod mr_state;
 pub mod notifications;
 pub mod pipelines;
+pub mod projects;
 pub mod releases;
 pub mod review;
 pub mod review_threads;

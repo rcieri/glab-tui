@@ -806,6 +806,7 @@ diff --git a/src/lib.rs b/src/lib.rs
             api_per_page: 10,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
 
         press_in_submit_dialog(&mut app, KeyCode::Left);

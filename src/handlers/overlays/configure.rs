@@ -459,6 +459,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         }
     }
 

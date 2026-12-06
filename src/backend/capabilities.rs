@@ -20,6 +20,9 @@
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
 //! * `MANAGE_RUNNERS` (pause, resume, rename) is GitLab repository scope only.
+//! * `LIST_PROJECTS` (the Projects tab, GitHub Projects boards) is GitHub only,
+//!   in a repository and in an org. GitLab has no mapped boards, so the tab is
+//!   left out of the tab list there.
 //! * Backend methods still return `Err` outside their capabilities, so a new
 //!   capability check goes through the table, never a host or scope test at the
 //!   call site.
@@ -39,5 +42,7 @@ bitflags::bitflags! {
         const LIST_BRANCHES = 1 << 5;
         /// Environments and their deployments.
         const LIST_ENVIRONMENTS = 1 << 6;
+        /// GitHub Projects boards of the owner.
+        const LIST_PROJECTS = 1 << 7;
     }
 }

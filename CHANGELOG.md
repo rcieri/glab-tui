@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+- **Projects tab (GitHub)**: A board of a GitHub Project (v2) of the repository's owner, or of the organization in group scope. Its columns are the project's `Status` options and a card shows the number and title above a muted line with its priority, first assignee and estimate. `[` and `]` step between columns (`h` and `l` still switch tabs), `m` moves the card to another status, `f` edits another field (single select, text, number, date, and an iteration an item already holds), `v` flips to a sortable table and `p` picks another project. It runs `gh project list`, `view`, `field-list`, `item-list` and `item-edit` (by node id), and a token without the `project` scope raises an error naming the scope and `gh auth refresh -s project`. The tab is hidden on GitLab and is not prefetched at startup.
+
 ## [0.10.0] - 2026-12-05
 
 ### Features

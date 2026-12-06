@@ -11,14 +11,16 @@ use crate::domain::viewed_files::{
 };
 use crate::domain::workflow_inputs::WorkflowInput;
 use crate::form::{
-    Button, ButtonRow, ButtonTone, Form, Group, GroupId, GroupKind, ItemList, ListEntry, Note,
-    NoteLevel, Radio, Toggle, Toggles,
+    Button, ButtonRow, ButtonTone, Form, Group, GroupId, GroupKind, ItemList, LineInput, ListEntry,
+    Note, NoteLevel, Radio, Toggle, Toggles,
 };
+use crate::project_board::{ProjectView, ProjectsTab};
 use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::templates::TemplateKind;
 use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::jobs::JobColumn;
+use crate::ui::list_tab::project_items::ProjectItemColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::{
@@ -80,11 +82,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Projects,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -96,6 +99,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Projects,
         Tab::Terminal,
     ];
 
@@ -112,6 +116,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Projects => "projects",
             Tab::Terminal => "terminal",
         }
     }
@@ -133,6 +138,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Projects
             | Tab::Terminal => false,
         }
     }
@@ -147,6 +153,7 @@ impl Tab {
             Tab::Milestones => Capabilities::LIST_MILESTONES,
             Tab::Branches => Capabilities::LIST_BRANCHES,
             Tab::Environments => Capabilities::LIST_ENVIRONMENTS,
+            Tab::Projects => Capabilities::LIST_PROJECTS,
             Tab::Issues
             | Tab::MergeRequests
             | Tab::Jobs
@@ -199,6 +206,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "projects" => Some(Tab::Projects),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -235,6 +243,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Projects => format!("{} Projects", icons.tab_project),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -312,6 +321,7 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => column_labels::<BranchColumn>(kind),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind),
+            Tab::Projects => column_labels::<ProjectItemColumn>(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -366,12 +376,16 @@ impl Tab {
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
             Tab::Branches => default_column_labels::<BranchColumn>(kind),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
+            Tab::Projects => default_column_labels::<ProjectItemColumn>(kind),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
 
-    pub fn available_on_platform(&self, _kind: BackendKind) -> bool {
-        true
+    /// Whether a backend with `capabilities` has this tab at all. Unlike the
+    /// listing of the other flagged tabs, which shows a placeholder where
+    /// the host cannot list, the Projects tab is left out of the tab list.
+    pub fn is_offered_with(&self, capabilities: Capabilities) -> bool {
+        *self != Tab::Projects || capabilities.contains(Capabilities::LIST_PROJECTS)
     }
 
     /// Whether the config turns this tab on: the Dashboard is opt-in.
@@ -661,6 +675,10 @@ pub enum SelectorPurpose {
     DraftActions {
         index: usize,
     },
+    /// The Projects tab's project picker. Its rows start with `#<number>`.
+    ProjectPick,
+    /// The Projects tab's field picker, before the dialog that edits it.
+    ProjectField,
 }
 
 impl SelectorPurpose {
@@ -672,6 +690,7 @@ impl SelectorPurpose {
                 | SelectorPurpose::DraftActions { .. }
                 | SelectorPurpose::RelatedMrs
                 | SelectorPurpose::LinkedIssues
+                | SelectorPurpose::ProjectField
         )
     }
 }
@@ -867,6 +886,34 @@ impl Selector {
         picker.cursor_idx = cursor;
         picker.state.select(Some(cursor));
         picker
+    }
+
+    /// The projects to pick from, the shown one highlighted.
+    pub fn project_picker(rows: Vec<String>, shown_number: Option<u64>) -> Self {
+        let cursor = rows
+            .iter()
+            .position(|row| {
+                shown_number.is_some()
+                    && crate::domain::projects::number_of_label(row) == shown_number
+            })
+            .unwrap_or(0);
+        let mut picker = Self::single_choice(
+            " Pick Project ".to_string(),
+            rows,
+            SelectorPurpose::ProjectPick,
+        );
+        picker.cursor_idx = cursor;
+        picker.state.select(Some(cursor));
+        picker
+    }
+
+    /// The fields of the highlighted card the dialog can edit.
+    pub fn project_field_picker(names: Vec<String>) -> Self {
+        Self::single_choice(
+            " Edit Field ".to_string(),
+            names,
+            SelectorPurpose::ProjectField,
+        )
     }
 
     /// The preset under a theme picker's cursor. `None` for any other
@@ -3735,6 +3782,8 @@ pub enum ConfirmAction {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
     },
+    /// Sets one field of a project item, `Status` being a card's move.
+    EditProjectField(Box<crate::domain::projects::ProjectFieldEdit>),
 }
 
 impl ConfirmAction {
@@ -3862,6 +3911,7 @@ impl SubmitDialog {
     const BODY: GroupId = GroupId("body");
     const METHODS: GroupId = GroupId("merge_methods");
     const MERGE_OPTIONS: GroupId = GroupId("merge_options");
+    const PROJECT_VALUE: GroupId = GroupId("project_value");
     const LOADING_METHODS: &str = "The merge methods are still loading.";
 
     /// The extra button at form button index `button`, if it is one.
@@ -4308,6 +4358,7 @@ impl SubmitDialog {
                     vec![],
                 )
             }
+            ConfirmAction::EditProjectField(edit) => Self::project_field_dialog(edit),
         };
         let merge_projects: Vec<String> = match &action {
             ConfirmAction::MergeMr(_) | ConfirmAction::MergeStack(_) => vec![project_path.clone()],
@@ -4355,7 +4406,10 @@ impl SubmitDialog {
             extras,
             Button::new("Cancel", ButtonTone::Neutral),
         );
-        let form = Form::new(title, groups, buttons);
+        let mut form = Form::new(title, groups, buttons);
+        if matches!(action, ConfirmAction::EditProjectField(_)) {
+            form.edit(Self::PROJECT_VALUE);
+        }
 
         let mut dialog = Self {
             action: action_clone,
@@ -4368,6 +4422,87 @@ impl SubmitDialog {
         };
         dialog.refresh_merge_methods(&app.merge_methods);
         dialog
+    }
+
+    /// The title, body, submit label and value group of the dialog that sets
+    /// one field of a project item. Text, number and date values are typed
+    /// in a line input that starts focused, a choice is a radio on the
+    /// current value.
+    fn project_field_dialog(
+        edit: &crate::domain::projects::ProjectFieldEdit,
+    ) -> (String, String, String, Vec<Group>) {
+        use crate::domain::projects::FieldEditor;
+        let item = crate::utils::format::sanitize_untrusted(&edit.item_label);
+        let field = crate::utils::format::sanitize_untrusted(&edit.field.name);
+        let (title, submit) = if edit.is_move {
+            (format!("Move {item}"), "Move")
+        } else {
+            (format!("Set {field} of {item}"), "Set")
+        };
+        let current = if edit.current.is_empty() {
+            "empty"
+        } else {
+            &edit.current
+        };
+        let mut body = format!(
+            "{field} is {}.",
+            crate::utils::format::sanitize_untrusted(current)
+        );
+        let value = match &edit.editor {
+            FieldEditor::Choice(options) | FieldEditor::Iteration(options) => {
+                let selected = options
+                    .iter()
+                    .position(|option| option.name == edit.current)
+                    .unwrap_or(0);
+                let choices = options
+                    .iter()
+                    .map(|option| {
+                        crate::utils::format::sanitize_untrusted(&option.name).into_owned()
+                    })
+                    .collect();
+                Group::new(GroupKind::Radio(Radio::new(choices, selected)))
+            }
+            typed @ (FieldEditor::Text | FieldEditor::Number | FieldEditor::Date) => {
+                body.push_str(match typed {
+                    FieldEditor::Number => " Type a number, empty clears it.",
+                    FieldEditor::Date => " Type a date as YYYY-MM-DD, empty clears it.",
+                    _ => " Type a value, empty clears it.",
+                });
+                Group::new(GroupKind::LineInput(LineInput::new(
+                    edit.current.clone(),
+                    None,
+                )))
+            }
+        };
+        let value = value.with_id(Self::PROJECT_VALUE).with_label(field);
+        (title, body, submit.to_string(), vec![value])
+    }
+
+    /// The call a project field dialog's value asks for. `Err` names why
+    /// what was typed cannot be sent. `None` for any other dialog.
+    pub fn project_item_edit(
+        &self,
+    ) -> Option<Result<crate::domain::projects::ProjectItemEdit, String>> {
+        let ConfirmAction::EditProjectField(edit) = &self.action else {
+            return None;
+        };
+        let choice = self
+            .form
+            .radio(Self::PROJECT_VALUE)
+            .map_or(0, |radio| radio.selected);
+        let typed = self
+            .form
+            .line_input(Self::PROJECT_VALUE)
+            .map(|input| input.buffer.value())
+            .unwrap_or_default();
+        Some(edit.edit_with(choice, typed))
+    }
+
+    /// Why Submit cannot go through yet: a merge without a method, or a
+    /// project value that does not fit its field. `None` when it can.
+    pub fn submit_blocker(&self) -> Option<String> {
+        self.merge_blocker()
+            .or_else(|| self.project_item_edit()?.err())
     }
 
     /// The method radio, empty and loading until the projects' merge
@@ -4782,6 +4917,9 @@ pub struct App {
     pub dashboard: crate::dashboard::DashboardState,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub project_items: ListTab<ProjectItemColumn>,
+    /// The Projects tab's board and its view.
+    pub projects: ProjectsTab,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -4953,6 +5091,8 @@ impl App {
             dashboard: crate::dashboard::DashboardState::default(),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            project_items: ListTab::default(),
+            projects: ProjectsTab::default(),
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5424,6 +5564,8 @@ impl App {
         self.select_anchor = None;
         self.tab_fetches.reset();
         self.opening_pipeline = None;
+        self.projects.clear();
+        self.project_items = ListTab::default();
         self.observed_state_queries = None;
         let person = self.configured_dashboard_person();
         if self.dashboard.queue_table.is_some() {
@@ -6861,6 +7003,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Projects
             | Tab::Terminal => None,
         }
     }
@@ -6875,6 +7018,9 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Projects if self.projects.view == ProjectView::Table => {
+                Some(&mut self.project_items)
+            }
             _ => None,
         }
     }
@@ -6886,6 +7032,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Projects => Some(&self.project_items),
             _ => None,
         }
     }
@@ -6925,6 +7072,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut project_items,
             ref search_query,
             ref enabled_columns,
             ref column_order,
@@ -6952,6 +7100,7 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Projects => project_items.refresh(inputs),
             _ => {}
         }
     }
@@ -7024,6 +7173,7 @@ impl App {
             Tab::Milestones => !self.milestones.items.is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Projects => !self.project_items.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7158,23 +7308,29 @@ impl App {
 
     /// The tabs `layout.tabs` shows, in its order.
     pub fn available_tabs(&self) -> Vec<Tab> {
-        let kind = self.kind();
         self.config
             .layout
             .tab_order()
             .into_iter()
             .filter(|&(tab, is_shown)| {
-                is_shown && tab.available_on_platform(kind) && tab.is_enabled_in(&self.config)
+                is_shown && self.is_tab_offered(tab) && tab.is_enabled_in(&self.config)
             })
             .map(|(tab, _)| tab)
             .collect()
+    }
+
+    /// Whether the host has `tab` at all. Until the client is built the host
+    /// is unknown, so every tab stays, and a startup tab the host lacks is
+    /// left once `apply_client_ready` knows it.
+    fn is_tab_offered(&self, tab: Tab) -> bool {
+        self.gitlab_client.is_none() || tab.is_offered_with(self.capabilities())
     }
 
     /// The tabs the config turns on, shown or not, in built-in order.
     pub fn enabled_tabs(&self) -> Vec<Tab> {
         Tab::ALL
             .into_iter()
-            .filter(|tab| tab.is_enabled_in(&self.config))
+            .filter(|&tab| tab.is_enabled_in(&self.config) && self.is_tab_offered(tab))
             .collect()
     }
 
@@ -7500,6 +7656,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Projects => &self.config.projects,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -9616,6 +9773,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Projects
             | Tab::Terminal => {}
         }
         values.into_iter().collect()
@@ -9976,6 +10134,7 @@ impl App {
             | Tab::Releases
             | Tab::Branches
             | Tab::Environments
+            | Tab::Projects
             | Tab::Terminal => {}
         }
         self.rebuild_group_map();
@@ -9995,6 +10154,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Projects => &mut cfg.projects,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);
@@ -10099,6 +10259,129 @@ impl App {
     }
 }
 
+impl App {
+    /// Whether the card shows under the search: its reference, title,
+    /// status, priority and assignees are matched fuzzily.
+    fn project_item_matches_search(
+        item: &crate::domain::projects::ProjectItem,
+        query: &str,
+    ) -> bool {
+        let query = query.trim();
+        if query.is_empty() {
+            return true;
+        }
+        let haystack = format!(
+            "{} {} {} {} {}",
+            item.reference(),
+            item.title,
+            item.status.as_deref().unwrap_or_default(),
+            item.priority.as_deref().unwrap_or_default(),
+            item.assignees.join(" ")
+        );
+        FUZZY_MATCHER.fuzzy_match(&haystack, query).is_some()
+    }
+
+    /// The Projects board's columns under the current search and the column
+    /// filters the Configure View sets for the tab.
+    pub fn project_columns(&self) -> Vec<crate::domain::projects::BoardColumn> {
+        let filters = self.column_filters.get(&Tab::Projects);
+        self.projects.columns(|item| {
+            Self::project_item_matches_search(item, &self.search_query)
+                && filters.is_none_or(|filters| {
+                    filters.iter().all(|(label, selected)| {
+                        <ProjectItemColumn as crate::ui::list_tab::ColumnDef>::from_label(label)
+                            .is_none_or(|column| {
+                                crate::ui::list_tab::ColumnDef::matches_filter(
+                                    column, item, selected,
+                                )
+                            })
+                    })
+                })
+        })
+    }
+
+    /// The item under the cursor of whichever view is shown.
+    pub fn selected_project_item(&self) -> Option<&crate::domain::projects::ProjectItem> {
+        match self.projects.view {
+            ProjectView::Board => self.projects.selected_item(&self.project_columns()),
+            ProjectView::Table => self.project_items.cursor_row(),
+        }
+    }
+
+    /// Flips between the board and the table, carrying the highlighted item
+    /// across.
+    pub fn flip_project_view(&mut self) {
+        let id = self.selected_project_item().map(|item| item.id.clone());
+        self.projects.view = self.projects.view.flipped();
+        if let Some(id) = id {
+            match self.projects.view {
+                ProjectView::Board => self.projects.select_item(&id),
+                ProjectView::Table => {
+                    self.project_items.select(&id);
+                }
+            }
+        }
+    }
+
+    /// Shows a fetched board, and remembers which project it is so the
+    /// refreshes that follow fetch the same one.
+    pub fn apply_project_board(&mut self, board: crate::domain::projects::ProjectBoard) {
+        self.tab_fetches.succeed(Tab::Projects);
+        let owner = crate::domain::projects::owner_of(&self.scope).to_string();
+        if let Some(client) = self.gitlab_client.as_mut()
+            && client.project_pick.is_none()
+        {
+            client.project_pick = Some(Box::new(crate::domain::projects::ProjectPick {
+                owner,
+                number: board.project.number,
+            }));
+        }
+        self.project_items.set_items(board.items.clone());
+        self.projects.set_board(board);
+    }
+
+    /// Opens the picker over the owner's projects the `p` key asked for.
+    pub fn apply_project_list(
+        &mut self,
+        projects: Result<Vec<crate::domain::projects::ProjectSummary>, String>,
+    ) {
+        match projects {
+            Err(error) => self.show_cli_error(format!("Failed to list projects: {error}")),
+            Ok(projects) if projects.is_empty() => {
+                let owner = crate::domain::projects::owner_of(&self.scope);
+                self.show_error(format!("{owner} has no projects"));
+            }
+            Ok(projects) => {
+                let shown = self
+                    .projects
+                    .board
+                    .as_ref()
+                    .map(|board| board.project.number);
+                let rows = projects
+                    .iter()
+                    .map(crate::domain::projects::ProjectSummary::label)
+                    .collect();
+                self.open_selector(Selector::project_picker(rows, shown));
+            }
+        }
+    }
+
+    /// Switches the tab to project `number`: the old board is dropped so a
+    /// failed fetch is not shown over it, and the tab refetches.
+    pub fn pick_project(&mut self, number: u64) {
+        let owner = crate::domain::projects::owner_of(&self.scope).to_string();
+        if let Some(client) = self.gitlab_client.as_mut() {
+            client.project_pick = Some(Box::new(crate::domain::projects::ProjectPick {
+                owner,
+                number,
+            }));
+        }
+        self.projects.clear();
+        self.project_items = ListTab::default();
+        self.tab_fetches.forget(Tab::Projects);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -10136,21 +10419,20 @@ mod tests {
                 Tab::Pipelines,
                 Tab::Jobs,
                 Tab::Todos,
+                Tab::Projects,
                 Tab::Terminal
             ]
         );
     }
 
     #[test]
-    fn a_repository_lists_every_tab_and_only_gitlab_manages_runners() {
+    fn a_repository_lists_every_tab_but_gitlab_projects_and_only_gitlab_manages_runners() {
         let repo = crate::scope::Scope::Repository("acme/app".to_string());
         for kind in [BackendKind::GitLab, BackendKind::GitHub] {
             let capabilities = kind.capabilities(&repo);
-            assert!(
-                Tab::ALL
-                    .iter()
-                    .all(|tab| tab.is_listable_with(capabilities))
-            );
+            assert!(Tab::ALL.iter().all(|tab| {
+                tab.is_listable_with(capabilities) == (*tab != Tab::Projects || kind.is_github())
+            }));
             assert_eq!(
                 capabilities.contains(Capabilities::MANAGE_RUNNERS),
                 kind.is_gitlab()
@@ -14508,6 +14790,7 @@ index 123456..789012 100644
                 api_per_page: 30,
                 show_read_notifications: false,
                 opened_pipeline: None,
+                project_pick: None,
             }),
             ..App::default()
         }
@@ -16646,6 +16929,7 @@ index 123456..789012 100644
                 api_per_page: 30,
                 show_read_notifications: false,
                 opened_pipeline: None,
+                project_pick: None,
             }),
             ..App::default()
         };
@@ -16670,6 +16954,7 @@ index 123456..789012 100644
                 api_per_page: 30,
                 show_read_notifications: false,
                 opened_pipeline: None,
+                project_pick: None,
             }),
             ..App::default()
         };
@@ -17242,6 +17527,7 @@ index 123456..789012 100644
                 api_per_page: 30,
                 show_read_notifications: shows_read,
                 opened_pipeline: None,
+                project_pick: None,
             }),
             active_tab: Tab::Todos,
             ..Default::default()
@@ -17309,6 +17595,7 @@ index 123456..789012 100644
                 api_per_page: 100,
                 show_read_notifications: false,
                 opened_pipeline: None,
+                project_pick: None,
             }),
             ..Default::default()
         }
@@ -18031,5 +18318,174 @@ index 123456..789012 100644
             app.collect_unique_column_values(Tab::Issues, "State"),
             vec!["CLOSED".to_string(), "OPEN".to_string()]
         );
+    }
+}
+
+#[cfg(test)]
+mod project_tab_tests {
+    use super::*;
+    use crate::domain::projects::{FieldInput, ProjectBoard};
+
+    const PROJECT: &str = r#"{"id":"PVT_1","number":1,"title":"P","items":{"totalCount":2}}"#;
+    const FIELDS: &str = r#"{"fields":[
+        {"id":"F_status","name":"Status","type":"ProjectV2SingleSelectField","options":[{"id":"o_todo","name":"Todo"},{"id":"o_done","name":"Done"}]},
+        {"id":"F_due","name":"Due","type":"ProjectV2Field"}
+    ]}"#;
+    const ITEMS: &str = r#"{"items":[
+        {"id":"I1","content":{"type":"Issue","number":1,"title":"one"},"status":"Done","due":"2026-12-24"}
+    ]}"#;
+
+    fn board() -> ProjectBoard {
+        ProjectBoard::parse(PROJECT, FIELDS, ITEMS).unwrap()
+    }
+
+    fn dialog_for(field_name: &str, current: Option<&str>) -> SubmitDialog {
+        let board = board();
+        let field = board.fields.iter().find(|f| f.name == field_name).unwrap();
+        let editor = board.editor(field).unwrap();
+        let mut edit = board.field_edit(&board.items[0], field, editor);
+        if let Some(current) = current {
+            edit.current = current.to_string();
+        }
+        SubmitDialog::build(
+            ConfirmAction::EditProjectField(Box::new(edit)),
+            &App::default(),
+        )
+    }
+
+    fn github_client() -> crate::domain::client::GitlabClient {
+        crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+            project_pick: None,
+        }
+    }
+
+    #[test]
+    fn a_typed_value_that_is_not_a_date_blocks_submit_with_its_reason() {
+        let dialog = dialog_for("Due", Some("soon"));
+        assert_eq!(
+            dialog.submit_blocker().as_deref(),
+            Some("soon is not a date, use YYYY-MM-DD")
+        );
+    }
+
+    #[test]
+    fn a_typed_date_submits_as_the_item_edit_by_id() {
+        let dialog = dialog_for("Due", None);
+        assert_eq!(dialog.submit_blocker(), None);
+        let edit = dialog.project_item_edit().unwrap().unwrap();
+        assert_eq!(edit.input, FieldInput::Date("2026-12-24".to_string()));
+        assert_eq!(edit.field_id, "F_due");
+        assert_eq!(edit.item_id, "I1");
+        assert_eq!(edit.project_id, "PVT_1");
+    }
+
+    #[test]
+    fn the_status_dialog_preselects_the_current_option_and_is_a_move() {
+        let dialog = dialog_for("Status", None);
+        assert_eq!(dialog.form.title, "Move #1 one");
+        let edit = dialog.project_item_edit().unwrap().unwrap();
+        assert_eq!(edit.input, FieldInput::Choice("o_done".to_string()));
+    }
+
+    #[test]
+    fn other_dialogs_have_no_project_edit() {
+        let dialog = SubmitDialog::build(ConfirmAction::MarkAllTodosRead, &App::default());
+        assert!(dialog.project_item_edit().is_none());
+    }
+
+    #[test]
+    fn only_a_host_with_boards_offers_the_projects_tab() {
+        assert!(Tab::Projects.is_offered_with(Capabilities::LIST_PROJECTS));
+        assert!(!Tab::Projects.is_offered_with(Capabilities::all() - Capabilities::LIST_PROJECTS));
+        assert!(Tab::Issues.is_offered_with(Capabilities::empty()));
+    }
+
+    #[test]
+    fn github_lists_projects_in_a_repository_and_an_organization_and_gitlab_never() {
+        let repository = crate::scope::Scope::Repository("o/r".into());
+        let organization = crate::scope::Scope::Group("o".into());
+        for scope in [&repository, &organization] {
+            assert!(
+                BackendKind::GitHub
+                    .capabilities(scope)
+                    .contains(Capabilities::LIST_PROJECTS)
+            );
+            assert!(
+                !BackendKind::GitLab
+                    .capabilities(scope)
+                    .contains(Capabilities::LIST_PROJECTS)
+            );
+        }
+    }
+
+    #[test]
+    fn the_tab_stays_in_the_list_until_the_host_is_known_and_leaves_with_gitlab() {
+        let mut app = App::default();
+        assert!(app.available_tabs().contains(&Tab::Projects));
+        app.active_tab = Tab::Projects;
+
+        let mut gitlab = github_client();
+        gitlab.is_github = false;
+        gitlab.backend = crate::backend::create_backend(false);
+        app.gitlab_client = Some(gitlab);
+        app.land_on_available_tab();
+
+        assert!(!app.available_tabs().contains(&Tab::Projects));
+        assert_ne!(app.active_tab, Tab::Projects);
+    }
+
+    #[test]
+    fn the_first_board_fetched_is_remembered_as_the_picked_project() {
+        let mut app = App {
+            scope: crate::scope::Scope::Repository("owner/repo".into()),
+            gitlab_client: Some(github_client()),
+            ..App::default()
+        };
+
+        app.apply_project_board(board());
+
+        let pick = app.gitlab_client.unwrap().project_pick.unwrap();
+        assert_eq!((pick.owner.as_str(), pick.number), ("owner", 1));
+        assert_eq!(app.project_items.items().len(), 1);
+    }
+
+    #[test]
+    fn flipping_the_view_carries_the_highlighted_card_to_the_table() {
+        let mut app = App::default();
+        app.apply_project_board(board());
+        assert_eq!(
+            app.selected_project_item().map(|item| item.id.as_str()),
+            Some("I1")
+        );
+
+        app.flip_project_view();
+
+        assert_eq!(app.projects.view, ProjectView::Table);
+        app.sync_list_views();
+        assert_eq!(
+            app.selected_project_item().map(|item| item.id.as_str()),
+            Some("I1")
+        );
+    }
+
+    #[test]
+    fn column_filters_narrow_the_board_like_the_table() {
+        let mut app = App::default();
+        app.apply_project_board(board());
+        app.column_filters.insert(
+            Tab::Projects,
+            HashMap::from([("Status".to_string(), HashSet::from(["Todo".to_string()]))]),
+        );
+
+        let columns = app.project_columns();
+
+        assert!(columns.iter().all(|column| column.items.is_empty()));
     }
 }

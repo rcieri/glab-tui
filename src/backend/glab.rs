@@ -3,7 +3,7 @@ use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, ProjectOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
@@ -20,6 +20,7 @@ use crate::domain::mr::{
 };
 use crate::domain::notifications::{Notification, NotificationDetail, NotificationTarget};
 use crate::domain::pipelines::{Job, Pipeline};
+use crate::domain::projects::{ProjectBoard, ProjectItemEdit, ProjectPick, ProjectSummary};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::{Runner, RunnerType};
@@ -3227,6 +3228,27 @@ impl NotificationOps for GlabBackend {
     }
 }
 
+const NO_PROJECT_BOARDS: &str = "GitLab boards are not supported";
+
+#[async_trait]
+impl ProjectOps for GlabBackend {
+    async fn list_projects(&self, _owner: &str, _limit: usize) -> Result<Vec<ProjectSummary>> {
+        anyhow::bail!(NO_PROJECT_BOARDS)
+    }
+
+    async fn get_project_board(
+        &self,
+        _pick: &ProjectPick,
+        _item_limit: usize,
+    ) -> Result<ProjectBoard> {
+        anyhow::bail!(NO_PROJECT_BOARDS)
+    }
+
+    async fn edit_project_item(&self, _edit: &ProjectItemEdit) -> Result<()> {
+        anyhow::bail!(NO_PROJECT_BOARDS)
+    }
+}
+
 #[async_trait]
 impl DeploymentOps for GlabBackend {
     async fn list_environments(&self, scope: &Scope, page_size: usize) -> Result<Vec<Environment>> {
@@ -3724,7 +3746,7 @@ impl Backend for GlabBackend {
                     super::encode_path_segment(name),
                 )
             }
-            WebTarget::Job { web_url } => web_url.to_string(),
+            WebTarget::Job { web_url } | WebTarget::ProjectItem { web_url } => web_url.to_string(),
         };
         self.cli.open_url(&url, label).await
     }
@@ -3738,12 +3760,13 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
     }
 }
 
-/// Every listing works in a project. A group lists its milestones (plus
-/// issues, MRs, labels and members, which need no capability): GitLab has no
-/// group endpoint for the other lists glab-tui shows.
+/// Every listing but GitHub's Projects works in a project. A group lists its
+/// milestones (plus issues, MRs, labels and members, which need no
+/// capability): GitLab has no group endpoint for the other lists glab-tui
+/// shows.
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
-        Scope::Repository(_) => Capabilities::all(),
+        Scope::Repository(_) => Capabilities::all() - Capabilities::LIST_PROJECTS,
         Scope::Group(_) => Capabilities::LIST_MILESTONES,
     }
 }

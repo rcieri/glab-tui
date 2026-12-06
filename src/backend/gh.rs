@@ -4,7 +4,7 @@ use super::cli_runner::CliRunner;
 use super::logged_command::LoggedCommand;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, ProjectOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::{Invocation, Program};
@@ -21,6 +21,10 @@ use crate::domain::mr::{
 };
 use crate::domain::notifications::{Notification, NotificationDetail};
 use crate::domain::pipelines::{CommitSummary, Job, Pipeline};
+use crate::domain::projects::{
+    MissingScope, ProjectBoard, ProjectItemEdit, ProjectPick, ProjectSummary,
+    missing_scope_message, parse_project_list,
+};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
@@ -4185,6 +4189,89 @@ impl NotificationOps for GhBackend {
     }
 }
 
+/// The most fields `gh project field-list` is asked for: a project holds a
+/// few dozen at most, and its default of 30 would cut a large one short.
+const PROJECT_FIELD_LIMIT: &str = "100";
+
+/// `error` as the toast reads it: a token without the project scopes names
+/// them and the command that adds them.
+fn project_error(error: anyhow::Error) -> anyhow::Error {
+    match missing_scope_message(&format!("{error:#}")) {
+        Some(message) => anyhow::Error::new(MissingScope(message)),
+        None => error,
+    }
+}
+
+#[async_trait]
+impl ProjectOps for GhBackend {
+    async fn list_projects(&self, owner: &str, limit: usize) -> Result<Vec<ProjectSummary>> {
+        let limit = limit.to_string();
+        let raw = self
+            .cli
+            .run(
+                &[
+                    "project", "list", "--owner", owner, "--format", "json", "--limit", &limit,
+                ],
+                "Fetching Projects",
+            )
+            .await
+            .map_err(project_error)?;
+        parse_project_list(&raw)
+    }
+
+    async fn get_project_board(
+        &self,
+        pick: &ProjectPick,
+        item_limit: usize,
+    ) -> Result<ProjectBoard> {
+        let number = pick.number.to_string();
+        let item_limit = item_limit.to_string();
+        let owner = pick.owner.as_str();
+        let view = [
+            "project", "view", &number, "--owner", owner, "--format", "json",
+        ];
+        let field_list = [
+            "project",
+            "field-list",
+            &number,
+            "--owner",
+            owner,
+            "--format",
+            "json",
+            "--limit",
+            PROJECT_FIELD_LIMIT,
+        ];
+        let item_list = [
+            "project",
+            "item-list",
+            &number,
+            "--owner",
+            owner,
+            "--format",
+            "json",
+            "--limit",
+            &item_limit,
+        ];
+        let (project, fields, items) = tokio::try_join!(
+            self.cli.run(&view, "Fetching Project"),
+            self.cli.run(&field_list, "Fetching Project Fields"),
+            self.cli.run(&item_list, "Fetching Project Items"),
+        )
+        .map_err(project_error)?;
+        ProjectBoard::parse(&project, &fields, &items)
+    }
+
+    async fn edit_project_item(&self, edit: &ProjectItemEdit) -> Result<()> {
+        let args = edit.cli_args();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.cli
+            .run(&args, "Updating Project Item")
+            .await
+            .map_err(project_error)?;
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl DeploymentOps for GhBackend {
     async fn list_environments(&self, scope: &Scope, page_size: usize) -> Result<Vec<Environment>> {
@@ -4683,7 +4770,7 @@ impl Backend for GhBackend {
                 }
                 format!("https://github.com/{project}/settings/environments")
             }
-            WebTarget::Job { web_url } => web_url.to_string(),
+            WebTarget::Job { web_url } | WebTarget::ProjectItem { web_url } => web_url.to_string(),
         };
         self.cli.open_url(&url, label).await
     }
@@ -4698,12 +4785,12 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 }
 
 /// Every listing works in a repository. An organization lists only its
-/// pipelines (plus issues, PRs and members, which need no capability), and
+/// pipelines and its projects (plus issues, PRs and members, which need no capability), and
 /// GitHub's runner API cannot pause, resume or rename a runner anywhere.
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
         Scope::Repository(_) => Capabilities::all() - Capabilities::MANAGE_RUNNERS,
-        Scope::Group(_) => Capabilities::LIST_PIPELINES,
+        Scope::Group(_) => Capabilities::LIST_PIPELINES | Capabilities::LIST_PROJECTS,
     }
 }
 

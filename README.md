@@ -74,6 +74,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Milestones** — progress bar column, inline editing, and milestone issue caching
 - **Branches** — browse branches with commit details, ahead/behind status, and default/protected markers; switch/checkout (`C`), create MR/PR from branch (`m`), visual and bulk selection (`Space`, `v`, `Ctrl+a`), create and bulk delete branches inline
 - **Environments & Deployments** — browse environments and their deployment status, walk an environment's deployment history with `Enter`, inspect each deployment's commit, deployer, job and notes, roll back with `R`, stop an environment with `d` and copy its URL with `y`
+- **Projects (GitHub)** — a board of a GitHub Project (v2) whose columns are its Status options, cards with number, title and a muted line of priority, assignee and estimate. Move a card with `m`, edit another field with `f`, flip to a sortable table with `v` and pick another project with `p`. Hidden on GitLab
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
 - **Real label colors** — the Labels column renders each label with its actual color from the API (`glab label list` / `gh label list`), falling back to the theme palette for light GitHub-style background-fill colors; toggle with `fetch_label_colors` in `config.toml`
 - **Columns Config Modal** — press `Tab` / `,` to open a centered popup overlay to toggle column visibility (`Space`), reorder columns (`J`/`K`), group by any column, set sort order, page size and theme, and arrange the tabs and panes for every tab
@@ -284,7 +285,7 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # appearance = "light"   # dark | light
 
 # Tab to open on launch. Valid: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, projects, terminal. Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -497,7 +498,7 @@ glab-tui --tab pipelines
 | `-g`, `--group` | `group` | Launch glab-tui for a GitLab group or GitHub organization context |
 | `-d`, `--dir` | `/path/to/dir` | Launch glab-tui in a custom repository directory |
 | `-c`, `--config` | `/path/to/config.toml` | Use this config file instead of `~/.config/glab-tui/config.toml` (a repo-local `.glab-tui/config.toml` still applies on top); `Save View → Global` rewrites that file without its comments |
-| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
+| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|projects\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
 | `-u`, `--update` | | Check for and install updates |
 | `-h`, `--help` | | Print usage help details |
 | `-V`, `--version` | | Print version information |
@@ -945,6 +946,28 @@ Select items with `Space`, or with `v` and the cursor (yazi-style), then press `
 | `d` | Stop the environment (with confirmation). GitLab runs its stop action. GitHub, which has no stop, marks its live deployment (the newest whose latest status is success) inactive | `stop_environment` |
 | `y` | Copy the environment's external URL | `copy_url` |
 | `o` | Open environment in browser | `open_in_browser` |
+
+---
+
+### Projects tab (GitHub)
+
+Shows one GitHub Project (v2) of the repository's owner, or of the organization in group scope: the first open project until `p` picks another. The board has one column per option of the project's `Status` field, and a card shows the issue, pull request or draft's number and title above a muted line with its priority, first assignee and estimate. `h`/`l` and the arrows switch tabs, so `[` and `]` step between columns and `j`/`k` between cards. `v` flips to a table with a column for each of those fields, sorted like the other tables (`>`, `<`, `=`). The tab is hidden on GitLab, which has no boards glab-tui maps.
+
+`m` and `f` open a small dialog for the highlighted card: `m` sets its `Status` from a radio, `f` first picks one of the project's other fields. Single-select fields and iterations are radios, text, number and date fields are typed (a date as `YYYY-MM-DD`), and an empty value clears the field. Iteration fields are editable once an item holds one of their iterations, since `gh project field-list` does not list them. The edit runs `gh project item-edit` by node id and refetches the board.
+
+The tab needs the `project` scope of the token. Without it, an error names the scope and the command that adds it (`gh auth refresh -s project`).
+
+> Remappable via `[keybindings.projects]` in `config.toml`. `Enter` shows the card's details like the other tabs.
+
+| Key | Action | Config |
+|---|---|---|
+| `[` / `]` | Previous / next board column | `previous_column` / `next_column` |
+| `j` / `k` | Next / previous card (`[keybindings.list]`) | `next_row` / `previous_row` |
+| `m` | Move the card to another status | `move_card` |
+| `f` | Edit another field of the card | `edit_field` |
+| `v` | Flip between the board and the table | `flip_view` |
+| `p` | Pick another project of the owner | `pick_project` |
+| `o` | Open the card's issue or pull request in the browser | `open_in_browser` |
 
 ---
 

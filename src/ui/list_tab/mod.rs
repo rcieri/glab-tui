@@ -10,6 +10,7 @@
 pub mod branches;
 pub mod environments;
 pub mod jobs;
+pub mod project_items;
 pub mod releases;
 pub mod runners;
 

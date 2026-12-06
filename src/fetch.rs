@@ -760,6 +760,18 @@ async fn refresh_list(
                 }
             }
         }
+        app::Tab::Projects => match domain::projects::fetch_board(&client, &scope).await {
+            Ok(board) => {
+                let _ = tx.send(Event::ProjectBoardFetched(Box::new(board)));
+            }
+            Err(e) => {
+                let message = match e.downcast_ref::<domain::projects::MissingScope>() {
+                    Some(missing) => missing.to_string(),
+                    None => format!("Failed to fetch projects: {e}"),
+                };
+                let _ = tx.send(Event::FetchFailed(tab, message));
+            }
+        },
         app::Tab::Terminal => {}
     }
 }
@@ -1102,7 +1114,9 @@ fn inspected_todo_without_detail(app: &app::App) -> Option<(String, String)> {
 /// Kick off background fetches for `app`'s enabled tabs in order,
 /// skipping the active tab (the caller has already fired its
 /// synchronous fetch), `Tab::Terminal` and `Tab::Dashboard`, which have
-/// no list of their own, and any tab already loading or loaded. The tabs
+/// no list of their own, `Tab::Projects`, which needs a token scope the
+/// others do not and would raise its error at startup for a user who never
+/// opens it, and any tab already loading or loaded. The tabs
 /// it queues are marked loading, so switching to one meanwhile, or the
 /// Dashboard reading what is missing, does not fetch it again.
 ///
@@ -1124,7 +1138,10 @@ pub fn spawn_refresh_all_tabs(
         .into_iter()
         .filter(|tab| {
             *tab != app.active_tab
-                && !matches!(tab, app::Tab::Terminal | app::Tab::Dashboard)
+                && !matches!(
+                    tab,
+                    app::Tab::Terminal | app::Tab::Dashboard | app::Tab::Projects
+                )
                 && tab.is_listable_with(client.capabilities(&app.scope))
                 && !app.tab_fetches.is_loading(*tab)
                 && !app.tab_fetches.is_loaded(*tab)
@@ -1410,6 +1427,7 @@ mod tests {
             api_per_page: 100,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         }
     }
 
@@ -1559,6 +1577,7 @@ mod tests {
             api_per_page: 100,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.scope = crate::scope::Scope::Repository("owner/repo".to_string());
         app.active_tab = app::Tab::MergeRequests;

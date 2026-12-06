@@ -277,10 +277,6 @@ if [[ "$*" == *"api"* ]]; then
         echo '{"default_branch": "main"}'
     elif [[ "$*" =~ ^api\ /repos/test-owner/test-repo/pulls/[0-9]+$ ]]; then
         printf '{"head": {"sha": "%s"}}\n' "$MOCK_GH_HEAD_OID"
-    elif [[ "$*" == *"/actions/jobs/"*"/cancel"* ]]; then
-        # GitHub has no per-job cancel endpoint (#781).
-        echo 'gh: Not Found (HTTP 404)' >&2
-        exit 1
     elif [[ "$*" == *"/git/refs/heads/"* && "$*" != *" -X "* ]]; then
         # Resolving the branch a new one is created from.
         echo '{"ref": "refs/heads/main", "object": {"sha": "a1b2c3d4e5f67890123456789012345678901234"}}'

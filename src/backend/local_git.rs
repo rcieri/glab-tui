@@ -97,8 +97,8 @@ pub(crate) async fn run_git_command(
 
 /// Checks `head`, an MR/PR head commit, out detached at `worktree`: adds the
 /// worktree when the path is free, else moves the existing one, which must be
-/// a worktree of `checkout`, to `head`. The commit is fetched from `origin`'s
-/// `head_ref` only when `checkout` lacks it. A fetch without a destination
+/// a worktree of `checkout`, to `head`. The commit is fetched from `head_ref`
+/// only when `checkout` lacks it. A fetch without a destination
 /// ref writes nothing but `FETCH_HEAD`, and the worktree has its own `HEAD`
 /// and index, so the branches, index and working tree of `checkout` are left
 /// as they were. `git switch` refuses to move a worktree whose uncommitted
@@ -106,6 +106,7 @@ pub(crate) async fn run_git_command(
 pub(crate) async fn check_out_detached_worktree(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
+    project: &str,
     head_ref: &str,
     head: &str,
     worktree: &str,
@@ -119,7 +120,7 @@ pub(crate) async fn check_out_detached_worktree(
     if exists && !is_worktree_of(tx, checkout, worktree).await? {
         anyhow::bail!("{worktree} exists and is not a worktree of {checkout}");
     }
-    ensure_commit(tx, checkout, head_ref, head).await?;
+    ensure_commit(tx, checkout, project, head_ref, head).await?;
     if exists {
         run_git_command(
             tx,
@@ -142,28 +143,57 @@ pub(crate) async fn check_out_detached_worktree(
     Ok(WorktreeCheckout::Added)
 }
 
-/// Fetches `head` from `origin`'s `head_ref` when `checkout` lacks it.
+/// Fetches `head` from `head_ref` when `checkout` lacks it. The fetch goes to
+/// the remote whose URL names `project`, else to `origin`: in a clone of a
+/// fork `origin` is the fork, while MR/PR head refs live only on the project
+/// the MR/PR was opened against.
 async fn ensure_commit(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
+    project: &str,
     head_ref: &str,
     head: &str,
 ) -> Result<()> {
     if has_commit(checkout, head).await {
         return Ok(());
     }
+    let remote = remote_of_project(checkout, project)
+        .await
+        .unwrap_or_else(|| "origin".to_string());
     run_git_command(
         tx,
         checkout,
-        &["fetch", "--no-tags", "origin", head_ref],
+        &["fetch", "--no-tags", &remote, head_ref],
         "Fetching Head Commit",
         None,
     )
     .await?;
     if !has_commit(checkout, head).await {
-        anyhow::bail!("origin's {head_ref} has moved past {head}; refresh and retry");
+        anyhow::bail!("{remote}'s {head_ref} has moved past {head}; refresh and retry");
     }
     Ok(())
+}
+
+async fn remote_of_project(checkout: &str, project: &str) -> Option<String> {
+    let output = git_in(checkout)
+        .args(["config", "--get-regexp", r"^remote\..*\.url$"])
+        .output()
+        .await
+        .ok()?;
+    remote_for_project(&String::from_utf8_lossy(&output.stdout), project)
+}
+
+/// Reads the first remote whose URL names `project` out of `git config
+/// --get-regexp` output. Remote names may themselves contain dots, so the
+/// name is whatever sits between the `remote.` prefix and the `.url` suffix.
+fn remote_for_project(config_output: &str, project: &str) -> Option<String> {
+    config_output.lines().find_map(|line| {
+        let (key, url) = line.trim().split_once(' ')?;
+        let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+        crate::git_helpers::parse_project_path(url)
+            .is_some_and(|path| path.eq_ignore_ascii_case(project))
+            .then(|| name.to_string())
+    })
 }
 
 async fn is_worktree_of(
@@ -192,6 +222,22 @@ async fn is_worktree_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The project the MR/PR heads belong to. No remote of the test clones
+    /// names it unless a test adds one, so fetches fall back to `origin`.
+    const PROJECT: &str = "acme/app";
+
+    #[test]
+    fn remote_of_the_project_is_the_first_whose_url_names_it_in_any_case() {
+        let config = "remote.origin.url git@github.com:me/app.git\n\
+                      remote.up.stream.url https://github.com/Acme/App.git\n\
+                      remote.mirror.url https://github.com/acme/app.git\n";
+        assert_eq!(
+            remote_for_project(config, PROJECT),
+            Some("up.stream".to_string())
+        );
+        assert_eq!(remote_for_project(config, "other/app"), None);
+    }
 
     #[test]
     fn branch_names_keep_only_local_heads_without_a_detached_checkout() {
@@ -299,6 +345,7 @@ mod tests {
             let checked_out = check_out_detached_worktree(
                 None,
                 clone.to_str().unwrap(),
+                PROJECT,
                 head_ref,
                 &head,
                 worktree.to_str().unwrap(),
@@ -327,6 +374,7 @@ mod tests {
         let error = check_out_detached_worktree(
             None,
             clone.to_str().unwrap(),
+            PROJECT,
             "refs/pull/7/head",
             stale,
             worktree.to_str().unwrap(),
@@ -362,7 +410,7 @@ mod tests {
         let (clone, first) = clone_without_head(root.path(), head_ref);
         let worktree = root.path().join("clone-pr-7");
         let (clone_path, worktree_path) = (clone.to_str().unwrap(), worktree.to_str().unwrap());
-        check_out_detached_worktree(None, clone_path, head_ref, &first, worktree_path)
+        check_out_detached_worktree(None, clone_path, PROJECT, head_ref, &first, worktree_path)
             .await
             .unwrap();
         let second = push_to_head(root.path(), head_ref, "pushed.txt", "pushed\n");
@@ -370,10 +418,16 @@ mod tests {
         std::fs::write(worktree.join("notes.txt"), "review notes\n").unwrap();
         let before = clone_state(&clone);
 
-        let checked_out =
-            check_out_detached_worktree(None, clone_path, head_ref, &second, worktree_path)
-                .await
-                .unwrap();
+        let checked_out = check_out_detached_worktree(
+            None,
+            clone_path,
+            PROJECT,
+            head_ref,
+            &second,
+            worktree_path,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(checked_out, WorktreeCheckout::Moved);
         assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), second);
@@ -399,13 +453,13 @@ mod tests {
         let (clone, first) = clone_without_head(root.path(), head_ref);
         let worktree = root.path().join("clone-mr-7");
         let (clone_path, worktree_path) = (clone.to_str().unwrap(), worktree.to_str().unwrap());
-        check_out_detached_worktree(None, clone_path, head_ref, &first, worktree_path)
+        check_out_detached_worktree(None, clone_path, PROJECT, head_ref, &first, worktree_path)
             .await
             .unwrap();
         let second = push_to_head(root.path(), head_ref, "kept.txt", "pushed\n");
         std::fs::write(worktree.join("kept.txt"), "edit in the worktree\n").unwrap();
 
-        check_out_detached_worktree(None, clone_path, head_ref, &second, worktree_path)
+        check_out_detached_worktree(None, clone_path, PROJECT, head_ref, &second, worktree_path)
             .await
             .unwrap_err();
 
@@ -426,9 +480,10 @@ mod tests {
         std::fs::write(directory.join("mine.txt"), "mine\n").unwrap();
         let (clone_path, directory_path) = (clone.to_str().unwrap(), directory.to_str().unwrap());
 
-        let error = check_out_detached_worktree(None, clone_path, head_ref, &head, directory_path)
-            .await
-            .unwrap_err();
+        let error =
+            check_out_detached_worktree(None, clone_path, PROJECT, head_ref, &head, directory_path)
+                .await
+                .unwrap_err();
 
         assert_eq!(
             error.to_string(),
@@ -443,5 +498,45 @@ mod tests {
             std::fs::read_to_string(directory.join("mine.txt")).unwrap(),
             "mine\n"
         );
+    }
+
+    /// A clone of a fork: `origin` is the fork, which holds no MR/PR head
+    /// ref, and `upstream` names `PROJECT`. `insteadOf` sends `upstream` to
+    /// the bare repository holding the head, so the test stays off the network.
+    #[tokio::test]
+    async fn worktree_head_is_fetched_from_the_remote_of_the_project_in_a_fork_clone() {
+        let root = tempfile::tempdir().unwrap();
+        let head_ref = "refs/pull/7/head";
+        let (clone, head) = clone_without_head(root.path(), head_ref);
+        let fork = root.path().join("fork.git");
+        let upstream_url = "https://github.com/acme/app.git";
+        git(
+            root.path(),
+            &["init", "-q", "--bare", "-b", "main", fork.to_str().unwrap()],
+        );
+        git(
+            &clone,
+            &["remote", "set-url", "origin", fork.to_str().unwrap()],
+        );
+        git(&clone, &["remote", "add", "upstream", upstream_url]);
+        let insteadof = format!("url.{}.insteadOf", root.path().join("origin.git").display());
+        git(&clone, &["config", &insteadof, upstream_url]);
+        let before = clone_state(&clone);
+        let worktree = root.path().join("clone-pr-7");
+
+        let checked_out = check_out_detached_worktree(
+            None,
+            clone.to_str().unwrap(),
+            PROJECT,
+            head_ref,
+            &head,
+            worktree.to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(checked_out, WorktreeCheckout::Added);
+        assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), head);
+        assert_eq!(clone_state(&clone), before);
     }
 }

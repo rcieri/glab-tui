@@ -1892,6 +1892,7 @@ impl MrOps for GlabBackend {
         super::local_git::check_out_detached_worktree(
             self.cli.tx(),
             checkout,
+            project,
             &format!("refs/merge-requests/{iid}/head"),
             &head,
             worktree,

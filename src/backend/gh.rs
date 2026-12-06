@@ -2810,6 +2810,7 @@ impl MrOps for GhBackend {
         super::local_git::check_out_detached_worktree(
             self.cli.tx(),
             checkout,
+            project,
             &pr_head_ref(iid),
             &head,
             worktree,

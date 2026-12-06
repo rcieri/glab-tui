@@ -1138,8 +1138,9 @@ pub fn apply_field_text_change(
 ) {
     let tab = app.active_tab;
     if entity_is_milestone(entity_type) {
-        if let Some(item) = app.milestones.items.iter_mut().find(|m| m.iid == iid) {
-            match field_type {
+        app.milestones.update_first(
+            |m| m.iid == iid,
+            |item| match field_type {
                 "title" => item.title = value.clone(),
                 "start_date" => {
                     item.start_date = if value.trim().is_empty() {
@@ -1157,9 +1158,14 @@ pub fn apply_field_text_change(
                 }
                 "description" => item.description = Some(value.clone()),
                 _ => {}
-            }
-        }
-        let milestone_opt = app.milestones.items.iter().find(|m| m.iid == iid).cloned();
+            },
+        );
+        let milestone_opt = app
+            .milestones
+            .items()
+            .iter()
+            .find(|m| m.iid == iid)
+            .cloned();
         if let Some(milestone) = milestone_opt {
             let mut title = milestone.title.clone();
             let mut start_date = milestone.start_date.clone();
@@ -1765,7 +1771,7 @@ pub fn rebuild_edit_menu(app: &mut App, entity_type: &str, entity_iid: u64) {
             });
         }
     } else if entity_is_milestone(entity_type)
-        && let Some(milestone) = app.milestones.items.iter().find(|m| m.iid == entity_iid)
+        && let Some(milestone) = app.milestones.items().iter().find(|m| m.iid == entity_iid)
     {
         let milestone = milestone.clone();
         let selected_idx = app.edit_menu().map(|m| m.selected_idx).unwrap_or(0);

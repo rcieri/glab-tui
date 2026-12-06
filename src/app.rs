@@ -20,13 +20,14 @@ use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::issues::IssueColumn;
 use crate::ui::list_tab::jobs::JobColumn;
+use crate::ui::list_tab::milestones::{MilestoneCells, MilestoneColumn};
 use crate::ui::list_tab::mrs::MrColumn;
 use crate::ui::list_tab::pipelines::{PipelineCells, PipelineColumn};
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::todos::TodoColumn;
 use crate::ui::list_tab::{
-    ListNavigation, ListTab, RowFilter, ViewInputs, column_labels, default_column_labels,
+    ListNavigation, ListTab, Row, RowFilter, ViewInputs, column_labels, default_column_labels,
 };
 use crate::utils::format::{expand_tabs, strip_ansi_escapes};
 use crate::utils::ui::{StatefulTable, step_clamped};
@@ -252,7 +253,7 @@ impl Tab {
             Tab::Runners => column_labels::<RunnerColumn>(kind, is_group),
             Tab::Releases => column_labels::<ReleaseColumn>(kind, is_group),
             Tab::Todos => column_labels::<TodoColumn>(kind, is_group),
-            Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
+            Tab::Milestones => column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
@@ -268,7 +269,7 @@ impl Tab {
             Tab::Runners => default_column_labels::<RunnerColumn>(kind, is_group),
             Tab::Releases => default_column_labels::<ReleaseColumn>(kind, is_group),
             Tab::Todos => default_column_labels::<TodoColumn>(kind, is_group),
-            Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
+            Tab::Milestones => default_column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => default_column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
@@ -4671,7 +4672,7 @@ pub struct App {
     /// the user discards.
     pub stale_draft_comments: Vec<DraftComment>,
     pub page_size: usize,
-    pub milestones: StatefulTable<crate::domain::milestones::Milestone>,
+    pub milestones: ListTab<MilestoneColumn>,
     pub selected_milestone_issues: Option<Vec<crate::domain::issues::Issue>>,
     pub selected_milestone_iid: Option<u64>,
     pub milestone_prefetch: Option<crate::effect::CancelHandle>,
@@ -4850,7 +4851,7 @@ impl App {
             draft_comments: Vec::new(),
             stale_draft_comments: Vec::new(),
             page_size: config.page_size,
-            milestones: StatefulTable::with_items(vec![]),
+            milestones: ListTab::default(),
             selected_milestone_issues: None,
             selected_milestone_iid: None,
             milestone_prefetch: None,
@@ -4885,9 +4886,8 @@ impl App {
     }
 }
 
-/// Map a milestone's raw `state` field to the uppercase display text shown
-/// in the table cell. Used by both `milestone_filter_values` (the column
-/// filter picker) and `render_tab_milestones` so they cannot drift.
+/// Map a milestone's raw `state` field to the uppercase display text the
+/// Milestones State column shows, filters and searches by.
 pub(crate) fn milestone_state_display(raw: &str) -> &'static str {
     match raw {
         "active" => "ACTIVE",
@@ -4957,31 +4957,6 @@ pub(crate) fn column_filter_matches(
 /// inspector all read it so they agree with what the table shows.
 pub(crate) fn runner_active_display(active: bool) -> &'static str {
     if active { "YES" } else { "NO" }
-}
-
-/// Build the zero-padded percent string used as the sort/group key for the
-/// Milestones "Progress" column. Prefers the cheap aggregate derived from
-/// `Issue.milestone` (see `App::rebuild_milestone_progress_cache`) and
-/// falls back to the per-milestone issue list when that has been fetched
-/// on demand (e.g. the user drilled in). Anything missing either way is
-/// "000%".
-fn milestone_progress_sort_key(
-    iid: u64,
-    progress_cache: &std::collections::HashMap<u64, (usize, usize)>,
-    issues_cache: &std::collections::HashMap<u64, Vec<crate::domain::issues::Issue>>,
-) -> String {
-    if let Some((closed, total)) = progress_cache.get(&iid)
-        && *total > 0
-    {
-        return format!("{:03}%", (closed * 100) / total);
-    }
-    if let Some(issues) = issues_cache.get(&iid) {
-        let closed = issues.iter().filter(|i| i.state == "closed").count();
-        if let Some(percent) = (closed * 100).checked_div(issues.len()) {
-            return format!("{percent:03}%");
-        }
-    }
-    "000%".to_string()
 }
 
 fn ids_with_changed_status<'a>(
@@ -5369,7 +5344,7 @@ impl App {
         self.runners.reset_cursor();
         self.releases.reset_cursor();
         self.todos.reset_cursor();
-        self.milestones.state.select(Some(0));
+        self.milestones.reset_cursor();
         self.branches.reset_cursor();
         self.environments.reset_cursor();
     }
@@ -5431,11 +5406,13 @@ impl App {
     pub fn focus_milestone(&mut self, iid: u64) -> bool {
         self.clear_tab_filters(Tab::Milestones);
         self.switch_to_tab(Tab::Milestones);
-        let idx = self.filtered_milestones().iter().position(|m| m.iid == iid);
-        if let Some(idx) = idx {
-            self.milestones.state.select(Some(idx));
-        }
-        idx.is_some()
+        self.refresh_list_view(Tab::Milestones);
+        let key = self
+            .milestones
+            .view_rows()
+            .find(|m| m.iid == iid)
+            .map(Row::key);
+        key.is_some_and(|key| self.milestones.select(&key))
     }
 
     /// Switch to the Releases tab, drop filters that would hide the target,
@@ -5536,22 +5513,23 @@ impl App {
             .find(|m| m.iid == iid && self.scope.project_of(&m.project_path) == project_path)
     }
 
-    /// Position of milestone `iid` of `project_path` in `milestones.items`.
-    pub fn milestone_index(&self, project_path: &str, iid: u64) -> Option<usize> {
+    /// The key of milestone `iid` of `project_path` in `milestones`.
+    pub fn milestone_key(&self, project_path: &str, iid: u64) -> Option<(String, u64)> {
         self.milestones
-            .items
+            .items()
             .iter()
-            .position(|m| m.iid == iid && self.scope.project_of(&m.project_path) == project_path)
+            .find(|m| m.iid == iid && self.scope.project_of(&m.project_path) == project_path)
+            .map(Row::key)
     }
 
-    /// Milestone `iid` of `project_path` from `milestones.items`.
+    /// Milestone `iid` of `project_path` from `milestones`.
     pub fn listed_milestone(
         &self,
         project_path: &str,
         iid: u64,
     ) -> anyhow::Result<crate::domain::milestones::Milestone> {
-        self.milestone_index(project_path, iid)
-            .map(|pos| self.milestones.items[pos].clone())
+        self.milestone_key(project_path, iid)
+            .and_then(|key| self.milestones.get(&key).cloned())
             .ok_or_else(|| {
                 anyhow::anyhow!("Milestone {iid} is not listed; refresh the Milestones tab")
             })
@@ -5767,7 +5745,7 @@ impl App {
 
     pub fn project_path_for_milestone(&self, iid: u64) -> String {
         self.milestones
-            .items
+            .items()
             .iter()
             .find(|m| m.iid == iid)
             .map(|m| m.project_path.clone())
@@ -6754,24 +6732,6 @@ impl App {
         !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
     }
 
-    /// Table state of a tab not yet backed by a `ListTab`.
-    fn legacy_table_state_mut(&mut self) -> Option<&mut ratatui::widgets::TableState> {
-        match self.active_tab {
-            Tab::Milestones => Some(&mut self.milestones.state),
-            Tab::Dashboard
-            | Tab::Issues
-            | Tab::MergeRequests
-            | Tab::Pipelines
-            | Tab::Jobs
-            | Tab::Todos
-            | Tab::Runners
-            | Tab::Releases
-            | Tab::Branches
-            | Tab::Environments
-            | Tab::Terminal => None,
-        }
-    }
-
     /// The `ListTab` behind `tab`. Only the active tab's view is brought up
     /// to date, so pass `self.active_tab`.
     pub fn list_navigation_mut(&mut self, tab: Tab) -> Option<&mut dyn ListNavigation> {
@@ -6782,6 +6742,7 @@ impl App {
             Tab::Pipelines => Some(&mut self.pipelines),
             Tab::Jobs => Some(&mut self.jobs),
             Tab::Todos => Some(&mut self.todos),
+            Tab::Milestones => Some(&mut self.milestones),
             Tab::Runners => Some(&mut self.runners),
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
@@ -6797,6 +6758,7 @@ impl App {
             Tab::Pipelines => Some(&self.pipelines),
             Tab::Jobs => Some(&self.jobs),
             Tab::Todos => Some(&self.todos),
+            Tab::Milestones => Some(&self.milestones),
             Tab::Runners => Some(&self.runners),
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
@@ -6852,11 +6814,15 @@ impl App {
             ref mut pipelines,
             ref mut jobs,
             ref mut todos,
+            ref mut milestones,
             ref mut runners,
             ref mut releases,
             ref mut branches,
             ref mut environments,
             ref pipeline_jobs,
+            ref milestone_progress_cache,
+            ref milestone_issues_cache,
+            ref selected_milestone_iid,
             ref search_query,
             ref enabled_columns,
             ref column_order,
@@ -6922,6 +6888,15 @@ impl App {
             }
             Tab::Jobs => jobs.refresh(inputs),
             Tab::Todos => todos.refresh(inputs),
+            Tab::Milestones => {
+                let cells = MilestoneCells {
+                    progress: milestone_progress_cache,
+                    issues: milestone_issues_cache,
+                    selected: *selected_milestone_iid,
+                };
+                let key = cells.sort_key(milestones.items());
+                milestones.refresh_with_extra(inputs, &cells, &key);
+            }
             Tab::Runners => runners.refresh(inputs),
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
@@ -6935,13 +6910,6 @@ impl App {
         let job = self.selected_job().map(|job| job.id);
         if let Some(list) = self.list_navigation_mut(self.active_tab) {
             list.step(down);
-        } else if let Some(state) = self.legacy_table_state_mut() {
-            let selected = state.selected().unwrap_or(0);
-            state.select(Some(if down {
-                selected.saturating_add(1)
-            } else {
-                selected.saturating_sub(1)
-            }));
         }
         self.close_job_trace_if_highlight_moved(job);
     }
@@ -6951,8 +6919,6 @@ impl App {
         let job = self.selected_job().map(|job| job.id);
         if let Some(list) = self.list_navigation_mut(self.active_tab) {
             list.select_visible_row(row);
-        } else if let Some(state) = self.legacy_table_state_mut() {
-            state.select(Some(row));
         }
         self.close_job_trace_if_highlight_moved(job);
     }
@@ -6995,7 +6961,7 @@ impl App {
             Tab::Runners => !self.runners.items().is_empty(),
             Tab::Releases => !self.releases.items().is_empty(),
             Tab::Todos => !self.todos.items().is_empty(),
-            Tab::Milestones => !self.milestones.items.is_empty(),
+            Tab::Milestones => !self.milestones.items().is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
@@ -7018,7 +6984,7 @@ impl App {
         self.runners.set_items(data.runners);
         self.releases.set_items(data.releases);
         self.todos.set_items(data.todos);
-        self.milestones.items = data.milestones;
+        self.milestones.set_items(data.milestones);
         self.pipeline_jobs = data.pipeline_jobs;
         self.branches.set_items(data.branches);
         self.environments.set_items(data.environments);
@@ -7912,15 +7878,12 @@ impl App {
 
     /// `(closed, total)` issues of a milestone, `None` until any are known.
     pub fn milestone_progress(&self, iid: u64) -> Option<(usize, usize)> {
-        self.milestone_progress_cache
-            .get(&iid)
-            .copied()
-            .filter(|&(_, total)| total > 0)
-            .or_else(|| {
-                let issues = self.milestone_issues_cache.get(&iid)?;
-                let closed = issues.iter().filter(|i| i.state == "closed").count();
-                Some((closed, issues.len())).filter(|&(_, total)| total > 0)
-            })
+        MilestoneCells {
+            progress: &self.milestone_progress_cache,
+            issues: &self.milestone_issues_cache,
+            selected: self.selected_milestone_iid,
+        }
+        .progress(iid)
     }
 
     pub fn selected_todo(&self) -> Option<&crate::domain::notifications::Notification> {
@@ -8144,7 +8107,7 @@ impl App {
             }
             SelectorPurpose::Field(SelectorField::Milestone) => self
                 .milestones
-                .items
+                .items()
                 .iter()
                 .map(|m| m.title.clone())
                 .collect(),
@@ -8167,7 +8130,7 @@ impl App {
                     .map(|i| &i.project_path)
                     .chain(self.mrs.items().iter().map(|m| &m.project_path))
                     .chain(self.pipelines.items().iter().map(|p| &p.project_path))
-                    .chain(self.milestones.items.iter().map(|ms| &ms.project_path))
+                    .chain(self.milestones.items().iter().map(|ms| &ms.project_path))
                     .filter(|path| !path.is_empty())
                     .cloned()
                     .collect();
@@ -8229,118 +8192,6 @@ impl App {
             .retain(|id| items.iter().any(|todo| &todo.id == id));
     }
 
-    pub fn filter_milestones_list<'a>(
-        items: &'a [crate::domain::milestones::Milestone],
-        query: &str,
-        enabled_cols: &std::collections::HashSet<String>,
-    ) -> Vec<&'a crate::domain::milestones::Milestone> {
-        if query.trim().is_empty() {
-            return items.iter().collect();
-        }
-        let matcher = &*FUZZY_MATCHER;
-        let q = query.trim();
-        items
-            .iter()
-            .filter(|item| {
-                let mut matches = false;
-                let mut check_match = |text: &str| {
-                    if matcher.fuzzy_match(text, q).is_some() {
-                        matches = true;
-                    }
-                };
-                if enabled_cols.contains("ID") {
-                    check_match(&item.iid.to_string());
-                    check_match(&format!("#{}", item.iid));
-                }
-                if enabled_cols.contains("Title") {
-                    check_match(&item.title);
-                }
-                if enabled_cols.contains("State") {
-                    check_match(&item.state);
-                }
-                if enabled_cols.contains("Start Date")
-                    && let Some(d) = &item.start_date
-                {
-                    check_match(d);
-                }
-                if enabled_cols.contains("Due Date")
-                    && let Some(d) = &item.due_date
-                {
-                    check_match(d);
-                }
-                matches
-            })
-            .collect()
-    }
-
-    pub fn filtered_milestones_list<'a>(
-        items: &'a [crate::domain::milestones::Milestone],
-        query: &str,
-        enabled_columns: &std::collections::HashMap<Tab, std::collections::HashSet<String>>,
-        ascending: bool,
-        group_by_column: &Option<String>,
-        milestone_issues_cache: &std::collections::HashMap<u64, Vec<crate::domain::issues::Issue>>,
-        milestone_progress_cache: &std::collections::HashMap<u64, (usize, usize)>,
-    ) -> Vec<&'a crate::domain::milestones::Milestone> {
-        let default_set = std::collections::HashSet::new();
-        let enabled_cols = enabled_columns
-            .get(&Tab::Milestones)
-            .unwrap_or(&default_set);
-        let mut list = Self::filter_milestones_list(items, query, enabled_cols);
-        if let Some(col) = group_by_column {
-            list.sort_by(|a, b| {
-                let val_a = match col.as_str() {
-                    "ID" => a.iid.to_string(),
-                    "Title" => a.title.clone(),
-                    "State" => a.state.clone(),
-                    "Start Date" => a.start_date.clone().unwrap_or_default(),
-                    "Due Date" => a.due_date.clone().unwrap_or_default(),
-                    "Progress" => milestone_progress_sort_key(
-                        a.iid,
-                        milestone_progress_cache,
-                        milestone_issues_cache,
-                    ),
-                    _ => String::new(),
-                };
-                let val_b = match col.as_str() {
-                    "ID" => b.iid.to_string(),
-                    "Title" => b.title.clone(),
-                    "State" => b.state.clone(),
-                    "Start Date" => b.start_date.clone().unwrap_or_default(),
-                    "Due Date" => b.due_date.clone().unwrap_or_default(),
-                    "Progress" => milestone_progress_sort_key(
-                        b.iid,
-                        milestone_progress_cache,
-                        milestone_issues_cache,
-                    ),
-                    _ => String::new(),
-                };
-                let cmp = match (val_a.parse::<u64>(), val_b.parse::<u64>()) {
-                    (Ok(a_num), Ok(b_num)) => a_num.cmp(&b_num),
-                    _ => val_a.cmp(&val_b),
-                };
-                if !ascending { cmp.reverse() } else { cmp }
-            });
-        }
-        list
-    }
-
-    pub fn milestone_filter_values(
-        item: &crate::domain::milestones::Milestone,
-        col: &str,
-    ) -> Vec<String> {
-        match col {
-            "ID" => vec![item.iid.to_string()],
-            "Title" => vec![item.title.clone()],
-            // Match the table cell text (`render_tab_milestones` shows
-            // "ACTIVE"/"CLOSED"), not the raw API value. The picker is a
-            // multi-select on displayed text, so a lowercase entry would
-            // never match anything in the column.
-            "State" => vec![milestone_state_display(&item.state).to_string()],
-            _ => vec![],
-        }
-    }
-
     /// Recompute `milestone_progress_cache`, preferring each milestone's own issue list over `issues.items`.
     pub fn rebuild_milestone_progress_cache(&mut self) {
         let mut map: std::collections::HashMap<u64, (usize, usize)> =
@@ -8380,28 +8231,6 @@ impl App {
                     .then_some(self.selected_milestone_issues.as_deref())
                     .flatten()
             })
-    }
-
-    pub fn filtered_milestones(&self) -> Vec<&crate::domain::milestones::Milestone> {
-        let mut list = Self::filtered_milestones_list(
-            &self.milestones.items,
-            &self.search_query,
-            &self.enabled_columns,
-            self.group_ascending
-                .get(&Tab::Milestones)
-                .copied()
-                .unwrap_or(true),
-            self.group_by_column.get(&Tab::Milestones).unwrap_or(&None),
-            &self.milestone_issues_cache,
-            &self.milestone_progress_cache,
-        );
-        Self::apply_column_filters(
-            &mut list,
-            &self.column_filters,
-            Tab::Milestones,
-            Self::milestone_filter_values,
-        );
-        list
     }
 
     /// Drops the fetched deployments once their environment is no longer the
@@ -8608,26 +8437,6 @@ impl App {
         }
     }
 
-    pub fn apply_column_filters<T>(
-        list: &mut Vec<&T>,
-        column_filters: &std::collections::HashMap<
-            Tab,
-            std::collections::HashMap<String, std::collections::HashSet<String>>,
-        >,
-        tab: Tab,
-        get_values: impl Fn(&T, &str) -> Vec<String>,
-    ) {
-        let Some(filters) = column_filters.get(&tab) else {
-            return;
-        };
-        for (col, selected) in filters {
-            if selected.is_empty() {
-                continue;
-            }
-            list.retain(|item| column_filter_matches(col, &get_values(item, col), selected));
-        }
-    }
-
     pub fn collect_unique_column_values(&self, tab: Tab, col: &str) -> Vec<String> {
         use std::collections::BTreeSet;
         let mut values: BTreeSet<String> = BTreeSet::new();
@@ -8643,27 +8452,6 @@ impl App {
         }
         if let Some(list) = self.list_navigation(tab) {
             values.extend(list.distinct_filter_values(col, self.kind()));
-            return values.into_iter().collect();
-        }
-        match tab {
-            Tab::Milestones => {
-                for item in &self.milestones.items {
-                    for v in Self::milestone_filter_values(item, col) {
-                        values.insert(v);
-                    }
-                }
-            }
-            Tab::Dashboard
-            | Tab::Issues
-            | Tab::MergeRequests
-            | Tab::Pipelines
-            | Tab::Jobs
-            | Tab::Todos
-            | Tab::Runners
-            | Tab::Releases
-            | Tab::Branches
-            | Tab::Environments
-            | Tab::Terminal => {}
         }
         values.into_iter().collect()
     }
@@ -8704,23 +8492,6 @@ impl App {
                 }
                 map
             }
-            Tab::Milestones => {
-                let items = self.filtered_milestones();
-                let mut map: std::collections::BTreeMap<String, Vec<usize>> =
-                    std::collections::BTreeMap::new();
-                for (idx, m) in items.iter().enumerate() {
-                    let key = match col.as_str() {
-                        "State" => m.state.clone(),
-                        "Start Date" => m.start_date.clone().unwrap_or_else(|| "--".to_string()),
-                        "Due Date" => m.due_date.clone().unwrap_or_else(|| "--".to_string()),
-                        "Title" => m.title.clone(),
-                        "ID" => format!("#{}", m.iid),
-                        _ => "Unknown".to_string(),
-                    };
-                    map.entry(key).or_default().push(idx);
-                }
-                map
-            }
             _ => return,
         };
         for (name, indices) in &groups {
@@ -8746,37 +8517,6 @@ impl App {
 
     pub fn update_filter_selection(&mut self) {
         self.sync_list_views();
-        match self.active_tab {
-            Tab::Milestones => {
-                let len = self.filtered_milestones().len();
-                let sel = self.milestones.state.selected();
-                if len == 0 {
-                    self.milestones.state.select(None);
-                } else {
-                    match sel {
-                        Some(idx) => {
-                            if idx >= len {
-                                self.milestones.state.select(Some(len - 1));
-                            }
-                        }
-                        None => {
-                            self.milestones.state.select(Some(0));
-                        }
-                    }
-                }
-            }
-            Tab::Dashboard
-            | Tab::Issues
-            | Tab::MergeRequests
-            | Tab::Pipelines
-            | Tab::Jobs
-            | Tab::Todos
-            | Tab::Runners
-            | Tab::Releases
-            | Tab::Branches
-            | Tab::Environments
-            | Tab::Terminal => {}
-        }
         self.rebuild_group_map();
     }
 
@@ -9023,7 +8763,10 @@ mod tests {
             project_path: project.to_string(),
             ..Milestone::default()
         };
-        app.milestones.items = vec![milestone(10, "acme/alpha"), milestone(20, "acme/beta")];
+        app.milestones.set_items(vec![
+            milestone(10, "acme/alpha"),
+            milestone(20, "acme/beta"),
+        ]);
 
         let found = app.listed_milestone("acme/beta", 3).expect("listed");
         assert_eq!(found.id, 20);
@@ -9356,7 +9099,7 @@ mod tests {
     }
 
     #[test]
-    fn milestone_filter_values_returns_display_state_not_raw() {
+    fn milestone_state_filter_offers_display_state_not_raw() {
         let m = Milestone {
             id: 0,
             iid: 7,
@@ -9369,15 +9112,16 @@ mod tests {
             project_path: String::new(),
             web_url: None,
         };
-        let values = App::milestone_filter_values(&m, "State");
-        assert_eq!(values, vec!["ACTIVE".to_string()]);
-
         let closed = Milestone {
+            iid: 8,
             state: "closed".to_string(),
             ..m.clone()
         };
-        let values = App::milestone_filter_values(&closed, "State");
-        assert_eq!(values, vec!["CLOSED".to_string()]);
+        let mut app = App::default();
+        app.milestones.set_items(vec![m, closed]);
+
+        let values = app.collect_unique_column_values(Tab::Milestones, "State");
+        assert_eq!(values, vec!["ACTIVE".to_string(), "CLOSED".to_string()]);
     }
 
     #[test]
@@ -14858,8 +14602,8 @@ index 123456..789012 100644
         app.apply_column_filter_picker(Tab::Pipelines, "Status".to_string(), selected);
         assert_eq!(listed_pipelines(&mut app).len(), 1);
 
-        // Empty-selection reset — `apply_column_filters` short-circuits on
-        // an empty set, so removing the entry (not inserting an empty set)
+        // Empty-selection reset — `ListTab` skips a column filter with an
+        // empty set, so removing the entry (not inserting an empty set)
         // is what restores every row.
         app.apply_column_filter_picker(
             Tab::Pipelines,

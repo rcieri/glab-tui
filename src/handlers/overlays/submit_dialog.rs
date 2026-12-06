@@ -210,10 +210,11 @@ fn run_submit_action(
             });
         }
         crate::app::ConfirmAction::CloseMilestone(milestone) => {
-            if let Some(pos) = app.milestone_index(&project_path, milestone.iid) {
-                app.milestones.items[pos].state = "closed".to_string();
+            if let Some(key) = app.milestone_key(&project_path, milestone.iid) {
+                app.milestones
+                    .update(&key, |listed| listed.state = "closed".to_string());
             }
-            app.project_cache.data.milestones = app.milestones.items.clone();
+            app.project_cache.data.milestones = app.milestones.items().to_vec();
             let client = app.gitlab_client.clone().unwrap();
             let tx2 = tx.clone();
             fx.spawn(async move {
@@ -238,10 +239,11 @@ fn run_submit_action(
             });
         }
         crate::app::ConfirmAction::ReopenMilestone(milestone) => {
-            if let Some(pos) = app.milestone_index(&project_path, milestone.iid) {
-                app.milestones.items[pos].state = "active".to_string();
+            if let Some(key) = app.milestone_key(&project_path, milestone.iid) {
+                app.milestones
+                    .update(&key, |listed| listed.state = "active".to_string());
             }
-            app.project_cache.data.milestones = app.milestones.items.clone();
+            app.project_cache.data.milestones = app.milestones.items().to_vec();
             let client = app.gitlab_client.clone().unwrap();
             let tx2 = tx.clone();
             fx.spawn(async move {

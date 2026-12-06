@@ -328,11 +328,11 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::MilestonesFetched(milestones) => {
             app.tab_fetches.succeed(app::Tab::Milestones);
-            app.milestones.items = milestones;
+            app.milestones.set_items(milestones);
             app.update_filter_selection();
-            app.project_cache.data.milestones = app.milestones.items.clone();
+            app.project_cache.data.milestones = app.milestones.items().to_vec();
             let listed_iids: std::collections::HashSet<u64> =
-                app.milestones.items.iter().map(|m| m.iid).collect();
+                app.milestones.items().iter().map(|m| m.iid).collect();
             app.milestone_issues_cache
                 .retain(|iid, _| listed_iids.contains(iid));
             app.project_cache
@@ -354,7 +354,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 let client = app.gitlab_client.clone();
                 let tx = app.scoped_sender(tx.clone());
                 let repo_path = app.scope.as_str().to_string();
-                let milestones = app.milestones.items.clone();
+                let milestones = app.milestones.items().to_vec();
                 if let Some(client) = client {
                     let prefetch = fx.spawn_cancellable(async move {
                         for (i, m) in milestones.iter().filter(|m| m.iid > 0).enumerate() {
@@ -411,15 +411,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::MilestoneUpdated | Event::MilestoneClosed | Event::MilestoneReopened => {
-            app.project_cache.data.milestones = app.milestones.items.clone();
+            app.project_cache.data.milestones = app.milestones.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::MilestoneDeleted => {
             app.tab_fetches.complete(app::Tab::Milestones);
             if let Some((project_path, iid)) = app.pending_delete_milestone.take() {
-                if let Some(pos) = app.milestone_index(&project_path, iid) {
-                    app.milestones.items.remove(pos);
-                }
+                app.milestones.retain(|m| {
+                    m.iid != iid || app.scope.project_of(&m.project_path) != project_path
+                });
                 app.milestone_issues_cache.remove(&iid);
                 app.project_cache.data.milestone_issues.remove(&iid);
                 if app.selected_milestone_iid == Some(iid) {
@@ -428,7 +428,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
             app.rebuild_milestone_progress_cache();
-            app.project_cache.data.milestones = app.milestones.items.clone();
+            app.project_cache.data.milestones = app.milestones.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::ReleaseUpdated => {

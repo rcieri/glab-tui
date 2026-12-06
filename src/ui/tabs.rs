@@ -1,8 +1,8 @@
 use crate::app::{App, EntityDocument, InspectorContent, Tab};
 use crate::command_log::StatusFilter;
-use crate::ui::helpers::sort_header_label;
 use crate::ui::list_tab::TableContext;
 use crate::ui::list_tab::issues::IssueCells;
+use crate::ui::list_tab::milestones::MilestoneCells;
 use crate::ui::list_tab::mrs::MrCells;
 use crate::ui::list_tab::pipelines::PipelineCells;
 use crate::ui::render_ctx::RenderCtx;
@@ -845,7 +845,7 @@ pub(crate) fn render_tab_milestones(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.milestones.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+    if app.milestones.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading milestones...",
@@ -868,214 +868,37 @@ pub(crate) fn render_tab_milestones(
             detail_rect,
         );
     } else {
-        let mut filtered_milestones = App::filtered_milestones_list(
-            &app.milestones.items,
-            &app.search_query,
-            &app.enabled_columns,
-            app.group_ascending
-                .get(&Tab::Milestones)
-                .copied()
-                .unwrap_or(true),
-            app.group_by_column.get(&Tab::Milestones).unwrap_or(&None),
-            &app.milestone_issues_cache,
-            &app.milestone_progress_cache,
+        app.milestones.render(
+            f,
+            content_area,
+            TableContext {
+                kind: ctx.kind,
+                block: main_block,
+                header_style,
+                highlight_style: ctx.highlight_style(),
+                theme,
+                icons,
+                query: &app.search_query,
+                is_checked: None,
+                show_cursor: true,
+                extra: MilestoneCells {
+                    progress: &app.milestone_progress_cache,
+                    issues: &app.milestone_issues_cache,
+                    selected: app.selected_milestone_iid,
+                },
+            },
         );
-        App::apply_column_filters(
-            &mut filtered_milestones,
-            &app.column_filters,
-            Tab::Milestones,
-            App::milestone_filter_values,
-        );
-
-        let mut header_cells = Vec::new();
-        let mut widths = Vec::new();
-        let cols = app.ordered_columns(Tab::Milestones);
-        let shown = app.shown_columns(Tab::Milestones);
-        let sort = app.sort_for(Tab::Milestones);
-        for col in &cols {
-            if shown.contains(col) {
-                header_cells.push(Cell::from(sort_header_label(col, sort, icons)));
-                match *col {
-                    "ID" => widths.push(Constraint::Length(8)),
-                    "Title" => widths.push(Constraint::Fill(1)),
-                    "State" => widths.push(Constraint::Length(10)),
-                    "Start Date" => widths.push(Constraint::Length(20)),
-                    "Due Date" => widths.push(Constraint::Length(20)),
-                    "Progress" => widths.push(Constraint::Length(18)),
-                    _ => widths.push(Constraint::Fill(1)),
-                }
-            }
-        }
-
-        let rows = filtered_milestones.iter().enumerate().map(|(idx, m)| {
-            let mut cells = Vec::new();
-            let is_selected = app.milestones.state.selected() == Some(idx);
-            for col in &cols {
-                if shown.contains(col) {
-                    match *col {
-                        "ID" => {
-                            cells.push(super::helpers::render_fuzzy_cell(
-                                &format!("%{}", m.iid),
-                                &app.search_query,
-                                is_selected,
-                                false,
-                                Style::default().fg(theme.text_normal),
-                                Alignment::Left,
-                                &ctx.theme,
-                            ));
-                        }
-                        "Title" => {
-                            cells.push(super::helpers::render_fuzzy_cell(
-                                &m.title,
-                                &app.search_query,
-                                is_selected,
-                                false,
-                                Style::default()
-                                    .fg(theme.text_normal)
-                                    .add_modifier(Modifier::BOLD),
-                                Alignment::Left,
-                                &ctx.theme,
-                            ));
-                        }
-                        "State" => {
-                            let (state_text, state_style) =
-                                if crate::app::milestone_state_display(&m.state) == "ACTIVE" {
-                                    (
-                                        "ACTIVE",
-                                        Style::default()
-                                            .fg(theme.green)
-                                            .bg(if is_selected {
-                                                theme.highlight_bg
-                                            } else {
-                                                theme.green_bg
-                                            })
-                                            .add_modifier(Modifier::BOLD),
-                                    )
-                                } else {
-                                    (
-                                        "CLOSED",
-                                        Style::default()
-                                            .fg(theme.red)
-                                            .bg(if is_selected {
-                                                theme.highlight_bg
-                                            } else {
-                                                theme.red_bg
-                                            })
-                                            .add_modifier(Modifier::BOLD),
-                                    )
-                                };
-                            cells.push(
-                                Cell::from(Line::from(state_text).alignment(Alignment::Center))
-                                    .style(state_style),
-                            );
-                        }
-
-                        "Start Date" => {
-                            let val = m.start_date.clone().unwrap_or_else(|| "N/A".to_string());
-                            cells.push(super::helpers::render_fuzzy_cell(
-                                &val,
-                                &app.search_query,
-                                is_selected,
-                                false,
-                                Style::default().fg(theme.blue),
-                                Alignment::Left,
-                                &ctx.theme,
-                            ));
-                        }
-                        "Due Date" => {
-                            let val = m.due_date.clone().unwrap_or_else(|| "N/A".to_string());
-                            cells.push(super::helpers::render_fuzzy_cell(
-                                &val,
-                                &app.search_query,
-                                is_selected,
-                                false,
-                                Style::default().fg(theme.yellow),
-                                Alignment::Left,
-                                &ctx.theme,
-                            ));
-                        }
-                        "Progress" => {
-                            // Never refetch: the bar must show whatever we
-                            // already have, even if stale. If neither cache has
-                            // data, render a dash.
-                            let (bar_text, color) =
-                                if let Some((closed, total)) = app.milestone_progress(m.iid) {
-                                    super::helpers::progress_bar(closed, total, theme, ctx.icons)
-                                } else if app.selected_milestone_iid == Some(m.iid)
-                                    && !app.milestone_issues_cache.contains_key(&m.iid)
-                                {
-                                    ("Loading...".to_string(), theme.text_muted)
-                                } else {
-                                    ("-".to_string(), theme.text_muted)
-                                };
-                            cells.push(Cell::from(bar_text).style(Style::default().fg(color)));
-                        }
-                        _ => {
-                            cells.push(Cell::from(String::new()));
-                        }
-                    }
-                }
-            }
-            let row_style = if is_selected {
-                Style::default().bg(theme.highlight_bg)
-            } else {
-                Style::default()
-            };
-            Row::new(cells).style(row_style).height(1)
-        });
-
-        if widths.is_empty() {
-            widths.push(Constraint::Min(0));
-        }
-
-        let table = Table::new(rows, widths)
-            .header(Row::new(header_cells).style(header_style).height(1))
-            .block(main_block)
-            .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", icons.highlight_arrow));
-
-        f.render_stateful_widget(table, content_area, &mut app.milestones.state);
-
-        let preview_block = Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" {} Preview ", icons.label_milestone))
-            .title_style(
-                Style::default()
-                    .fg(theme.text_muted)
-                    .add_modifier(Modifier::BOLD),
+        let doc = app.milestones.cursor_row().map(|m| {
+            let issues = app.milestone_issues(m.iid);
+            let progress = app.milestone_progress_cache.get(&m.iid).copied();
+            crate::entity_editor::build_milestone_document(
+                m,
+                issues,
+                progress,
+                ctx.kind.is_github(),
             )
-            .border_style(Style::default().fg(theme.border));
-
-        if let Some(selected_idx) = app.milestones.state.selected() {
-            if let Some(m) = filtered_milestones.get(selected_idx) {
-                let is_github = ctx.kind.is_github();
-                let issues = app.milestone_issues(m.iid);
-                let progress = app.milestone_progress_cache.get(&m.iid).copied();
-                let doc =
-                    crate::entity_editor::build_milestone_document(m, issues, progress, is_github);
-                let max_detail_scroll = super::inspector::render_entity_inspector(
-                    f,
-                    ctx,
-                    &doc,
-                    detail_rect,
-                    super::inspector::InspectorMode::ReadOnly {
-                        scroll: app.detail_scroll,
-                        title_suffix: "",
-                    },
-                    &app.label_colors,
-                );
-                settle_detail_scroll(app, max_detail_scroll);
-            } else {
-                f.render_widget(Paragraph::new("").block(preview_block), detail_rect);
-            }
-        } else {
-            f.render_widget(
-                Paragraph::new("Select an item to view preview...")
-                    .block(preview_block)
-                    .style(Style::default().fg(theme.text_muted)),
-                detail_rect,
-            );
-        }
+        });
+        render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_milestone);
     }
 }
 pub(crate) fn render_tab_branches(
@@ -1619,7 +1442,7 @@ mod tests {
         let backend = TestBackend::new(160, 80);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             id: 0,
             iid: 7,
             title: "v1.0".to_string(),
@@ -1630,10 +1453,10 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
-        }];
+        }]);
         // 3 closed of 5 total — the case that triggered the panic.
         app.milestone_progress_cache.insert(7, (3, 5));
-        app.milestones.state.select(Some(0));
+        app.refresh_list_view(Tab::Milestones);
         app.active_tab = Tab::Milestones;
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -1663,7 +1486,7 @@ mod tests {
         let backend = TestBackend::new(160, 80);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             id: 0,
             iid: 9,
             title: "v2.0".to_string(),
@@ -1674,9 +1497,9 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
-        }];
+        }]);
         app.milestone_progress_cache.insert(9, (4, 4));
-        app.milestones.state.select(Some(0));
+        app.refresh_list_view(Tab::Milestones);
         app.active_tab = Tab::Milestones;
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -1704,7 +1527,7 @@ mod tests {
         let backend = TestBackend::new(160, 80);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             id: 0,
             iid: 5,
             title: "v0.5".to_string(),
@@ -1715,8 +1538,8 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
-        }];
-        app.milestones.state.select(Some(0));
+        }]);
+        app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(5);
         app.milestone_issues_cache.insert(5, vec![]);
         app.milestone_progress_cache.insert(5, (0, 0));
@@ -1751,7 +1574,7 @@ mod tests {
         let backend = TestBackend::new(160, 80);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             id: 0,
             iid: 6,
             title: "v0.6".to_string(),
@@ -1762,8 +1585,8 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
-        }];
-        app.milestones.state.select(Some(0));
+        }]);
+        app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(6);
         app.active_tab = Tab::Milestones;
 
@@ -2584,10 +2407,11 @@ mod tests {
                             }]);
                     }
                     Tab::Milestones => {
-                        app.milestones.items = vec![crate::domain::milestones::Milestone {
-                            title: CELL.to_string(),
-                            ..Default::default()
-                        }];
+                        app.milestones
+                            .set_items(vec![crate::domain::milestones::Milestone {
+                                title: CELL.to_string(),
+                                ..Default::default()
+                            }]);
                     }
                     _ => unreachable!("{tab:?} has no renderer in this test"),
                 }

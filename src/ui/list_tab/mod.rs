@@ -20,6 +20,7 @@ pub mod branches;
 pub mod environments;
 pub mod issues;
 pub mod jobs;
+pub mod milestones;
 pub mod mrs;
 pub mod pipelines;
 pub mod releases;

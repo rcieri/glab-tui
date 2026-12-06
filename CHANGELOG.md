@@ -9,7 +9,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 - **Pipeline watch**: `w` (`toggle_watch`) on a running pipeline or run watches it: glab-tui polls that pipeline alone every `watch_interval_seconds` (default 15) with one API call, never holding a process open between polls, and once it stops running updates its row and announces the outcome in the header, with the terminal bell and with a desktop notification (`notify-send` on Linux, `osascript` on macOS, skipped where neither is installed). `watch_notification = "bell" | "desktop" | "both"` picks the channels. Watched rows show an eye in the Status column, `w` again stops watching, watches keep running after a repository or group switch, and a watch gives up with an error after three failed polls in a row (#603).
-- **Configurable periodic refresh**: `refresh_interval_seconds` sets how often the shown tab's list refreshes on the Dashboard, Issues, MRs/PRs, Pipelines, Jobs and Todos tabs. The default stays 60 seconds, and `0` turns the periodic refresh off for those who would rather save API calls (#603).
+- **Configurable periodic refresh**: `refresh_interval_seconds` sets how often the shown tab's list refreshes on the Dashboard, Issues, MRs/PRs, Pipelines, Jobs and Todos tabs. The Dashboard, which reads several lists per refresh, still reads them at most every five minutes. The default stays 60 seconds, and `0` turns the periodic refresh off for those who would rather save API calls (#603).
 
 ## [0.10.0] - 2026-12-05
 

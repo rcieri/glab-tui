@@ -1714,7 +1714,8 @@ page_size = 100
 # command_timeout_seconds = 120
 
 # Seconds between refreshes of the shown tab's list (Dashboard, Issues, MRs,
-# Pipelines, Jobs, Todos). Each refresh runs gh/glab; 0 turns it off.
+# Pipelines, Jobs, Todos). Each refresh runs gh/glab; 0 turns it off. The
+# Dashboard reads its lists at most every five minutes.
 # refresh_interval_seconds = 60
 
 # A pipeline watched with `w` on the Pipelines tab is polled every

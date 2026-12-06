@@ -765,12 +765,6 @@ struct PrDiffCommits {
     head: String,
 }
 
-#[derive(Deserialize)]
-struct PrHeadCommit {
-    #[serde(rename = "headRefOid")]
-    head: String,
-}
-
 /// The ref GitHub keeps every PR's head commit under, forks included.
 fn pr_head_ref(pr_number: u64) -> String {
     format!("pull/{pr_number}/head")
@@ -2792,23 +2786,27 @@ impl MrOps for GhBackend {
         checkout: &str,
         worktree: &str,
     ) -> Result<()> {
+        #[derive(Deserialize)]
+        struct GhPrHead {
+            head: GhCommitRef,
+        }
+        #[derive(Deserialize)]
+        struct GhCommitRef {
+            sha: String,
+        }
         let raw = self
             .cli
-            .run(
-                &[
-                    "pr",
-                    "view",
-                    &iid.to_string(),
-                    "-R",
-                    project,
-                    "--json",
-                    "headRefOid",
-                ],
+            .raw_api(
+                &format!("/repos/{project}/pulls/{iid}"),
+                "GET",
+                None,
                 "Fetching PR Head Commit",
             )
             .await?;
-        let PrHeadCommit { head } = serde_json::from_str(&raw)
-            .with_context(|| format!("parsing the head commit of PR #{iid}"))?;
+        let head = serde_json::from_str::<GhPrHead>(&raw)
+            .with_context(|| format!("parsing the head commit of PR #{iid}"))?
+            .head
+            .sha;
         super::local_git::add_detached_worktree(
             self.cli.tx(),
             checkout,

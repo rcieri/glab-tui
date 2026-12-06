@@ -153,7 +153,7 @@ fn github_diff_adds_a_pr_worktree_and_opens_files_from_it() {
     assert!(
         session
             .get_cli_calls()
-            .contains("gh pr view 1 -R test-owner/test-repo --json headRefOid"),
+            .contains("gh api /repos/test-owner/test-repo/pulls/1"),
         "the PR's head commit is looked up"
     );
 

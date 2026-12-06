@@ -164,18 +164,18 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 
 | Package Manager / Channel | Version | Installation Command |
 |---|---|---|
-| **Crates.io** | ![Crates.io](https://img.shields.io/crates/v/glab-tui-crate?label=) | `cargo install glab-tui-crate` |
-| **cargo-binstall** | ![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=) | `cargo binstall glab-tui-crate` |
-| **GitHub Releases (Binaries)** | ![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=) | Manual / Self-update (`glab-tui -u`) |
-| **Homebrew** | ![Homebrew](https://img.shields.io/homebrew/v/glab-tui?label=) | `brew install glab-tui` |
-| **MacPorts (macOS)** | ![MacPorts](https://img.shields.io/macports/v/glab-tui?label=) | `sudo port install glab-tui` |
-| **Nix** | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/glab-tui.svg?header=)](https://repology.org/project/glab-tui/versions) | `nix profile install nixpkgs#glab-tui` |
-| **Scoop (Windows)** | ![Scoop](https://img.shields.io/scoop/v/glab-tui?bucket=main&label=) | `scoop install glab-tui` |
-| **WinGet (Windows)** | ![WinGet](https://img.shields.io/winget/v/rcieri.glab-tui?label=) | `winget install rcieri.glab-tui` |
-| **aqua / mise** | ![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=) | `aqua g -i rcieri/glab-tui` / `mise use -g aqua:rcieri/glab-tui` |
-| **Debian / Ubuntu (`.deb`)** | ![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=) | `sudo apt install ./glab-tui-linux-amd64.deb` |
-| **Fedora / RHEL (`.rpm`)** | ![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=) | `sudo dnf install ./glab-tui-linux-x86_64.rpm` |
-| **Docker Container** | ![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=) | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
+| [**Crates.io**](#with-cargo-install-from-cratesio) | [![Crates.io](https://img.shields.io/crates/v/glab-tui-crate?label=)](https://crates.io/crates/glab-tui-crate) | `cargo install glab-tui-crate` |
+| [**cargo-binstall**](#with-cargo-binstall-prebuilt-binaries) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `cargo binstall glab-tui-crate` |
+| [**GitHub Releases (Binaries)**](#install-script-linux--macos) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | Manual / Self-update (`glab-tui -u`) |
+| [**Homebrew**](#homebrew) | [![Homebrew](https://img.shields.io/homebrew/v/glab-tui?label=)](https://formulae.brew.sh/formula/glab-tui) | `brew install glab-tui` |
+| [**MacPorts (macOS)**](#macports-macos) | [![MacPorts](https://repology.org/badge/version-for-repo/macports/glab-tui.svg?header=)](https://ports.macports.org/port/glab-tui/) | `sudo port install glab-tui` |
+| [**Nix**](#nix) | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/glab-tui.svg?header=)](https://search.nixos.org/packages?query=glab-tui) | `nix profile install nixpkgs#glab-tui` |
+| [**Scoop (Windows)**](#scoop-windows) | [![Scoop](https://img.shields.io/scoop/v/glab-tui?bucket=main&label=)](https://scoop.sh/#/apps?q=glab-tui) | `scoop install glab-tui` |
+| [**WinGet (Windows)**](#winget-windows) | [![WinGet](https://img.shields.io/winget/v/rcieri.glab-tui?label=)](https://winget.run/pkg/rcieri/glab-tui) | `winget install rcieri.glab-tui` |
+| [**aqua / mise**](#aqua--mise) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/aquaproj/aqua-registry/tree/main/pkgs/rcieri/glab-tui) | `aqua g -i rcieri/glab-tui` / `mise use -g aqua:rcieri/glab-tui` |
+| [**Debian / Ubuntu (`.deb`)**](#debian--ubuntu-deb--fedora--rhel-rpm) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `sudo apt install ./glab-tui-linux-amd64.deb` |
+| [**Fedora / RHEL (`.rpm`)**](#debian--ubuntu-deb--fedora--rhel-rpm) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `sudo dnf install ./glab-tui-linux-x86_64.rpm` |
+| [**Docker Container**](#docker) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/pkgs/container/glab-tui) | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
 
 ### From source
 

@@ -2432,6 +2432,8 @@ impl DiffView {
                 self.folded_files.remove(path);
             }
         }
+        self.selection_start = None;
+        self.selection_end = None;
         self.update_active_lines();
         Some((paths, fold))
     }
@@ -18622,6 +18624,18 @@ diff --git a/src/main.rs b/src/main.rs
                 "+version = \"2\"",
             ]
         );
+    }
+
+    #[test]
+    fn folding_a_file_drops_the_line_selection() {
+        let mut view = lockfile_diff();
+        select_tree_file(&mut view, "Cargo.lock");
+        view.selection_start = Some(4);
+        view.selection_end = Some(6);
+
+        view.toggle_fold();
+
+        assert_eq!((view.selection_start, view.selection_end), (None, None));
     }
 
     #[test]

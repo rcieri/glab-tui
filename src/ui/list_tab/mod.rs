@@ -5,12 +5,12 @@
 //! cursor holding the selected row's natural key. The view is rebuilt only
 //! when the rows or the view inputs (search query, visible columns, column
 //! filters, sort, scope, the key of a `RowFilter` passed to
-//! `refresh_filtered` or of the tab state `refresh_searching` searches, the
-//! ages a search, filter or sort reads) change, so renderers and handlers
-//! read it instead of re-running the pipeline.
+//! `refresh_filtered` or of the tab state `refresh_with_extra` searches and
+//! sorts by, the ages a search, filter or sort reads) change, so renderers
+//! and handlers read it instead of re-running the pipeline.
 //!
-//! `ColumnDef::Extra` hands a cell or `extra_search_texts` the tab state it
-//! reads beyond its row.
+//! `ColumnDef::Extra` hands a cell, `extra_search_texts` or `extra_sort_key`
+//! the tab state it reads beyond its row.
 //!
 //! The Dashboard queue preview draws the Issues or MRs view while that tab
 //! is hidden: `TableContext::show_cursor` draws it without its cursor, and
@@ -184,7 +184,7 @@ pub trait ColumnDef: Copy + Eq + 'static {
     }
 
     /// Texts the search matches besides `search_text`, read from the tab's
-    /// own state and each matched on its own. Only `ListTab::refresh_searching`
+    /// own state and each matched on its own. Only `ListTab::refresh_with_extra`
     /// reads them.
     fn extra_search_texts<'e>(self, _row: &Self::Row, _extra: &'e Self::Extra<'_>) -> Vec<&'e str> {
         Vec::new()
@@ -194,6 +194,13 @@ pub trait ColumnDef: Copy + Eq + 'static {
 
     fn sort_key(self, row: &Self::Row, kind: BackendKind) -> SortKey {
         SortKey::Text(self.text(row, kind).into_owned())
+    }
+
+    /// The sort key of a column whose value is read from the tab's own
+    /// state; `None` sorts by `sort_key`. Only `ListTab::refresh_with_extra`
+    /// reads it.
+    fn extra_sort_key(self, _row: &Self::Row, _extra: &Self::Extra<'_>) -> Option<SortKey> {
+        None
     }
 
     fn searchable(self) -> bool {
@@ -300,8 +307,9 @@ struct ViewSpec {
     ages: Vec<String>,
     /// The `RowFilter` key, hashed.
     row_filter: Option<u64>,
-    /// The key of the tab state `extra_search_texts` read, hashed.
-    extra_search: Option<u64>,
+    /// The key of the tab state `extra_search_texts` and `extra_sort_key`
+    /// read, hashed.
+    extra: Option<u64>,
 }
 
 impl ViewSpec {
@@ -309,7 +317,7 @@ impl ViewSpec {
         inputs: ViewInputs,
         ages: Vec<String>,
         row_filter: Option<u64>,
-        extra_search: Option<u64>,
+        extra: Option<u64>,
     ) -> Self {
         Self {
             kind: inputs.kind,
@@ -321,18 +329,13 @@ impl ViewSpec {
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
             ages,
             row_filter,
-            extra_search,
+            extra,
         }
     }
 
-    fn matches(
-        &self,
-        inputs: ViewInputs,
-        row_filter: Option<u64>,
-        extra_search: Option<u64>,
-    ) -> bool {
+    fn matches(&self, inputs: ViewInputs, row_filter: Option<u64>, extra: Option<u64>) -> bool {
         self.row_filter == row_filter
-            && self.extra_search == extra_search
+            && self.extra == extra
             && self.kind == inputs.kind
             && self.is_group == inputs.is_group
             && self.query == inputs.query
@@ -465,10 +468,16 @@ impl<C: ColumnDef> ListTab<C> {
     }
 
     /// `refresh`, with the search also matching the texts
-    /// `ColumnDef::extra_search_texts` reads from `extra`. `key` holds what
-    /// those texts are read from: the view is rebuilt when it changes, and
-    /// only then, like a `RowFilter` key.
-    pub fn refresh_searching(&mut self, inputs: ViewInputs, extra: &C::Extra<'_>, key: &impl Hash) {
+    /// `ColumnDef::extra_search_texts` reads from `extra` and the sort
+    /// reading `ColumnDef::extra_sort_key` from it. `key` holds what those
+    /// texts and sort keys are read from: the view is rebuilt when it
+    /// changes, and only then, like a `RowFilter` key.
+    pub fn refresh_with_extra(
+        &mut self,
+        inputs: ViewInputs,
+        extra: &C::Extra<'_>,
+        key: &impl Hash,
+    ) {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         key.hash(&mut hasher);
         self.rebuild(inputs, None, Some((extra, hasher.finish())));
@@ -478,10 +487,10 @@ impl<C: ColumnDef> ListTab<C> {
         &mut self,
         inputs: ViewInputs,
         row_filter: Option<RowFilter<'_, C::Row>>,
-        extra_search: Option<(&C::Extra<'_>, u64)>,
+        extra: Option<(&C::Extra<'_>, u64)>,
     ) {
         let key = row_filter.as_ref().map(|filter| filter.key);
-        let extra_key = extra_search.map(|(_, key)| key);
+        let extra_key = extra.map(|(_, key)| key);
         let keeps_cursor = row_filter
             .as_ref()
             .is_some_and(|filter| filter.keeps_cursor);
@@ -494,7 +503,7 @@ impl<C: ColumnDef> ListTab<C> {
             return;
         }
         let spec = ViewSpec::from_inputs(inputs, ages, key, extra_key);
-        let extra = extra_search.map(|(extra, _)| extra);
+        let extra = extra.map(|(extra, _)| extra);
         self.view = build_view::<C>(&self.items, &spec, row_filter, extra);
         self.spec = Some(spec);
         self.settle_cursor(keeps_cursor);
@@ -794,7 +803,13 @@ fn build_view<C: ColumnDef>(
     if let Some((col, ascending)) = sort {
         let mut keyed: Vec<(SortKey, usize)> = view
             .into_iter()
-            .map(|idx| (col.sort_key(&items[idx], spec.kind), idx))
+            .map(|idx| {
+                let row = &items[idx];
+                let key = extra
+                    .and_then(|extra| col.extra_sort_key(row, extra))
+                    .unwrap_or_else(|| col.sort_key(row, spec.kind));
+                (key, idx)
+            })
             .collect();
         keyed.sort_by(|(a, _), (b, _)| {
             let order = a.cmp(b);
@@ -1318,6 +1333,61 @@ mod tests {
         let lines = drawn(&mut list, 20, "MiB");
 
         assert!(lines[1].contains("7 MiB"), "{lines:?}");
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct RankColumn;
+
+    impl ColumnDef for RankColumn {
+        type Row = Numbered;
+        type Extra<'a> = &'a HashMap<u64, u64>;
+
+        const ALL: &'static [Self] = &[Self];
+
+        fn label(self) -> &'static str {
+            "Rank"
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, _row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            Cow::Borrowed("")
+        }
+
+        fn extra_sort_key(self, row: &Numbered, ranks: &&HashMap<u64, u64>) -> Option<SortKey> {
+            ranks.get(&row.0).copied().map(SortKey::Number)
+        }
+
+        fn cell(self, row: &Numbered, _ctx: &CellContext<'_, &HashMap<u64, u64>>) -> Cell<'static> {
+            Cell::from(row.0.to_string())
+        }
+    }
+
+    #[test]
+    fn a_column_sorts_by_the_state_the_view_hands_it_and_again_when_its_key_changes() {
+        let mut list: ListTab<RankColumn> = ListTab::default();
+        list.set_items((1..=3).map(Numbered).collect());
+        let shown = |list: &ListTab<RankColumn>| -> Vec<u64> {
+            list.view_rows().map(|row| row.0).collect()
+        };
+        let by_rank = inputs("", None, Some(("Rank", true)));
+
+        let ranks = HashMap::from([(1, 3), (2, 1), (3, 2)]);
+        list.refresh_with_extra(by_rank, &&ranks, &1);
+        assert_eq!(shown(&list), [2, 3, 1]);
+
+        let reranked = HashMap::from([(1, 1), (2, 2), (3, 3)]);
+        list.refresh_with_extra(by_rank, &&reranked, &1);
+        assert_eq!(shown(&list), [2, 3, 1], "an unchanged key reuses the view");
+
+        list.refresh_with_extra(by_rank, &&reranked, &2);
+        assert_eq!(shown(&list), [1, 2, 3]);
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

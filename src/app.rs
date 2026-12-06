@@ -6918,7 +6918,7 @@ impl App {
                 } else {
                     cells.search_key(pipelines.items())
                 };
-                pipelines.refresh_searching(inputs, &cells, &key);
+                pipelines.refresh_with_extra(inputs, &cells, &key);
             }
             Tab::Jobs => jobs.refresh(inputs),
             Tab::Todos => todos.refresh(inputs),

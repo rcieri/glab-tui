@@ -2502,16 +2502,14 @@ impl DiffView {
     /// on the file's first row when that line is no longer in the diff. A file
     /// out of reach in the tree is revealed first: its folded parent
     /// directories are unfolded and, when the reviewed filter hides it, the
-    /// filter is turned off. Returns false when the file is not in the diff.
-    pub fn jump_to_anchor(&mut self, position: &NotePosition) -> bool {
-        let Some(file_path) = [position.new_path.as_deref(), position.old_path.as_deref()]
+    /// filter is turned off. Returns the file it opened, which it leaves
+    /// unfolded, or `None` when the file is not in the diff.
+    pub fn jump_to_anchor(&mut self, position: &NotePosition) -> Option<String> {
+        let file_path = [position.new_path.as_deref(), position.old_path.as_deref()]
             .into_iter()
             .flatten()
             .find(|path| self.all_lines.iter().any(|l| l.file_path == *path))
-            .map(str::to_string)
-        else {
-            return false;
-        };
+            .map(str::to_string)?;
 
         self.reveal_file_in_tree(&file_path);
         self.update_active_lines();
@@ -2540,7 +2538,7 @@ impl DiffView {
         self.focus_on_files = false;
         self.selection_start = None;
         self.selection_end = None;
-        true
+        Some(file_path)
     }
 
     /// Makes the file's tree row visible and selects it.
@@ -13246,7 +13244,10 @@ index abcdef..ffffff 100644
         assert!(diff_view.contains_anchor(&added));
         assert!(!diff_view.contains_anchor(&at("src/main.rs", Some(99), None)));
 
-        assert!(diff_view.jump_to_anchor(&added));
+        assert_eq!(
+            diff_view.jump_to_anchor(&added).as_deref(),
+            Some("src/main.rs")
+        );
         assert!(!diff_view.focus_on_files);
         assert_eq!(selected_tree_file(&diff_view), Some("src/main.rs"));
         let line = &diff_view.lines[diff_view.cursor_idx];
@@ -13255,18 +13256,30 @@ index abcdef..ffffff 100644
             ("src/main.rs", Some(21))
         );
 
-        assert!(diff_view.jump_to_anchor(&at("src/app.rs", None, Some(11))));
+        assert_eq!(
+            diff_view
+                .jump_to_anchor(&at("src/app.rs", None, Some(11)))
+                .as_deref(),
+            Some("src/app.rs")
+        );
         let line = &diff_view.lines[diff_view.cursor_idx];
         assert_eq!((line.old_line_num, line.new_line_num), (Some(11), None));
 
-        assert!(diff_view.jump_to_anchor(&at("src/app.rs", Some(500), None)));
+        assert!(
+            diff_view
+                .jump_to_anchor(&at("src/app.rs", Some(500), None))
+                .is_some()
+        );
         assert_eq!(diff_view.cursor_idx, 0);
         assert_eq!(diff_view.lines[0].file_path, "src/app.rs");
 
-        assert!(!diff_view.jump_to_anchor(&at("gone.rs", Some(1), None)));
+        assert_eq!(
+            diff_view.jump_to_anchor(&at("gone.rs", Some(1), None)),
+            None
+        );
 
         diff_view.side_by_side = true;
-        assert!(diff_view.jump_to_anchor(&added));
+        assert!(diff_view.jump_to_anchor(&added).is_some());
         let row = &diff_view.side_by_side_lines[diff_view.cursor_idx];
         assert_eq!(row.right.as_ref().and_then(|r| r.new_line_num), Some(21));
     }
@@ -13284,7 +13297,11 @@ index abcdef..ffffff 100644
             "a fully reviewed directory opens folded"
         );
 
-        assert!(diff_view.jump_to_anchor(&note_position("src/main.rs", Some(21), None)));
+        assert!(
+            diff_view
+                .jump_to_anchor(&note_position("src/main.rs", Some(21), None))
+                .is_some()
+        );
 
         assert_eq!(selected_tree_file(&diff_view), Some("src/main.rs"));
         let line = &diff_view.lines[diff_view.cursor_idx];
@@ -13301,7 +13318,11 @@ index abcdef..ffffff 100644
         diff_view.restore_review_state(&diff_view.marks_on_this_diff(&["src/main.rs"]), None, true);
         assert!(!tree_shows_file(&diff_view, "src/main.rs"));
 
-        assert!(diff_view.jump_to_anchor(&note_position("src/main.rs", Some(21), None)));
+        assert!(
+            diff_view
+                .jump_to_anchor(&note_position("src/main.rs", Some(21), None))
+                .is_some()
+        );
 
         assert!(!diff_view.hide_reviewed);
         assert_eq!(selected_tree_file(&diff_view), Some("src/main.rs"));
@@ -18636,7 +18657,10 @@ diff --git a/src/main.rs b/src/main.rs
             start_line: None,
             line_range: None,
         };
-        assert!(view.jump_to_anchor(&position));
+        assert_eq!(
+            view.jump_to_anchor(&position).as_deref(),
+            Some("Cargo.lock")
+        );
 
         assert!(view.folded_files.is_empty());
         assert_eq!(view.lines[view.cursor_idx].content, "+version = \"2\"");

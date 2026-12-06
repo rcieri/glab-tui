@@ -405,8 +405,12 @@ fn run_submit_action(
             });
         }
         crate::app::ConfirmAction::CloseMr(iid) => {
-            if let Some(pos) = app.mr_index(&project_path, iid) {
-                app.mrs.items.remove(pos);
+            if let Some(key) = app
+                .listed_mr(&project_path, iid)
+                .map(crate::ui::list_tab::Row::key)
+            {
+                app.mrs
+                    .retain(|mr| !crate::ui::list_tab::Row::has_key(mr, &key));
             }
             app.update_filter_selection();
             let Some(client) = app.gitlab_client.clone() else {
@@ -443,8 +447,11 @@ fn run_submit_action(
             });
         }
         crate::app::ConfirmAction::ReopenMr(iid) => {
-            if let Some(pos) = app.mr_index(&project_path, iid) {
-                app.mrs.items[pos].state = "opened".to_string();
+            if let Some(key) = app
+                .listed_mr(&project_path, iid)
+                .map(crate::ui::list_tab::Row::key)
+            {
+                app.mrs.update(&key, |mr| mr.state = "opened".to_string());
             }
             let Some(client) = app.gitlab_client.clone() else {
                 return;
@@ -467,9 +474,14 @@ fn run_submit_action(
             // `glab mr merge --sha=<sha>` can satisfy GitLab 19.2+ merge
             // requirements (#470). Pre-19.2 instances ignore it; GitHub's
             // `GhBackend::merge_mr` also ignores it.
-            let mr_sha = app
-                .mr_index(&project_path, iid)
-                .and_then(|pos| app.mrs.items.remove(pos).sha);
+            let listed = app
+                .listed_mr(&project_path, iid)
+                .map(|mr| (crate::ui::list_tab::Row::key(mr), mr.sha.clone()));
+            let mr_sha = listed.and_then(|(key, sha)| {
+                app.mrs
+                    .retain(|mr| !crate::ui::list_tab::Row::has_key(mr, &key));
+                sha
+            });
             app.update_filter_selection();
             let squashes_every_merge = squashes_every_merge(app, &project_path);
             let Some(client) = app.gitlab_client.clone() else {
@@ -506,7 +518,7 @@ fn run_submit_action(
                 }
                 _ => vec![pr_number],
             };
-            app.mrs.items.retain(|m| !merged.contains(&m.iid));
+            app.mrs.retain(|m| !merged.contains(&m.iid));
             app.update_filter_selection();
             let Some(client) = app.gitlab_client.clone() else {
                 return;
@@ -532,7 +544,7 @@ fn run_submit_action(
             for (project_path, mr_iid) in &items {
                 let sha = app
                     .mrs
-                    .items
+                    .items()
                     .iter()
                     .find(|m| {
                         m.iid == *mr_iid
@@ -546,10 +558,18 @@ fn run_submit_action(
                     iid: *mr_iid,
                     sha,
                 });
-                if let Some(pos) = app.mrs.items.iter().position(|m| {
-                    m.iid == *mr_iid && (project_path.is_empty() || m.project_path == *project_path)
-                }) {
-                    app.mrs.items.remove(pos);
+                if let Some(key) = app
+                    .mrs
+                    .items()
+                    .iter()
+                    .find(|m| {
+                        m.iid == *mr_iid
+                            && (project_path.is_empty() || m.project_path == *project_path)
+                    })
+                    .map(crate::ui::list_tab::Row::key)
+                {
+                    app.mrs
+                        .retain(|mr| !crate::ui::list_tab::Row::has_key(mr, &key));
                 }
             }
             app.update_filter_selection();

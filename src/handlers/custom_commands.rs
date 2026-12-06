@@ -434,15 +434,13 @@ fn targets(app: &App, pane: CommandPane) -> Result<Selection, String> {
             let mrs: Vec<&crate::domain::mr::MergeRequest> = if app.selected_mrs.is_empty() {
                 let mr = app
                     .mrs
-                    .state
-                    .selected()
-                    .and_then(|index| app.filtered_mrs().get(index).copied())
+                    .cursor_row()
                     .ok_or_else(|| format!("no {} is selected", app.kind().term("mr_short")))?;
                 vec![mr]
             } else {
                 let loaded: Vec<_> = app
                     .mrs
-                    .items
+                    .items()
                     .iter()
                     .filter(|m| app.selected_mrs.contains(&(m.project_path.clone(), m.iid)))
                     .collect();
@@ -721,7 +719,7 @@ fn diff_values(app: &App, checkouts: &mut CheckoutCache) -> Result<TemplateValue
             "the change leaves no line of this file".to_string(),
         ),
     }
-    let mr = app.mrs.items.iter().find(|mr| {
+    let mr = app.mrs.items().iter().find(|mr| {
         mr.iid == diff_view.mr_iid
             && (mr.project_path.is_empty()
                 || diff_view.project_path.is_empty()
@@ -1040,7 +1038,7 @@ mod tests {
     fn mr_values_come_from_the_highlighted_row() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             mr(
                 r#"{"iid": 1, "title": "one", "state": "opened", "updated_at": "",
                    "author": {"username": "alice"}, "target_branch": "main",
@@ -1051,8 +1049,8 @@ mod tests {
                    "author": {"username": "bob"}, "target_branch": "release",
                    "source_branch": "fix/two", "draft": false}"#,
             ),
-        ];
-        app.mrs.state.select(Some(1));
+        ]);
+        app.mrs.select(&(String::new(), 2));
 
         let values = single_values(&app, CommandPane::MergeRequests).unwrap();
         assert_eq!(
@@ -1069,9 +1067,10 @@ mod tests {
     fn diff_values_come_from_the_cursor_and_the_open_mr() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.mrs.items = vec![mr(r#"{"iid": 7, "title": "t", "state": "opened",
+        app.mrs
+            .set_items(vec![mr(r#"{"iid": 7, "title": "t", "state": "opened",
             "updated_at": "", "author": {"username": "dan"}, "target_branch": "main",
-            "source_branch": "feat/x", "draft": false}"#)];
+            "source_branch": "feat/x", "draft": false}"#)]);
         let mut view = crate::app::DiffView::new(
             7,
             "owner/repo".to_string(),
@@ -1102,8 +1101,8 @@ mod tests {
     fn row_command_without_a_selected_row_is_refused() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.mrs.items.clear();
-        app.mrs.state.select(None);
+        app.mrs.set_items(Vec::new());
+        app.mrs.reset_cursor();
 
         assert_eq!(
             single_values(&app, CommandPane::MergeRequests),

@@ -45,8 +45,9 @@
 //! * **Queue tables:** `Enter` on an MR/PR or Issues queue row calls
 //!   `App::open_queue_table`, setting `DashboardState::queue_table`
 //!   (`QueueTable::Mrs` / `Issues`) and switching to that tab while keeping
-//!   `App::shown_tab()` on the Dashboard; `filtered_mrs` and the Issues view
-//!   (`shown_issue_queue`, a keyed row filter) filter live to the queue, `Esc` calls `close_queue_table`, and
+//!   `App::shown_tab()` on the Dashboard; the MRs/PRs and Issues views
+//!   (`shown_mr_queue`, `shown_issue_queue`, keyed row filters) filter live
+//!   to the queue, `Esc` calls `close_queue_table`, and
 //!   `shown_queue()` previews the hovered queue unfocused before `Enter`.
 //! * **E2E coverage:** `tests/e2e/dashboard.rs` (driven by `events.json` /
 //!   `gh_events.json` with `cat_relative` `HOURS_AGO_<n>` placeholders).
@@ -367,6 +368,29 @@ impl IssueQueueView {
     }
 }
 
+/// An MR/PR queue with everything besides the MR/PR that
+/// `MrQueue::holds` reads, the key of the MRs/PRs view's row filter.
+#[derive(Debug, Clone, Hash)]
+pub struct MrQueueView {
+    queue: MrQueue,
+    /// `None` for everyone.
+    person: Option<String>,
+    /// The signed-in user's login, once the MR/PR list reports it.
+    signed_in: Option<String>,
+    now: Now,
+}
+
+impl MrQueueView {
+    pub fn holds(&self, mr: &MergeRequest) -> bool {
+        let person = self
+            .person
+            .as_deref()
+            .map_or(Person::Everyone, Person::User);
+        self.queue
+            .holds(mr, person, self.signed_in.as_deref(), self.now)
+    }
+}
+
 /// One entry of the list below the cards.
 #[derive(Debug, Clone, Copy)]
 pub enum DashboardItem<'a> {
@@ -621,14 +645,21 @@ impl App {
             .and_then(QueueTable::of_row)
     }
 
-    /// Keeps only the MRs/PRs of `queue`, if it lists MRs/PRs.
-    pub fn retain_queue_mrs(&self, queue: Option<QueueTable>, mrs: &mut Vec<&MergeRequest>) {
-        let Some(QueueTable::Mrs(queue)) = queue else {
-            return;
+    /// The MR/PR queue the MRs/PRs table shows, if `shown_queue` is one.
+    pub fn shown_mr_queue(&self) -> Option<MrQueueView> {
+        let Some(QueueTable::Mrs(queue)) = self.shown_queue() else {
+            return None;
         };
-        let (now, signed_in) = (self.dashboard_now(), self.dashboard_signed_in_user());
-        let person = self.dashboard_person();
-        mrs.retain(|mr| queue.holds(mr, person, signed_in, now));
+        let person = match self.dashboard_person() {
+            Person::Everyone => None,
+            Person::User(login) => Some(login.to_string()),
+        };
+        Some(MrQueueView {
+            queue,
+            person,
+            signed_in: self.dashboard_signed_in_user().map(str::to_string),
+            now: self.dashboard_now(),
+        })
     }
 
     /// The issue queue the Issues table shows, if `shown_queue` is one.
@@ -653,7 +684,7 @@ impl App {
         self.dashboard.queue_table = Some(table);
         self.dashboard.focus = DashboardFocus::List;
         match table {
-            QueueTable::Mrs(_) => self.mrs.state.select(Some(0)),
+            QueueTable::Mrs(_) => self.mrs.reset_cursor(),
             QueueTable::Issues(_) => self.issues.reset_cursor(),
         }
         self.update_filter_selection();
@@ -757,7 +788,7 @@ impl App {
     }
 
     pub fn dashboard_signed_in_user(&self) -> Option<&str> {
-        dashboard::signed_in_user(&self.mrs.items)
+        dashboard::signed_in_user(self.mrs.items())
     }
 
     /// Whose work the MR/PR and issue cards count.
@@ -824,7 +855,7 @@ impl App {
     ) -> Vec<DashboardItem<'_>> {
         let signed_in = self.dashboard_signed_in_user();
         let person = self.dashboard_person();
-        let (issues, mrs) = (self.issues.items(), &self.mrs.items);
+        let (issues, mrs) = (self.issues.items(), self.mrs.items());
         let contributions = self.dashboard.contributions.contributions();
         let since = self.dashboard.contributors_view.activity_since(now);
         match row {
@@ -899,7 +930,7 @@ impl App {
             return Some(CountCut::StateFilter);
         }
         let listed = match tab {
-            Tab::MergeRequests => self.mrs.items.len(),
+            Tab::MergeRequests => self.mrs.items().len(),
             Tab::Issues => self.issues.items().len(),
             _ => return None,
         };
@@ -942,7 +973,7 @@ impl App {
             ContributorsView::OpenWork => {
                 let load = dashboard::workload(
                     self.issues.items(),
-                    &self.mrs.items,
+                    self.mrs.items(),
                     person,
                     signed_in,
                     now,
@@ -975,7 +1006,7 @@ impl App {
     fn sorted_contributors(&self, now: Now) -> Vec<&str> {
         let mut logins = dashboard::contributor_logins(
             self.issues.items(),
-            &self.mrs.items,
+            self.mrs.items(),
             self.dashboard.contributions.contributions(),
             self.dashboard_signed_in_user(),
         );
@@ -1417,6 +1448,92 @@ mod tests {
 
         assert!(app.advance_dashboard_clock_to(at(1, 7)));
         assert_eq!(previewed(&mut app), [2], "the local date moved on");
+    }
+
+    fn queue_mr(iid: u64, author: &str, updated_at: &str, draft: bool) -> MergeRequest {
+        serde_json::from_value(serde_json::json!({
+            "iid": iid,
+            "title": format!("MR {iid}"),
+            "state": "opened",
+            "updated_at": updated_at,
+            "author": { "username": author },
+            "target_branch": "main",
+            "draft": draft,
+            "project_path": "group/project",
+        }))
+        .expect("a valid merge request")
+    }
+
+    /// An app on the Dashboard with `mrs` listed and `queue` selected.
+    fn previewing_mrs(mrs: Vec<MergeRequest>, queue: MrQueue) -> App {
+        let mut app = App::default();
+        app.mrs.set_items(mrs);
+        app.active_tab = Tab::Dashboard;
+        app.dashboard.person = DashboardPerson::Everyone;
+        app.dashboard.select_row(Some(&DashboardRow::Mr(queue)));
+        app
+    }
+
+    fn previewed_mrs(app: &mut App) -> Vec<u64> {
+        app.sync_list_views();
+        app.mrs.view_rows().map(|mr| mr.iid).collect()
+    }
+
+    #[test]
+    fn previewing_a_queue_leaves_the_mrs_cursor_on_its_mr() {
+        let mrs = vec![
+            queue_mr(1, "ada", "", true),
+            queue_mr(2, "bob", "", false),
+            queue_mr(3, "cy", "", true),
+        ];
+        let mut app = previewing_mrs(mrs, MrQueue::Drafts);
+        app.active_tab = Tab::MergeRequests;
+        app.sync_list_views();
+        app.mrs.select(&("group/project".to_string(), 2));
+        app.sync_list_views();
+
+        app.active_tab = Tab::Dashboard;
+        assert_eq!(previewed_mrs(&mut app), [1, 3]);
+
+        app.active_tab = Tab::MergeRequests;
+        app.sync_list_views();
+        assert_eq!(app.mrs.cursor_row().map(|mr| mr.iid), Some(2));
+    }
+
+    #[test]
+    fn the_mr_queue_preview_follows_every_input_the_queue_reads() {
+        use chrono::{NaiveDate, TimeZone};
+        let at = |minute| Now {
+            instant: Utc.with_ymd_and_hms(2026, 12, 6, 15, minute, 0).unwrap(),
+            today: NaiveDate::from_ymd_opt(2026, 12, 6).unwrap(),
+            idle: dashboard::IdleDays::default(),
+        };
+        let mrs = vec![
+            queue_mr(1, "ada", "2026-12-01T15:00:00Z", false),
+            queue_mr(2, "bob", "2026-12-05T15:00:30Z", true),
+            queue_mr(3, "cy", "2026-12-06T12:00:00Z", false),
+        ];
+        let mut app = previewing_mrs(mrs, MrQueue::Idle);
+        app.dashboard_clock = at(0);
+        app.config.dashboard.mr_idle_days = 3;
+        assert_eq!(previewed_mrs(&mut app), [1]);
+
+        app.config.dashboard.mr_idle_days = 0;
+        assert_eq!(previewed_mrs(&mut app), [1, 2, 3], "the idle days changed");
+
+        app.config.dashboard.mr_idle_days = 1;
+        assert_eq!(previewed_mrs(&mut app), [1], "MR 2 is idle for under a day");
+
+        assert!(app.advance_dashboard_clock_to(at(1)));
+        assert_eq!(previewed_mrs(&mut app), [1, 2], "the minute moved on");
+
+        app.dashboard.person = DashboardPerson::User("ada".to_string());
+        assert_eq!(previewed_mrs(&mut app), [1], "the person changed");
+
+        app.dashboard.person = DashboardPerson::Everyone;
+        app.dashboard
+            .select_row(Some(&DashboardRow::Mr(MrQueue::Drafts)));
+        assert_eq!(previewed_mrs(&mut app), [2], "the queue changed");
     }
 
     #[test]
@@ -2068,13 +2185,19 @@ mod tests {
             .collect()
     }
 
+    /// The numbers of the MRs/PRs the MRs/PRs table lists, in table order.
+    fn listed_mr_iids(app: &mut App) -> Vec<u64> {
+        app.refresh_list_view(Tab::MergeRequests);
+        app.mrs.view_rows().map(|mr| mr.iid).collect()
+    }
+
     #[test]
     fn enter_on_a_queue_lists_only_its_items_in_the_mrs_table_until_esc() {
         let mut app = App::default();
         app.config.dashboard.enabled = true;
         app.active_tab = Tab::Dashboard;
-        app.mrs.items = open_mrs(3);
-        app.mrs.items[1].draft = true;
+        app.mrs.set_items(open_mrs(3));
+        app.mrs.update_all(|mrs| mrs[1].draft = true);
         app.dashboard.person = DashboardPerson::Everyone;
         app.dashboard
             .select_row(Some(&DashboardRow::Mr(MrQueue::Drafts)));
@@ -2083,14 +2206,14 @@ mod tests {
         assert_eq!(app.enter_dashboard(), DashboardAction::Stay);
         assert_eq!(app.active_tab, Tab::MergeRequests);
         assert_eq!(app.shown_tab(), Tab::Dashboard);
-        let iids: Vec<u64> = app.filtered_mrs().iter().map(|mr| mr.iid).collect();
-        assert_eq!(iids, vec![2]);
+        assert_eq!(listed_mr_iids(&mut app), vec![2]);
 
         assert!(app.close_queue_table());
         assert_eq!(app.active_tab, Tab::Dashboard);
         assert_eq!(app.dashboard.focus, DashboardFocus::Rows);
-        assert_eq!(app.filtered_mrs().len(), 3);
         assert!(!app.close_queue_table());
+        app.switch_to_tab(Tab::MergeRequests);
+        assert_eq!(listed_mr_iids(&mut app).len(), 3);
     }
 
     #[test]
@@ -2098,7 +2221,7 @@ mod tests {
         let mut app = App::default();
         app.config.dashboard.enabled = true;
         app.active_tab = Tab::Dashboard;
-        app.mrs.items = open_mrs(2);
+        app.mrs.set_items(open_mrs(2));
         app.dashboard.person = DashboardPerson::Everyone;
         app.dashboard.focus = DashboardFocus::Rows;
         app.enter_dashboard();
@@ -2107,7 +2230,7 @@ mod tests {
         app.switch_to_tab(Tab::MergeRequests);
         assert_eq!(app.dashboard.queue_table, None);
         assert_eq!(app.shown_tab(), Tab::MergeRequests);
-        assert_eq!(app.filtered_mrs().len(), 2);
+        assert_eq!(listed_mr_iids(&mut app).len(), 2);
     }
 
     /// The Drafts queue of three MRs, the first `drafts` of them drafts,
@@ -2117,10 +2240,12 @@ mod tests {
         app.config.dashboard.enabled = true;
         app.scope = Scope::Repository("g/r".to_string());
         app.active_tab = Tab::Dashboard;
-        app.mrs.items = open_mrs(3);
-        for mr in app.mrs.items.iter_mut().take(drafts) {
-            mr.draft = true;
-        }
+        app.mrs.set_items(open_mrs(3));
+        app.mrs.update_all(|mrs| {
+            for mr in mrs.iter_mut().take(drafts) {
+                mr.draft = true;
+            }
+        });
         app.dashboard.person = DashboardPerson::Everyone;
         app.dashboard
             .select_row(Some(&DashboardRow::Mr(MrQueue::Drafts)));
@@ -2164,12 +2289,8 @@ mod tests {
         assert!(app.focus_mr(None, 3));
         assert_eq!(app.dashboard.queue_table, None);
         assert_eq!(app.shown_tab(), Tab::MergeRequests);
-        let selected = app
-            .mrs
-            .state
-            .selected()
-            .map(|idx| app.filtered_mrs()[idx].iid);
-        assert_eq!(selected, Some(3));
+        app.refresh_list_view(Tab::MergeRequests);
+        assert_eq!(app.mrs.cursor_row().map(|mr| mr.iid), Some(3));
     }
 
     #[test]
@@ -2262,7 +2383,7 @@ mod tests {
         let mut app = App::default();
         app.config.dashboard.enabled = true;
         app.active_tab = Tab::Dashboard;
-        app.mrs.items = open_mrs(30);
+        app.mrs.set_items(open_mrs(30));
         app.dashboard.person = DashboardPerson::Everyone;
         app.dashboard.focus = DashboardFocus::Rows;
         app.enter_dashboard();
@@ -2276,7 +2397,7 @@ mod tests {
             crossterm::event::KeyModifiers::CONTROL,
         );
 
-        assert_eq!(app.mrs.state.selected(), Some(3));
+        assert_eq!(app.mrs.cursor_pos(), Some(3));
     }
 
     fn filter_state(app: &mut App, tab: Tab, state: &str) {
@@ -2286,10 +2407,10 @@ mod tests {
     #[test]
     fn a_gitlab_list_as_long_as_its_fetch_budget_marks_its_counts_cut() {
         let mut app = listing_app(false, Scope::Repository("g/r".to_string()), 2);
-        app.mrs.items = open_mrs(1);
+        app.mrs.set_items(open_mrs(1));
         assert_eq!(app.dashboard_count_cut(DashboardCard::MergeRequests), None);
 
-        app.mrs.items = open_mrs(2);
+        app.mrs.set_items(open_mrs(2));
         assert_eq!(
             app.dashboard_count_cut(DashboardCard::MergeRequests),
             Some(CountCut::FetchLimit(2))
@@ -2307,16 +2428,16 @@ mod tests {
     #[test]
     fn a_github_list_is_cut_only_at_its_own_limit() {
         let mut repo = listing_app(true, Scope::Repository("o/r".to_string()), 2);
-        repo.mrs.items = open_mrs(2);
+        repo.mrs.set_items(open_mrs(2));
         assert_eq!(repo.dashboard_count_cut(DashboardCard::MergeRequests), None);
-        repo.mrs.items = open_mrs(20);
+        repo.mrs.set_items(open_mrs(20));
         assert_eq!(
             repo.dashboard_count_cut(DashboardCard::MergeRequests),
             Some(CountCut::FetchLimit(20))
         );
 
         let mut org = listing_app(true, Scope::Group("o".to_string()), 20);
-        org.mrs.items = open_mrs(100);
+        org.mrs.set_items(open_mrs(100));
         assert_eq!(
             org.dashboard_count_cut(DashboardCard::MergeRequests),
             Some(CountCut::FetchLimit(100))

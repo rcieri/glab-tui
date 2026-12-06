@@ -159,7 +159,7 @@ pub(super) fn handle_key(
         for issue in app.issues.items() {
             items.push(format!("#{}: {}", issue.iid, issue.title));
         }
-        for mr in &app.mrs.items {
+        for mr in app.mrs.items() {
             items.push(format!("!{}: {}", mr.iid, mr.title));
         }
 

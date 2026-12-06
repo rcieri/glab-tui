@@ -20,6 +20,7 @@ use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::issues::IssueColumn;
 use crate::ui::list_tab::jobs::JobColumn;
+use crate::ui::list_tab::mrs::MrColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::todos::TodoColumn;
@@ -244,36 +245,7 @@ impl Tab {
     pub fn columns(&self, kind: BackendKind, is_group: bool) -> Vec<&'static str> {
         match self {
             Tab::Issues => column_labels::<IssueColumn>(kind, is_group),
-            Tab::MergeRequests => {
-                let mut cols = Vec::new();
-                if is_group {
-                    cols.push("Project");
-                }
-                cols.extend([
-                    "ID",
-                    "State",
-                    "Status",
-                    "Mergeable",
-                    "Approval",
-                    "Title",
-                    "Assignees",
-                    "Reviewers",
-                    "Workflow",
-                    "Labels",
-                ]);
-                if kind.is_github() {
-                    cols.push("Action");
-                    if !is_group {
-                        cols.push("Stack");
-                    }
-                } else {
-                    cols.push("Pipeline");
-                }
-                cols.push("Milestone");
-                cols.push("Closes");
-                cols.push("Author");
-                cols
-            }
+            Tab::MergeRequests => column_labels::<MrColumn>(kind, is_group),
             Tab::Pipelines => {
                 let mut cols = Vec::new();
                 if is_group {
@@ -305,22 +277,7 @@ impl Tab {
     pub fn default_columns(&self, kind: BackendKind, is_group: bool) -> Vec<&'static str> {
         match self {
             Tab::Issues => default_column_labels::<IssueColumn>(kind, is_group),
-            Tab::MergeRequests => {
-                let mut cols = Vec::new();
-                if is_group {
-                    cols.push("Project");
-                }
-                cols.extend([
-                    "ID",
-                    "State",
-                    "Status",
-                    "Mergeable",
-                    "Approval",
-                    "Title",
-                    "Labels",
-                ]);
-                cols
-            }
+            Tab::MergeRequests => default_column_labels::<MrColumn>(kind, is_group),
             Tab::Pipelines => {
                 let mut cols = Vec::new();
                 if is_group {
@@ -4079,11 +4036,8 @@ impl SubmitDialog {
             ),
             ConfirmAction::MergeMr(iid) => {
                 let (source, target) = app
-                    .mr_index(&project_path, *iid)
-                    .map(|i| {
-                        let m = &app.mrs.items[i];
-                        (m.source_branch.clone(), m.target_branch.clone())
-                    })
+                    .listed_mr(&project_path, *iid)
+                    .map(|m| (m.source_branch.clone(), m.target_branch.clone()))
                     .unwrap_or_default();
                 let body = if source.is_empty() && target.is_empty() {
                     String::new()
@@ -4151,8 +4105,8 @@ impl SubmitDialog {
             ),
             ConfirmAction::RebaseMr(iid) => {
                 let target = app
-                    .mr_index(&project_path, *iid)
-                    .map(|i| app.mrs.items[i].target_branch.clone())
+                    .listed_mr(&project_path, *iid)
+                    .map(|m| m.target_branch.clone())
                     .unwrap_or_else(|| "target".to_string());
                 (
                     format!("Rebase {mr_short} {marker}{iid}"),
@@ -4299,7 +4253,7 @@ impl SubmitDialog {
             _ => Vec::new(),
         };
         let mr_asks_for_squash = matches!(action, ConfirmAction::MergeMr(iid)
-            if app.mr_index(&project_path, iid).is_some_and(|pos| app.mrs.items[pos].squash));
+            if app.listed_mr(&project_path, iid).is_some_and(|mr| mr.squash));
         let extra_buttons = match &action {
             ConfirmAction::SubmitReview(_) => {
                 vec![DialogChoice::KeepDrafts, DialogChoice::DiscardDrafts]
@@ -4373,9 +4327,7 @@ impl SubmitDialog {
         let entries = items
             .iter()
             .map(|(project_path, iid)| {
-                let title = app
-                    .mr_index(project_path, *iid)
-                    .map(|i| &app.mrs.items[i].title);
+                let title = app.listed_mr(project_path, *iid).map(|mr| &mr.title);
                 let project = if app.scope.is_group() || title.is_none() {
                     project_path.as_str()
                 } else {
@@ -4559,7 +4511,7 @@ pub struct App {
     pub terminal_status_filter: StatusFilter,
     pub terminal_inspector: Option<TerminalInspector>,
     pub issues: ListTab<IssueColumn>,
-    pub mrs: StatefulTable<crate::domain::mr::MergeRequest>,
+    pub mrs: ListTab<MrColumn>,
     pub pipelines: StatefulTable<crate::domain::pipelines::Pipeline>,
     pub search_query: String,
     pub is_typing_search: bool,
@@ -4825,7 +4777,7 @@ impl App {
             terminal_status_filter: StatusFilter::default(),
             terminal_inspector: None,
             issues: ListTab::default(),
-            mrs: StatefulTable::with_items(vec![]),
+            mrs: ListTab::default(),
             pipelines: StatefulTable::with_items(vec![]),
             search_query: String::new(),
             is_typing_search: false,
@@ -5439,7 +5391,7 @@ impl App {
         self.selected_milestone_iid = None;
         self.milestone_prefetch = None;
         self.issues.reset_cursor();
-        self.mrs.state.select(Some(0));
+        self.mrs.reset_cursor();
         self.pipelines.state.select(Some(0));
         self.runners.reset_cursor();
         self.releases.reset_cursor();
@@ -5541,14 +5493,13 @@ impl App {
     /// MergeRequests table shows. Returns false, leaving the selection alone,
     /// when no visible row matches.
     pub fn select_visible_mr(&mut self, project: Option<&str>, iid: u64) -> bool {
-        let idx = self
-            .filtered_mrs()
-            .iter()
-            .position(|mr| mr.iid == iid && self.is_listed_in(&mr.project_path, project));
-        if let Some(idx) = idx {
-            self.mrs.state.select(Some(idx));
-        }
-        idx.is_some()
+        self.refresh_list_view(Tab::MergeRequests);
+        let key = self
+            .mrs
+            .view_rows()
+            .find(|mr| mr.iid == iid && self.is_listed_in(&mr.project_path, project))
+            .map(crate::ui::list_tab::Row::key);
+        key.is_some_and(|key| self.mrs.select(&key))
     }
 
     /// Whether a row listed with `row_project` belongs to `project`; `None`
@@ -5575,7 +5526,7 @@ impl App {
 
     pub fn project_path_for_mr(&self, iid: u64) -> String {
         self.mrs
-            .items
+            .items()
             .iter()
             .find(|m| m.iid == iid)
             .map(|m| m.project_path.clone())
@@ -5602,12 +5553,17 @@ impl App {
             .map(crate::ui::list_tab::Row::key)
     }
 
-    /// Position of MR/PR `iid` of `project_path` in `mrs.items`.
-    pub fn mr_index(&self, project_path: &str, iid: u64) -> Option<usize> {
+    /// MR/PR `iid` of `project_path` in `mrs`. Matching on the iid alone
+    /// would hit another project's MR/PR in group scope.
+    pub fn listed_mr(
+        &self,
+        project_path: &str,
+        iid: u64,
+    ) -> Option<&crate::domain::mr::MergeRequest> {
         self.mrs
-            .items
+            .items()
             .iter()
-            .position(|m| m.iid == iid && self.scope.project_of(&m.project_path) == project_path)
+            .find(|m| m.iid == iid && self.scope.project_of(&m.project_path) == project_path)
     }
 
     /// Position of milestone `iid` of `project_path` in `milestones.items`.
@@ -5639,8 +5595,7 @@ impl App {
 
     /// The highlighted MR/PR as (project path, number).
     pub fn selected_mr_ref(&self) -> Option<(String, u64)> {
-        let idx = self.mrs.state.selected()?;
-        Some(self.mr_ref(self.filtered_mrs().get(idx)?))
+        Some(self.mr_ref(self.mrs.cursor_row()?))
     }
 
     pub fn pr_stack(
@@ -5708,33 +5663,40 @@ impl App {
         self.apply_pr_stacks();
     }
 
-    /// Copy the session's stack knowledge onto `mrs.items`. PRs the session
+    /// Copy the session's stack knowledge onto the listed MRs/PRs. PRs the session
     /// knows nothing about keep what the list or the cache gave them.
     pub fn apply_pr_stacks(&mut self) {
         use crate::domain::mr::StackLookup;
-        for mr in self.mrs.items.iter_mut() {
-            let Some(lookup) = self
-                .pr_stacks
-                .get(self.scope.project_of(&mr.project_path))
-                .and_then(|prs| prs.get(&mr.iid))
-            else {
-                continue;
-            };
-            match lookup {
-                StackLookup::NotStacked => {
-                    mr.stack = None;
-                    mr.stack_entries = None;
-                }
-                StackLookup::Summary(info) => {
-                    mr.stack = Some(info.clone());
-                    mr.stack_entries = None;
-                }
-                StackLookup::Full(stack) => {
-                    mr.stack = Some(stack.info.clone());
-                    mr.stack_entries = Some(stack.entries.clone());
+        let Self {
+            ref mut mrs,
+            ref pr_stacks,
+            ref scope,
+            ..
+        } = *self;
+        mrs.update_all(|mrs| {
+            for mr in mrs.iter_mut() {
+                let Some(lookup) = pr_stacks
+                    .get(scope.project_of(&mr.project_path))
+                    .and_then(|prs| prs.get(&mr.iid))
+                else {
+                    continue;
+                };
+                match lookup {
+                    StackLookup::NotStacked => {
+                        mr.stack = None;
+                        mr.stack_entries = None;
+                    }
+                    StackLookup::Summary(info) => {
+                        mr.stack = Some(info.clone());
+                        mr.stack_entries = None;
+                    }
+                    StackLookup::Full(stack) => {
+                        mr.stack = Some(stack.info.clone());
+                        mr.stack_entries = Some(stack.entries.clone());
+                    }
                 }
             }
-        }
+        });
     }
 
     /// The project a pipeline belongs to, when known: its own row's path,
@@ -5897,8 +5859,8 @@ impl App {
             }
             Tab::MergeRequests => {
                 let keys: Vec<(String, u64)> = self
-                    .filtered_mrs()
-                    .into_iter()
+                    .mrs
+                    .view_rows()
                     .map(|m| (m.project_path.clone(), m.iid))
                     .collect();
                 let before = self.selected_mrs.len();
@@ -5973,7 +5935,7 @@ impl App {
         if self.select_mode {
             let curr = match self.active_tab {
                 Tab::Issues => self.issues.cursor_pos(),
-                Tab::MergeRequests => self.mrs.state.selected(),
+                Tab::MergeRequests => self.mrs.cursor_pos(),
                 Tab::Pipelines => self.pipelines.state.selected(),
                 Tab::Jobs => self.jobs.cursor_pos(),
                 Tab::Branches => self.branches.cursor_pos(),
@@ -6016,13 +5978,14 @@ impl App {
                 }
             }
             Tab::MergeRequests => {
-                if let Some(curr) = self.mrs.state.selected() {
-                    let filtered = self.filtered_mrs();
-                    if !filtered.is_empty() {
+                if let Some(curr) = self.mrs.cursor_pos() {
+                    let rows: Vec<&crate::domain::mr::MergeRequest> =
+                        self.mrs.view_rows().collect();
+                    if !rows.is_empty() {
                         let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(filtered.len().saturating_sub(1));
+                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
                         if start <= end {
-                            self.selected_mrs = filtered[start..=end]
+                            self.selected_mrs = rows[start..=end]
                                 .iter()
                                 .map(|m| (m.project_path.clone(), m.iid))
                                 .collect();
@@ -6123,8 +6086,7 @@ impl App {
 
     pub fn selected_mr_reference(&self) -> Option<String> {
         let kind = self.kind();
-        let index = self.mrs.state.selected()?;
-        let mr = self.filtered_mrs().get(index).copied()?;
+        let mr = self.mrs.cursor_row()?;
         let web_url = mr
             .web_url
             .clone()
@@ -6426,7 +6388,7 @@ impl App {
                 .collect()
         } else {
             self.mrs
-                .items
+                .items()
                 .iter()
                 .filter(|m| self.selected_mrs.contains(&(m.project_path.clone(), m.iid)))
                 .map(|m| (m.iid, m.title.clone()))
@@ -6831,11 +6793,11 @@ impl App {
     /// Table state of a tab not yet backed by a `ListTab`.
     fn legacy_table_state_mut(&mut self) -> Option<&mut ratatui::widgets::TableState> {
         match self.active_tab {
-            Tab::MergeRequests => Some(&mut self.mrs.state),
             Tab::Pipelines => Some(&mut self.pipelines.state),
             Tab::Milestones => Some(&mut self.milestones.state),
             Tab::Dashboard
             | Tab::Issues
+            | Tab::MergeRequests
             | Tab::Jobs
             | Tab::Todos
             | Tab::Runners
@@ -6852,6 +6814,7 @@ impl App {
         self.sync_list_views();
         match tab {
             Tab::Issues => Some(&mut self.issues),
+            Tab::MergeRequests => Some(&mut self.mrs),
             Tab::Jobs => Some(&mut self.jobs),
             Tab::Todos => Some(&mut self.todos),
             Tab::Runners => Some(&mut self.runners),
@@ -6865,6 +6828,7 @@ impl App {
     fn list_navigation(&self, tab: Tab) -> Option<&dyn ListNavigation> {
         match tab {
             Tab::Issues => Some(&self.issues),
+            Tab::MergeRequests => Some(&self.mrs),
             Tab::Jobs => Some(&self.jobs),
             Tab::Todos => Some(&self.todos),
             Tab::Runners => Some(&self.runners),
@@ -6899,6 +6863,7 @@ impl App {
         }
         let kind = self.kind();
         let issue_queue = self.shown_issue_queue();
+        let mr_queue = self.shown_mr_queue();
         // The Dashboard previews a queue without the cursor until `Enter`
         // opens its table.
         let previews_queue = self.dashboard.queue_table.is_none();
@@ -6917,6 +6882,7 @@ impl App {
             .map(|set| set.iter().filter(|col| is_offered(col)).cloned().collect());
         let Self {
             ref mut issues,
+            ref mut mrs,
             ref mut jobs,
             ref mut todos,
             ref mut runners,
@@ -6961,6 +6927,21 @@ impl App {
                     );
                 }
                 None => issues.refresh(inputs),
+            },
+            Tab::MergeRequests => match &mr_queue {
+                Some(queue) => {
+                    let holds = |mr: &crate::domain::mr::MergeRequest| queue.holds(mr);
+                    let filter = RowFilter::new(queue, &holds);
+                    mrs.refresh_filtered(
+                        inputs,
+                        Some(if previews_queue {
+                            filter.keeping_cursor()
+                        } else {
+                            filter
+                        }),
+                    );
+                }
+                None => mrs.refresh(inputs),
             },
             Tab::Jobs => jobs.refresh(inputs),
             Tab::Todos => todos.refresh(inputs),
@@ -7032,7 +7013,7 @@ impl App {
     pub fn has_rows(&self, tab: Tab) -> bool {
         match tab {
             Tab::Issues => !self.issues.items().is_empty(),
-            Tab::MergeRequests => !self.mrs.items.is_empty(),
+            Tab::MergeRequests => !self.mrs.items().is_empty(),
             Tab::Pipelines => !self.pipelines.items.is_empty(),
             Tab::Runners => !self.runners.items().is_empty(),
             Tab::Releases => !self.releases.items().is_empty(),
@@ -7054,9 +7035,8 @@ impl App {
         self.restore_cached_issues(data.issues, data.issues_state_query);
         self.restore_cached_mrs(data.mrs, data.mrs_state_query);
         // `workflow` is #[serde(skip)]: cached rows arrive with it unset.
-        crate::fetch::derive_workflow(&mut self.mrs.items);
-        self.issues
-            .update_all(|issues| crate::fetch::sync_linked_references(issues, &mut self.mrs.items));
+        self.mrs.update_all(crate::fetch::derive_workflow);
+        self.sync_linked_references();
         self.pipelines.items = data.pipelines;
         self.runners.set_items(data.runners);
         self.releases.set_items(data.releases);
@@ -7334,6 +7314,19 @@ impl App {
             });
     }
 
+    /// Link the listed issues and MRs/PRs to each other, both ways
+    /// (`fetch::sync_linked_references`).
+    pub fn sync_linked_references(&mut self) {
+        let Self {
+            ref mut issues,
+            ref mut mrs,
+            ..
+        } = *self;
+        issues.update_all(|issues| {
+            mrs.update_all(|mrs| crate::fetch::sync_linked_references(issues, mrs));
+        });
+    }
+
     /// Show cached MRs/PRs, unless they were listed for fewer states than the
     /// State column filter shows: the tab's fetch fills it instead.
     pub fn restore_cached_mrs(
@@ -7341,11 +7334,12 @@ impl App {
         mrs: Vec<crate::domain::mr::MergeRequest>,
         listed: StateQuery,
     ) {
-        self.mrs.items = if self.covers_state_filter(Tab::MergeRequests, listed) {
-            mrs
-        } else {
-            Vec::new()
-        };
+        self.mrs
+            .set_items(if self.covers_state_filter(Tab::MergeRequests, listed) {
+                mrs
+            } else {
+                Vec::new()
+            });
     }
 
     /// How many levels down the pipeline descent currently is.
@@ -7951,311 +7945,6 @@ impl App {
             })
     }
 
-    pub fn filter_mrs_list<'a>(
-        items: &'a [crate::domain::mr::MergeRequest],
-        query: &str,
-        enabled_cols: &std::collections::HashSet<String>,
-    ) -> Vec<&'a crate::domain::mr::MergeRequest> {
-        if query.trim().is_empty() {
-            return items.iter().collect();
-        }
-        let matcher = &*FUZZY_MATCHER;
-        let mut scored_items = Vec::new();
-
-        for item in items {
-            let mut best_score = None;
-
-            let mut check_match = |text: &str| {
-                if let Some(score) = matcher.fuzzy_match(text, query)
-                    && (best_score.is_none() || Some(score) > best_score)
-                {
-                    best_score = Some(score);
-                }
-            };
-
-            if enabled_cols.contains("Project") && !item.project_path.is_empty() {
-                check_match(&item.project_path);
-            }
-            if enabled_cols.contains("ID") {
-                check_match(&format!("!{}", item.iid));
-                check_match(&item.iid.to_string());
-            }
-            if enabled_cols.contains("State") {
-                if item.state == "opened" {
-                    check_match("OPEN");
-                } else if item.state == "merged" {
-                    check_match("MERGED");
-                } else if item.state == "closed" {
-                    check_match("CLOSED");
-                }
-            }
-            if enabled_cols.contains("Status") {
-                let (prefix, _) = crate::utils::format::parse_mr_title_prefix(&item.title);
-                if item.draft || prefix.to_lowercase() == "wip" || prefix.to_lowercase() == "draft"
-                {
-                    check_match("DRAFT");
-                } else {
-                    check_match("READY");
-                }
-            }
-            if enabled_cols.contains("Title") {
-                check_match(&item.title);
-            }
-            if enabled_cols.contains("Author") {
-                check_match(&item.author.username);
-                check_match(&format!("@{}", item.author.username));
-            }
-            if enabled_cols.contains("Milestone")
-                && let Some(ms) = &item.milestone
-            {
-                check_match(&ms.title);
-            }
-            if enabled_cols.contains("Labels") {
-                for label in &item.labels {
-                    check_match(label);
-                }
-            }
-            if enabled_cols.contains("Assignees") {
-                for assignee in &item.assignees {
-                    check_match(&assignee.username);
-                    check_match(&format!("@{}", assignee.username));
-                }
-            }
-            if enabled_cols.contains("Reviewers") {
-                for reviewer in &item.reviewers {
-                    check_match(&reviewer.username);
-                    check_match(&format!("@{}", reviewer.username));
-                }
-            }
-            if enabled_cols.contains("Approval") {
-                for value in Self::mr_filter_values(item, "Approval") {
-                    check_match(&value);
-                }
-            }
-            if enabled_cols.contains("Mergeable") {
-                for value in Self::mr_filter_values(item, "Mergeable") {
-                    check_match(&value);
-                }
-            }
-            if enabled_cols.contains("Workflow") {
-                for v in Self::mr_filter_values(item, "Workflow") {
-                    check_match(&v);
-                }
-            }
-            if enabled_cols.contains("Stack") {
-                for v in Self::mr_filter_values(item, "Stack") {
-                    check_match(&v);
-                }
-            }
-
-            if let Some(score) = best_score {
-                scored_items.push((item, score));
-            }
-        }
-
-        scored_items.sort_by_key(|a| std::cmp::Reverse(a.1));
-        scored_items.into_iter().map(|(item, _)| item).collect()
-    }
-
-    /// The string a column contributes to MR sorting.
-    ///
-    /// One function for both sides of the comparator — previously this `match`
-    /// was duplicated across `val_a` and `val_b`, so every new column had to be
-    /// added twice. Values are strings because the comparator falls back to
-    /// numeric ordering when both sides parse as `u64`.
-    fn mr_sort_value(m: &crate::domain::mr::MergeRequest, col: &str) -> String {
-        match col {
-            "State" => m.state.clone(),
-            "Author" => m.author.username.clone(),
-            "Labels" => m.labels.first().cloned().unwrap_or_default(),
-            "Milestone" => m
-                .milestone
-                .as_ref()
-                .map(|ms| ms.title.clone())
-                .unwrap_or_default(),
-            "Assignees" => m
-                .assignees
-                .first()
-                .map(|asg| asg.username.clone())
-                .unwrap_or_default(),
-            "Reviewers" => m
-                .reviewers
-                .first()
-                .map(|rev| rev.username.clone())
-                .unwrap_or_default(),
-            "Status" => {
-                if m.draft {
-                    "Draft".to_string()
-                } else {
-                    "Ready".to_string()
-                }
-            }
-            "ID" => m.iid.to_string(),
-            "Title" => m.title.clone(),
-            "Approval" => {
-                crate::domain::mr_state::approval_sort_key(m.approval.as_ref()).to_string()
-            }
-            "Mergeable" => {
-                crate::domain::mr_state::mergeable_sort_key(m.mergeability.as_ref()).to_string()
-            }
-            "Workflow" => crate::domain::mr_state::workflow_sort_key(m.workflow).to_string(),
-            "Stack" => {
-                if let Some(ref s) = m.stack {
-                    format!("{:08}:{:04}", s.number, s.position)
-                } else {
-                    String::new()
-                }
-            }
-            "Closes" | "Linked Issues" => match &m.related_issues {
-                Some(crate::domain::mr::RelatedIssuesState::Items(items)) if !items.is_empty() => {
-                    format!("{:05}", items.first().map(|r| r.iid).unwrap_or(0))
-                }
-                _ => String::new(),
-            },
-            _ => String::new(),
-        }
-    }
-
-    /// The filter values a column contributes for one MR.
-    ///
-    /// Returns several values when an MR carries more than one independent fact —
-    /// a draft MR with unresolved discussions yields both "Draft" and
-    /// "Unresolved discussions", so each is independently filterable.
-    ///
-    /// One function for BOTH filter call sites: `filtered_mrs` (which decides
-    /// whether an MR matches an active filter) and `collect_unique_column_values`
-    /// (which populates the picker's selectable options). They previously drifted,
-    /// leaving values that matched but could never be selected.
-    pub fn mr_filter_values(m: &crate::domain::mr::MergeRequest, col: &str) -> Vec<String> {
-        match col {
-            "Project" => {
-                if m.project_path.is_empty() {
-                    vec![]
-                } else {
-                    vec![m.project_path.clone()]
-                }
-            }
-            "Labels" => m.labels.clone(),
-            "Assignees" => m.assignees.iter().map(|a| a.username.clone()).collect(),
-            "Reviewers" => m.reviewers.iter().map(|r| r.username.clone()).collect(),
-            "Author" => vec![m.author.username.clone()],
-            "Milestone" => m
-                .milestone
-                .as_ref()
-                .map(|ms| ms.title.clone())
-                .into_iter()
-                .collect(),
-            "State" => vec![if m.state == "opened" {
-                "OPEN".to_string()
-            } else if m.state == "merged" {
-                "MERGED".to_string()
-            } else {
-                "CLOSED".to_string()
-            }],
-            "Status" => crate::domain::mr_state::status_filter_values(
-                m.draft,
-                m.blocking_discussions_resolved,
-            ),
-            "ID" => vec![m.iid.to_string()],
-            "Title" => vec![m.title.clone()],
-            "Approval" => {
-                vec![
-                    match crate::domain::mr_state::approval_tone(m.approval.as_ref(), false) {
-                        crate::domain::mr_state::ApprovalTone::Unknown => "—",
-                        crate::domain::mr_state::ApprovalTone::ChangesRequested => "CHG",
-                        crate::domain::mr_state::ApprovalTone::AwaitingYou => "AWAITING",
-                        crate::domain::mr_state::ApprovalTone::Approved => "APPROVED",
-                        crate::domain::mr_state::ApprovalTone::Pending => "REVIEW REQ",
-                    }
-                    .to_string(),
-                ]
-            }
-            "Mergeable" => {
-                vec![
-                    match crate::domain::mr_state::mergeable_tone(m.mergeability.as_ref()) {
-                        crate::domain::mr_state::MergeTone::Unknown => "—",
-                        crate::domain::mr_state::MergeTone::Conflict => "CONFLICT",
-                        crate::domain::mr_state::MergeTone::Rebase => "REBASE",
-                        crate::domain::mr_state::MergeTone::Computing => "CHECKING",
-                        crate::domain::mr_state::MergeTone::Clean => "CLEAN",
-                    }
-                    .to_string(),
-                ]
-            }
-            "Workflow" => crate::domain::mr_state::workflow_cell_word(m.workflow)
-                .map(|w| vec![w.to_string()])
-                .unwrap_or_default(),
-            "Stack" => {
-                if let Some(ref s) = m.stack {
-                    vec![
-                        format!("#{}", s.number),
-                        format!("#{} {}/{}", s.number, s.position, s.size),
-                    ]
-                } else {
-                    vec!["—".to_string()]
-                }
-            }
-            "Closes" | "Linked Issues" => match &m.related_issues {
-                Some(crate::domain::mr::RelatedIssuesState::Items(items)) if !items.is_empty() => {
-                    let mut vals = vec!["Closes Issues".to_string(), "Has Issues".to_string()];
-                    vals.extend(items.iter().map(|r| format!("#{}", r.iid)));
-                    vals
-                }
-                _ => vec!["No Issues".to_string(), "--".to_string(), "—".to_string()],
-            },
-            _ => vec![],
-        }
-    }
-
-    pub fn filtered_mrs_list<'a>(
-        items: &'a [crate::domain::mr::MergeRequest],
-        query: &str,
-        enabled_columns: &std::collections::HashMap<Tab, std::collections::HashSet<String>>,
-        ascending: bool,
-        group_by_column: &Option<String>,
-    ) -> Vec<&'a crate::domain::mr::MergeRequest> {
-        let default_set = std::collections::HashSet::new();
-        let enabled_cols = enabled_columns
-            .get(&Tab::MergeRequests)
-            .unwrap_or(&default_set);
-        let mut list = Self::filter_mrs_list(items, query, enabled_cols);
-        if let Some(col) = group_by_column {
-            list.sort_by(|a, b| {
-                let val_a = Self::mr_sort_value(a, col.as_str());
-                let val_b = Self::mr_sort_value(b, col.as_str());
-                let cmp = match (val_a.parse::<u64>(), val_b.parse::<u64>()) {
-                    (Ok(a), Ok(b)) => a.cmp(&b),
-                    _ => val_a.cmp(&val_b),
-                };
-                if !ascending { cmp.reverse() } else { cmp }
-            });
-        }
-        list
-    }
-
-    pub fn filtered_mrs(&self) -> Vec<&crate::domain::mr::MergeRequest> {
-        let mut list = Self::filtered_mrs_list(
-            &self.mrs.items,
-            &self.search_query,
-            &self.enabled_columns,
-            self.group_ascending
-                .get(&Tab::MergeRequests)
-                .copied()
-                .unwrap_or(true),
-            self.group_by_column
-                .get(&Tab::MergeRequests)
-                .unwrap_or(&None),
-        );
-        Self::apply_column_filters(
-            &mut list,
-            &self.column_filters,
-            Tab::MergeRequests,
-            Self::mr_filter_values,
-        );
-        self.retain_queue_mrs(self.dashboard.queue_table, &mut list);
-        list
-    }
-
     pub fn filter_pipelines_list<'a>(
         items: &'a [crate::domain::pipelines::Pipeline],
         query: &str,
@@ -8669,7 +8358,7 @@ impl App {
                     .items()
                     .iter()
                     .map(|i| &i.project_path)
-                    .chain(self.mrs.items.iter().map(|m| &m.project_path))
+                    .chain(self.mrs.items().iter().map(|m| &m.project_path))
                     .chain(self.pipelines.items.iter().map(|p| &p.project_path))
                     .chain(self.milestones.items.iter().map(|ms| &ms.project_path))
                     .filter(|path| !path.is_empty())
@@ -9115,7 +8804,7 @@ impl App {
     }
 
     /// Canonicalise a saved filter value to the display string that
-    /// `mr_filter_values` / issue filter functions now produce.
+    /// list columns' filter values produce.
     ///
     /// Older config files stored lowercase API values ("opened", "Draft", …).
     /// After the display-alignment change those no longer appear in the
@@ -9204,18 +8893,6 @@ impl App {
             return values.into_iter().collect();
         }
         match tab {
-            Tab::MergeRequests => {
-                for item in &self.mrs.items {
-                    for v in Self::mr_filter_values(item, col) {
-                        if matches!(col, "Closes" | "Linked Issues")
-                            && (v == "Has Issues" || v == "—")
-                        {
-                            continue;
-                        }
-                        values.insert(v);
-                    }
-                }
-            }
             Tab::Pipelines => {
                 for item in &self.pipelines.items {
                     // Offer the displayed value only — the trailing entries of
@@ -9235,6 +8912,7 @@ impl App {
             }
             Tab::Dashboard
             | Tab::Issues
+            | Tab::MergeRequests
             | Tab::Jobs
             | Tab::Todos
             | Tab::Runners
@@ -9258,81 +8936,6 @@ impl App {
         };
         let column_label = col.clone();
         let groups: std::collections::BTreeMap<String, Vec<usize>> = match self.active_tab {
-            Tab::MergeRequests => {
-                let items = self.filtered_mrs();
-                let mut map: std::collections::BTreeMap<String, Vec<usize>> =
-                    std::collections::BTreeMap::new();
-                for (idx, m) in items.iter().enumerate() {
-                    let key = match col.as_str() {
-                        "State" => m.state.clone(),
-                        "Author" => m.author.username.clone(),
-                        "Labels" => {
-                            if m.labels.is_empty() {
-                                "--".to_string()
-                            } else {
-                                m.labels[0].clone()
-                            }
-                        }
-                        "Milestone" => m
-                            .milestone
-                            .as_ref()
-                            .map(|m| m.title.clone())
-                            .unwrap_or_else(|| "--".to_string()),
-                        "Assignees" => {
-                            if m.assignees.is_empty() {
-                                "Unassigned".to_string()
-                            } else {
-                                m.assignees
-                                    .iter()
-                                    .map(|a| a.username.clone())
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            }
-                        }
-                        "Reviewers" => {
-                            if m.reviewers.is_empty() {
-                                "--".to_string()
-                            } else {
-                                m.reviewers
-                                    .iter()
-                                    .map(|r| r.username.clone())
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            }
-                        }
-                        "Status" => {
-                            if m.draft {
-                                "Draft".to_string()
-                            } else {
-                                "Ready".to_string()
-                            }
-                        }
-                        "ID" => format!("#{}", m.iid),
-                        "Title" => {
-                            let c = m.title.chars().next().unwrap_or('?');
-                            c.to_uppercase().to_string()
-                        }
-                        "Stack" => {
-                            if let Some(ref s) = m.stack {
-                                format!("Stack #{}", s.number)
-                            } else {
-                                "No Stack".to_string()
-                            }
-                        }
-                        "Closes" | "Linked Issues" => match &m.related_issues {
-                            Some(crate::domain::mr::RelatedIssuesState::Items(items))
-                                if !items.is_empty() =>
-                            {
-                                "Closes Issues".to_string()
-                            }
-                            _ => "No Issues".to_string(),
-                        },
-                        _ => "Unknown".to_string(),
-                    };
-                    map.entry(key).or_default().push(idx);
-                }
-                map
-            }
             Tab::Pipelines => {
                 let items = self.filtered_pipelines();
                 let mut map: std::collections::BTreeMap<String, Vec<usize>> =
@@ -9423,24 +9026,6 @@ impl App {
     pub fn update_filter_selection(&mut self) {
         self.sync_list_views();
         match self.active_tab {
-            Tab::MergeRequests => {
-                let len = self.filtered_mrs().len();
-                let sel = self.mrs.state.selected();
-                if len == 0 {
-                    self.mrs.state.select(None);
-                } else {
-                    match sel {
-                        Some(idx) => {
-                            if idx >= len {
-                                self.mrs.state.select(Some(len - 1));
-                            }
-                        }
-                        None => {
-                            self.mrs.state.select(Some(0));
-                        }
-                    }
-                }
-            }
             Tab::Pipelines => {
                 let len = self.filtered_pipelines().len();
                 let sel = self.pipelines.state.selected();
@@ -9479,6 +9064,7 @@ impl App {
             }
             Tab::Dashboard
             | Tab::Issues
+            | Tab::MergeRequests
             | Tab::Jobs
             | Tab::Todos
             | Tab::Runners
@@ -9618,6 +9204,35 @@ mod tests {
     fn listed_issues(app: &mut App) -> Vec<&Issue> {
         app.refresh_list_view(Tab::Issues);
         app.issues.view_rows().collect()
+    }
+
+    /// The MRs/PRs the MRs/PRs table lists, in table order.
+    fn listed_mrs(app: &mut App) -> Vec<&crate::domain::mr::MergeRequest> {
+        app.refresh_list_view(Tab::MergeRequests);
+        app.mrs.view_rows().collect()
+    }
+
+    /// The numbers of the MRs/PRs of `items` a search for `query` lists,
+    /// with the columns `enabled` shown.
+    fn searched_mrs(
+        items: &[crate::domain::mr::MergeRequest],
+        query: &str,
+        enabled: &std::collections::HashSet<String>,
+    ) -> Vec<u64> {
+        let mut app = App::default();
+        app.mrs.set_items(items.to_vec());
+        app.search_query = query.to_string();
+        app.enabled_columns
+            .insert(Tab::MergeRequests, enabled.clone());
+        listed_mrs(&mut app).iter().map(|mr| mr.iid).collect()
+    }
+
+    /// The values the MRs/PRs filter of column `col` offers and matches for `mr`.
+    fn mr_filter_values(mr: &crate::domain::mr::MergeRequest, col: &str) -> Vec<String> {
+        use crate::ui::list_tab::ColumnDef;
+        MrColumn::named_on(col, BackendKind::GitLab)
+            .expect("an MRs/PRs column")
+            .filter_values(mr, BackendKind::GitLab)
     }
 
     #[test]
@@ -10689,7 +10304,7 @@ mod tests {
             clipboard: Box::new(RecordingClipboard(copied.clone())),
             ..App::default()
         };
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             serde_json::from_str(
                 r#"{
                     "iid": 101,
@@ -10703,8 +10318,8 @@ mod tests {
                 }"#,
             )
             .unwrap(),
-        ];
-        app.mrs.state.select(Some(0));
+        ]);
+        app.refresh_list_view(crate::app::Tab::MergeRequests);
         app.show_notice("Selected all 3 items");
         let status = app.header_notice().cloned();
 
@@ -10788,7 +10403,7 @@ mod tests {
             scope: crate::scope::Scope::Repository("owner/repo".to_string()),
             ..App::default()
         };
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             serde_json::from_str(
                 r#"{
                     "iid": 77,
@@ -10801,8 +10416,8 @@ mod tests {
                 }"#,
             )
             .unwrap(),
-        ];
-        app.mrs.state.select(Some(0));
+        ]);
+        app.refresh_list_view(crate::app::Tab::MergeRequests);
 
         assert_eq!(
             app.selected_mr_reference().as_deref(),
@@ -11180,7 +10795,7 @@ mod tests {
     #[test]
     fn select_all_filtered_works_on_mrs_tab() {
         let mut app = App::default();
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             serde_json::from_str(
                 r#"{
                 "iid": 1,
@@ -11193,7 +10808,7 @@ mod tests {
             }"#,
             )
             .unwrap(),
-        ];
+        ]);
         app.active_tab = Tab::MergeRequests;
 
         let added = app.select_all_filtered();
@@ -11364,7 +10979,10 @@ mod tests {
             .insert("g/p".to_string(), merge_methods(&[Merge, Squash], Merge));
         let mut flagged = mr_fixture(9, "opened", "alice", false, "Flagged");
         flagged.squash = true;
-        app.mrs.items = vec![flagged, mr_fixture(10, "opened", "alice", false, "Plain")];
+        app.mrs.set_items(vec![
+            flagged,
+            mr_fixture(10, "opened", "alice", false, "Plain"),
+        ]);
 
         let picked = |action| {
             SubmitDialog::build_with_project(action, "g/p".to_string(), &app).merge_method()
@@ -11795,7 +11413,7 @@ diff --git a/VERSION b/VERSION
         listed_first.project_path = "acme/alpha".to_string();
         let mut opened = mr_fixture(5, "opened", "b", false, "beta !5");
         opened.project_path = "acme/beta".to_string();
-        app.mrs.items = vec![listed_first, opened];
+        app.mrs.set_items(vec![listed_first, opened]);
         app.open_diff_view(DiffView::without_highlighting(
             5,
             "acme/beta".to_string(),
@@ -12170,22 +11788,22 @@ diff --git a/VERSION b/VERSION
             .collect();
 
         // Filter by "DRAFT"
-        let filtered_draft = App::filter_mrs_list(&items, "DRAFT", &enabled_cols);
+        let filtered_draft = searched_mrs(&items, "DRAFT", &enabled_cols);
         assert_eq!(filtered_draft.len(), 2);
-        assert_eq!(filtered_draft[0].iid, 1);
-        assert_eq!(filtered_draft[1].iid, 2);
+        assert_eq!(filtered_draft[0], 1);
+        assert_eq!(filtered_draft[1], 2);
 
         // Filter by "READY"
-        let filtered_ready = App::filter_mrs_list(&items, "READY", &enabled_cols);
+        let filtered_ready = searched_mrs(&items, "READY", &enabled_cols);
         assert_eq!(filtered_ready.len(), 1);
-        assert_eq!(filtered_ready[0].iid, 3);
+        assert_eq!(filtered_ready[0], 3);
 
         // Filter by state "OPEN"
-        let filtered_open = App::filter_mrs_list(&items, "OPEN", &enabled_cols);
+        let filtered_open = searched_mrs(&items, "OPEN", &enabled_cols);
         assert_eq!(filtered_open.len(), 3);
-        assert_eq!(filtered_open[0].iid, 1);
-        assert_eq!(filtered_open[1].iid, 2);
-        assert_eq!(filtered_open[2].iid, 3);
+        assert_eq!(filtered_open[0], 1);
+        assert_eq!(filtered_open[1], 2);
+        assert_eq!(filtered_open[2], 3);
     }
 
     #[test]
@@ -12202,7 +11820,7 @@ diff --git a/VERSION b/VERSION
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let matched = App::filter_mrs_list(&items, "conflict", &with_mergeable);
+        let matched = searched_mrs(&items, "conflict", &with_mergeable);
         assert_eq!(
             matched.len(),
             1,
@@ -12211,7 +11829,7 @@ diff --git a/VERSION b/VERSION
 
         let without_mergeable: std::collections::HashSet<String> =
             ["ID", "Title"].iter().map(|s| s.to_string()).collect();
-        let unmatched = App::filter_mrs_list(&items, "conflict", &without_mergeable);
+        let unmatched = searched_mrs(&items, "conflict", &without_mergeable);
         assert!(
             unmatched.is_empty(),
             "the column gate should suppress the match when Mergeable is disabled"
@@ -14260,17 +13878,19 @@ index 123456..789012 100644
         m
     }
 
-    /// iids in the order `filtered_mrs_list` returns them when grouped by `col`.
+    /// iids in the order the MRs/PRs table lists them when grouped by `col`.
     fn sorted_iids(
         items: &[crate::domain::mr::MergeRequest],
         col: &str,
         ascending: bool,
     ) -> Vec<u64> {
-        let cols = mr_enabled_cols(&["ID", "State", "Author", "Status", "Title"]);
-        App::filtered_mrs_list(items, "", &cols, ascending, &Some(col.to_string()))
-            .iter()
-            .map(|m| m.iid)
-            .collect()
+        let mut app = App::default();
+        app.mrs.set_items(items.to_vec());
+        app.enabled_columns = mr_enabled_cols(&["ID", "State", "Author", "Status", "Title"]);
+        app.group_by_column
+            .insert(Tab::MergeRequests, Some(col.to_string()));
+        app.group_ascending.insert(Tab::MergeRequests, ascending);
+        listed_mrs(&mut app).iter().map(|m| m.iid).collect()
     }
 
     #[test]
@@ -14409,17 +14029,16 @@ index 123456..789012 100644
 
     // ── MR filter picker options (collect_unique_column_values) ──
     //
-    // filtered_mrs (matching) and collect_unique_column_values (picker options)
-    // are two separate call sites over the same data; they previously drifted,
-    // leaving values that matched an active filter but could never be selected
-    // from the picker. mr_filter_values is now the single source both call.
+    // The MRs/PRs view (matching) and collect_unique_column_values (picker
+    // options) both read MrColumn::filter_values, so every value that matches
+    // an active filter can be selected from the picker.
 
     #[test]
     fn collect_unique_column_values_status_includes_unresolved_discussions_flag() {
         let mut draft_unresolved = mr_fixture(1, "opened", "a", true, "draft with unresolved");
         draft_unresolved.blocking_discussions_resolved = Some(false);
         let mut app = App::default();
-        app.mrs.items = vec![draft_unresolved];
+        app.mrs.set_items(vec![draft_unresolved]);
 
         let values = app.collect_unique_column_values(Tab::MergeRequests, "Status");
 
@@ -14442,7 +14061,7 @@ index 123456..789012 100644
             ..Default::default()
         });
         let mut app = App::default();
-        app.mrs.items = vec![approved];
+        app.mrs.set_items(vec![approved]);
 
         let values = app.collect_unique_column_values(Tab::MergeRequests, "Approval");
 
@@ -14459,7 +14078,7 @@ index 123456..789012 100644
             computing: false,
         });
         let mut app = App::default();
-        app.mrs.items = vec![conflicted];
+        app.mrs.set_items(vec![conflicted]);
 
         let values = app.collect_unique_column_values(Tab::MergeRequests, "Mergeable");
 
@@ -14478,11 +14097,11 @@ index 123456..789012 100644
         // check below would pass without checking anything.
         draft_unresolved.workflow = Some(crate::domain::mr_state::WorkflowStatus::ReturnedToYou);
         let mut app = App::default();
-        app.mrs.items = vec![draft_unresolved];
+        app.mrs.set_items(vec![draft_unresolved]);
 
         for col in ["Status", "Approval", "Mergeable", "Workflow"] {
             let offered = app.collect_unique_column_values(Tab::MergeRequests, col);
-            let expected = App::mr_filter_values(&app.mrs.items[0], col);
+            let expected = mr_filter_values(&app.mrs.items()[0], col);
             for v in expected {
                 assert!(
                     offered.contains(&v),
@@ -14679,7 +14298,7 @@ index 123456..789012 100644
         let mut mr = mr_fixture(1, "opened", "a", false, "x");
         mr.workflow = Some(WorkflowStatus::ReturnedToYou);
         assert_eq!(
-            App::mr_filter_values(&mr, "Workflow"),
+            mr_filter_values(&mr, "Workflow"),
             vec!["Returned".to_string()]
         );
     }
@@ -14694,7 +14313,7 @@ index 123456..789012 100644
         let cols_with: std::collections::HashSet<String> =
             with.get(&Tab::MergeRequests).unwrap().clone();
         assert_eq!(
-            App::filter_mrs_list(&items, "returned", &cols_with).len(),
+            searched_mrs(&items, "returned", &cols_with).len(),
             1,
             "search must match the Workflow label when the column is enabled"
         );
@@ -14702,7 +14321,7 @@ index 123456..789012 100644
         let cols_without: std::collections::HashSet<String> =
             without.get(&Tab::MergeRequests).unwrap().clone();
         assert_eq!(
-            App::filter_mrs_list(&items, "returned", &cols_without).len(),
+            searched_mrs(&items, "returned", &cols_without).len(),
             0,
             "the column gate must still apply"
         );
@@ -15285,7 +14904,7 @@ index 123456..789012 100644
         let mut issue2 = mr_fixture(2, "opened", "b", false, "Issue 2");
         issue2.project_path = "group/repo-b".to_string();
 
-        app.mrs.items = vec![issue1, issue2];
+        app.mrs.set_items(vec![issue1, issue2]);
 
         // Unique values collected for Project column
         let values = app.collect_unique_column_values(Tab::MergeRequests, "Project");
@@ -15300,7 +14919,7 @@ index 123456..789012 100644
             "Project",
             ["group/repo-a".to_string()].into_iter().collect(),
         );
-        let filtered = app.filtered_mrs();
+        let filtered = listed_mrs(&mut app);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].project_path, "group/repo-a");
     }
@@ -15315,7 +14934,7 @@ index 123456..789012 100644
         in_a.project_path = "acme/a".to_string();
         let mut in_b = mr_fixture(12, "opened", "b", false, "Fix B");
         in_b.project_path = "acme/b".to_string();
-        app.mrs.items = vec![in_a, in_b];
+        app.mrs.set_items(vec![in_a, in_b]);
         let items = vec![
             ("acme/a".to_string(), 12),
             ("acme/b".to_string(), 12),
@@ -15423,7 +15042,7 @@ index 123456..789012 100644
         issue1.project_path = "group/repo-a".to_string();
         let mut issue2 = mr_fixture(2, "opened", "b", false, "Issue 2");
         issue2.project_path = "group/repo-b".to_string();
-        app.mrs.items = vec![issue1, issue2];
+        app.mrs.set_items(vec![issue1, issue2]);
 
         // Seed an active filter (the picker would re-open with this as
         // `selected_items`).
@@ -15432,7 +15051,7 @@ index 123456..789012 100644
             "Project",
             ["group/repo-a".to_string()].into_iter().collect(),
         );
-        assert_eq!(app.filtered_mrs().len(), 1);
+        assert_eq!(listed_mrs(&mut app).len(), 1);
         assert!(app.has_column_filter(Tab::MergeRequests, "Project"));
 
         // Drive the same code path the picker Enter key triggers in
@@ -15447,7 +15066,7 @@ index 123456..789012 100644
             !app.has_column_filter(Tab::MergeRequests, "Project"),
             "filter for Project column should be cleared after picker reset"
         );
-        let filtered = app.filtered_mrs();
+        let filtered = listed_mrs(&mut app);
         assert_eq!(
             filtered.len(),
             2,
@@ -15471,7 +15090,7 @@ index 123456..789012 100644
         issue1.project_path = "group/repo-a".to_string();
         let mut issue2 = mr_fixture(2, "opened", "b", false, "Issue 2");
         issue2.project_path = "group/repo-b".to_string();
-        app.mrs.items = vec![issue1, issue2];
+        app.mrs.set_items(vec![issue1, issue2]);
 
         // Reopen the picker for `Project`, keep `repo-a` selected, confirm.
         let mut selected = std::collections::HashSet::new();
@@ -15479,7 +15098,7 @@ index 123456..789012 100644
         app.apply_column_filter_picker(Tab::MergeRequests, "Project".to_string(), selected);
 
         assert!(app.has_column_filter(Tab::MergeRequests, "Project"));
-        let filtered = app.filtered_mrs();
+        let filtered = listed_mrs(&mut app);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].project_path, "group/repo-a");
     }
@@ -16416,7 +16035,7 @@ index 123456..789012 100644
 
     #[test]
     fn stack_filter_sort_and_grouping() {
-        let mut app = App::default();
+        let mut app = github_repo_app();
         let mut pr1 = mr_fixture(101, "opened", "user1", false, "Base PR");
         pr1.stack = Some(crate::domain::mr::StackInfo {
             number: 7,
@@ -16433,7 +16052,7 @@ index 123456..789012 100644
 
         let pr3 = mr_fixture(103, "opened", "user2", false, "Unstacked PR");
 
-        app.mrs.items = vec![pr1, pr2, pr3];
+        app.mrs.set_items(vec![pr1, pr2, pr3]);
 
         let values = app.collect_unique_column_values(Tab::MergeRequests, "Stack");
         assert!(values.contains(&"#7".to_string()));
@@ -16446,7 +16065,7 @@ index 123456..789012 100644
             "Stack",
             ["#7 1/3".to_string()].into_iter().collect(),
         );
-        let filtered = app.filtered_mrs();
+        let filtered = listed_mrs(&mut app);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].iid, 101);
     }
@@ -16477,10 +16096,11 @@ index 123456..789012 100644
             scope: crate::scope::Scope::Repository("owner/repo".to_string()),
             ..App::default()
         };
-        app.mrs.items = iids
-            .iter()
-            .map(|&iid| mr_fixture(iid, "opened", "user1", false, "PR"))
-            .collect();
+        app.mrs.set_items(
+            iids.iter()
+                .map(|&iid| mr_fixture(iid, "opened", "user1", false, "PR"))
+                .collect(),
+        );
         app
     }
 
@@ -16490,16 +16110,19 @@ index 123456..789012 100644
         app.record_pr_stack("owner/repo", 11, Some(full_stack(2)));
         app.record_pr_stack("owner/repo", 12, None);
 
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             mr_fixture(11, "opened", "user1", false, "PR"),
             mr_fixture(12, "opened", "user1", false, "PR"),
-        ];
+        ]);
         app.apply_pr_stacks();
 
-        assert_eq!(app.mrs.items[0].stack, Some(stack_info(2, 2)));
-        assert_eq!(app.mrs.items[0].stack_entries, Some(full_stack(2).entries));
-        assert_eq!(app.mrs.items[1].stack, None);
-        assert_eq!(app.mrs.items[1].stack_entries, None);
+        assert_eq!(app.mrs.items()[0].stack, Some(stack_info(2, 2)));
+        assert_eq!(
+            app.mrs.items()[0].stack_entries,
+            Some(full_stack(2).entries)
+        );
+        assert_eq!(app.mrs.items()[1].stack, None);
+        assert_eq!(app.mrs.items()[1].stack_entries, None);
     }
 
     #[test]
@@ -16517,7 +16140,10 @@ index 123456..789012 100644
             app.pr_stack("owner/repo", 11),
             Some(&crate::domain::mr::StackLookup::Full(full_stack(2)))
         );
-        assert_eq!(app.mrs.items[0].stack_entries, Some(full_stack(2).entries));
+        assert_eq!(
+            app.mrs.items()[0].stack_entries,
+            Some(full_stack(2).entries)
+        );
     }
 
     #[test]
@@ -16535,8 +16161,8 @@ index 123456..789012 100644
             app.pr_stack("owner/repo", 11),
             Some(&crate::domain::mr::StackLookup::Summary(stack_info(3, 2)))
         );
-        assert_eq!(app.mrs.items[0].stack, Some(stack_info(3, 2)));
-        assert_eq!(app.mrs.items[0].stack_entries, None);
+        assert_eq!(app.mrs.items()[0].stack, Some(stack_info(3, 2)));
+        assert_eq!(app.mrs.items()[0].stack_entries, None);
     }
 
     #[test]
@@ -16554,18 +16180,19 @@ index 123456..789012 100644
             app.pr_stack("owner/repo", 12),
             Some(&crate::domain::mr::StackLookup::NotStacked)
         );
-        assert_eq!(app.mrs.items[1].stack, None);
-        assert_eq!(app.mrs.items[1].stack_entries, None);
+        assert_eq!(app.mrs.items()[1].stack, None);
+        assert_eq!(app.mrs.items()[1].stack_entries, None);
     }
 
     #[test]
     fn stack_knowledge_of_one_repository_leaves_another_repositorys_prs_alone() {
         let mut app = app_listing_prs(&[11]);
-        app.mrs.items[0].stack = Some(stack_info(2, 2));
+        app.mrs
+            .update_all(|prs| prs[0].stack = Some(stack_info(2, 2)));
 
         app.record_pr_stack("other/repo", 11, None);
 
-        assert_eq!(app.mrs.items[0].stack, Some(stack_info(2, 2)));
+        assert_eq!(app.mrs.items()[0].stack, Some(stack_info(2, 2)));
     }
 
     #[test]
@@ -16715,11 +16342,11 @@ index 123456..789012 100644
             stack_entries: None,
         };
 
-        let mr_values_with = App::mr_filter_values(&mr_with_issues, "Closes");
+        let mr_values_with = mr_filter_values(&mr_with_issues, "Closes");
         assert!(mr_values_with.contains(&"Closes Issues".to_string()));
         assert!(mr_values_with.contains(&"#1".to_string()));
 
-        let mr_values_without = App::mr_filter_values(&mr_without_issues, "Closes");
+        let mr_values_without = mr_filter_values(&mr_without_issues, "Closes");
         assert!(mr_values_without.contains(&"No Issues".to_string()));
 
         // Test sorting
@@ -16731,22 +16358,13 @@ index 123456..789012 100644
         let sorted: Vec<u64> = listed_issues(&mut app).iter().map(|i| i.iid).collect();
         assert_eq!(sorted, [1, 2]);
 
-        app.mrs.items = vec![mr_with_issues, mr_without_issues];
+        app.mrs.set_items(vec![mr_without_issues, mr_with_issues]);
         app.active_tab = Tab::MergeRequests;
         app.group_by_column
             .insert(Tab::MergeRequests, Some("Closes".to_string()));
-        app.rebuild_group_map();
-
-        let mr_headers: Vec<String> = app
-            .group_items
-            .iter()
-            .filter_map(|g| match g {
-                GroupItem::Header(h) => Some(h.clone()),
-                _ => None,
-            })
-            .collect();
-        assert!(mr_headers.iter().any(|h| h.contains("Closes Issues")));
-        assert!(mr_headers.iter().any(|h| h.contains("No Issues")));
+        app.group_ascending.insert(Tab::MergeRequests, false);
+        let sorted: Vec<u64> = listed_mrs(&mut app).iter().map(|mr| mr.iid).collect();
+        assert_eq!(sorted, [101, 102]);
     }
 
     /// An app on the Todos tab holding todo `1` (unread), `2` (unread) and
@@ -17533,7 +17151,7 @@ index 123456..789012 100644
             }
             app.restore_cached_mrs(open(), listed);
             assert_eq!(
-                app.mrs.items.len(),
+                app.mrs.items().len(),
                 usize::from(restored),
                 "listed={listed:?} filter={filter:?}"
             );
@@ -17547,7 +17165,8 @@ index 123456..789012 100644
     #[test]
     fn state_picker_offers_every_state_while_the_server_lists_one() {
         let mut app = github_repo_app();
-        app.mrs.items = vec![mr_fixture(1, "opened", "a", false, "open")];
+        app.mrs
+            .set_items(vec![mr_fixture(1, "opened", "a", false, "open")]);
         app.issues
             .set_items(vec![issue_with_no_milestone("opened")]);
         assert_eq!(

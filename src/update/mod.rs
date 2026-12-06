@@ -2387,7 +2387,7 @@ mod tests {
             ),
         );
 
-        assert!(app.mrs.items.is_empty());
+        assert!(app.mrs.items().is_empty());
         assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
     }
 

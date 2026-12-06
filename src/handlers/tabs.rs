@@ -547,17 +547,12 @@ pub fn maybe_fetch_related_mrs(app: &mut App, _tx: &UnboundedSender<Event>) {
 
 /// Record a request to fetch linked issues for the currently selected MR/PR.
 pub fn maybe_fetch_mr_related_issues(app: &mut App, _tx: &UnboundedSender<Event>) {
-    let Some(iid) = app
-        .mrs
-        .state
-        .selected()
-        .and_then(|idx| app.filtered_mrs().get(idx).map(|m| m.iid))
-    else {
+    let Some(iid) = app.mrs.cursor_row().map(|m| m.iid) else {
         return;
     };
     if app
         .mrs
-        .items
+        .items()
         .iter()
         .any(|m| m.iid == iid && m.related_issues.is_some())
     {
@@ -778,7 +773,6 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
         close_log_left_behind(app);
     } else {
         match app.active_tab {
-            crate::app::Tab::MergeRequests => app.mrs.move_by(app.filtered_mrs().len(), down, rows),
             crate::app::Tab::Pipelines => {
                 app.pipelines
                     .move_by(app.filtered_pipelines().len(), down, rows)
@@ -1177,11 +1171,8 @@ pub fn handle_active_tab_key(
                 .matches(Action::MrsCreateMr, key_event)
             {
                 let project = if app.scope.is_group() {
-                    let mrs = app.filtered_mrs();
                     app.mrs
-                        .state
-                        .selected()
-                        .and_then(|idx| mrs.get(idx))
+                        .cursor_row()
                         .map(|m| {
                             if !m.project_path.is_empty() {
                                 m.project_path.clone()
@@ -1209,9 +1200,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::MrsSelectMr, key_event)
             {
-                if let Some(selected_idx) = app.mrs.state.selected()
-                    && let Some(m) = app.filtered_mrs().get(selected_idx)
-                {
+                if let Some(m) = app.mrs.cursor_row() {
                     let key = (m.project_path.clone(), m.iid);
                     if app.selected_mrs.contains(&key) {
                         app.selected_mrs.remove(&key);
@@ -1225,14 +1214,10 @@ pub fn handle_active_tab_key(
                 .matches(Action::MrsDrillIntoScope, key_event)
             {
                 if app.scope.is_group()
-                    && let Some(idx) = app.mrs.state.selected()
+                    && let Some(mr) = app.mrs.cursor_row()
+                    && !mr.project_path.is_empty()
                 {
-                    let filtered = app.filtered_mrs();
-                    if let Some(mr) = filtered.get(idx)
-                        && !mr.project_path.is_empty()
-                    {
-                        app.drill_into(mr.project_path.clone());
-                    }
+                    app.drill_into(mr.project_path.clone());
                 }
             } else if app
                 .config
@@ -1281,48 +1266,45 @@ pub fn handle_active_tab_key(
                         desc_scroll: 0,
                         source_on_forge: false,
                     });
-                } else if let Some(selected_idx) = app.mrs.state.selected() {
-                    let filtered = app.filtered_mrs();
-                    if let Some(mr) = filtered.get(selected_idx) {
-                        let is_github = app.is_github();
-                        let pr_suffix = if is_github { "PR" } else { "MR" };
-                        let unresolved = if app.diff_view().map(|d| d.mr_iid) == Some(mr.iid) {
-                            Some(app.unresolved_threads_count())
-                        } else {
-                            None
-                        };
-                        let is_fetching_issues = app.fetching_mr_related_issues.contains(&mr.iid);
-                        let mut doc = crate::entity_editor::build_mr_document(
-                            mr,
-                            is_github,
-                            unresolved,
-                            is_fetching_issues,
-                            &app.icons,
-                        );
-                        doc.fields.push(crate::app::Field::text(
-                            "Description",
-                            mr.description.clone().unwrap_or_default(),
-                        ));
-                        app.open_edit_menu(crate::app::EditMenu {
-                            title: format!("Edit {} #{}", pr_suffix, mr.iid),
-                            entity_project: mr.project_path.clone(),
-                            fields: doc.fields,
-                            initial_fields: std::collections::HashMap::new(),
-                            selected_idx: 0,
-                            entity_iid: mr.iid,
-                            entity_kind: crate::app::EditEntityKind::EditMr,
-                            state: {
-                                let mut s = ListState::default();
-                                s.select(Some(0));
-                                s
-                            },
-                            workflow_inputs: vec![],
-                            cursor_pos: 0,
-                            editing: false,
-                            desc_scroll: 0,
-                            source_on_forge: false,
-                        });
-                    }
+                } else if let Some(mr) = app.mrs.cursor_row() {
+                    let is_github = app.is_github();
+                    let pr_suffix = if is_github { "PR" } else { "MR" };
+                    let unresolved = if app.diff_view().map(|d| d.mr_iid) == Some(mr.iid) {
+                        Some(app.unresolved_threads_count())
+                    } else {
+                        None
+                    };
+                    let is_fetching_issues = app.fetching_mr_related_issues.contains(&mr.iid);
+                    let mut doc = crate::entity_editor::build_mr_document(
+                        mr,
+                        is_github,
+                        unresolved,
+                        is_fetching_issues,
+                        &app.icons,
+                    );
+                    doc.fields.push(crate::app::Field::text(
+                        "Description",
+                        mr.description.clone().unwrap_or_default(),
+                    ));
+                    app.open_edit_menu(crate::app::EditMenu {
+                        title: format!("Edit {} #{}", pr_suffix, mr.iid),
+                        entity_project: mr.project_path.clone(),
+                        fields: doc.fields,
+                        initial_fields: std::collections::HashMap::new(),
+                        selected_idx: 0,
+                        entity_iid: mr.iid,
+                        entity_kind: crate::app::EditEntityKind::EditMr,
+                        state: {
+                            let mut s = ListState::default();
+                            s.select(Some(0));
+                            s
+                        },
+                        workflow_inputs: vec![],
+                        cursor_pos: 0,
+                        editing: false,
+                        desc_scroll: 0,
+                        source_on_forge: false,
+                    });
                 }
             } else if app.selected_mrs.len() > 1
                 && app
@@ -1336,279 +1318,266 @@ pub fn handle_active_tab_key(
                     crate::app::ConfirmAction::BulkMergeMrs(items),
                     app,
                 ));
-            } else if let Some(selected_idx) = app.mrs.state.selected() {
-                let mr_opt = app.filtered_mrs().get(selected_idx).cloned().cloned();
-                if let Some(mr) = mr_opt {
-                    let mr_iid = mr.iid;
-                    let mr_title = mr.title.clone();
-                    match key_event.code {
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsApproveMr, key_event) =>
-                        {
-                            if let Some(client) = app.gitlab_client.clone() {
-                                let project_path = app.project_path_for_mr(mr_iid);
-                                let tx2 = tx.clone();
-                                fx.spawn(async move {
-                                    let result = client.approve_mr(&project_path, mr_iid).await;
-                                    let _ = tx2.send(Event::CommandCompleted(
-                                        crate::app::Tab::MergeRequests,
-                                        CommandOutcome::mutation(result),
-                                    ));
-                                });
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsRebaseMr, key_event) =>
-                        {
-                            use crate::domain::mr_state::{RebaseGate, rebase_gate};
-                            match rebase_gate(mr.mergeability.as_ref()) {
-                                RebaseGate::Allowed => {
-                                    app.open_submit_dialog(
-                                        crate::app::SubmitDialog::build_with_project(
-                                            crate::app::ConfirmAction::RebaseMr(mr_iid),
-                                            app.scope.project_of(&mr.project_path).to_string(),
-                                            app,
-                                        ),
-                                    );
-                                }
-                                RebaseGate::ResolveLocally => {
-                                    app.show_error(
-                                        "Resolve conflicts locally; rebase can't fix them"
-                                            .to_string(),
-                                    );
-                                }
-                                RebaseGate::NotNeeded => {
-                                    app.show_error("This MR doesn't need a rebase".to_string());
-                                }
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsMergeMr, key_event) =>
-                        {
-                            with_pr_stack(app, &mr, crate::app::StackAction::Merge, tx, fx);
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsViewDiff, key_event) =>
-                        {
-                            let project_context = if !mr.project_path.is_empty() {
-                                mr.project_path.clone()
-                            } else {
-                                app.scope.as_str().to_string()
-                            };
-                            spawn_open_diff(app, tx, mr_iid, project_context, fx);
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsAddWorktree, key_event) =>
-                        {
-                            let project = if !mr.project_path.is_empty() {
-                                mr.project_path.clone()
-                            } else {
-                                app.scope.as_str().to_string()
-                            };
-                            crate::handlers::diff_view::spawn_check_out_mr_worktree(
-                                app, project, mr_iid, tx, fx,
-                            );
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsViewRelatedPipelines, key_event) =>
-                        {
-                            let pipe_id = mr.head_pipeline.as_ref().map(|p| p.id()).or_else(|| {
-                                app.pipelines
-                                    .items
-                                    .iter()
-                                    .find(|p| p.ref_branch() == mr.source_branch)
-                                    .map(|p| p.id())
+            } else if let Some(mr) = app.mrs.cursor_row().cloned() {
+                let mr_iid = mr.iid;
+                let mr_title = mr.title.clone();
+                match key_event.code {
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsApproveMr, key_event) =>
+                    {
+                        if let Some(client) = app.gitlab_client.clone() {
+                            let project_path = app.project_path_for_mr(mr_iid);
+                            let tx2 = tx.clone();
+                            fx.spawn(async move {
+                                let result = client.approve_mr(&project_path, mr_iid).await;
+                                let _ = tx2.send(Event::CommandCompleted(
+                                    crate::app::Tab::MergeRequests,
+                                    CommandOutcome::mutation(result),
+                                ));
                             });
-                            app.set_active_tab_keeping_preview(crate::app::Tab::Pipelines);
-                            app.pending_pipeline_select = pipe_id;
-                            if let Some(client) = app.gitlab_client.clone() {
-                                crate::fetch::spawn_tab_refresh(
-                                    fx,
-                                    &client,
-                                    app,
-                                    crate::app::Tab::Pipelines,
-                                    tx,
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsRebaseMr, key_event) =>
+                    {
+                        use crate::domain::mr_state::{RebaseGate, rebase_gate};
+                        match rebase_gate(mr.mergeability.as_ref()) {
+                            RebaseGate::Allowed => {
+                                app.open_submit_dialog(
+                                    crate::app::SubmitDialog::build_with_project(
+                                        crate::app::ConfirmAction::RebaseMr(mr_iid),
+                                        app.scope.project_of(&mr.project_path).to_string(),
+                                        app,
+                                    ),
                                 );
                             }
+                            RebaseGate::ResolveLocally => {
+                                app.show_error(
+                                    "Resolve conflicts locally; rebase can't fix them".to_string(),
+                                );
+                            }
+                            RebaseGate::NotNeeded => {
+                                app.show_error("This MR doesn't need a rebase".to_string());
+                            }
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsViewStack, key_event) =>
-                        {
-                            with_pr_stack(app, &mr, crate::app::StackAction::Browse, tx, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsMergeMr, key_event) =>
+                    {
+                        with_pr_stack(app, &mr, crate::app::StackAction::Merge, tx, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsViewDiff, key_event) =>
+                    {
+                        let project_context = if !mr.project_path.is_empty() {
+                            mr.project_path.clone()
+                        } else {
+                            app.scope.as_str().to_string()
+                        };
+                        spawn_open_diff(app, tx, mr_iid, project_context, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsAddWorktree, key_event) =>
+                    {
+                        let project = if !mr.project_path.is_empty() {
+                            mr.project_path.clone()
+                        } else {
+                            app.scope.as_str().to_string()
+                        };
+                        crate::handlers::diff_view::spawn_check_out_mr_worktree(
+                            app, project, mr_iid, tx, fx,
+                        );
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsViewRelatedPipelines, key_event) =>
+                    {
+                        let pipe_id = mr.head_pipeline.as_ref().map(|p| p.id()).or_else(|| {
+                            app.pipelines
+                                .items
+                                .iter()
+                                .find(|p| p.ref_branch() == mr.source_branch)
+                                .map(|p| p.id())
+                        });
+                        app.set_active_tab_keeping_preview(crate::app::Tab::Pipelines);
+                        app.pending_pipeline_select = pipe_id;
+                        if let Some(client) = app.gitlab_client.clone() {
+                            crate::fetch::spawn_tab_refresh(
+                                fx,
+                                &client,
+                                app,
+                                crate::app::Tab::Pipelines,
+                                tx,
+                            );
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsOpenInBrowser, key_event) =>
-                        {
-                            let Some(client) = app.gitlab_client.clone() else {
-                                return false;
-                            };
-                            let project_path = if !mr.project_path.is_empty() {
-                                mr.project_path.clone()
-                            } else {
-                                app.scope.as_str().to_string()
-                            };
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsViewStack, key_event) =>
+                    {
+                        with_pr_stack(app, &mr, crate::app::StackAction::Browse, tx, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsOpenInBrowser, key_event) =>
+                    {
+                        let Some(client) = app.gitlab_client.clone() else {
+                            return false;
+                        };
+                        let project_path = if !mr.project_path.is_empty() {
+                            mr.project_path.clone()
+                        } else {
+                            app.scope.as_str().to_string()
+                        };
+                        let tx2 = tx.clone();
+                        let iid_str = mr_iid.to_string();
+                        fx.spawn(async move {
+                            let result = client
+                                .open_in_browser(crate::backend::WebTarget::View {
+                                    project: &project_path,
+                                    entity: crate::backend::ViewEntity::MergeRequest,
+                                    id: &iid_str,
+                                })
+                                .await;
+                            let _ = tx2.send(Event::CommandCompleted(
+                                crate::app::Tab::MergeRequests,
+                                CommandOutcome::read_only(result),
+                            ));
+                        });
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsToggleDraft, key_event) =>
+                    {
+                        let is_draft = app
+                            .mrs
+                            .items()
+                            .iter()
+                            .find(|m| m.iid == mr_iid)
+                            .map(|m| m.draft)
+                            .unwrap_or_else(|| {
+                                mr_title.starts_with("Draft:") || mr_title.starts_with("WIP:")
+                            });
+                        app.mrs.update_first(
+                            |m| m.iid == mr_iid,
+                            |item| {
+                                item.draft = !is_draft;
+                            },
+                        );
+                        if let Some(client) = app.gitlab_client.clone() {
+                            let project_path = app.project_path_for_mr(mr_iid);
                             let tx2 = tx.clone();
-                            let iid_str = mr_iid.to_string();
                             fx.spawn(async move {
                                 let result = client
-                                    .open_in_browser(crate::backend::WebTarget::View {
-                                        project: &project_path,
-                                        entity: crate::backend::ViewEntity::MergeRequest,
-                                        id: &iid_str,
-                                    })
+                                    .toggle_mr_draft(&project_path, mr_iid, !is_draft)
                                     .await;
                                 let _ = tx2.send(Event::CommandCompleted(
                                     crate::app::Tab::MergeRequests,
-                                    CommandOutcome::read_only(result),
+                                    CommandOutcome::mutation(result),
                                 ));
                             });
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsToggleDraft, key_event) =>
-                        {
-                            let is_draft = app
-                                .mrs
-                                .items
-                                .iter()
-                                .find(|m| m.iid == mr_iid)
-                                .map(|m| m.draft)
-                                .unwrap_or_else(|| {
-                                    mr_title.starts_with("Draft:") || mr_title.starts_with("WIP:")
-                                });
-                            if let Some(item) = app.mrs.items.iter_mut().find(|m| m.iid == mr_iid) {
-                                item.draft = !is_draft;
-                            }
-                            if let Some(client) = app.gitlab_client.clone() {
-                                let project_path = app.project_path_for_mr(mr_iid);
-                                let tx2 = tx.clone();
-                                fx.spawn(async move {
-                                    let result = client
-                                        .toggle_mr_draft(&project_path, mr_iid, !is_draft)
-                                        .await;
-                                    let _ = tx2.send(Event::CommandCompleted(
-                                        crate::app::Tab::MergeRequests,
-                                        CommandOutcome::mutation(result),
-                                    ));
-                                });
-                            }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsCopyReference, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_mr_reference() {
+                            let label = if app.is_github() { "PR" } else { "MR" };
+                            app.show_error(format!("Failed to copy {label} reference: {error}"));
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsCopyReference, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_mr_reference() {
-                                let label = if app.is_github() { "PR" } else { "MR" };
-                                app.show_error(format!(
-                                    "Failed to copy {label} reference: {error}"
-                                ));
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsJumpLinkedIssues, key_event) =>
+                    {
+                        use crate::domain::mr::RelatedIssuesState;
+                        let state = app
+                            .mrs
+                            .items()
+                            .iter()
+                            .find(|m| m.iid == mr_iid)
+                            .and_then(|m| m.related_issues.as_ref());
+                        match state {
+                            None if app.fetching_mr_related_issues.contains(&mr_iid) => {
+                                app.show_error("Linked Issues still loading…".to_string());
                             }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsJumpLinkedIssues, key_event) =>
-                        {
-                            use crate::domain::mr::RelatedIssuesState;
-                            let state = app
-                                .mrs
-                                .items
-                                .iter()
-                                .find(|m| m.iid == mr_iid)
-                                .and_then(|m| m.related_issues.as_ref());
-                            match state {
-                                None if app.fetching_mr_related_issues.contains(&mr_iid) => {
-                                    app.show_error("Linked Issues still loading…".to_string());
-                                }
-                                None => {
-                                    app.show_error(
+                            None => {
+                                app.show_error(
                                         "No linked Issues cached yet — open the Merge Request once and retry."
                                             .to_string(),
                                     );
-                                }
-                                Some(RelatedIssuesState::Empty) => {
-                                    app.show_error(
-                                        "This Merge Request / Pull Request has no linked issues."
-                                            .to_string(),
-                                    );
-                                }
-                                Some(RelatedIssuesState::Failed(msg)) => {
-                                    app.show_error(format!("Failed to fetch linked issues: {msg}"));
-                                }
-                                Some(RelatedIssuesState::Items(items)) => {
-                                    if items.len() == 1 {
-                                        let client = app.gitlab_client.clone();
-                                        jump_to_issue_tab(
-                                            app,
-                                            items[0].iid,
-                                            client,
-                                            tx.clone(),
-                                            fx,
-                                        );
-                                    } else {
-                                        let is_github = app.is_github();
-                                        let pr_term = if is_github { "PR" } else { "MR" };
-                                        app.open_selector(crate::app::Selector {
-                                            title: format!(
-                                                " Linked Issues for {pr_term} #{mr_iid} "
-                                            ),
-                                            all_items: items
-                                                .iter()
-                                                .map(|r| {
-                                                    format!(
-                                                        "#{} [{}] {}",
-                                                        r.iid,
-                                                        match r.state.as_str() {
-                                                            "opened" | "open" => "OPEN",
-                                                            "closed" | "close" => "CLOSED",
-                                                            other => other,
-                                                        },
-                                                        r.title
-                                                    )
-                                                })
-                                                .collect(),
-                                            selected_items: std::collections::HashSet::new(),
-                                            cursor_idx: 0,
-                                            search_query: String::new(),
-                                            is_filtering: false,
-                                            is_loading: false,
-                                            entity_iid: mr_iid,
-                                            entity_type: String::new(),
-                                            purpose: crate::app::SelectorPurpose::LinkedIssues,
-                                            multi_select: false,
-                                            state: {
-                                                let mut s = ListState::default();
-                                                s.select(Some(0));
-                                                s
-                                            },
-                                            request: None,
-                                        });
-                                    }
+                            }
+                            Some(RelatedIssuesState::Empty) => {
+                                app.show_error(
+                                    "This Merge Request / Pull Request has no linked issues."
+                                        .to_string(),
+                                );
+                            }
+                            Some(RelatedIssuesState::Failed(msg)) => {
+                                app.show_error(format!("Failed to fetch linked issues: {msg}"));
+                            }
+                            Some(RelatedIssuesState::Items(items)) => {
+                                if items.len() == 1 {
+                                    let client = app.gitlab_client.clone();
+                                    jump_to_issue_tab(app, items[0].iid, client, tx.clone(), fx);
+                                } else {
+                                    let is_github = app.is_github();
+                                    let pr_term = if is_github { "PR" } else { "MR" };
+                                    app.open_selector(crate::app::Selector {
+                                        title: format!(" Linked Issues for {pr_term} #{mr_iid} "),
+                                        all_items: items
+                                            .iter()
+                                            .map(|r| {
+                                                format!(
+                                                    "#{} [{}] {}",
+                                                    r.iid,
+                                                    match r.state.as_str() {
+                                                        "opened" | "open" => "OPEN",
+                                                        "closed" | "close" => "CLOSED",
+                                                        other => other,
+                                                    },
+                                                    r.title
+                                                )
+                                            })
+                                            .collect(),
+                                        selected_items: std::collections::HashSet::new(),
+                                        cursor_idx: 0,
+                                        search_query: String::new(),
+                                        is_filtering: false,
+                                        is_loading: false,
+                                        entity_iid: mr_iid,
+                                        entity_type: String::new(),
+                                        purpose: crate::app::SelectorPurpose::LinkedIssues,
+                                        multi_select: false,
+                                        state: {
+                                            let mut s = ListState::default();
+                                            s.select(Some(0));
+                                            s
+                                        },
+                                        request: None,
+                                    });
                                 }
                             }
                         }
-                        _ => handled = false,
                     }
-                } else {
-                    handled = false;
+                    _ => handled = false,
                 }
             } else {
                 handled = false;
@@ -2968,9 +2937,8 @@ pub fn handle_active_tab_key(
                                     }
                                 }
                                 crate::app::Tab::MergeRequests => {
-                                    if let Some(selected_idx) = app.mrs.state.selected() {
-                                        let filtered = app.filtered_mrs();
-                                        if let Some(mr) = filtered.get(selected_idx) {
+                                    if let Some(mr) = app.mrs.cursor_row() {
+                                        {
                                             let is_github = app.is_github();
                                             let pr_suffix = if is_github { "PR" } else { "MR" };
                                             let unresolved = if app.diff_view().map(|d| d.mr_iid)
@@ -3097,13 +3065,11 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::MergeRequests => {
-                            app.mrs.next(app.filtered_mrs().len());
-                        }
                         crate::app::Tab::Pipelines => {
                             app.pipelines.next(app.filtered_pipelines().len());
                         }
                         crate::app::Tab::Issues
+                        | crate::app::Tab::MergeRequests
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
@@ -3144,13 +3110,11 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::MergeRequests => {
-                            app.mrs.previous(app.filtered_mrs().len());
-                        }
                         crate::app::Tab::Pipelines => {
                             app.pipelines.previous(app.filtered_pipelines().len());
                         }
                         crate::app::Tab::Issues
+                        | crate::app::Tab::MergeRequests
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
@@ -3191,13 +3155,11 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::MergeRequests => {
-                            app.mrs.first(app.filtered_mrs().len());
-                        }
                         crate::app::Tab::Pipelines => {
                             app.pipelines.first(app.filtered_pipelines().len());
                         }
                         crate::app::Tab::Issues
+                        | crate::app::Tab::MergeRequests
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
@@ -3241,13 +3203,11 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::MergeRequests => {
-                            app.mrs.last(app.filtered_mrs().len());
-                        }
                         crate::app::Tab::Pipelines => {
                             app.pipelines.last(app.filtered_pipelines().len());
                         }
                         crate::app::Tab::Issues
+                        | crate::app::Tab::MergeRequests
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
@@ -3365,7 +3325,7 @@ pub(crate) fn focus_or_fetch_mr(
     if app.focus_mr(Some(project), iid) {
         return true;
     }
-    app.mrs.state.select(None);
+    app.mrs.reset_cursor();
     crate::fetch::spawn_fetch_mr(
         fx,
         client,
@@ -4765,8 +4725,8 @@ pub(crate) mod tests {
     fn opening_an_unlisted_mr_clears_the_selection_until_it_is_fetched() {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Repository("acme/alpha".to_string());
-        app.mrs.items = vec![mr_in("acme/alpha", 1, "bob")];
-        app.mrs.state.select(Some(0));
+        app.mrs.set_items(vec![mr_in("acme/alpha", 1, "bob")]);
+        app.refresh_list_view(crate::app::Tab::MergeRequests);
         let client = crate::domain::client::GitlabClient {
             is_github: false,
             backend: crate::backend::create_backend(false),
@@ -4782,7 +4742,7 @@ pub(crate) mod tests {
         let is_listed = focus_or_fetch_mr(&mut app, &client, "acme/alpha", 9, &tx, &mut fx);
 
         assert!(!is_listed);
-        assert_eq!(app.mrs.state.selected(), None);
+        assert_eq!(app.mrs.cursor_pos(), None);
         assert_eq!(fx.into_vec().len(), 1);
     }
 
@@ -4791,8 +4751,8 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.active_tab = crate::app::Tab::MergeRequests;
         app.detail_visible = true;
-        app.mrs.items = vec![mr_in("acme/app", 3, "alice")];
-        app.mrs.state.select(Some(0));
+        app.mrs.set_items(vec![mr_in("acme/app", 3, "alice")]);
+        app.refresh_list_view(crate::app::Tab::MergeRequests);
 
         dispatch(
             &mut app,
@@ -4861,11 +4821,11 @@ pub(crate) mod tests {
     fn jump_to_mr_tab_highlights_target_mr_while_a_filter_hides_earlier_rows() {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Repository("me/repo".to_string());
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             mr_in("me/repo", 1, "alice"),
             mr_in("me/repo", 2, "bob"),
             mr_in("me/repo", 3, "bob"),
-        ];
+        ]);
         app.column_filters.insert(
             crate::app::Tab::MergeRequests,
             column_filter("Author", "bob"),
@@ -5351,8 +5311,8 @@ pub(crate) mod tests {
             | Action::MrsDeleteEntity => {
                 let mut app = App::default();
                 app.active_tab = Tab::MergeRequests;
-                app.mrs.items = vec![mr_in("acme/a", 1, "user")];
-                app.mrs.state.select(Some(0));
+                app.mrs.set_items(vec![mr_in("acme/a", 1, "user")]);
+                app.refresh_list_view(crate::app::Tab::MergeRequests);
                 app
             }
             Action::PipelinesCancel => {

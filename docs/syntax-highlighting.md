@@ -30,7 +30,18 @@ The change that adds a tree-sitter dependency is the change that ships the featu
 
 ## What to use instead
 
-The reviewer's editor already has a language server. A `[[custom_keybindings.diff]]` command receives the `FilePath` and `LineNumber` under the diff cursor, so it can open that line in a worktree of the PR branch, where hover, definition and references work with no code running inside glab-tui:
+The reviewer's editor already has a language server. A `[[custom_keybindings.diff]]` command receives the `RepoPath`, `FilePath` and `LineNumber` under the diff cursor, so it can open that line in the editor, where hover, definition and references work with no code running inside glab-tui.
+
+When the checkout is already on the PR branch, the editor alone is enough:
+
+```toml
+[[custom_keybindings.diff]]
+key = "o"
+name = "open in nvim"
+command = "nvim +{{.LineNumber}} {{.RepoPath}}/{{.FilePath}}"
+```
+
+Otherwise the line must be opened in a worktree of the PR branch, or definitions resolve against the wrong code. This variant uses [lazyworktree](https://github.com/chmouel/lazyworktree), a separate tool glab-tui does not install:
 
 ```toml
 [[custom_keybindings.diff]]

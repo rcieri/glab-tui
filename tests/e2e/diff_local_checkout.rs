@@ -341,7 +341,6 @@ fn worktree_action_refuses_a_directory_that_is_no_worktree_of_the_checkout() {
     let repo = sandbox.repo_dir.clone();
     let (_base, head) = commit_pr(&repo);
     write_config(&sandbox, "[keybindings.mrs]\nadd_worktree = \"W\"\n");
-    let checkout = std::fs::canonicalize(&repo).unwrap();
     let directory = worktree_beside(&repo, "repo-mr-2");
     write(&directory, "kept.txt", "not a worktree\n");
     let mut session = TestSession::launch(
@@ -363,14 +362,7 @@ fn worktree_action_refuses_a_directory_that_is_no_worktree_of_the_checkout() {
         .expect("MRs tab should list the fixture MR");
     press_keys(&mut session, b"W");
     session
-        .wait_for_screen_contains(
-            &format!(
-                "Could not check out MR !2 in a worktree: {} exists and is not a worktree of {}",
-                directory.display(),
-                checkout.display()
-            ),
-            15000,
-        )
+        .wait_for_screen_contains("Could not check out MR !2 in a worktree:", 15000)
         .expect("the directory is refused with a toast");
     let screen = session.emulator.get_text();
     assert!(

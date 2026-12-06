@@ -44,6 +44,7 @@ fn state_word(row: &Notification) -> &'static str {
 
 impl ColumnDef for TodoColumn {
     type Row = Notification;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::State,

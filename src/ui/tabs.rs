@@ -1661,6 +1661,7 @@ pub(crate) fn render_tab_jobs(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|job| app.selected_jobs.contains(&job.id())),
+                extra: (),
             },
         );
 
@@ -1890,6 +1891,7 @@ pub(crate) fn render_tab_runners(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
+                extra: (),
             },
         );
         let doc = app
@@ -1951,6 +1953,7 @@ pub(crate) fn render_tab_releases(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
+                extra: (),
             },
         );
         let doc = app
@@ -2022,6 +2025,7 @@ pub(crate) fn render_tab_todos(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|todo| app.selected_todos.contains(&todo.id)),
+                extra: (),
             },
         );
 
@@ -2357,6 +2361,7 @@ pub(crate) fn render_tab_branches(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|branch| app.selected_branches.contains(&branch.name)),
+                extra: (),
             },
         );
         let doc = app
@@ -2409,6 +2414,7 @@ pub(crate) fn render_tab_environments(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
+                extra: (),
             },
         );
         let has_deployments = app

@@ -53,6 +53,7 @@ fn yes_no(flag: bool) -> &'static str {
 
 impl ColumnDef for BranchColumn {
     type Row = Branch;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Name,

@@ -47,7 +47,7 @@ pub enum SortKey {
 }
 
 /// What a column cell needs from the frame being drawn.
-pub struct CellContext<'a> {
+pub struct CellContext<'a, X = ()> {
     pub kind: BackendKind,
     pub theme: &'a Theme,
     pub icons: &'a Icons,
@@ -55,6 +55,8 @@ pub struct CellContext<'a> {
     pub is_highlighted: bool,
     /// The style of the whole row: the highlight style on the cursor row.
     pub row_style: Style,
+    /// The tab's own state the cells read, `ColumnDef::Extra`.
+    pub extra: &'a X,
 }
 
 /// `value` as the pill `badge_style_for` gives `label`, or plain text for
@@ -104,6 +106,10 @@ fn cell_filter_values(text: Cow<'_, str>) -> Vec<String> {
 pub trait ColumnDef: Copy + Eq + 'static {
     type Row: Row;
 
+    /// App state beyond the row that the tab's cells read, such as label
+    /// colours; `()` for a tab whose cells read only the row.
+    type Extra<'a>;
+
     /// Every column the tab can show, in display order.
     const ALL: &'static [Self];
 
@@ -139,7 +145,7 @@ pub trait ColumnDef: Copy + Eq + 'static {
         self.text(row, kind)
     }
 
-    fn cell(self, row: &Self::Row, ctx: &CellContext) -> Cell<'static>;
+    fn cell(self, row: &Self::Row, ctx: &CellContext<'_, Self::Extra<'_>>) -> Cell<'static>;
 
     fn sort_key(self, row: &Self::Row, kind: BackendKind) -> SortKey {
         SortKey::Text(self.text(row, kind).into_owned())
@@ -403,7 +409,12 @@ impl<C: ColumnDef> ListTab<C> {
         values.into_iter().collect()
     }
 
-    pub fn render(&mut self, f: &mut Frame, area: Rect, table: TableContext<'_, C::Row>) {
+    pub fn render(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        table: TableContext<'_, C::Row, C::Extra<'_>>,
+    ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
         let rows = self.view.iter().enumerate().map(|(pos, &idx)| {
@@ -420,6 +431,7 @@ impl<C: ColumnDef> ListTab<C> {
                 query: table.query,
                 is_highlighted,
                 row_style,
+                extra: &table.extra,
             };
             let row = &self.items[idx];
             let mut cells: Vec<Cell> = columns.iter().map(|col| col.cell(row, &ctx)).collect();
@@ -471,7 +483,7 @@ impl<C: ColumnDef> ListTab<C> {
 }
 
 /// Everything a list-tab table needs from the frame being drawn.
-pub struct TableContext<'a, R = ()> {
+pub struct TableContext<'a, R = (), X = ()> {
     pub kind: BackendKind,
     pub block: Block<'a>,
     pub header_style: Style,
@@ -480,6 +492,8 @@ pub struct TableContext<'a, R = ()> {
     pub icons: &'a Icons,
     pub query: &'a str,
     pub is_checked: Option<&'a dyn Fn(&R) -> bool>,
+    /// What the cells read beyond the row, `ColumnDef::Extra`.
+    pub extra: X,
 }
 
 /// The text of every `shows_age` column of every row, when a search, a
@@ -904,6 +918,7 @@ mod tests {
 
     impl ColumnDef for CountingColumn {
         type Row = Numbered;
+        type Extra<'a> = ();
 
         const ALL: &'static [Self] = &[Self];
 
@@ -957,6 +972,7 @@ mod tests {
 
     impl ColumnDef for HostColumn {
         type Row = Numbered;
+        type Extra<'a> = ();
 
         const ALL: &'static [Self] = &[Self::Both, Self::GitLabOnly, Self::GitHubOnly];
 
@@ -996,6 +1012,81 @@ mod tests {
         fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
             Cell::from(self.text(row, ctx.kind).into_owned()).style(ctx.row_style)
         }
+    }
+
+    /// The table `list` draws into a `width` x 4 screen, one string per line.
+    fn drawn<C: ColumnDef>(list: &mut ListTab<C>, width: u16, extra: C::Extra<'_>) -> Vec<String> {
+        let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 4)).expect("terminal");
+        terminal
+            .draw(|f| {
+                list.render(
+                    f,
+                    f.area(),
+                    TableContext {
+                        kind: BackendKind::GitLab,
+                        block: Block::default(),
+                        header_style: Style::default(),
+                        highlight_style: Style::default(),
+                        theme: &ctx.theme,
+                        icons: ctx.icons,
+                        query: "",
+                        is_checked: None,
+                        extra,
+                    },
+                );
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct UnitColumn;
+
+    impl ColumnDef for UnitColumn {
+        type Row = Numbered;
+        type Extra<'a> = &'a str;
+
+        const ALL: &'static [Self] = &[Self];
+
+        fn label(self) -> &'static str {
+            "Size"
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn width(self) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            Cow::Owned(row.0.to_string())
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext<'_, &str>) -> Cell<'static> {
+            Cell::from(format!("{} {}", row.0, ctx.extra))
+        }
+    }
+
+    #[test]
+    fn a_cell_reads_the_state_the_table_hands_it() {
+        let mut list: ListTab<UnitColumn> = ListTab::default();
+        list.set_items(vec![Numbered(7)]);
+        list.refresh(inputs("", None, None));
+
+        let lines = drawn(&mut list, 20, "MiB");
+
+        assert!(lines[1].contains("7 MiB"), "{lines:?}");
     }
 
     #[test]

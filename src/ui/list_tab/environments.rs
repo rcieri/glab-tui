@@ -29,6 +29,7 @@ pub enum EnvironmentColumn {
 
 impl ColumnDef for EnvironmentColumn {
     type Row = Environment;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[Self::Name, Self::State, Self::DeploymentStatus, Self::Url];
 

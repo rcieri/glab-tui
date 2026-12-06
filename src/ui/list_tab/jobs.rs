@@ -41,6 +41,7 @@ fn duration_text(seconds: u64) -> String {
 
 impl ColumnDef for JobColumn {
     type Row = Job;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Id,

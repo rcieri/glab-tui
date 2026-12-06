@@ -36,6 +36,7 @@ pub enum RunnerColumn {
 
 impl ColumnDef for RunnerColumn {
     type Row = Runner;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Id,

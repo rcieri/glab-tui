@@ -39,6 +39,7 @@ pub enum ReleaseColumn {
 
 impl ColumnDef for ReleaseColumn {
     type Row = Release;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Tag,

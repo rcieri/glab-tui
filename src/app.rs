@@ -3633,6 +3633,8 @@ pub enum ModalKind {
 #[derive(Debug, Clone, Default)]
 pub struct ConfigureOverlay {
     pub focused_row: usize,
+    /// The settings list's scroll offset, kept across draws and clamped by each one.
+    pub state: ListState,
     pub save_menu_open: bool,
     pub save_menu_selection: Option<SaveMenu>,
     pub editing_page_size: bool,

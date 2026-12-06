@@ -74,7 +74,8 @@ fn local_file_at_cursor(
 
 /// Checks the head of MR/PR `iid` of `project` out in its worktree beside the
 /// project's checkout, in the background: adds the worktree, or moves the
-/// existing one to the head. Refuses at once when there is no checkout.
+/// existing one to the head. Refuses at once when there is no checkout or a
+/// checkout into the same worktree is still running.
 pub(crate) fn spawn_check_out_mr_worktree(
     app: &mut App,
     project: String,
@@ -105,27 +106,26 @@ pub(crate) fn spawn_check_out_mr_worktree(
             return;
         }
     };
+    if !app.checking_out_worktrees.insert(worktree.clone()) {
+        app.show_notice(format!("Already checking out {reference} in {worktree}"));
+        return;
+    }
     app.show_notice(format!("Checking out {reference} in {worktree}..."));
     let tx = tx.clone();
     fx.spawn(async move {
-        let event = match client
+        let result = match client
             .check_out_mr_worktree(&project, iid, &checkout, &worktree)
             .await
         {
-            Ok(WorktreeCheckout::Added) => {
-                Event::Notice(format!("Checked out {reference} in {worktree}"))
-            }
-            Ok(WorktreeCheckout::Moved) => {
-                Event::Notice(format!("Moved the {reference} worktree to its head: {worktree}"))
-            }
-            Err(error) => Event::CommandCompleted(
-                app::Tab::MergeRequests,
-                Err(format!(
-                    "Could not check out {reference} in a worktree: {error:#}"
-                )),
-            ),
+            Ok(WorktreeCheckout::Added) => Ok(format!("Checked out {reference} in {worktree}")),
+            Ok(WorktreeCheckout::Moved) => Ok(format!(
+                "Moved the {reference} worktree to its head: {worktree}"
+            )),
+            Err(error) => Err(format!(
+                "Could not check out {reference} in a worktree: {error:#}"
+            )),
         };
-        let _ = tx.send(event);
+        let _ = tx.send(Event::MrWorktreeCheckedOut { worktree, result });
     });
 }
 

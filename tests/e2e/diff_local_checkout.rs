@@ -263,6 +263,50 @@ fn worktree_action_moves_an_existing_mr_worktree_to_the_head() {
 }
 
 #[test]
+fn worktree_action_starts_one_checkout_while_a_press_is_still_running() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let repo = sandbox.repo_dir.clone();
+    let (_base, head) = commit_pr(&repo);
+    write_config(&sandbox, "[keybindings.mrs]\nadd_worktree = \"W\"\n");
+    let worktree = worktree_beside(&repo, "repo-mr-2");
+    let lookup = "glab mr view 2 --output json -R test-owner/test-repo";
+    let mut session = TestSession::launch(
+        sandbox,
+        40,
+        140,
+        &[
+            ("TEST_GLAB_MR_HEAD_SHA", &head),
+            ("GIT_SSH_COMMAND", "false"),
+            ("TEST_GLAB_HANG_MATCH", "mr view 2 --output json"),
+        ],
+    );
+
+    session
+        .wait_for_screen_contains("Issues", 30000)
+        .expect("app should reach the Issues tab");
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains(MR_TITLE, 15000)
+        .expect("MRs tab should list the fixture MR");
+    let lookups_before = session.get_cli_calls().matches(lookup).count();
+    press_keys(&mut session, b"W");
+    session
+        .wait_for_cli_call(lookup, 5000)
+        .expect("the first press looks the head commit up");
+    press_keys(&mut session, b"W");
+    session
+        .wait_for_screen_contains("Already checking out MR !2 in", 5000)
+        .expect("the second press is refused while the first runs");
+
+    assert_eq!(
+        session.get_cli_calls().matches(lookup).count(),
+        lookups_before + 1,
+        "one head lookup for both presses"
+    );
+    assert!(!worktree.exists());
+}
+
+#[test]
 fn worktree_action_is_unbound_until_configured() {
     let sandbox = Sandbox::new(false).unwrap();
     let repo = sandbox.repo_dir.clone();

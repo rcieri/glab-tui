@@ -91,6 +91,7 @@ pub fn apply_poll(app: &mut App, reply: PollReply, fx: &mut Effects) {
                 }
             }
             app.pipeline_jobs.remove(&pipeline_id);
+            app.update_filter_selection();
             let notification = app.config.watch_notification;
             if notification.rings_bell() {
                 fx.ring_bell();
@@ -248,6 +249,18 @@ mod tests {
         assert_eq!(app.pipelines.items[0].status, "failed");
         assert!(!app.pipeline_jobs.contains_key(&7));
         assert!(!app.pipeline_watches.is_watched(7));
+    }
+
+    #[test]
+    fn a_watched_pipeline_leaving_the_status_filter_moves_the_highlight_onto_a_listed_row() {
+        let mut app = app_listing(vec![pipeline(8, "running"), pipeline(7, "running")]);
+        assert_eq!(app.cycle_pipeline_status_filter(), Some("RUNNING"));
+        app.pipelines.state.select(Some(1));
+
+        finish(&mut app, WatchNotification::Bell);
+
+        assert_eq!(app.filtered_pipelines().len(), 1);
+        assert_eq!(app.pipelines.state.selected(), Some(0));
     }
 
     #[test]

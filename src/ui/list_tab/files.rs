@@ -356,7 +356,7 @@ mod tests {
                         query: "",
                         is_checked: None,
                     },
-                    false,
+                    crate::ui::list_tab::Cursor::Hidden,
                 );
             })
             .expect("draw");

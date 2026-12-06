@@ -351,21 +351,21 @@ impl<C: ColumnDef> ListTab<C> {
     }
 
     pub fn render(&mut self, f: &mut Frame, area: Rect, table: TableContext<'_, C::Row>) {
-        self.render_with_cursor(f, area, table, true);
+        self.render_with_cursor(f, area, table, Cursor::Shown);
     }
 
-    /// `render`, drawing the cursor row like any other when `show_cursor` is
-    /// false: for a table that shares its tab with a focused one.
+    /// `render`, drawing the cursor row like any other with `Cursor::Hidden`:
+    /// for a table that shares its tab with a focused one.
     pub fn render_with_cursor(
         &mut self,
         f: &mut Frame,
         area: Rect,
         table: TableContext<'_, C::Row>,
-        show_cursor: bool,
+        cursor: Cursor,
     ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
-        let cursor_pos = self.cursor_pos.filter(|_| show_cursor);
+        let cursor_pos = self.cursor_pos.filter(|_| cursor == Cursor::Shown);
         let rows = self.view.iter().enumerate().map(|(pos, &idx)| {
             let is_highlighted = cursor_pos == Some(pos);
             let row_style = if is_highlighted {
@@ -427,6 +427,13 @@ impl<C: ColumnDef> ListTab<C> {
         self.table_state.select(cursor_pos);
         f.render_stateful_widget(widget, area, &mut self.table_state);
     }
+}
+
+/// Whether a table highlights its cursor row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Shown,
+    Hidden,
 }
 
 /// Everything a list-tab table needs from the frame being drawn.

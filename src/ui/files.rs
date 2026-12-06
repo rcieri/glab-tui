@@ -13,7 +13,7 @@ use ratatui::{
     widgets::{Block, Paragraph},
 };
 
-use super::list_tab::TableContext;
+use super::list_tab::{Cursor, TableContext};
 use super::render_ctx::RenderCtx;
 use super::tabs::{group_scope_unavailable, render_list_preview};
 use crate::app::{App, Tab};
@@ -160,7 +160,6 @@ fn render_secure_files(
         );
         return;
     }
-    let is_focused = app.files.focus == FilesSection::SecureFiles;
     app.files.secure_files.render_with_cursor(
         f,
         table_area,
@@ -173,7 +172,7 @@ fn render_secure_files(
             query: &app.search_query,
             is_checked: None,
         },
-        is_focused,
+        section_cursor(app, FilesSection::SecureFiles),
     );
 }
 
@@ -220,7 +219,6 @@ fn render_artifacts(
         render_note(f, ctx, text, failed, table_area);
         return;
     }
-    let is_focused = app.files.focus == FilesSection::Artifacts;
     app.files.artifacts.render_with_cursor(
         f,
         table_area,
@@ -233,8 +231,16 @@ fn render_artifacts(
             query: &app.search_query,
             is_checked: None,
         },
-        is_focused,
+        section_cursor(app, FilesSection::Artifacts),
     );
+}
+
+fn section_cursor(app: &App, section: FilesSection) -> Cursor {
+    if app.files.focus == section {
+        Cursor::Shown
+    } else {
+        Cursor::Hidden
+    }
 }
 
 /// A line in place of a table that has no rows: red when it is a failure.

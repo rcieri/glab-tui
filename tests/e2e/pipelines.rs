@@ -239,7 +239,7 @@ fn gitlab_pipelines_tab_opens_the_pipeline_page() {
         .expect("o opens the pipeline's page through the browser mock");
 }
 
-/// A watched pipeline is polled on its own, with `glab ci get`, and once it
+/// A watched pipeline is polled on its own, from the pipeline API, and once it
 /// stopped running its row, the header and the desktop notifier say how.
 #[test]
 fn a_watched_gitlab_pipeline_is_announced_once_it_stops_running() {
@@ -250,10 +250,7 @@ fn a_watched_gitlab_pipeline_is_announced_once_it_stops_running() {
 
     session.press_keys(b"w");
     session
-        .wait_for_cli_call(
-            "ci get --pipeline-id 12345 --output json -R test-owner/test-repo",
-            5000,
-        )
+        .wait_for_cli_call("api /projects/test-owner%2Ftest-repo/pipelines/12345", 5000)
         .expect("the watched pipeline is polled");
     session
         .wait_for_cli_call(

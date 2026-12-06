@@ -100,15 +100,15 @@ pub fn parse_group_projects(raw: &str) -> anyhow::Result<Vec<String>> {
         .collect())
 }
 
-/// The `status` of the pipeline `glab ci get --output json` prints beside
-/// its jobs and variables.
+/// The `status` of the pipeline `GET /projects/{id}/pipelines/{pipeline_id}`
+/// returns.
 fn parse_pipeline_status(raw: &str) -> Result<String> {
     #[derive(Deserialize)]
     struct PipelineStatus {
         status: String,
     }
     let pipeline: PipelineStatus =
-        serde_json::from_str(raw).context("parsing `glab ci get` output")?;
+        serde_json::from_str(raw).context("parsing the pipeline status")?;
     Ok(pipeline.status)
 }
 
@@ -2452,21 +2452,11 @@ impl CiOps for GlabBackend {
     }
 
     async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String> {
+        let encoded = Self::encode_path(project);
+        let endpoint = format!("/projects/{encoded}/pipelines/{pipeline_id}");
         let raw = self
             .cli
-            .run(
-                &[
-                    "ci",
-                    "get",
-                    "--pipeline-id",
-                    &pipeline_id.to_string(),
-                    "--output",
-                    "json",
-                    "-R",
-                    project,
-                ],
-                "Fetching Pipeline Status",
-            )
+            .raw_api(&endpoint, "GET", None, "Fetching Pipeline Status")
             .await?;
         parse_pipeline_status(&raw)
     }
@@ -3853,9 +3843,9 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_status_is_read_from_the_pipeline_beside_its_jobs() {
-        let raw = r#"{"id": 12345, "status": "running", "ref": "main",
-            "jobs": [{"id": 1, "status": "success"}], "variables": null}"#;
+    fn pipeline_status_is_read_from_the_pipeline() {
+        let raw = r#"{"id": 12345, "iid": 3, "project_id": 1, "status": "running",
+            "ref": "main", "sha": "abc123", "web_url": "https://gitlab.com/p/-/pipelines/12345"}"#;
         assert_eq!(parse_pipeline_status(raw).unwrap(), "running");
     }
 

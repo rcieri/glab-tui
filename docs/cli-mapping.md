@@ -15,7 +15,6 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Get MR diff | `glab mr diff <iid> -R <repo>` | N/A |
 | List MR notes | `glab mr note list <iid> --output json -R <repo>` (prints discussions `{id, notes: [...]}`, which `parse_mr_discussions` flattens into notes tagged with their discussion id) | glab fetches every page itself |
 | Current branch's pipeline (Jobs tab) | `glab ci list --output json -R <repo> --ref <branch> --per-page 1` and `glab mr list --output json -R <repo> --source-branch <branch> --per-page 1`, then `glab ci list … --ref refs/merge-requests/<iid>/head --per-page 1` when the branch has an open MR. Newest id wins | Single targeted calls, never a full MR or pipeline listing |
-| Watched pipeline status | `glab ci get --pipeline-id <id> --output json -R <repo>` | One call per poll |
 | List runners | `glab runner list --output json -R <repo> --per-page <N>` | Single call (then one GraphQL query fills tags, version, last contact and IP — see Runner details below) |
 | List releases | `glab release list --output json -R <repo> --per-page <N>` | Single call |
 | List milestones | `glab milestone list --output json --project <repo> --per-page <N>` | Single call (`milestone list` requires `--project`/`--group`, not `-R`) |
@@ -56,6 +55,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 |---|---|---|
 | List pipelines | `GET /projects/{}/pipelines?per_page=<api_per_page>&page=<P>`, up to `page_size/api_per_page` pages | None recorded: `glab ci list --output json` prints the same fields and takes `--page` / `--per-page` |
 | List pipeline jobs | `GET /projects/{}/pipelines/{}/jobs?per_page=<N>` (reads `failure_reason` and `commit`) | `glab ci view` is interactive TUI; `glab ci get` returns nested pipeline object with different structure |
+| Watched pipeline status | `GET /projects/{}/pipelines/{}` (reads `status`), one call per poll | None recorded: `glab ci get` also lists the pipeline's jobs, a second request per poll |
 | List a pipeline's failed jobs (`R`) | `GET /projects/{}/pipelines/{}/jobs?scope[]=failed&per_page=100&page=<P>` | Same as above. Returns the latest attempt of each failed job. Pages are read until a short one, all before the first retry, since a retried job leaves the listing |
 | Get job trace | `GET /projects/{}/jobs/{}/trace` (read up to `JOB_TRACE_MAX_BYTES`) | `glab ci trace` is interactive/streaming; we need programmatic text output |
 | Follow job trace (follow mode poll) | `GET /projects/{}/jobs/{}/trace?byte_offset=<N>&byte_limit=<≤500 KiB>` | Only the bytes after what is shown; a server that ignores the parameters is detected and polled with full (bounded) reads |

@@ -11,12 +11,13 @@ const ATTRIBUTE_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 
 /// Work that waits for time to pass: key sequence timeouts, debounced
 /// preview fetches, the followed job log and the periodic list refresh.
-pub(super) fn tick(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+pub(super) fn tick(app: &mut App, now: Instant, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    app.last_tick = now;
     app.expire_typed_keys();
     app.tick();
     dispatch_debounced_fetches(app, tx, fx);
     poll_followed_job_trace(app, tx, fx);
-    refresh_periodically(app, tx, fx);
+    refresh_periodically(app, now, tx, fx);
 }
 
 fn dispatch_debounced_fetches(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
@@ -32,7 +33,6 @@ fn dispatch_debounced_fetches(app: &mut App, tx: &UnboundedSender<Event>, fx: &m
     };
     fetch::dispatch_pending_related_mrs_fetch(fx, &client, app, tx);
     fetch::dispatch_pending_mr_related_issues_fetch(fx, &client, app, tx);
-    fetch::dispatch_state_query_refetch(fx, &client, app, tx);
     fetch::dispatch_inspected_pr_stack_fetch(fx, &client, app, tx);
     fetch::dispatch_inspected_todo_detail_fetch(fx, &client, app, tx);
     fetch::dispatch_highlighted_job_tail_fetch(fx, &client, app, tx);
@@ -72,25 +72,37 @@ fn poll_followed_job_trace(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut 
 }
 
 /// Refreshes a high-churn tab's list every minute, and the labels and
-/// members every five, while no form or picker is open. Switching tabs
-/// restarts both timers.
-fn refresh_periodically(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+/// members every five, while no form or picker is open. A tab whose last
+/// fetch failed is refetched instead once its backoff
+/// (`TabFetches::is_due`) passed, whether high-churn or not. Switching
+/// tabs restarts both timers.
+fn refresh_periodically(
+    app: &mut App,
+    now: Instant,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
     let shown_tab = app.shown_tab();
     if shown_tab != app.refresh_timer_tab {
         app.refresh_timer_tab = shown_tab;
-        app.last_list_refresh = Instant::now();
-        app.last_attr_refresh = Instant::now();
+        app.last_list_refresh = now;
+        app.last_attr_refresh = now;
         return;
     }
     let is_form_open =
         app.text_input().is_some() || app.edit_menu().is_some() || app.selector().is_some();
-    if app.last_list_refresh.elapsed() >= LIST_REFRESH_INTERVAL && shown_tab.is_high_churn() {
+    let elapsed = shown_tab.is_high_churn()
+        && now.saturating_duration_since(app.last_list_refresh) >= LIST_REFRESH_INTERVAL;
+    let is_list_refresh_due = app.tab_fetches.is_due(
+        shown_tab,
+        now,
+        crate::tab_fetches::Trigger::Timer { elapsed },
+    );
+    if is_list_refresh_due {
         if !is_form_open
-            && !app.loading_tabs.contains(&shown_tab)
+            && !app.tab_fetches.is_loading(shown_tab)
             && let Some(client) = app.gitlab_client.clone()
         {
-            app.start_loading_tab(shown_tab);
-            let tx = app.scoped_sender(tx.clone());
             fetch::spawn_refresh_shown_tab(
                 fx,
                 &client.muted(),
@@ -99,9 +111,11 @@ fn refresh_periodically(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
                 tx,
             );
         }
-        app.last_list_refresh = Instant::now();
+        app.last_list_refresh = now;
     }
-    if app.last_attr_refresh.elapsed() >= ATTRIBUTE_REFRESH_INTERVAL && !is_form_open {
+    if now.saturating_duration_since(app.last_attr_refresh) >= ATTRIBUTE_REFRESH_INTERVAL
+        && !is_form_open
+    {
         if let Some(client) = app.gitlab_client.clone() {
             fetch::spawn_fetch_repo_attributes(
                 fx,
@@ -110,6 +124,6 @@ fn refresh_periodically(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
                 app.scoped_sender(tx.clone()),
             );
         }
-        app.last_attr_refresh = Instant::now();
+        app.last_attr_refresh = now;
     }
 }

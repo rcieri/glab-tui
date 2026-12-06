@@ -128,7 +128,7 @@ pub(crate) fn render_tab_issues(
         return;
     }
     let icons = ctx.icons;
-    if app.issues.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.issues.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading issues...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -510,7 +510,7 @@ pub(crate) fn render_tab_merge_requests(
         return;
     }
     let icons = ctx.icons;
-    if app.mrs.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.mrs.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading {}...",
@@ -1293,7 +1293,7 @@ pub(crate) fn render_tab_pipelines(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.pipelines.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.pipelines.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(if is_github {
                 format!("\n\n {} Loading actions...", icons.label_loading)
@@ -1700,7 +1700,7 @@ pub(crate) fn render_tab_jobs(
     let header_style = ctx.header_style();
     let theme = &ctx.theme;
     let icons = ctx.icons;
-    if app.jobs.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.jobs.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading jobs...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -2101,7 +2101,7 @@ pub(crate) fn render_tab_runners(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.runners.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.runners.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading runners...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -2161,7 +2161,7 @@ pub(crate) fn render_tab_releases(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.releases.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.releases.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading releases...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -2218,7 +2218,7 @@ pub(crate) fn render_tab_todos(
         } else {
             "todos"
         };
-        if app.loading_tabs.contains(&app.active_tab) {
+        if app.tab_fetches.is_loading(app.active_tab) {
             f.render_widget(
                 Paragraph::new(format!(
                     "\n\n {} Loading {}...",
@@ -2475,7 +2475,7 @@ pub(crate) fn render_tab_milestones(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.milestones.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.milestones.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading milestones...",
@@ -2729,7 +2729,7 @@ pub(crate) fn render_tab_branches(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.branches.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.branches.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading branches...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -2777,7 +2777,7 @@ pub(crate) fn render_tab_environments(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.environments.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.environments.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading environments...",
@@ -3434,7 +3434,7 @@ mod tests {
             opened_pipeline: None,
         });
         app.active_tab = Tab::MergeRequests;
-        app.loading_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.start(Tab::MergeRequests);
 
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -3470,7 +3470,7 @@ mod tests {
             opened_pipeline: None,
         });
         app.active_tab = Tab::MergeRequests;
-        app.loading_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.start(Tab::MergeRequests);
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
 

@@ -10,17 +10,31 @@ use crate::effect::{Effect, Effects};
 use crate::event::Event;
 
 pub fn update(app: &mut App, event: Event) -> Vec<Effect> {
+    let event = match event {
+        Event::TabReply {
+            tab,
+            request,
+            reply,
+        } => {
+            if !app.tab_fetches.is_current(tab, request) {
+                return Vec::new();
+            }
+            *reply
+        }
+        event => event,
+    };
     let mut fx = Effects::default();
     let tx = app.tx.clone();
     let may_move_highlight = may_move_highlight(&event);
     match event {
-        Event::Tick => tick::tick(app, &tx, &mut fx),
+        Event::Tick(now) => tick::tick(app, now, &tx, &mut fx),
         Event::KeyPress(key_event) => keys::handle_key(app, &key_event, &tx, &mut fx),
         event => events::apply(app, event, &tx, &mut fx),
     }
     if may_move_highlight {
         crate::fetch::prefetch_highlighted(app, &tx, &mut fx);
     }
+    crate::fetch::dispatch_state_query_refetch(app, &tx, &mut fx);
     crate::fetch::fetch_missing_merge_methods(app, &tx, &mut fx);
     fx.into_vec()
 }
@@ -31,7 +45,7 @@ pub fn update(app: &mut App, event: Event) -> Vec<Effect> {
 fn may_move_highlight(event: &Event) -> bool {
     !matches!(
         event,
-        Event::Tick
+        Event::Tick(_)
             | Event::Resize(..)
             | Event::CommandStarted(_)
             | Event::Notice(_)
@@ -45,10 +59,10 @@ fn may_move_highlight(event: &Event) -> bool {
 mod tests {
     use super::*;
     use crate::app::{Tab, TextInput, TextInputAction};
-    use crate::domain::client::JobsSource;
     use crate::effect::{EditPurpose, ForegroundJob};
     use crate::event::CommandOutcome;
     use crate::keybinding::KeyPress;
+    use crate::tab_fetches::minutes;
     use crate::ui::list_tab::ListNavigation;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -474,7 +488,7 @@ mod tests {
         );
 
         assert_eq!(spawned(&effects), 0);
-        assert!(!app.loading_tabs.contains(&Tab::Issues));
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
     }
 
     #[test]
@@ -487,7 +501,7 @@ mod tests {
         );
 
         assert_eq!(spawned(&effects), 2);
-        assert!(app.loading_tabs.contains(&Tab::Issues));
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
     #[test]
@@ -718,7 +732,7 @@ mod tests {
         ];
         app.pipelines.state.select(Some(0));
 
-        let effects = update(&mut app, Event::Tick);
+        let effects = update(&mut app, Event::Tick(std::time::Instant::now()));
 
         assert_eq!(spawned(&effects), 0);
         assert!(app.fetching_pipelines.is_empty());
@@ -916,7 +930,7 @@ mod tests {
 
         let effects = update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(app.scope, group);
-        assert!(app.loading_tabs.contains(&app.active_tab));
+        assert!(app.tab_fetches.is_loading(app.active_tab));
         assert_eq!(spawned(&effects), 1, "the group's client is built again");
     }
 
@@ -990,10 +1004,7 @@ mod tests {
     fn a_refresh_of_the_shown_pipeline_keeps_the_selected_job_and_its_log() {
         let mut app = jobs_tab_showing_pipeline_7();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 7, jobs(&[69, 70, 71])),
-        );
+        update(&mut app, Event::JobsTabFetched(7, jobs(&[69, 70, 71])));
 
         assert_eq!(app.selected_job().map(|job| job.id), Some(71));
         assert!(app.job_trace.is_some());
@@ -1013,10 +1024,7 @@ mod tests {
         let mut finished = job(71);
         finished.status = "success".to_string();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 7, vec![job(70), finished]),
-        );
+        update(&mut app, Event::JobsTabFetched(7, vec![job(70), finished]));
 
         app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
@@ -1028,10 +1036,7 @@ mod tests {
     fn a_refresh_that_no_longer_lists_the_selected_job_closes_its_log() {
         let mut app = jobs_tab_showing_pipeline_7();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 7, jobs(&[70])),
-        );
+        update(&mut app, Event::JobsTabFetched(7, jobs(&[70])));
 
         app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
@@ -1044,10 +1049,7 @@ mod tests {
         let mut retry = job(72);
         retry.name = "job-71".to_string();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 7, vec![job(70), retry]),
-        );
+        update(&mut app, Event::JobsTabFetched(7, vec![job(70), retry]));
 
         assert_eq!(app.selected_job().map(|job| job.id), Some(72));
         assert!(app.job_trace.is_none());
@@ -1057,10 +1059,7 @@ mod tests {
     fn a_new_branch_pipeline_replaces_the_shown_one() {
         let mut app = jobs_tab_showing_pipeline_7();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 8, jobs(&[80, 81])),
-        );
+        update(&mut app, Event::JobsTabFetched(8, jobs(&[80, 81])));
 
         assert_eq!(app.active_pipeline_id, Some(8));
         app.sync_list_views();
@@ -1080,11 +1079,7 @@ mod tests {
 
         update(
             &mut app,
-            Event::JobsTabFetched(
-                JobsSource::Branch,
-                8,
-                vec![job(80), failed(81), failed(82), job(83)],
-            ),
+            Event::JobsTabFetched(8, vec![job(80), failed(81), failed(82), job(83)]),
         );
 
         app.sync_list_views();
@@ -1095,10 +1090,7 @@ mod tests {
     fn a_pipeline_without_failures_opens_on_its_first_job() {
         let mut app = jobs_tab_showing_pipeline_7();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 8, jobs(&[80, 81])),
-        );
+        update(&mut app, Event::JobsTabFetched(8, jobs(&[80, 81])));
 
         app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(80));
@@ -1110,7 +1102,7 @@ mod tests {
 
         update(
             &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 7, vec![failed(70), job(71)]),
+            Event::JobsTabFetched(7, vec![failed(70), job(71)]),
         );
 
         app.sync_list_views();
@@ -1125,7 +1117,7 @@ mod tests {
         app.open_pipeline_in_jobs_tab(7);
         update(
             &mut app,
-            Event::JobsTabFetched(JobsSource::Opened(7), 7, vec![job(70), failed(71)]),
+            Event::JobsTabFetched(7, vec![job(70), failed(71)]),
         );
         app.sync_list_views();
 
@@ -1139,10 +1131,7 @@ mod tests {
         app.sync_list_views();
         app.jobs.toggle_all_groups();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 8, jobs(&[80, 81])),
-        );
+        update(&mut app, Event::JobsTabFetched(8, jobs(&[80, 81])));
 
         app.sync_list_views();
         let listed: Vec<u64> = (0..2)
@@ -1178,44 +1167,6 @@ mod tests {
         assert_eq!(app.fetching_job_tail, None);
     }
 
-    /// A pipeline opened from the Pipelines tab stays on the Jobs tab across
-    /// a refresh and across a branch reply sent before it was opened.
-    #[test]
-    fn a_pipeline_opened_from_the_pipelines_tab_stays_open_across_refreshes() {
-        let mut app = app_with_client();
-        app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
-            serde_json::from_str(
-                r#"{"id": 7, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
-            )
-            .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
-
-        update(
-            &mut app,
-            Event::PipelineOpened {
-                pipeline_id: 7,
-                opening: crate::handlers::tabs::PipelineOpening::Descend,
-                result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
-            },
-        );
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 3, jobs(&[30])),
-        );
-
-        let opened = app
-            .gitlab_client
-            .as_ref()
-            .and_then(|client| client.opened_pipeline.as_ref())
-            .map(|pipeline| pipeline.id);
-        assert_eq!(opened, Some(7));
-        assert_eq!(app.active_pipeline_id, Some(7));
-        app.sync_list_views();
-        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
-    }
-
     #[test]
     fn a_pipeline_picked_on_the_jobs_tab_replaces_the_opened_one() {
         let mut app = jobs_tab_showing_pipeline_7();
@@ -1226,6 +1177,11 @@ mod tests {
                 parents: Vec::new(),
             }));
         }
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let refresh = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the refresh is a request");
         app.open_selector(crate::app::Selector {
             title: " Select Pipeline ".to_string(),
             all_items: vec!["#9 — main".to_string()],
@@ -1243,9 +1199,17 @@ mod tests {
         });
 
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let pick = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the pick is a request");
         update(
             &mut app,
-            Event::JobsTabFetched(JobsSource::Opened(9), 9, jobs(&[90])),
+            reply(Tab::Jobs, refresh, Event::JobsTabFetched(7, jobs(&[72]))),
+        );
+        update(
+            &mut app,
+            reply(Tab::Jobs, pick, Event::JobsTabFetched(9, jobs(&[90]))),
         );
 
         let opened = app
@@ -1277,7 +1241,6 @@ mod tests {
         update(
             &mut app,
             Event::JobsTabFetched(
-                JobsSource::Branch,
                 7,
                 vec![
                     in_stage(70, "deploy", "staging"),
@@ -1329,7 +1292,7 @@ mod tests {
     fn esc_back_to_the_pipelines_tab_ends_the_opened_pipeline() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
-        app.complete_loading_tab(Tab::Jobs, "Success");
+        app.tab_fetches.succeed(Tab::Jobs);
         app.job_trace = None;
         app.detail_visible = false;
         app.details_zoomed = false;
@@ -1339,52 +1302,56 @@ mod tests {
         assert_eq!(app.active_tab, Tab::Pipelines);
         assert_eq!(opened_pipeline_id(&app), None);
         assert!(
-            !app.refreshed_tabs.contains(&Tab::Jobs),
+            !app.tab_fetches.is_refreshed(Tab::Jobs),
             "the jobs still listed belong to the pipeline that was open"
         );
     }
 
     /// The Jobs tab showing opened pipeline 7, left with `Esc` while a
-    /// refresh of it is in flight.
-    fn pipeline_7_closed_while_its_refresh_runs() -> App {
+    /// refresh of it is in flight. Returns the refresh's request.
+    fn pipeline_7_closed_while_its_refresh_runs() -> (App, crate::tab_fetches::RequestId) {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
-        app.complete_loading_tab(Tab::Jobs, "Success");
-        app.start_loading_tab(Tab::Jobs);
+        app.tab_fetches.succeed(Tab::Jobs);
         app.job_trace = None;
         app.detail_visible = false;
         app.details_zoomed = false;
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let refresh = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the refresh is a request");
         update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
-        app
+        (app, refresh)
     }
 
     #[test]
     fn a_reply_for_a_pipeline_closed_meanwhile_changes_nothing() {
-        let mut app = pipeline_7_closed_while_its_refresh_runs();
+        let (mut app, refresh) = pipeline_7_closed_while_its_refresh_runs();
 
         update(
             &mut app,
-            Event::JobsTabFetched(JobsSource::Opened(7), 7, jobs(&[72])),
+            reply(Tab::Jobs, refresh, Event::JobsTabFetched(7, jobs(&[72]))),
         );
 
         assert!(
-            !app.loaded_tabs.contains(&Tab::Jobs),
+            !app.tab_fetches.is_loaded(Tab::Jobs),
             "the next visit fetches the branch pipeline"
         );
-        assert!(!app.refreshed_tabs.contains(&Tab::Jobs));
+        assert!(!app.tab_fetches.is_refreshed(Tab::Jobs));
         let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);
     }
 
     #[test]
     fn returning_to_the_jobs_tab_after_esc_fetches_the_branch_pipeline() {
-        let mut app = pipeline_7_closed_while_its_refresh_runs();
-        assert!(!app.loading_tabs.contains(&Tab::Jobs));
+        let (mut app, _) = pipeline_7_closed_while_its_refresh_runs();
+        assert!(!app.tab_fetches.is_loading(Tab::Jobs));
 
         app.active_tab = Tab::Jobs;
         let effects = update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
 
-        assert!(app.loading_tabs.contains(&Tab::Jobs));
+        assert!(app.tab_fetches.is_loading(Tab::Jobs));
         assert!(
             effects
                 .iter()
@@ -1400,35 +1367,35 @@ mod tests {
 
         update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
 
-        assert!(!app.loading_tabs.contains(&Tab::Branches));
+        assert!(!app.tab_fetches.is_loading(Tab::Branches));
     }
 
     #[test]
     fn a_branch_reply_dropped_after_opening_a_pipeline_leaves_the_tab_refreshable() {
-        let mut app = app_with_client();
-        app.start_loading_tab(Tab::Jobs);
-        app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
-            serde_json::from_str(
-                r#"{"id": 7, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
-            )
-            .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        let (mut app, branch) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let opening = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("opening the pipeline is a request");
         update(
             &mut app,
-            Event::PipelineOpened {
-                pipeline_id: 7,
-                opening: crate::handlers::tabs::PipelineOpening::Descend,
-                result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
-            },
+            reply(
+                Tab::Jobs,
+                opening,
+                Event::PipelineOpened {
+                    pipeline_id: 7,
+                    opening: crate::handlers::tabs::PipelineOpening::Descend,
+                    result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
+                },
+            ),
         );
 
         update(
             &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 3, jobs(&[30])),
+            reply(Tab::Jobs, branch, Event::JobsTabFetched(3, jobs(&[30]))),
         );
-        assert!(!app.loading_tabs.contains(&Tab::Jobs));
+        assert!(!app.tab_fetches.is_loading(Tab::Jobs));
         let effects = update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
 
         assert!(
@@ -1571,10 +1538,7 @@ mod tests {
         let mut retry = job(72);
         retry.name = "job-71".to_string();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 7, vec![job(70), retry]),
-        );
+        update(&mut app, Event::JobsTabFetched(7, vec![job(70), retry]));
 
         assert!(app.job_trace.is_none());
         assert!(!app.job_trace_follow, "the next log opens unfollowed");
@@ -1584,10 +1548,7 @@ mod tests {
     fn a_new_branch_pipeline_ends_follow_mode_of_the_replaced_log() {
         let mut app = jobs_tab_following_job_71();
 
-        update(
-            &mut app,
-            Event::JobsTabFetched(JobsSource::Branch, 8, jobs(&[80, 81])),
-        );
+        update(&mut app, Event::JobsTabFetched(8, jobs(&[80, 81])));
 
         assert!(app.job_trace.is_none());
         assert!(!app.job_trace_follow, "the next log opens unfollowed");
@@ -1631,8 +1592,988 @@ mod tests {
         app
     }
 
+    #[test]
+    fn a_dashboard_card_counts_rows_a_later_failed_refresh_kept() {
+        let mut app = dashboard_with_failing_issues();
+        update(&mut app, Event::IssueFetched(1, Ok(Box::new(issue(1)))));
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Issues, "HTTP 502".to_string()),
+        );
+
+        assert_eq!(app.tab_fetches.failure_reason(Tab::Issues), None);
+        assert_eq!(
+            app.tab_fetches.stale(Tab::Issues),
+            Some(crate::app::StaleData::RefreshFailed)
+        );
+    }
+
     fn toast_text(app: &App) -> Option<&str> {
         app.toast_notice().map(|notice| notice.text())
+    }
+
+    fn issue(iid: u64) -> crate::domain::issues::Issue {
+        serde_json::from_value(serde_json::json!({
+            "iid": iid,
+            "title": format!("Issue {iid}"),
+            "state": "opened",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "author": {"username": "alice"},
+        }))
+        .expect("issue fixture")
+    }
+
+    fn reply(tab: Tab, request: crate::tab_fetches::RequestId, event: Event) -> Event {
+        Event::TabReply {
+            tab,
+            request,
+            reply: Box::new(event),
+        }
+    }
+
+    /// The Issues tab with a refresh in flight, superseded by the refetch
+    /// that follows a mutation. Returns both requests, oldest first.
+    fn issues_refresh_superseded_by_a_refetch() -> (
+        App,
+        crate::tab_fetches::RequestId,
+        crate::tab_fetches::RequestId,
+    ) {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Issues;
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let refresh = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the refresh is a request");
+        update(
+            &mut app,
+            Event::CommandCompleted(Tab::Issues, Ok(CommandOutcome::Mutated)),
+        );
+        let refetch = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the refetch is a request");
+        assert_ne!(refresh, refetch);
+        (app, refresh, refetch)
+    }
+
+    #[test]
+    fn issues_listed_for_a_superseded_request_are_dropped() {
+        let (mut app, refresh, refetch) = issues_refresh_superseded_by_a_refetch();
+        let listed = app.requested_state_queries().issues;
+
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                refresh,
+                Event::IssuesFetched(listed, vec![issue(1)]),
+            ),
+        );
+
+        assert!(app.issues.items.is_empty());
+        assert!(app.project_cache.data.issues.is_empty());
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+        assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
+
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                refetch,
+                Event::IssuesFetched(listed, vec![issue(2)]),
+            ),
+        );
+
+        let shown: Vec<u64> = app.issues.items.iter().map(|issue| issue.iid).collect();
+        assert_eq!(shown, vec![2]);
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn a_superseded_issues_request_that_fails_reports_nothing() {
+        let (mut app, refresh, _) = issues_refresh_superseded_by_a_refetch();
+
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                refresh,
+                Event::FetchFailed(Tab::Issues, "HTTP 502".to_string()),
+            ),
+        );
+
+        assert_eq!(toast_text(&app), None);
+        assert_eq!(app.tab_fetches.failure_reason(Tab::Issues), None);
+        assert_eq!(app.tab_fetches.stale(Tab::Issues), None);
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn a_list_fetched_with_the_old_page_size_is_dropped_and_read_again_on_the_next_visit() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::MergeRequests;
+        let prefetch = app.start_tab_fetch(Tab::Issues, app.tx.clone()).request();
+        let listed = app.requested_state_queries().issues;
+        app.open_configure();
+        if let Some(configure) = app.configure_mut() {
+            configure.editing_page_size = true;
+        }
+        app.page_size_input = "200".to_string();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                prefetch,
+                Event::IssuesFetched(listed, vec![issue(1)]),
+            ),
+        );
+
+        assert!(app.issues.items.is_empty());
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
+        assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
+        assert!(app.tab_fetches.is_due(
+            Tab::Issues,
+            app.last_tick,
+            crate::tab_fetches::Trigger::Unrefreshed
+        ));
+        assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
+    }
+
+    /// Refreshes the shown Issues tab with F5 and fails the refresh.
+    fn fail_issues_refresh(app: &mut App) {
+        update(app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let refresh = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the refresh is a request");
+        update(
+            app,
+            reply(
+                Tab::Issues,
+                refresh,
+                Event::FetchFailed(Tab::Issues, "HTTP 502".to_string()),
+            ),
+        );
+    }
+
+    /// The Issues tab showing one cached issue, whose F5 refresh failed at
+    /// the returned time.
+    fn issues_tab_whose_refresh_failed_over_cached_rows() -> (App, std::time::Instant) {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Issues;
+        app.issues.items = vec![issue(1)];
+        app.mark_cached_tabs_restored();
+        let base = std::time::Instant::now();
+        update(&mut app, Event::Tick(base));
+        fail_issues_refresh(&mut app);
+        (app, base)
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_cached_rows_stale_and_the_tab_unrefreshed() {
+        let (app, _) = issues_tab_whose_refresh_failed_over_cached_rows();
+
+        assert_eq!(app.issues.items.len(), 1);
+        assert_eq!(
+            app.tab_fetches.stale(Tab::Issues),
+            Some(crate::app::StaleData::RefreshFailed)
+        );
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
+        assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
+        assert_eq!(toast_text(&app), None);
+    }
+
+    #[test]
+    fn entering_a_failed_tab_retries_only_once_its_backoff_passed() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+        let next_tab = press(KeyCode::Char('l'), KeyModifiers::NONE);
+        let prev_tab = press(KeyCode::Char('h'), KeyModifiers::NONE);
+
+        update(&mut app, Event::Tick(base + minutes(1) / 2));
+        update(&mut app, next_tab.clone());
+        update(&mut app, prev_tab.clone());
+        assert_eq!(app.active_tab, Tab::Issues);
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), failed);
+
+        update(&mut app, next_tab);
+        update(&mut app, Event::Tick(base + minutes(1)));
+        update(&mut app, prev_tab);
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+    }
+
+    #[test]
+    fn the_tick_leaves_the_retry_that_entering_a_failed_tab_started() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        update(&mut app, press(KeyCode::Char('l'), KeyModifiers::NONE));
+        update(&mut app, Event::Tick(base + minutes(1)));
+        update(&mut app, press(KeyCode::Char('h'), KeyModifiers::NONE));
+        let retry = app.tab_fetches.current_request(Tab::Issues);
+
+        update(&mut app, Event::Tick(base + minutes(1)));
+        update(
+            &mut app,
+            Event::Tick(base + minutes(1) + std::time::Duration::from_millis(250)),
+        );
+
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), retry);
+    }
+
+    #[test]
+    fn entering_a_failed_tab_after_a_page_size_change_refetches_it_at_once() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+        update(&mut app, press(KeyCode::Char('l'), KeyModifiers::NONE));
+        app.open_text_input(TextInput::new(
+            " Page Size ",
+            "50".to_string(),
+            TextInputAction::EditPageSize,
+        ));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        update(&mut app, Event::Tick(base + minutes(1) / 2));
+        update(&mut app, press(KeyCode::Char('h'), KeyModifiers::NONE));
+
+        assert_eq!(app.active_tab, Tab::Issues);
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+    }
+
+    #[test]
+    fn the_tick_retries_a_failed_tab_once_its_backoff_passed() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+
+        update(&mut app, Event::Tick(base + minutes(1) / 2));
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), failed);
+
+        update(&mut app, Event::Tick(base + minutes(1)));
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn a_second_failure_in_a_row_doubles_the_wait() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        update(&mut app, Event::Tick(base + minutes(1)));
+        let retry = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the tick retried");
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                retry,
+                Event::FetchFailed(Tab::Issues, "HTTP 502".to_string()),
+            ),
+        );
+
+        update(&mut app, Event::Tick(base + minutes(2)));
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), Some(retry));
+
+        update(&mut app, Event::Tick(base + minutes(3)));
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), Some(retry));
+    }
+
+    #[test]
+    fn f5_retries_a_failed_tab_at_once() {
+        let (mut app, _) = issues_tab_whose_refresh_failed_over_cached_rows();
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn a_success_resets_the_backoff() {
+        let (mut app, base) = issues_tab_whose_refresh_failed_over_cached_rows();
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let refresh = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the refresh is a request");
+        let listed = app.requested_state_queries().issues;
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                refresh,
+                Event::IssuesFetched(listed, vec![issue(1)]),
+            ),
+        );
+        fail_issues_refresh(&mut app);
+        let failed = app.tab_fetches.current_request(Tab::Issues);
+
+        update(&mut app, Event::Tick(base + minutes(1)));
+
+        assert_ne!(app.tab_fetches.current_request(Tab::Issues), failed);
+    }
+
+    #[test]
+    fn the_dashboard_refetches_a_failed_source_only_once_its_backoff_passed() {
+        let mut app = dashboard_with_failing_issues();
+        let failed_at = app.last_tick;
+        let missing = crate::dashboard::DashboardRefresh::Missing;
+        assert!(
+            !app.dashboard_fetch_plan(missing)
+                .sources
+                .contains(&Tab::Issues)
+        );
+
+        update(&mut app, Event::Tick(failed_at + minutes(1)));
+
+        assert!(
+            app.dashboard_fetch_plan(missing)
+                .sources
+                .contains(&Tab::Issues)
+        );
+        assert!(
+            app.dashboard_fetch_plan(crate::dashboard::DashboardRefresh::Full)
+                .sources
+                .contains(&Tab::Issues)
+        );
+    }
+
+    #[test]
+    fn only_the_newest_jobs_request_is_applied() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        update(
+            &mut app,
+            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+        );
+        let first = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the first refetch is a request");
+        update(
+            &mut app,
+            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+        );
+        let second = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the second refetch is a request");
+
+        update(
+            &mut app,
+            reply(Tab::Jobs, first, Event::JobsTabFetched(7, jobs(&[99]))),
+        );
+        let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
+        assert_eq!(shown, vec![70, 71]);
+
+        update(
+            &mut app,
+            reply(Tab::Jobs, second, Event::JobsTabFetched(7, jobs(&[72]))),
+        );
+        let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
+        assert_eq!(shown, vec![72]);
+    }
+
+    #[test]
+    fn the_refresh_after_a_mutation_supersedes_one_the_tick_started_during_it() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.refresh_timer_tab = Tab::Pipelines;
+        let base = std::time::Instant::now();
+        update(&mut app, Event::Tick(base + minutes(10)));
+        let periodic = app
+            .tab_fetches
+            .current_request(Tab::Pipelines)
+            .expect("the tick began a refresh");
+
+        update(&mut app, Event::RefreshAfterMutation(Tab::Pipelines));
+
+        let after_mutation = app.tab_fetches.current_request(Tab::Pipelines);
+        assert!(after_mutation.is_some());
+        assert_ne!(after_mutation, Some(periodic));
+    }
+
+    /// The Pipelines tab listing pipeline 7, highlighted, while a fetch of
+    /// the Jobs tab's branch pipeline runs. Returns that fetch's request.
+    fn pipelines_tab_while_a_branch_jobs_fetch_runs() -> (App, crate::tab_fetches::RequestId) {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipelines.items = vec![pipeline(7, "running")];
+        app.pipelines.state.select(Some(0));
+        app.start_loading_tab(Tab::Jobs);
+        let branch = app.tab_sender(Tab::Jobs, app.tx.clone()).request();
+        (app, branch)
+    }
+
+    #[test]
+    fn opening_a_pipeline_supersedes_the_branch_jobs_fetch_in_flight() {
+        let (mut app, branch) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let opening = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("opening the pipeline is a request");
+        assert_ne!(opening, branch);
+
+        update(
+            &mut app,
+            reply(
+                Tab::Jobs,
+                opening,
+                Event::PipelineOpened {
+                    pipeline_id: 7,
+                    opening: crate::handlers::tabs::PipelineOpening::Descend,
+                    result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
+                },
+            ),
+        );
+        update(
+            &mut app,
+            reply(Tab::Jobs, branch, Event::JobsTabFetched(3, jobs(&[30]))),
+        );
+
+        assert_eq!(opened_pipeline_id(&app), Some(7));
+        assert_eq!(app.active_pipeline_id, Some(7));
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+    }
+
+    #[test]
+    fn a_mutation_refetch_of_jobs_leaves_a_pipeline_opening_in_flight_alone() {
+        for refetch in [
+            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+            Event::RefreshAfterMutation(Tab::Jobs),
+        ] {
+            let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+            update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+            let opening = app
+                .tab_fetches
+                .current_request(Tab::Jobs)
+                .expect("opening the pipeline is a request");
+
+            update(&mut app, refetch.clone());
+            update(
+                &mut app,
+                reply(
+                    Tab::Jobs,
+                    opening,
+                    Event::PipelineOpened {
+                        pipeline_id: 7,
+                        opening: crate::handlers::tabs::PipelineOpening::Descend,
+                        result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
+                    },
+                ),
+            );
+
+            assert_eq!(opened_pipeline_id(&app), Some(7));
+            app.sync_list_views();
+            assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+
+            update(&mut app, refetch);
+            assert_ne!(
+                app.tab_fetches.current_request(Tab::Jobs),
+                Some(opening),
+                "a mutation refetch after the opening landed begins a request"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mutation_refetch_of_jobs_skipped_for_an_opening_begins_once_its_reply_is_applied() {
+        let replies = || {
+            [
+                Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
+                Err("Failed to fetch jobs".to_string()),
+            ]
+        };
+        for refetch in [
+            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+            Event::RefreshAfterMutation(Tab::Jobs),
+        ] {
+            for result in replies() {
+                let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+                update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+                let opening = app
+                    .tab_fetches
+                    .current_request(Tab::Jobs)
+                    .expect("opening the pipeline is a request");
+
+                update(&mut app, refetch.clone());
+                assert_eq!(app.tab_fetches.current_request(Tab::Jobs), Some(opening));
+                update(
+                    &mut app,
+                    reply(
+                        Tab::Jobs,
+                        opening,
+                        Event::PipelineOpened {
+                            pipeline_id: 7,
+                            opening: crate::handlers::tabs::PipelineOpening::Descend,
+                            result,
+                        },
+                    ),
+                );
+
+                let after = app.tab_fetches.current_request(Tab::Jobs);
+                assert!(after.is_some(), "the skipped refetch begins a Jobs request");
+                assert_ne!(after, Some(opening));
+                assert!(app.opening_pipeline.is_none());
+            }
+        }
+    }
+
+    /// A Jobs refetch that a pipeline opening supersedes begins again once
+    /// the opening's reply is applied, so the Jobs tab does not keep the rows
+    /// read before the mutation.
+    #[test]
+    fn a_jobs_refetch_superseded_by_a_pipeline_opening_begins_again() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.tab_fetches.complete(Tab::Jobs);
+        update(
+            &mut app,
+            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+        );
+        let refetch = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the mutation refetches Jobs");
+        app.active_tab = Tab::Pipelines;
+        app.pipelines.items = vec![pipeline(9, "running")];
+        app.pipelines.state.select(Some(0));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            app.opening_pipeline
+                .as_ref()
+                .is_some_and(|opening| opening.superseded_jobs_fetch)
+        );
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let opening = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("opening the pipeline again is a request");
+        assert!(
+            app.opening_pipeline
+                .as_ref()
+                .is_some_and(|waiting| waiting.request == opening && waiting.superseded_jobs_fetch),
+            "an opening carries the superseded fetch of the opening it replaces"
+        );
+
+        update(
+            &mut app,
+            reply(
+                Tab::Jobs,
+                refetch,
+                Event::JobsTabFetched(7, jobs(&[70, 72])),
+            ),
+        );
+        update(
+            &mut app,
+            reply(
+                Tab::Jobs,
+                opening,
+                Event::PipelineOpened {
+                    pipeline_id: 9,
+                    opening: crate::handlers::tabs::PipelineOpening::Descend,
+                    result: Err("boom".to_string()),
+                },
+            ),
+        );
+        let again = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the superseded refetch begins again");
+        assert_ne!(again, opening);
+        update(
+            &mut app,
+            reply(Tab::Jobs, again, Event::JobsTabFetched(7, jobs(&[70, 72]))),
+        );
+
+        let ids: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
+        assert_eq!(ids, vec![70, 72]);
+    }
+
+    #[test]
+    fn a_page_size_change_begins_a_pipeline_opening_in_flight_again() {
+        let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let old = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("opening the pipeline is a request");
+        update(
+            &mut app,
+            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+        );
+
+        app.open_configure();
+        if let Some(configure) = app.configure_mut() {
+            configure.editing_page_size = true;
+        }
+        app.page_size_input = "200".to_string();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        let restarted = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the opening begins again");
+        assert_ne!(restarted, old);
+        assert_eq!(
+            app.opening_pipeline.as_ref().map(|opening| opening.request),
+            Some(restarted)
+        );
+        assert!(
+            app.opening_pipeline
+                .as_ref()
+                .is_some_and(|opening| opening.refetch_jobs)
+        );
+        assert!(
+            app.opening_pipeline
+                .as_ref()
+                .is_some_and(|opening| opening.superseded_jobs_fetch),
+            "the restarted opening keeps the branch fetch it superseded"
+        );
+        let opened = || Event::PipelineOpened {
+            pipeline_id: 7,
+            opening: crate::handlers::tabs::PipelineOpening::Descend,
+            result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
+        };
+
+        update(&mut app, reply(Tab::Jobs, old, opened()));
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        assert!(app.opening_pipeline.is_some());
+
+        update(&mut app, reply(Tab::Jobs, restarted, opened()));
+        assert_eq!(opened_pipeline_id(&app), Some(7));
+        assert_eq!(app.active_tab, Tab::Jobs);
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+    }
+
+    #[test]
+    fn a_deleted_issue_is_refetched_once() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Issues;
+        app.issues.items = vec![issue(1), issue(2)];
+        let refetch = update(
+            &mut app,
+            Event::CommandCompleted(Tab::Issues, Ok(CommandOutcome::Mutated)),
+        );
+        let request = app.tab_fetches.current_request(Tab::Issues);
+
+        let deleted = update(&mut app, Event::IssueDeleted);
+
+        assert_eq!(spawned(&refetch), 1);
+        assert_eq!(spawned(&deleted), 0);
+        assert_eq!(app.tab_fetches.current_request(Tab::Issues), request);
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+        assert!(app.issues.items.is_empty());
+    }
+
+    #[test]
+    fn a_deleted_mr_is_refetched_once() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::MergeRequests;
+        let refetch = update(
+            &mut app,
+            Event::CommandCompleted(Tab::MergeRequests, Ok(CommandOutcome::Mutated)),
+        );
+        let request = app.tab_fetches.current_request(Tab::MergeRequests);
+
+        let deleted = update(&mut app, Event::MrDeleted);
+
+        assert_eq!(spawned(&refetch), 1);
+        assert_eq!(spawned(&deleted), 0);
+        assert_eq!(app.tab_fetches.current_request(Tab::MergeRequests), request);
+        assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
+    }
+
+    #[test]
+    fn a_new_page_size_supersedes_the_fetch_of_the_shown_tab_in_flight() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Issues;
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let in_flight = app.tab_fetches.current_request(Tab::Issues);
+        app.open_configure();
+        if let Some(configure) = app.configure_mut() {
+            configure.editing_page_size = true;
+        }
+        app.page_size_input = "200".to_string();
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(app.page_size, 200);
+        let current = app.tab_fetches.current_request(Tab::Issues);
+        assert!(current.is_some());
+        assert_ne!(current, in_flight);
+    }
+
+    #[test]
+    fn todos_listed_before_toggling_read_ones_are_dropped() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Todos;
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let unread_only = app
+            .tab_fetches
+            .current_request(Tab::Todos)
+            .expect("the refresh is a request");
+
+        update(&mut app, press(KeyCode::Char('r'), KeyModifiers::NONE));
+        assert!(app.shows_read_todos());
+        let with_read = app
+            .tab_fetches
+            .current_request(Tab::Todos)
+            .expect("the toggle refetches");
+        update(
+            &mut app,
+            reply(
+                Tab::Todos,
+                unread_only,
+                Event::TodosFetched {
+                    notifications: Vec::new(),
+                },
+            ),
+        );
+
+        assert!(app.tab_fetches.is_loading(Tab::Todos));
+        assert!(!app.tab_fetches.is_refreshed(Tab::Todos));
+
+        update(
+            &mut app,
+            reply(
+                Tab::Todos,
+                with_read,
+                Event::TodosFetched {
+                    notifications: Vec::new(),
+                },
+            ),
+        );
+
+        assert!(app.tab_fetches.is_refreshed(Tab::Todos));
+    }
+
+    #[test]
+    fn issues_listed_for_a_narrower_state_filter_are_dropped_once_it_widens() {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.scope = crate::scope::Scope::Repository("org/repo".to_string());
+        app.active_tab = Tab::Issues;
+        app.set_column_filter(
+            Tab::Issues,
+            "State",
+            std::collections::HashSet::from(["CLOSED".to_string()]),
+        );
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let closed_only = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the refresh is a request");
+        app.open_selector(crate::app::Selector {
+            title: "Filter by State".to_string(),
+            all_items: vec!["CLOSED".to_string(), "OPEN".to_string()],
+            selected_items: Default::default(),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: crate::app::SelectorPurpose::ColumnFilter {
+                tab: Tab::Issues,
+                column: "State".to_string(),
+            },
+            multi_select: true,
+            state: ratatui::widgets::ListState::default(),
+            request: None,
+        });
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.state_filter_query(Tab::Issues),
+            crate::domain::state_query::StateQuery::All
+        );
+        let every_state = app
+            .tab_fetches
+            .current_request(Tab::Issues)
+            .expect("the widened filter refetches");
+        assert_ne!(every_state, closed_only);
+        update(
+            &mut app,
+            reply(
+                Tab::Issues,
+                closed_only,
+                Event::IssuesFetched(
+                    crate::domain::state_query::StateQuery::Closed,
+                    vec![issue(1)],
+                ),
+            ),
+        );
+
+        assert!(app.issues.items.is_empty());
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn mrs_listed_for_a_narrower_state_filter_are_dropped_once_it_widens() {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.scope = crate::scope::Scope::Repository("org/repo".to_string());
+        app.active_tab = Tab::MergeRequests;
+        app.set_column_filter(
+            Tab::MergeRequests,
+            "State",
+            std::collections::HashSet::from(["CLOSED".to_string()]),
+        );
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let closed_only = app
+            .tab_fetches
+            .current_request(Tab::MergeRequests)
+            .expect("the refresh is a request");
+        app.open_selector(crate::app::Selector {
+            title: "Filter by State".to_string(),
+            all_items: vec!["CLOSED".to_string(), "OPEN".to_string()],
+            selected_items: Default::default(),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: crate::app::SelectorPurpose::ColumnFilter {
+                tab: Tab::MergeRequests,
+                column: "State".to_string(),
+            },
+            multi_select: true,
+            state: ratatui::widgets::ListState::default(),
+            request: None,
+        });
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.state_filter_query(Tab::MergeRequests),
+            crate::domain::state_query::StateQuery::All
+        );
+        let every_state = app
+            .tab_fetches
+            .current_request(Tab::MergeRequests)
+            .expect("the widened filter refetches");
+        assert_ne!(every_state, closed_only);
+        update(
+            &mut app,
+            reply(
+                Tab::MergeRequests,
+                closed_only,
+                Event::MrsFetched(
+                    crate::domain::state_query::StateQuery::Closed,
+                    vec![merge_request(1)],
+                ),
+            ),
+        );
+
+        assert!(app.mrs.items.is_empty());
+        assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
+    }
+
+    fn merge_request(iid: u64) -> crate::domain::mr::MergeRequest {
+        serde_json::from_value(serde_json::json!({
+            "iid": iid,
+            "title": format!("MR {iid}"),
+            "state": "closed",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "author": {"username": "alice"},
+            "target_branch": "main",
+            "source_branch": "feature",
+            "draft": false,
+        }))
+        .expect("merge request fixture")
+    }
+
+    #[test]
+    fn the_tick_starts_no_refresh_while_one_runs() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let in_flight = app.tab_fetches.current_request(Tab::Pipelines);
+        assert!(in_flight.is_some());
+        app.refresh_timer_tab = Tab::Pipelines;
+        let base = std::time::Instant::now();
+
+        let effects = update(&mut app, Event::Tick(base + minutes(2)));
+
+        assert_eq!(spawned(&effects), 0);
+        assert_eq!(app.tab_fetches.current_request(Tab::Pipelines), in_flight);
+    }
+
+    #[test]
+    fn the_prefetcher_skips_a_tab_whose_fetch_runs() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Issues;
+        app.start_loading_tab(Tab::MergeRequests);
+        let in_flight = app.tab_sender(Tab::MergeRequests, app.tx.clone()).request();
+        let client = app.gitlab_client.clone().expect("a client");
+        let tx = app.tx.clone();
+
+        crate::fetch::spawn_refresh_all_tabs(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx,
+        );
+
+        assert_eq!(
+            app.tab_fetches.current_request(Tab::MergeRequests),
+            Some(in_flight)
+        );
+        assert!(app.tab_fetches.current_request(Tab::Pipelines).is_some());
+    }
+
+    #[test]
+    fn a_failed_refresh_of_a_pipeline_closed_meanwhile_leaves_the_jobs_tab_unloaded() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.open_pipeline_in_jobs_tab(7);
+        app.tab_fetches.succeed(Tab::Jobs);
+        app.job_trace = None;
+        app.detail_visible = false;
+        app.details_zoomed = false;
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        let refresh = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("the refresh is a request");
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        update(
+            &mut app,
+            reply(
+                Tab::Jobs,
+                refresh,
+                Event::FetchFailed(Tab::Jobs, "Failed to fetch jobs for pipeline 7".to_string()),
+            ),
+        );
+
+        assert!(
+            !app.tab_fetches.is_loaded(Tab::Jobs),
+            "the next visit fetches the branch pipeline"
+        );
+        assert!(!app.tab_fetches.is_refreshed(Tab::Jobs));
+        assert_eq!(toast_text(&app), None);
     }
 
     #[test]
@@ -1657,13 +2598,12 @@ mod tests {
         let mut app = dashboard_with_failing_issues();
         let client = app.gitlab_client.clone().expect("a client");
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let tx = app.scoped_sender(tx);
         crate::fetch::spawn_refresh_dashboard(
             &mut crate::effect::Effects::default(),
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Full,
-            tx,
+            &tx,
         );
 
         update(

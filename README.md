@@ -99,6 +99,11 @@ Tab navigation across Issues, Merge Requests, Pipelines, Runners, and Releases w
 
 ![Overview](assets/demo-overview.gif)
 
+### Dashboard
+One screen for what needs attention across PRs/MRs, Issues, Contributors, Pipelines, Milestones, and Releases — drill into queues, cycle contributor activity windows, and rescope to any contributor.
+
+![Dashboard](assets/demo-dashboard.gif)
+
 ### Code Review & Diff View
 Review MR/PR diffs in unified or side-by-side view, navigate files, mark files as reviewed, and leave comments.
 

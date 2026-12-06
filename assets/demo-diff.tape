@@ -7,7 +7,7 @@ Set Width 1920
 Set Height 1200
 Set Framerate 10
 
-Type "glab-tui"
+Type "glab-tui -t issues"
 Enter
 Sleep 3s
 

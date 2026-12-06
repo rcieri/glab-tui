@@ -3633,6 +3633,8 @@ pub enum ModalKind {
 #[derive(Debug, Clone, Default)]
 pub struct ConfigureOverlay {
     pub focused_row: usize,
+    /// The settings list's scroll offset, kept across draws and clamped by each one.
+    pub state: ListState,
     pub save_menu_open: bool,
     pub save_menu_selection: Option<SaveMenu>,
     pub editing_page_size: bool,
@@ -4446,7 +4448,7 @@ pub struct NavFrame {
 }
 
 /// Why a tab shows rows that may be out of date. Kept per tab in
-/// `App::stale_tabs` until that tab's own fetch succeeds.
+/// `TabFetches::stale` until that tab's own fetch succeeds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaleData {
     /// Loaded from the offline cache; the tab's refresh has not landed yet.
@@ -4527,6 +4529,25 @@ fn drop_unviewed_marks(
         }
     }
     true
+}
+
+/// A pipeline opening in flight on the Jobs tab, what it opens, and whether
+/// a refetch of Jobs waits for its reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpeningPipeline {
+    /// The Jobs request that fetches what lies below the pipeline.
+    pub request: crate::tab_fetches::RequestId,
+    pub pipeline_id: u64,
+    /// The project the pipeline belongs to.
+    pub project: String,
+    pub opening: crate::handlers::tabs::PipelineOpening,
+    /// A mutation refetch of the Jobs tab begins once the opening's reply is
+    /// applied, in the `PipelineOpened` arm of `events::apply`.
+    pub refetch_jobs: bool,
+    /// This opening, or an opening it replaced, superseded a Jobs fetch in
+    /// flight, which begins again once the opening's reply is applied unless
+    /// that reply puts the pipeline's jobs on the Jobs tab.
+    pub superseded_jobs_fetch: bool,
 }
 
 pub struct App {
@@ -4638,11 +4659,7 @@ pub struct App {
     /// PR open in the inspector and when it got there. Its stack is fetched
     /// only once it has stayed selected for the debounce window.
     pub pr_stack_candidate: Option<((String, u64), std::time::Instant)>,
-    pub loading_tabs: std::collections::HashSet<Tab>,
-    pub loaded_tabs: std::collections::HashSet<Tab>,
-    /// Why the last fetch of a tab with no rows failed, until its next fetch
-    /// completes. The Dashboard shows it instead of counting an empty list.
-    pub fetch_failures: std::collections::HashMap<Tab, String>,
+    pub tab_fetches: crate::tab_fetches::TabFetches,
     /// The server state queries in effect when `take_state_query_refetches`
     /// last ran; `None` until it first runs for the current scope.
     pub observed_state_queries: Option<StateQueries>,
@@ -4701,6 +4718,9 @@ pub struct App {
     /// `max`, so it resolves the flag in the same frame and clears it.
     pub detail_scroll_to_bottom: bool,
     pub job_trace_loading: bool,
+    /// The pipeline opening in flight on the Jobs tab, until its reply is
+    /// applied. See `waits_for_pipeline_opening`.
+    pub opening_pipeline: Option<OpeningPipeline>,
     /// Job whose trace opens in the editor once its in-flight fetch lands.
     pub pending_job_trace_editor: Option<u64>,
     /// Deployment whose job log opens in the editor once its in-flight fetch
@@ -4737,9 +4757,7 @@ pub struct App {
 
     pub diff_loading: bool,
     pub todos: StatefulTable<crate::domain::notifications::Notification>,
-    pub stale_tabs: std::collections::HashMap<Tab, StaleData>,
     clipboard: Box<dyn ClipboardWriter>,
-    pub refreshed_tabs: std::collections::HashSet<Tab>,
     /// Where background tasks report. `App::default()` holds a sender whose
     /// receiver is already gone, so whatever is sent before the event loop
     /// installs its own is dropped.
@@ -4804,6 +4822,9 @@ pub struct App {
     pub last_list_refresh: std::time::Instant,
     /// The tab `last_list_refresh` times. Switching tabs restarts the timer.
     pub refresh_timer_tab: Tab,
+    /// The time the latest `Event::Tick` carried. Code outside the tick
+    /// that needs the time, such as a fetch failure's backoff, reads it here.
+    pub last_tick: std::time::Instant,
     /// (project path, iid) of the milestone whose deletion is in flight.
     pub pending_delete_milestone: Option<(String, u64)>,
     /// (project path, tag) of the release whose deletion is in flight.
@@ -4874,9 +4895,7 @@ impl App {
             merge_methods: HashMap::new(),
             fetching_merge_methods: HashSet::new(),
             pr_stack_candidate: None,
-            loading_tabs: std::collections::HashSet::new(),
-            loaded_tabs: std::collections::HashSet::new(),
-            fetch_failures: std::collections::HashMap::new(),
+            tab_fetches: crate::tab_fetches::TabFetches::default(),
             observed_state_queries: None,
             switch_repo_paths: std::collections::HashMap::new(),
             switch_repo_groups: std::collections::HashSet::new(),
@@ -4901,6 +4920,7 @@ impl App {
             column_order: std::collections::HashMap::new(),
             detail_scroll_to_bottom: false,
             job_trace_loading: false,
+            opening_pipeline: None,
             pending_job_trace_editor: None,
             pending_deployment_log: None,
             pending_job_trace_failure: None,
@@ -4922,9 +4942,7 @@ impl App {
             last_fetched_mr_iid: None,
             diff_loading: false,
             todos: StatefulTable::with_items(vec![]),
-            stale_tabs: std::collections::HashMap::new(),
             clipboard: Box::new(SystemClipboard::default()),
-            refreshed_tabs: std::collections::HashSet::new(),
             tx: tokio::sync::mpsc::unbounded_channel().0,
             enabled_columns: {
                 let mut ec = std::collections::HashMap::new();
@@ -4973,6 +4991,7 @@ impl App {
             last_attr_refresh: std::time::Instant::now(),
             last_list_refresh: std::time::Instant::now(),
             refresh_timer_tab: Tab::default(),
+            last_tick: std::time::Instant::now(),
             pending_delete_milestone: None,
             pending_delete_release: None,
         }
@@ -5377,6 +5396,29 @@ impl App {
         crate::event::ScopedSender::new(tx, self.scope_generation)
     }
 
+    /// Begins a new request for `tab`'s list and returns the sender its
+    /// fetch reports on. The request replaces the one in flight, whose
+    /// replies `update` then drops.
+    pub fn tab_sender(
+        &mut self,
+        tab: Tab,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::event::Event>,
+    ) -> crate::event::TabSender {
+        let request = self.tab_fetches.begin(tab);
+        crate::event::TabSender::new(self.scoped_sender(tx), tab, request)
+    }
+
+    /// Marks `tab` loading and begins a new request for its list, returning
+    /// the sender its fetch reports on.
+    pub fn start_tab_fetch(
+        &mut self,
+        tab: Tab,
+        tx: tokio::sync::mpsc::UnboundedSender<crate::event::Event>,
+    ) -> crate::event::TabSender {
+        self.start_loading_tab(tab);
+        self.tab_sender(tab, tx)
+    }
+
     pub fn reset_on_scope_change(&mut self) {
         self.scope_generation = self.scope_generation.next();
         self.fetching_merge_methods.clear();
@@ -5390,7 +5432,6 @@ impl App {
         }
         self.modal_stack.clear();
         self.clear_info_notices();
-        self.stale_tabs.clear();
         self.search_query.clear();
         self.column_filters.clear();
         self.selected_issues.clear();
@@ -5402,10 +5443,8 @@ impl App {
         self.todo_detail_candidate = None;
         self.select_mode = false;
         self.select_anchor = None;
-        self.loaded_tabs.clear();
-        self.fetch_failures.clear();
-        self.loading_tabs.clear();
-        self.refreshed_tabs.clear();
+        self.tab_fetches.reset();
+        self.opening_pipeline = None;
         self.observed_state_queries = None;
         let person = self.configured_dashboard_person();
         if self.dashboard.queue_table.is_some() {
@@ -5797,15 +5836,46 @@ impl App {
         }
     }
 
+    /// Whether a refetch of `tab` after a mutation waits for the pipeline
+    /// opening in flight: `tab` is Jobs and the opening's request is the
+    /// Jobs tab's current one, so a Jobs request begun since, `forget` and
+    /// `reset` end the wait too. A refetch begun now would supersede the
+    /// opening and drop its reply, and the opening may have read the server
+    /// before the mutation landed, so the refetch begins after that reply
+    /// (`OpeningPipeline::refetch_jobs`).
+    pub fn waits_for_pipeline_opening(&self, tab: Tab) -> bool {
+        tab == Tab::Jobs
+            && self
+                .opening_pipeline
+                .as_ref()
+                .is_some_and(|opening| self.tab_fetches.is_current(Tab::Jobs, opening.request))
+    }
+
+    /// Sets the page size of the app, its config and its client, and
+    /// invalidates every tab, which drops the replies of the fetches in
+    /// flight. Returns the pipeline opening in flight: its listing reads the
+    /// page size, so the caller begins it again.
+    pub fn change_page_size(&mut self, size: usize) -> Option<OpeningPipeline> {
+        self.page_size = size;
+        self.config.page_size = size;
+        if let Some(client) = self.gitlab_client.as_mut() {
+            client.page_size = size;
+        }
+        let opening = self
+            .opening_pipeline
+            .take()
+            .filter(|opening| self.tab_fetches.is_current(Tab::Jobs, opening.request));
+        self.tab_fetches.invalidate_refreshed();
+        opening
+    }
+
     /// Puts the Jobs tab back on the checked-out branch's pipeline, fetched
     /// when the tab is next shown.
     pub fn close_opened_pipeline(&mut self) {
         if let Some(client) = self.gitlab_client.as_mut() {
             client.opened_pipeline = None;
         }
-        self.loading_tabs.remove(&Tab::Jobs);
-        self.loaded_tabs.remove(&Tab::Jobs);
-        self.refreshed_tabs.remove(&Tab::Jobs);
+        self.tab_fetches.forget(Tab::Jobs);
     }
 
     pub fn project_path_for_milestone(&self, iid: u64) -> String {
@@ -6436,7 +6506,7 @@ impl App {
     }
 
     /// Single entry point for non-error feedback in the header bar. Stale
-    /// data has its own badge (`stale_tabs`), so a notice never hides it.
+    /// data has its own badge (`TabFetches::stale`), so a notice never hides it.
     pub fn show_notice(&mut self, text: impl Into<String>) {
         self.push_notice(crate::notice::Notice::info(text));
     }
@@ -6987,15 +7057,8 @@ impl App {
             .as_ref()
             .is_some_and(|client| !tab.is_listable_with(client.capabilities(&self.scope)));
         if !client_cannot_list {
-            self.loading_tabs.insert(tab);
+            self.tab_fetches.start(tab);
         }
-    }
-
-    pub fn complete_loading_tab(&mut self, tab: Tab, _status: &str) {
-        self.loading_tabs.remove(&tab);
-        self.loaded_tabs.insert(tab);
-        self.refreshed_tabs.insert(tab);
-        self.fetch_failures.remove(&tab);
     }
 
     /// Whether a list tab has rows on screen. Jobs, which belong to one
@@ -7015,12 +7078,48 @@ impl App {
         }
     }
 
-    /// Flags every tab just filled from the offline cache as stale until its
-    /// own fetch succeeds.
-    pub fn mark_cached_tabs_stale(&mut self) {
+    /// Fills every list, the label and member choices and the label colors
+    /// from `cache`, the offline cache of `self.scope`, and marks each tab
+    /// it filled restored. Issues and MRs/PRs listed for fewer states than
+    /// the State filter shows stay empty.
+    pub fn restore_cache(&mut self, cache: crate::utils::cache::ProjectCache) {
+        self.project_cache = cache.clone();
+        let data = cache.data;
+        self.restore_cached_issues(data.issues, data.issues_state_query);
+        self.restore_cached_mrs(data.mrs, data.mrs_state_query);
+        // `workflow` is #[serde(skip)]: cached rows arrive with it unset.
+        crate::fetch::derive_workflow(&mut self.mrs.items);
+        crate::fetch::sync_linked_references(&mut self.issues.items, &mut self.mrs.items);
+        self.pipelines.items = data.pipelines;
+        self.runners.set_items(data.runners);
+        self.releases.set_items(data.releases);
+        self.todos.items = data.todos;
+        self.milestones.items = data.milestones;
+        self.pipeline_jobs = data.pipeline_jobs;
+        self.branches.set_items(data.branches);
+        self.environments.set_items(data.environments);
+        self.milestone_issues_cache = data.milestone_issues;
+        self.rebuild_milestone_progress_cache();
+        self.cached_labels = data.labels;
+        if self.config.fetch_label_colors {
+            self.label_colors = data
+                .label_colors
+                .iter()
+                .filter_map(|(name, hex)| {
+                    crate::config::parse_color(hex).map(|color| (name.clone(), color))
+                })
+                .collect();
+        }
+        self.cached_members = data.members;
+        self.mark_cached_tabs_restored();
+    }
+
+    /// Marks every tab holding rows as restored from the offline cache:
+    /// loaded, and stale until its own fetch succeeds.
+    pub(crate) fn mark_cached_tabs_restored(&mut self) {
         for tab in Tab::ALL {
             if self.has_rows(tab) {
-                self.stale_tabs.insert(tab, StaleData::FromCache);
+                self.tab_fetches.restore_from_cache(tab);
             }
         }
     }
@@ -7247,7 +7346,7 @@ impl App {
         ]
         .into_iter()
         .filter(|(tab, before, now)| {
-            before != now && (self.loaded_tabs.contains(tab) || self.loading_tabs.contains(tab))
+            before != now && (self.tab_fetches.is_loaded(*tab) || self.tab_fetches.is_loading(*tab))
         })
         .map(|(tab, ..)| tab)
         .collect()
@@ -17367,8 +17466,8 @@ index 123456..789012 100644
     #[test]
     fn changing_the_state_filter_refetches_a_loaded_tab_once() {
         let mut app = github_repo_app();
-        app.loaded_tabs.insert(Tab::Issues);
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::Issues);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         filter_state(&mut app, Tab::Issues, &["OPEN"]);
         assert_eq!(app.take_state_query_refetches(), Vec::<Tab>::new());
 
@@ -17897,7 +17996,7 @@ index 123456..789012 100644
     #[test]
     fn a_state_filter_change_refetches_a_tab_still_loading_but_not_an_unvisited_one() {
         let mut app = github_repo_app();
-        app.loading_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.start(Tab::MergeRequests);
         app.take_state_query_refetches();
 
         filter_state(&mut app, Tab::Issues, &["OPEN"]);
@@ -17906,9 +18005,25 @@ index 123456..789012 100644
     }
 
     #[test]
+    fn cached_rows_mark_their_tab_loaded_and_stale() {
+        let mut app = App::default();
+        app.issues.items = vec![issue_with_no_milestone("opened")];
+
+        app.mark_cached_tabs_restored();
+
+        assert!(app.tab_fetches.is_loaded(Tab::Issues));
+        assert_eq!(
+            app.tab_fetches.stale(Tab::Issues),
+            Some(StaleData::FromCache)
+        );
+        assert!(!app.tab_fetches.is_loaded(Tab::Branches));
+        assert_eq!(app.tab_fetches.stale(Tab::Branches), None);
+    }
+
+    #[test]
     fn changing_the_state_filter_on_gitlab_never_refetches() {
         let mut app = app_on(false, crate::scope::Scope::Repository("g/r".to_string()));
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         app.take_state_query_refetches();
 
         filter_state(&mut app, Tab::MergeRequests, &["MERGED"]);
@@ -17918,11 +18033,11 @@ index 123456..789012 100644
     #[test]
     fn a_scope_change_lets_its_first_fetch_use_the_current_filter_without_a_refetch() {
         let mut app = github_repo_app();
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         app.take_state_query_refetches();
 
         app.reset_on_scope_change();
-        app.loaded_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.restore_from_cache(Tab::MergeRequests);
         filter_state(&mut app, Tab::MergeRequests, &["OPEN"]);
         assert_eq!(app.take_state_query_refetches(), Vec::<Tab>::new());
     }

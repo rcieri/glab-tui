@@ -81,7 +81,6 @@ fn editor_program_name(editor: &str) -> String {
     stem.to_ascii_lowercase()
 }
 
-/// What follows `editor` on its command line to open `file_path` at `line`.
 fn editor_arguments(editor: &str, file_path: &Path, line: Option<u32>) -> Vec<OsString> {
     let Some(line) = line else {
         return vec![file_path.into()];

@@ -889,6 +889,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::MrWorktreeCheckedOut { worktree, result } => {
             app.checking_out_worktrees.remove(&worktree);
+            app.clear_info_notices();
             match result {
                 Ok(notice) => app.show_notice(notice),
                 Err(err) => app.show_cli_error(err),

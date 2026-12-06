@@ -372,6 +372,11 @@ fn worktree_action_refuses_a_directory_that_is_no_worktree_of_the_checkout() {
             15000,
         )
         .expect("the directory is refused with a toast");
+    let screen = session.emulator.get_text();
+    assert!(
+        !screen.contains("Checking out MR !2 in"),
+        "the progress notice is taken down with the failure:\n{screen}"
+    );
 
     let entries: Vec<_> = std::fs::read_dir(&directory)
         .unwrap()

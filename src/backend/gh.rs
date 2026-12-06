@@ -3,14 +3,15 @@ use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::logged_command::LoggedCommand;
 use super::{
-    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    Backend, Capabilities, CiOps, DeploymentOps, FileOps, IssueOps, MilestoneOps, MrOps,
+    MrStateMap, NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::{Invocation, Program};
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
+use crate::domain::files::{Artifact, ArtifactListing, ArtifactPipeline, SecureFile};
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
@@ -33,6 +34,9 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
+
+/// GitHub caps `per_page` at 100.
+const GITHUB_MAX_PER_PAGE: usize = 100;
 
 #[derive(Deserialize)]
 struct GhRepo {
@@ -3727,6 +3731,119 @@ impl CiOps for GhBackend {
 }
 
 #[async_trait]
+impl FileOps for GhBackend {
+    async fn list_secure_files(
+        &self,
+        _project: &str,
+        _page_size: usize,
+    ) -> Result<Vec<SecureFile>> {
+        anyhow::bail!("GitHub has no secure files")
+    }
+
+    async fn download_secure_file(&self, _project: &str, _file: &SecureFile) -> Result<()> {
+        anyhow::bail!("GitHub has no secure files")
+    }
+
+    async fn list_pipeline_artifacts(
+        &self,
+        project: &str,
+        pipeline_id: u64,
+        page_size: usize,
+    ) -> Result<ArtifactListing> {
+        #[derive(Deserialize)]
+        struct GhArtifacts {
+            artifacts: Vec<GhArtifact>,
+        }
+        #[derive(Deserialize)]
+        struct GhArtifact {
+            id: u64,
+            name: String,
+            #[serde(default)]
+            size_in_bytes: u64,
+            #[serde(default)]
+            expired: bool,
+            #[serde(default)]
+            expires_at: Option<String>,
+            #[serde(default)]
+            created_at: Option<String>,
+            #[serde(default)]
+            workflow_run: Option<GhArtifactRun>,
+        }
+        #[derive(Deserialize)]
+        struct GhArtifactRun {
+            #[serde(default)]
+            head_branch: Option<String>,
+        }
+        let per_page = page_size.clamp(1, GITHUB_MAX_PER_PAGE);
+        let endpoint =
+            format!("/repos/{project}/actions/runs/{pipeline_id}/artifacts?per_page={per_page}");
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Artifacts")
+            .await?;
+        let listed: GhArtifacts = serde_json::from_str(&raw)?;
+        let ref_name = listed.artifacts.iter().find_map(|artifact| {
+            artifact
+                .workflow_run
+                .as_ref()
+                .and_then(|run| run.head_branch.clone())
+        });
+        let created_at = listed
+            .artifacts
+            .iter()
+            .filter_map(|artifact| artifact.created_at.clone())
+            .min();
+        let artifacts = listed
+            .artifacts
+            .into_iter()
+            .map(|artifact| Artifact {
+                id: artifact.id,
+                job_name: String::new(),
+                name: artifact.name,
+                size_bytes: artifact.size_in_bytes,
+                expires_at: artifact.expires_at,
+                is_expired: artifact.expired,
+            })
+            .collect();
+        Ok(ArtifactListing {
+            ref_name,
+            created_at,
+            artifacts,
+        })
+    }
+
+    async fn download_pipeline_artifact(
+        &self,
+        project: &str,
+        pipeline: &ArtifactPipeline,
+        artifact: &Artifact,
+    ) -> Result<()> {
+        let run_id = pipeline.id.to_string();
+        // gh finds the artifact by name in the run, then downloads and unpacks
+        // its zip, which a raw API read would leave to glab-tui.
+        self.cli
+            .run(
+                &[
+                    "run",
+                    "download",
+                    &run_id,
+                    "-R",
+                    project,
+                    "-n",
+                    &artifact.name,
+                ],
+                "Downloading Artifact",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn keep_artifact(&self, _project: &str, _artifact: &Artifact) -> Result<()> {
+        anyhow::bail!("GitHub deletes artifacts when their retention ends and cannot keep them")
+    }
+}
+
+#[async_trait]
 impl RunnerOps for GhBackend {
     async fn list_runners(&self, scope: &Scope, page_size: usize) -> Result<Vec<Runner>> {
         let project = match scope {
@@ -4699,7 +4816,12 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 /// GitHub's runner API cannot pause, resume or rename a runner anywhere.
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
-        Scope::Repository(_) => Capabilities::all() - Capabilities::MANAGE_RUNNERS,
+        Scope::Repository(_) => {
+            Capabilities::all()
+                - Capabilities::MANAGE_RUNNERS
+                - Capabilities::SECURE_FILES
+                - Capabilities::KEEP_ARTIFACTS
+        }
         Scope::Group(_) => Capabilities::LIST_PIPELINES,
     }
 }

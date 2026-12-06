@@ -30,7 +30,7 @@ fn settle_detail_scroll(app: &mut App, max: u16) {
 
 /// Draw `doc` read-only in a list tab's preview pane, or a placeholder when
 /// no row is selected.
-fn render_list_preview(
+pub(super) fn render_list_preview(
     f: &mut Frame,
     ctx: &RenderCtx<'_>,
     app: &mut App,
@@ -86,7 +86,7 @@ fn col_w(content_width: u16, base: u16) -> Constraint {
 /// The list and preview placeholders for a repository-only tab opened in
 /// group scope. Names the configured switch-repo key, since that is how the
 /// user gets out.
-fn group_scope_unavailable<'a>(
+pub(super) fn group_scope_unavailable<'a>(
     app: &App,
     theme: &crate::config::Theme,
     icons: &crate::config::Icons,

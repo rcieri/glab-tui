@@ -149,6 +149,24 @@ pub enum Event {
     MrDeleted,
     BranchesFetched(Vec<crate::domain::branches::Branch>),
     EnvironmentsFetched(Vec<crate::domain::deployments::Environment>),
+    /// The Files tab's tables. `secure_files` is `None` when the fetch did not
+    /// ask for them: the host has none, or only the pipeline changed.
+    FilesFetched {
+        secure_files: Option<Result<Vec<crate::domain::files::SecureFile>, String>>,
+        artifacts: Result<crate::domain::files::PipelineArtifacts, String>,
+    },
+    /// The download of the Files tab's row `target`, named `name`, ended.
+    FileDownloadFinished {
+        target: crate::domain::files::DownloadTarget,
+        name: String,
+        result: Result<(), String>,
+    },
+    /// Whether the GitLab artifact `id`, named `name`, is kept past its expiry.
+    ArtifactKept {
+        id: u64,
+        name: String,
+        result: Result<(), String>,
+    },
     /// The lists a Dashboard refresh fetched have all reported through their
     /// own events.
     DashboardRefreshed,

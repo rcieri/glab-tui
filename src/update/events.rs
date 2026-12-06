@@ -478,6 +478,18 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .set_environments(app.environments.items());
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        Event::FilesFetched {
+            secure_files,
+            artifacts,
+        } => handlers::files::apply_fetched(app, secure_files, artifacts),
+        Event::FileDownloadFinished {
+            target,
+            name,
+            result,
+        } => handlers::files::apply_download_finished(app, target, &name, result, tx, fx),
+        Event::ArtifactKept { id, name, result } => {
+            handlers::files::apply_artifact_kept(app, id, &name, result)
+        }
         Event::DashboardRefreshed => {
             app.tab_fetches.complete(app::Tab::Dashboard);
         }

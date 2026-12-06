@@ -515,6 +515,19 @@ pub fn handle_key(
                         }
                     }
 
+                    app::SelectorPurpose::ArtifactPipeline => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = selector
+                            .selected_items
+                            .iter()
+                            .next()
+                            .or_else(|| filtered_items.get(selector.cursor_idx))
+                            .and_then(|choice| handlers::files::pipeline_choice_id(choice));
+                        if let Some(pipeline_id) = picked {
+                            handlers::files::pick_pipeline(app, pipeline_id, tx, fx);
+                        }
+                    }
+
                     app::SelectorPurpose::CommentChoice { mr_iid } => {
                         let filtered_items = selector.get_filtered_items();
                         let mut selected_val = selector.selected_items.iter().next().cloned();

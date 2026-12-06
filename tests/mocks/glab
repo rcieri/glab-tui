@@ -182,6 +182,12 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/bridges"* ]]; then
         # Must precede /pipelines: a bridges URL contains it.
         cat "$FIXTURES_DIR/bridges.json"
+    elif [[ "$*" == *"/artifacts/keep"* ]]; then
+        # Must precede /jobs: a keep URL contains it.
+        echo '{"id": 54321}'
+    elif [[ "$*" == *"/jobs/"*"/artifacts"* ]]; then
+        # Must precede /jobs: the job's archive, which glab-tui saves itself.
+        echo "mock artifact archive"
     elif [[ "$*" == *"/trace"* ]]; then
         # Must precede /jobs: a trace URL contains it.
         if [[ -n "$TEST_GLAB_TRACE_FILE" ]]; then
@@ -254,6 +260,18 @@ elif [[ "$*" == *"ci list"* ]]; then
     cat "$FIXTURES_DIR/pipelines.json"
 elif [[ "$*" == "todo list"* ]]; then
     cat "$FIXTURES_DIR/todos.json"
+elif [[ "$*" == "securefile list"* ]]; then
+    cat "$FIXTURES_DIR/secure_files.json"
+elif [[ "$*" == "securefile download "* ]]; then
+    # Saves the file where --path says, in the directory glab-tui runs in.
+    while [[ $# -gt 0 ]]; do
+        [[ "$1" == "--path" ]] && path="$2"
+        shift
+    done
+    echo "mock secure file" > "$path"
+elif [[ "$*" == "job artifact "* ]]; then
+    # The job's artifacts, saved under the job name (the last argument).
+    echo "mock artifact" > "artifact-of-${@: -1}.txt"
 elif [[ "$*" == *"mr list"* && "$*" == *"--source-branch"* ]]; then
     cat "$FIXTURES_DIR/mrs.json"
 elif [[ "$*" == *"mr list"* ]]; then

@@ -7588,7 +7588,8 @@ impl App {
             .filter_presets
             .for_tab(tab)
             .iter()
-            .map(|preset| preset.name.as_str());
+            .map(|preset| preset.name.as_str())
+            .filter(|name| !FilterPresets::is_reserved_name(name));
         let selector = Selector::filter_presets(title, tab, names);
         self.open_selector(selector);
     }
@@ -7639,11 +7640,13 @@ impl App {
     /// Saves the active view of `tab` as the preset `name`, replacing one of
     /// the same name, and writes the tab's presets to the config file.
     pub fn save_filter_preset(&mut self, tab: Tab, name: &str) {
-        let name = name.trim();
-        if name.is_empty() {
-            self.show_error("A filter preset needs a name".to_string());
-            return;
-        }
+        let name = match FilterPresets::check_name(name) {
+            Ok(name) => name,
+            Err(problem) => {
+                self.show_error(problem);
+                return;
+            }
+        };
         let preset = self.current_filter_preset(tab, name.to_string());
         let upsert = self.config.filter_presets.upsert(tab, preset);
         match self.config.filter_presets.save(tab) {

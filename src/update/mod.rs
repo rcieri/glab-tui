@@ -2777,6 +2777,43 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_name_starting_like_the_pickers_own_rows_is_refused_and_not_listed() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.config.filter_presets.upsert(
+            Tab::Issues,
+            crate::config::FilterPreset {
+                name: crate::app::SAVE_FILTER_PRESET_ITEM.to_string(),
+                ..Default::default()
+            },
+        );
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        assert_eq!(
+            app.selector().map(|s| s.all_items.clone()),
+            Some(vec![crate::app::SAVE_FILTER_PRESET_ITEM.to_string()])
+        );
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        type_text(&mut app, "+ Create \"x\"");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some(
+                "Filter preset \"+ Create \"x\"\" starts with \"+\", which the picker keeps for \
+                 its own rows"
+            )
+        );
+        assert_eq!(
+            crate::config::Config::load()
+                .filter_presets
+                .for_tab(Tab::Issues),
+            []
+        );
+    }
+
+    #[test]
     fn the_filter_preset_key_on_a_tab_without_filters_opens_nothing() {
         let mut app = App::default();
         app.active_tab = Tab::Terminal;

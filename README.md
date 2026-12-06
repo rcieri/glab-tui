@@ -381,8 +381,9 @@ search_previous = "Ctrl+p"
 # writes the tab's whole list back to the file it came from (the global file
 # when no file sets it) and leaves the rest of that file, comments included,
 # as written. A preset's search applies to every tab, since the
-# search bar is shared. Tabs: issues, mrs, pipelines, jobs, runners,
-# releases, todos, milestones, branches, environments.
+# search bar is shared. A name cannot start with `+`, which the picker keeps
+# for its own rows. Tabs: issues, mrs, pipelines, jobs, runners, releases,
+# todos, milestones, branches, environments.
 # [[filter_presets.mrs]]
 # name = "open, needs review"
 # search = "fix"

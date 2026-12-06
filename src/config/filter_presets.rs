@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{ArrayOfTables, Decor, DocumentMut, Item, Table};
 
 const SECTION: &str = "filter_presets";
+const RESERVED_NAME_PREFIX: &str = "+";
 
 /// One saved view of a tab.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,8 +104,29 @@ impl FilterPresets {
         }
     }
 
+    /// Whether `name` starts like the picker's own rows (`+ Save current view
+    /// as…`, `+ Create "…"`), which the picker tells apart from presets by
+    /// their text alone.
+    pub fn is_reserved_name(name: &str) -> bool {
+        name.starts_with(RESERVED_NAME_PREFIX)
+    }
+
+    /// `name` trimmed, or why it cannot name a preset.
+    pub fn check_name(name: &str) -> Result<&str, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A filter preset needs a name".to_string());
+        }
+        if Self::is_reserved_name(name) {
+            return Err(format!(
+                "Filter preset \"{name}\" starts with \"{RESERVED_NAME_PREFIX}\", which the picker keeps for its own rows"
+            ));
+        }
+        Ok(name)
+    }
+
     /// Tables naming no tab or a tab without filters, and presets the
-    /// selector cannot tell apart (a blank or repeated name).
+    /// selector cannot tell apart (a blank, reserved or repeated name).
     pub fn problems(&self) -> Vec<ConfigProblem> {
         let mut problems = Vec::new();
         for (key, presets) in &self.0 {
@@ -126,6 +148,14 @@ impl FilterPresets {
                     problems.push(ConfigProblem {
                         binding,
                         problem: "no name; the preset cannot be picked".to_string(),
+                    });
+                } else if Self::is_reserved_name(&preset.name) {
+                    problems.push(ConfigProblem {
+                        binding,
+                        problem: format!(
+                            "name \"{}\" starts with \"{RESERVED_NAME_PREFIX}\", which the picker keeps for its own rows; the preset is not listed",
+                            preset.name
+                        ),
                     });
                 } else if !seen.insert(preset.name.as_str()) {
                     problems.push(ConfigProblem {
@@ -355,7 +385,7 @@ name = "all"
     }
 
     #[test]
-    fn unknown_tabs_blank_and_repeated_names_are_reported() {
+    fn unknown_tabs_blank_reserved_and_repeated_names_are_reported() {
         let presets = parse(
             r#"
 [[filter_presets.issue]]
@@ -370,6 +400,8 @@ name = "mine"
 name = " "
 [[filter_presets.mrs]]
 name = "mine"
+[[filter_presets.mrs]]
+name = "+ Save current view as…"
 "#,
         );
         let tabs = "issues, mrs, pipelines, jobs, runners, releases, todos, milestones, \
@@ -390,6 +422,13 @@ name = "mine"
                     binding: "[[filter_presets.mrs]] #3".to_string(),
                     problem: "name \"mine\" repeats an earlier preset, which is picked instead"
                         .to_string(),
+                },
+                ConfigProblem {
+                    binding: "[[filter_presets.mrs]] #4".to_string(),
+                    problem:
+                        "name \"+ Save current view as…\" starts with \"+\", which the picker \
+                              keeps for its own rows; the preset is not listed"
+                            .to_string(),
                 },
                 ConfigProblem {
                     binding: "[[filter_presets.terminal]]".to_string(),

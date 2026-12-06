@@ -3,9 +3,12 @@
 //!
 //! A watch polls its own pipeline only, with at most one poll in flight:
 //! `take_due_polls` starts a poll and `settle` ends it, so nothing runs
-//! between two polls. Each watch keeps the client and project it was started
-//! with and keeps polling after a repository or group switch, so its replies
-//! travel on the raw event sender, never through a `ScopedSender`.
+//! between two polls. Every poll carries its own `PollNumber`, and `settle`
+//! drops a reply whose number its watch no longer waits for, so a poll of a
+//! watch that was stopped and started again cannot end the new watch's poll.
+//! Each watch keeps the client and project it was started with and keeps
+//! polling after a repository or group switch, so its replies travel on the
+//! raw event sender, never through a `ScopedSender`.
 
 use crate::domain::client::GitlabClient;
 use crate::domain::dashboard::PipelineOutcome;
@@ -40,15 +43,28 @@ pub struct WatchTarget {
 struct Watch {
     target: WatchTarget,
     last_poll: Option<Instant>,
-    is_polling: bool,
+    poll_in_flight: Option<PollNumber>,
     failed_polls: u8,
 }
+
+/// Which poll a reply answers. Unique for the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PollNumber(u64);
 
 /// A poll `take_due_polls` started. Its reply goes to `settle`.
 pub struct DuePoll {
     pub pipeline_id: u64,
+    pub number: PollNumber,
     pub project: String,
     pub client: GitlabClient,
+}
+
+/// What a poll found: the pipeline's status, or why the poll failed.
+#[derive(Debug, Clone)]
+pub struct PollReply {
+    pub pipeline_id: u64,
+    pub poll: PollNumber,
+    pub result: Result<String, String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -59,7 +75,8 @@ pub enum PollVerdict {
     Finished(FinishedPipeline),
     /// Too many polls failed in a row: the pipeline is no longer watched.
     GaveUp { message: String },
-    /// No watch waits for the reply: it was unwatched while the poll ran.
+    /// No watch waits for the reply: its watch was stopped, or stopped and
+    /// started again, while the poll ran.
     NotWatched,
 }
 
@@ -71,21 +88,24 @@ pub struct FinishedPipeline {
 }
 
 #[derive(Default)]
-pub struct PipelineWatches(HashMap<u64, Watch>);
+pub struct PipelineWatches {
+    watches: HashMap<u64, Watch>,
+    polls_started: u64,
+}
 
 impl PipelineWatches {
     pub fn is_watched(&self, pipeline_id: u64) -> bool {
-        self.0.contains_key(&pipeline_id)
+        self.watches.contains_key(&pipeline_id)
     }
 
     /// Starts watching `pipeline_id`. Its first poll is due at once.
     pub fn watch(&mut self, pipeline_id: u64, target: WatchTarget) {
-        self.0.insert(
+        self.watches.insert(
             pipeline_id,
             Watch {
                 target,
                 last_poll: None,
-                is_polling: false,
+                poll_in_flight: None,
                 failed_polls: 0,
             },
         );
@@ -93,7 +113,9 @@ impl PipelineWatches {
 
     /// Stops watching `pipeline_id`. Returns its label, when it was watched.
     pub fn unwatch(&mut self, pipeline_id: u64) -> Option<String> {
-        self.0.remove(&pipeline_id).map(|watch| watch.target.label)
+        self.watches
+            .remove(&pipeline_id)
+            .map(|watch| watch.target.label)
     }
 
     /// Starts the polls due at `now`: of each watch with no poll in flight
@@ -103,32 +125,41 @@ impl PipelineWatches {
         now: Instant,
         interval: Duration,
     ) -> impl Iterator<Item = DuePoll> + '_ {
-        self.0.iter_mut().filter_map(move |(&pipeline_id, watch)| {
-            let is_due = !watch.is_polling
-                && watch
-                    .last_poll
-                    .is_none_or(|last| now.duration_since(last) >= interval);
-            if !is_due {
-                return None;
-            }
-            watch.is_polling = true;
-            watch.last_poll = Some(now);
-            Some(DuePoll {
-                pipeline_id,
-                project: watch.target.project.clone(),
-                client: watch.target.client.clone(),
+        let polls_started = &mut self.polls_started;
+        self.watches
+            .iter_mut()
+            .filter_map(move |(&pipeline_id, watch)| {
+                let is_due = watch.poll_in_flight.is_none()
+                    && watch
+                        .last_poll
+                        .is_none_or(|last| now.duration_since(last) >= interval);
+                if !is_due {
+                    return None;
+                }
+                *polls_started += 1;
+                let number = PollNumber(*polls_started);
+                watch.poll_in_flight = Some(number);
+                watch.last_poll = Some(now);
+                Some(DuePoll {
+                    pipeline_id,
+                    number,
+                    project: watch.target.project.clone(),
+                    client: watch.target.client.clone(),
+                })
             })
-        })
     }
 
-    /// Ends the poll of `pipeline_id` with its status, or why it failed.
-    pub fn settle(&mut self, pipeline_id: u64, result: Result<String, String>) -> PollVerdict {
-        let Entry::Occupied(mut entry) = self.0.entry(pipeline_id) else {
+    /// Ends the poll `reply` answers, when its watch still waits for it.
+    pub fn settle(&mut self, reply: PollReply) -> PollVerdict {
+        let Entry::Occupied(mut entry) = self.watches.entry(reply.pipeline_id) else {
             return PollVerdict::NotWatched;
         };
         let watch = entry.get_mut();
-        watch.is_polling = false;
-        match result {
+        if watch.poll_in_flight != Some(reply.poll) {
+            return PollVerdict::NotWatched;
+        }
+        watch.poll_in_flight = None;
+        match reply.result {
             Ok(status) if is_running(&status) => {
                 watch.failed_polls = 0;
                 PollVerdict::KeepWatching
@@ -182,16 +213,17 @@ mod tests {
         }
     }
 
+    fn target(pipeline_id: u64) -> WatchTarget {
+        WatchTarget {
+            project: "group/project".to_string(),
+            label: watch_label("Pipeline", pipeline_id, "main"),
+            client: client(),
+        }
+    }
+
     fn watching(pipeline_id: u64) -> PipelineWatches {
         let mut watches = PipelineWatches::default();
-        watches.watch(
-            pipeline_id,
-            WatchTarget {
-                project: "group/project".to_string(),
-                label: watch_label("Pipeline", pipeline_id, "main"),
-                client: client(),
-            },
-        );
+        watches.watch(pipeline_id, target(pipeline_id));
         watches
     }
 
@@ -202,14 +234,33 @@ mod tests {
             .collect()
     }
 
+    fn start_poll(watches: &mut PipelineWatches, now: Instant) -> PollNumber {
+        let polls: Vec<PollNumber> = watches
+            .take_due_polls(now, INTERVAL)
+            .map(|poll| poll.number)
+            .collect();
+        let [poll] = polls[..] else {
+            panic!("expected one due poll, got {polls:?}");
+        };
+        poll
+    }
+
+    fn reply(poll: PollNumber, result: Result<&str, &str>) -> PollReply {
+        PollReply {
+            pipeline_id: 7,
+            poll,
+            result: result.map(str::to_string).map_err(str::to_string),
+        }
+    }
+
     #[test]
     fn a_new_watch_polls_at_once_then_waits_the_interval_after_each_reply() {
         let start = Instant::now();
         let mut watches = watching(7);
 
-        assert_eq!(due_ids(&mut watches, start), vec![7]);
+        let poll = start_poll(&mut watches, start);
         assert_eq!(
-            watches.settle(7, Ok("running".to_string())),
+            watches.settle(reply(poll, Ok("running"))),
             PollVerdict::KeepWatching
         );
         assert_eq!(
@@ -245,10 +296,10 @@ mod tests {
         ];
         for (status, message) in cases {
             let mut watches = watching(7);
-            let _ = due_ids(&mut watches, Instant::now());
+            let poll = start_poll(&mut watches, Instant::now());
 
             assert_eq!(
-                watches.settle(7, Ok(status.to_string())),
+                watches.settle(reply(poll, Ok(status))),
                 PollVerdict::Finished(FinishedPipeline {
                     project: "group/project".to_string(),
                     status: status.to_string(),
@@ -270,10 +321,10 @@ mod tests {
             "scheduled",
         ] {
             let mut watches = watching(7);
-            let _ = due_ids(&mut watches, Instant::now());
+            let poll = start_poll(&mut watches, Instant::now());
 
             assert_eq!(
-                watches.settle(7, Ok(status.to_string())),
+                watches.settle(reply(poll, Ok(status))),
                 PollVerdict::KeepWatching,
                 "{status}"
             );
@@ -284,17 +335,17 @@ mod tests {
     fn the_watch_gives_up_after_three_failed_polls_in_a_row() {
         let start = Instant::now();
         let mut watches = watching(7);
-        for poll in 0..2 {
-            let _ = due_ids(&mut watches, start + INTERVAL * poll);
+        for attempt in 0..2 {
+            let poll = start_poll(&mut watches, start + INTERVAL * attempt);
             assert_eq!(
-                watches.settle(7, Err("HTTP 502".to_string())),
+                watches.settle(reply(poll, Err("HTTP 502"))),
                 PollVerdict::KeepWatching
             );
         }
-        let _ = due_ids(&mut watches, start + INTERVAL * 2);
+        let poll = start_poll(&mut watches, start + INTERVAL * 2);
 
         assert_eq!(
-            watches.settle(7, Err("404 Not Found".to_string())),
+            watches.settle(reply(poll, Err("404 Not Found"))),
             PollVerdict::GaveUp {
                 message: "Stopped watching Pipeline #7 on main: 404 Not Found".to_string()
             }
@@ -306,28 +357,54 @@ mod tests {
     fn a_successful_poll_restarts_the_failure_count() {
         let start = Instant::now();
         let mut watches = watching(7);
-        let replies = [
-            Err("HTTP 502".to_string()),
-            Err("HTTP 502".to_string()),
-            Ok("running".to_string()),
-            Err("HTTP 502".to_string()),
-            Err("HTTP 502".to_string()),
+        let results = [
+            Err("HTTP 502"),
+            Err("HTTP 502"),
+            Ok("running"),
+            Err("HTTP 502"),
+            Err("HTTP 502"),
         ];
-        for (poll, reply) in (0..).zip(replies) {
-            let _ = due_ids(&mut watches, start + INTERVAL * poll);
-            assert_eq!(watches.settle(7, reply), PollVerdict::KeepWatching);
+        for (attempt, result) in (0..).zip(results) {
+            let poll = start_poll(&mut watches, start + INTERVAL * attempt);
+            assert_eq!(
+                watches.settle(reply(poll, result)),
+                PollVerdict::KeepWatching
+            );
         }
     }
 
     #[test]
     fn a_reply_after_unwatching_is_dropped() {
         let mut watches = watching(7);
-        let _ = due_ids(&mut watches, Instant::now());
+        let poll = start_poll(&mut watches, Instant::now());
         assert_eq!(watches.unwatch(7).as_deref(), Some("Pipeline #7 on main"));
 
         assert_eq!(
-            watches.settle(7, Ok("success".to_string())),
+            watches.settle(reply(poll, Ok("success"))),
             PollVerdict::NotWatched
+        );
+    }
+
+    #[test]
+    fn a_reply_to_the_poll_of_an_earlier_watch_leaves_the_new_watch_polling() {
+        let start = Instant::now();
+        let mut watches = watching(7);
+        let earlier = start_poll(&mut watches, start);
+        watches.unwatch(7);
+        watches.watch(7, target(7));
+        let current = start_poll(&mut watches, start);
+
+        assert_eq!(
+            watches.settle(reply(earlier, Err("HTTP 502"))),
+            PollVerdict::NotWatched
+        );
+        assert_eq!(
+            due_ids(&mut watches, start + INTERVAL * 10),
+            Vec::<u64>::new()
+        );
+        assert_eq!(
+            watches.settle(reply(current, Ok("running"))),
+            PollVerdict::KeepWatching
         );
     }
 

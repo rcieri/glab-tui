@@ -211,10 +211,7 @@ pub enum Event {
     },
     /// A poll of a pipeline watched with `w`: its status, or why the poll
     /// failed. Sent unscoped, since a watch outlives a scope switch.
-    WatchedPipelinePolled {
-        pipeline_id: u64,
-        result: Result<String, String>,
-    },
+    WatchedPipelinePolled(crate::pipeline_watch::PollReply),
     /// A background fetch result, tagged with the scope generation that was
     /// current when the fetch started. Built only by `ScopedSender`.
     Scoped(ScopeGeneration, Box<Event>),

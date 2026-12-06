@@ -5,7 +5,7 @@
 use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;
-use crate::pipeline_watch::{PollVerdict, WatchTarget, is_running, watch_label};
+use crate::pipeline_watch::{PollReply, PollVerdict, WatchTarget, is_running, watch_label};
 use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -58,22 +58,19 @@ pub fn spawn_due_polls(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effe
                 poll.pipeline_id,
             )
             .await;
-            let _ = tx.send(Event::WatchedPipelinePolled {
+            let _ = tx.send(Event::WatchedPipelinePolled(PollReply {
                 pipeline_id: poll.pipeline_id,
+                poll: poll.number,
                 result: result.map_err(|e| e.to_string()),
-            });
+            }));
         });
     }
 }
 
 /// Applies an `Event::WatchedPipelinePolled` reply.
-pub fn apply_poll(
-    app: &mut App,
-    pipeline_id: u64,
-    result: Result<String, String>,
-    fx: &mut Effects,
-) {
-    match app.pipeline_watches.settle(pipeline_id, result) {
+pub fn apply_poll(app: &mut App, reply: PollReply, fx: &mut Effects) {
+    let pipeline_id = reply.pipeline_id;
+    match app.pipeline_watches.settle(reply) {
         PollVerdict::KeepWatching | PollVerdict::NotWatched => {}
         PollVerdict::GaveUp { message } => app.raise_error_toast(message),
         PollVerdict::Finished(finished) => {
@@ -113,6 +110,7 @@ mod tests {
     use crate::config::WatchNotification;
     use crate::domain::pipelines::Pipeline;
     use crate::effect::Effect;
+    use crate::pipeline_watch::PollNumber;
 
     fn client() -> crate::domain::client::GitlabClient {
         crate::domain::client::GitlabClient {
@@ -196,13 +194,33 @@ mod tests {
         assert_eq!(spawned, 1);
     }
 
+    fn start_poll(app: &mut App, now: Instant) -> PollNumber {
+        let interval = app.config.watch_interval();
+        let polls: Vec<PollNumber> = app
+            .pipeline_watches
+            .take_due_polls(now, interval)
+            .map(|poll| poll.number)
+            .collect();
+        let [poll] = polls[..] else {
+            panic!("expected one due poll, got {polls:?}");
+        };
+        poll
+    }
+
+    fn reply(poll: PollNumber, result: Result<&str, &str>) -> PollReply {
+        PollReply {
+            pipeline_id: 7,
+            poll,
+            result: result.map(str::to_string).map_err(str::to_string),
+        }
+    }
+
     fn finish(app: &mut App, notification: WatchNotification) -> Vec<Effect> {
         app.config.watch_notification = notification;
         toggle(app, 7);
-        let tx = app.tx.clone();
-        spawn_due_polls(app, &tx, &mut Effects::default());
+        let poll = start_poll(app, Instant::now());
         let mut fx = Effects::default();
-        apply_poll(app, 7, Ok("failed".to_string()), &mut fx);
+        apply_poll(app, reply(poll, Ok("failed")), &mut fx);
         fx.into_vec()
     }
 
@@ -246,11 +264,13 @@ mod tests {
     fn a_watch_that_keeps_failing_raises_one_error() {
         let mut app = app_listing(vec![pipeline(7, "running")]);
         toggle(&mut app, 7);
-        for _ in 0..3 {
+        let start = Instant::now();
+        let interval = app.config.watch_interval();
+        for attempt in 0..3 {
+            let poll = start_poll(&mut app, start + interval * attempt);
             apply_poll(
                 &mut app,
-                7,
-                Err("HTTP 404".to_string()),
+                reply(poll, Err("HTTP 404")),
                 &mut Effects::default(),
             );
         }

@@ -2232,10 +2232,14 @@ struct GiCurrentUser {
 
 const CURRENT_USER_QUERY: &str = "query { currentUser { username } }";
 
-fn parse_current_username(raw: &str) -> Result<Option<String>> {
+fn parse_current_username(raw: &str) -> Result<String> {
     let reply: GiCurrentUserReply =
         serde_json::from_str(raw).context("parsing the current GitLab user")?;
-    Ok(reply.data.current_user.map(|user| user.username))
+    reply
+        .data
+        .current_user
+        .map(|user| user.username)
+        .ok_or_else(|| anyhow::anyhow!("could not read your GitLab username from `currentUser`"))
 }
 
 /// The system note GitLab writes for the approver when an MR is approved.
@@ -2302,9 +2306,7 @@ impl ReviewOps for GlabBackend {
             self.cli
                 .raw_api(&versions_endpoint, "GET", None, "Fetching MR Versions"),
         )?;
-        let Some(viewer) = parse_current_username(&viewer_reply)? else {
-            return Ok(None);
-        };
+        let viewer = parse_current_username(&viewer_reply)?;
         let versions: Vec<GiMrVersion> = serde_json::from_str(&versions_reply)
             .with_context(|| format!("parsing the versions of MR !{iid}"))?;
         viewer_reviewed_range(&viewer, &notes, &versions)
@@ -5204,11 +5206,17 @@ mod tests {
     fn parse_current_username_reads_the_graphql_reply() {
         assert_eq!(
             parse_current_username(r#"{"data":{"currentUser":{"username":"test-user"}}}"#).unwrap(),
-            Some("test-user".to_string())
+            "test-user"
         );
+    }
+
+    #[test]
+    fn parse_current_username_without_a_user_names_the_failed_lookup() {
         assert_eq!(
-            parse_current_username(r#"{"data":{"currentUser":null}}"#).unwrap(),
-            None
+            parse_current_username(r#"{"data":{"currentUser":null}}"#)
+                .unwrap_err()
+                .to_string(),
+            "could not read your GitLab username from `currentUser`"
         );
     }
 }

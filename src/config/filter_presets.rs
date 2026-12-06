@@ -11,14 +11,19 @@
 //! therefore exactly the list of the highest-precedence file setting it, and
 //! [`FilterPresets::save`] writes it back there (the global file when no file
 //! sets it), so a save never copies one file's presets into another.
+//!
+//! A save replaces only the tab's own `[[filter_presets.<tab>]]` tables and
+//! keeps the rest of the file as written, comments and key order included.
+//! The comments above a preset's table stay with it while it keeps its name.
 
 use crate::app::Tab;
 use crate::custom_commands::ConfigProblem;
 use crate::utils::private_fs;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use toml_edit::{ArrayOfTables, Decor, DocumentMut, Item, Table};
 
 const SECTION: &str = "filter_presets";
 
@@ -146,40 +151,111 @@ impl FilterPresets {
             .into_iter()
             .rev()
             .find_map(|path| {
-                let file = read_table(&path).ok().flatten()?;
+                let file = read_document(&path).ok().flatten()?;
                 sets_pane(&file, pane).then_some((path, file))
             });
         let (path, mut file) = match repo_local {
             Some(found) => found,
             None => {
                 let path = super::Config::config_path();
-                let file = read_table(&path)?.unwrap_or_default();
+                let file = read_document(&path)?.unwrap_or_default();
                 (path, file)
             }
         };
 
-        let presets = self.for_tab(tab);
-        let section = file
-            .entry(SECTION)
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-        let toml::Value::Table(tables) = section else {
+        let follows_root_values = file
+            .iter()
+            .any(|(key, item)| key != SECTION && item.is_value());
+        let section = file.entry(SECTION).or_insert_with(|| {
+            let mut tables = Table::new();
+            tables.set_implicit(true);
+            Item::Table(tables)
+        });
+        if section.is_inline_table() {
+            let inline = std::mem::take(section);
+            *section = inline.into_table().map_or_else(|item| item, Item::Table);
+        }
+        let Some(tables) = section.as_table_mut() else {
             anyhow::bail!(
                 "{SECTION} in {} is not a table; fix or remove it",
                 path.display()
             );
         };
+        let presets = self.for_tab(tab);
         if presets.is_empty() {
             tables.remove(pane);
         } else {
-            tables.insert(pane.to_string(), toml::Value::try_from(presets)?);
+            let mut written = render_presets(pane, presets)?;
+            if let Some(Item::ArrayOfTables(saved)) = tables.get(pane) {
+                keep_comments(saved, &mut written);
+            }
+            if let Some(first) = written.get_mut(0)
+                && follows_root_values
+                && first.decor().prefix().is_none()
+            {
+                first.decor_mut().set_prefix("\n");
+            }
+            tables.insert(pane, Item::ArrayOfTables(written));
         }
         if tables.is_empty() {
             file.remove(SECTION);
         }
 
-        private_fs::write(&path, toml::to_string_pretty(&file)?)
+        private_fs::write(&path, file.to_string())
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(path)
+    }
+}
+
+/// `presets` as the `[[filter_presets.<pane>]]` tables of a TOML document,
+/// placed wherever the document they are inserted into puts them.
+fn render_presets(pane: &str, presets: &[FilterPreset]) -> anyhow::Result<ArrayOfTables> {
+    let rendered = toml::to_string(&BTreeMap::from([(
+        SECTION,
+        BTreeMap::from([(pane, presets)]),
+    )]))?;
+    let mut document: DocumentMut = rendered.parse()?;
+    let Some(Item::ArrayOfTables(mut tables)) = document
+        .get_mut(SECTION)
+        .and_then(|section| section.get_mut(pane))
+        .map(std::mem::take)
+    else {
+        anyhow::bail!("the presets of {pane} did not render as [[{SECTION}.{pane}]] tables");
+    };
+    tables.iter_mut().for_each(forget_layout);
+    Ok(tables)
+}
+
+/// A parsed table keeps its line and spacing in the document it came from,
+/// which would sort it among unrelated tables of the document it is moved
+/// into and glue it to whatever precedes it there.
+fn forget_layout(table: &mut Table) {
+    table.set_position(None);
+    table.decor_mut().clear();
+    for (_, item) in table.iter_mut() {
+        match item {
+            Item::Table(nested) => forget_layout(nested),
+            Item::ArrayOfTables(nested) => nested.iter_mut().for_each(forget_layout),
+            _ => {}
+        }
+    }
+}
+
+/// Gives each table of `written` the comments that preceded the saved table
+/// of the same preset name.
+fn keep_comments(saved: &ArrayOfTables, written: &mut ArrayOfTables) {
+    let decor_by_name: HashMap<&str, &Decor> = saved
+        .iter()
+        .filter_map(|table| Some((table.get("name")?.as_str()?, table.decor())))
+        .collect();
+    for table in written.iter_mut() {
+        let decor = table
+            .get("name")
+            .and_then(Item::as_str)
+            .and_then(|name| decor_by_name.get(name));
+        if let Some(decor) = decor {
+            *table.decor_mut() = (*decor).clone();
+        }
     }
 }
 
@@ -193,24 +269,24 @@ fn supported_tab_names() -> String {
 }
 
 /// `None` when the file does not exist.
-fn read_table(path: &Path) -> anyhow::Result<Option<toml::Table>> {
+fn read_document(path: &Path) -> anyhow::Result<Option<DocumentMut>> {
     if !path.exists() {
         return Ok(None);
     }
     let contents =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let table = toml::from_str(&contents).with_context(|| {
+    let document = contents.parse().with_context(|| {
         format!(
             "{} does not parse; fix it before saving a filter preset",
             path.display()
         )
     })?;
-    Ok(Some(table))
+    Ok(Some(document))
 }
 
-fn sets_pane(file: &toml::Table, pane: &str) -> bool {
+fn sets_pane(file: &DocumentMut, pane: &str) -> bool {
     file.get(SECTION)
-        .and_then(toml::Value::as_table)
+        .and_then(Item::as_table_like)
         .is_some_and(|tables| tables.contains_key(pane))
 }
 
@@ -350,10 +426,10 @@ name = "mine"
             r#"page_size = 42
 
 [[filter_presets.issues]]
-group_ascending = false
-group_by_column = "Labels"
 name = "open bugs"
 search = "crash"
+group_by_column = "Labels"
+group_ascending = false
 
 [filter_presets.issues.column_filters]
 State = ["OPEN"]
@@ -393,7 +469,52 @@ State = ["OPEN"]
         );
         assert_eq!(
             std::fs::read_to_string(&global).unwrap(),
-            "[[filter_presets.issues]]\nname = \"g\"\n\n[[filter_presets.issues]]\nname = \"g2\"\n\n[[filter_presets.mrs]]\nname = \"global\"\n"
+            "[[filter_presets.mrs]]\nname = \"global\"\n\n[[filter_presets.issues]]\nname = \"g\"\n\n[[filter_presets.issues]]\nname = \"g2\"\n"
+        );
+    }
+
+    #[test]
+    fn a_save_keeps_the_comments_and_order_of_the_rest_of_the_file() {
+        let _config = isolate_config();
+        let path = Config::config_path();
+        private_fs::write(
+            &path,
+            r#"# my settings
+theme_preset = "nord" # dark
+page_size = 42
+
+# the bugs I triage
+[[filter_presets.issues]]
+name = "bugs"
+search = "crash"
+
+[layout]
+nav_position = "top"
+"#,
+        )
+        .unwrap();
+        let mut config = Config::load();
+        config.filter_presets.upsert(Tab::Issues, preset("new"));
+
+        config.filter_presets.save(Tab::Issues).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"# my settings
+theme_preset = "nord" # dark
+page_size = 42
+
+# the bugs I triage
+[[filter_presets.issues]]
+name = "bugs"
+search = "crash"
+
+[[filter_presets.issues]]
+name = "new"
+
+[layout]
+nav_position = "top"
+"#
         );
     }
 

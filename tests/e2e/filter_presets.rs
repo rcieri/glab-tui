@@ -56,7 +56,6 @@ fn a_preset_from_the_config_narrows_the_list_and_the_view_saves_as_a_new_one() {
     .unwrap();
     assert_eq!(
         saved,
-        "[[filter_presets.issues]]\nname = \"only eight\"\nsearch = \"eight\"\n\n\
-         [[filter_presets.issues]]\nname = \"copy\"\nsearch = \"eight\"\n"
+        format!("{CONFIG}\n[[filter_presets.issues]]\nname = \"copy\"\nsearch = \"eight\"\n")
     );
 }

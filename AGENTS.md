@@ -26,7 +26,7 @@ Instead of implementing full REST/GraphQL API clients, **`glab-tui` shells out t
 * **CLI Parsing:** `clap` (v4, derive)
 * **Terminal Handling:** `crossterm` (v0.29)
 * **Clipboard:** `arboard` (v3.6)
-* **Config/Themes:** `toml` (v1.1) crate; config at `~/.config/glab-tui/config.toml`
+* **Config/Themes:** `toml` (v1.1) crate; config at `~/.config/glab-tui/config.toml`. `toml_edit` (v0.25) lets `FilterPresets::save` rewrite only its own tables, keeping the file's comments.
 * **YAML:** `serde-saphyr` (v1.1, `deserialize` only) — parses `workflow_dispatch` inputs from GitHub workflow files. It replaced the deprecated `serde_yaml`. serde-saphyr 1.2+ needs Rust 1.89, so the MSRV-aware resolver holds it at 1.1.
 * **Process & Session Handling:** `libc` (v0.2) — Unix setsid for background commands & signal masking during terminal handoff
 * **Package:** `glab-tui-crate` (binary: `glab-tui`)

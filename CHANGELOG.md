@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+- **Comments panel**: `C` on an issue or an MR/PR opens a panel beside the inspector that lists its general comments and diff threads together, open threads first and resolved ones dimmed at the bottom (`u` hides them), without loading the diff. `r` replies inline, `e` writes the reply in `$EDITOR`, `n` starts a new general comment, `x` resolves or reopens a thread and `Enter` opens the diff at the thread's line. It works on GitLab issue discussions and GitHub issue comments too, where a reply is a new comment. Resolving a GitHub review thread is not supported yet, so there `x` shows that error. The keys live in `[keybindings.comments]`, and `C` is `view_comments` under `[keybindings.issues]` and `[keybindings.mrs]`.
+
 ## [0.10.0] - 2026-12-05
 
 ### Features

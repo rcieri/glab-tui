@@ -1,0 +1,531 @@
+//! Opening, keys and background work of the comments panel
+//! (`Modal::Comments`, state in `comments_panel`).
+//!
+//! The panel never awaits: opening and every refresh queue a fetch whose
+//! `Event::CommentsFetched` goes through the scoped sender, so a reply that
+//! outlives a scope switch is dropped. A post or a resolve runs as one task
+//! that reports `Event::CommandCompleted`, and `update::events` refetches the
+//! open panel after every successful mutation, so what the forge accepted is
+//! what the panel then lists.
+
+use crate::app::{App, Modal, Tab};
+use crate::comments_panel::{CommentsPanel, DiffHandoff};
+use crate::domain::client::GitlabClient;
+use crate::domain::comments::{self, CommentEntity, CommentTarget, Posting, is_settled};
+use crate::effect::{EditPurpose, Effects, ForegroundJob};
+use crate::event::{CommandOutcome, Event, ScopedSender};
+use crate::keybinding::{KeyPress, is_shortcut};
+use crate::keymap::{Action, KeyContext};
+use crossterm::event::{KeyCode, KeyModifiers};
+use tokio::sync::mpsc::UnboundedSender;
+
+/// What a key did to the open panel.
+enum Outcome {
+    Keep,
+    Close,
+}
+
+const NO_THREAD_SELECTED: &str = "No thread selected. Press n to start a new comment.";
+
+pub fn open_for_selected_issue(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let Some(index) = app.issues.state.selected() else {
+        return;
+    };
+    let Some(issue) = app.filtered_issues().get(index).copied() else {
+        return;
+    };
+    let target = CommentTarget {
+        entity: CommentEntity::Issue,
+        project: app.scope.project_of(&issue.project_path).to_string(),
+        iid: issue.iid,
+    };
+    open(app, target, tx, fx);
+}
+
+pub fn open_for_selected_mr(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let Some((project, iid)) = app.selected_mr_ref() else {
+        return;
+    };
+    let target = CommentTarget {
+        entity: CommentEntity::MergeRequest,
+        project,
+        iid,
+    };
+    open(app, target, tx, fx);
+}
+
+fn open(app: &mut App, target: CommentTarget, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    let Some(client) = app.gitlab_client.clone() else {
+        app.show_error("No backend client available to fetch comments".to_string());
+        return;
+    };
+    spawn_fetch(fx, client, target.clone(), app.scoped_sender(tx.clone()));
+    app.open_comments_panel(CommentsPanel::new(target));
+}
+
+/// Reads the notes of `target` in the background.
+pub fn spawn_fetch(
+    fx: &mut Effects,
+    client: GitlabClient,
+    target: CommentTarget,
+    tx: ScopedSender,
+) {
+    fx.spawn(async move {
+        let result = comments::list_notes(&client, &target)
+            .await
+            .map_err(|error| format!("{error:#}"));
+        let _ = tx.send(Event::CommentsFetched { target, result });
+    });
+}
+
+/// Reads the open panel's notes again, if a panel is open.
+pub fn refetch_open_panel(app: &App, fx: &mut Effects, tx: &UnboundedSender<Event>) {
+    let (Some(panel), Some(client)) = (app.comments_panel(), app.gitlab_client.clone()) else {
+        return;
+    };
+    spawn_fetch(
+        fx,
+        client,
+        panel.target.clone(),
+        app.scoped_sender(tx.clone()),
+    );
+}
+
+/// Lists the fetched notes in the panel they were read for. A reply for a
+/// panel that has since closed or moved to another conversation is dropped.
+pub fn apply_fetched(
+    app: &mut App,
+    target: &CommentTarget,
+    result: Result<Vec<crate::domain::mr::DiscussionNote>, String>,
+) {
+    let Some(panel) = app
+        .comments_panel_mut()
+        .filter(|panel| panel.target == *target)
+    else {
+        return;
+    };
+    match result {
+        Ok(notes) => panel.apply_notes(&notes),
+        Err(error) => {
+            panel.fail(error.clone());
+            app.show_cli_error(format!("Failed to load comments: {error}"));
+        }
+    }
+}
+
+/// Moves the diff cursor onto the thread the panel was opened at and closes
+/// the panel, once the diff it asked for is on screen.
+pub fn land_in_diff(app: &mut App, project: &str, mr_iid: u64) {
+    let Some(mut panel) = app.pop_comments_panel() else {
+        return;
+    };
+    match panel.take_diff_handoff(project, mr_iid) {
+        Some(handoff) => {
+            crate::handlers::diff_view::jump_to_anchor(app, &handoff.position);
+        }
+        None => app.push_modal(Modal::Comments(panel)),
+    }
+}
+
+/// Keys while the comments panel is the top overlay.
+pub fn handle_key(
+    app: &mut App,
+    key_event: &KeyPress,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(mut panel) = app.pop_comments_panel() else {
+        return;
+    };
+    let outcome = if panel.compose.is_some() {
+        handle_compose_key(app, &mut panel, key_event, tx, fx);
+        Outcome::Keep
+    } else {
+        match app
+            .config
+            .keybindings
+            .resolve(KeyContext::Comments, key_event)
+        {
+            Some(action) => run_action(app, &mut panel, action, tx, fx),
+            None => Outcome::Keep,
+        }
+    };
+    if matches!(outcome, Outcome::Keep) {
+        app.push_modal(Modal::Comments(panel));
+    }
+}
+
+fn run_action(
+    app: &mut App,
+    panel: &mut CommentsPanel,
+    action: Action,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) -> Outcome {
+    match action {
+        Action::CommentsNextThread => panel.next(),
+        Action::CommentsPreviousThread => panel.previous(),
+        Action::CommentsFirstThread => panel.first(),
+        Action::CommentsLastThread => panel.last(),
+        Action::CommentsScrollDown => panel.scroll_by(1),
+        Action::CommentsScrollUp => panel.scroll_by(-1),
+        Action::CommentsReply => {
+            if panel.begin_reply().is_none() {
+                app.show_error(NO_THREAD_SELECTED.to_string());
+            }
+        }
+        Action::CommentsReplyInEditor => match panel.selected_thread() {
+            Some(thread) => fx.suspend(ForegroundJob::Edit {
+                text: String::new(),
+                file_suffix: ".md".to_string(),
+                purpose: EditPurpose::PanelComment {
+                    posting: Posting::for_reply(thread),
+                },
+            }),
+            None => app.show_error(NO_THREAD_SELECTED.to_string()),
+        },
+        Action::CommentsNewComment => panel.begin_new_comment(),
+        Action::CommentsToggleResolved => toggle_resolved(app, panel, tx, fx),
+        Action::CommentsOpenDiff => open_diff(app, panel, tx, fx),
+        Action::CommentsToggleResolvedVisible => panel.toggle_hide_resolved(),
+        Action::CommentsClose => return Outcome::Close,
+        _ => {}
+    }
+    Outcome::Keep
+}
+
+fn handle_compose_key(
+    app: &mut App,
+    panel: &mut CommentsPanel,
+    key_event: &KeyPress,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(compose) = panel.compose.as_mut() else {
+        return;
+    };
+    if key_event.modifiers.contains(KeyModifiers::CONTROL) && key_event.code == KeyCode::Char('e') {
+        fx.suspend(ForegroundJob::Edit {
+            text: compose.buffer.value().to_string(),
+            file_suffix: ".md".to_string(),
+            purpose: EditPurpose::PanelComment {
+                posting: compose.posting.clone(),
+            },
+        });
+        return;
+    }
+    match key_event.code {
+        KeyCode::Esc => panel.compose = None,
+        KeyCode::Enter => {
+            let body = compose.buffer.value().trim().to_string();
+            if body.is_empty() {
+                return;
+            }
+            let posting = compose.posting.clone();
+            panel.compose = None;
+            spawn_post(app, panel.target.clone(), posting, body, tx, fx);
+        }
+        KeyCode::Char(_) if is_shortcut(key_event.code, key_event.modifiers) => {}
+        KeyCode::Char(_)
+        | KeyCode::Backspace
+        | KeyCode::Delete
+        | KeyCode::Left
+        | KeyCode::Right => compose.buffer.apply_edit_key(key_event.code),
+        _ => {}
+    }
+}
+
+/// Posts what the editor saved for the open panel. Saving nothing leaves the
+/// panel, and any text still in its input row, as it was.
+pub fn post_from_editor(
+    app: &mut App,
+    posting: Posting,
+    text: String,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(panel) = app.comments_panel_mut() else {
+        return;
+    };
+    if text.trim().is_empty() {
+        return;
+    }
+    panel.compose = None;
+    let target = panel.target.clone();
+    spawn_post(app, target, posting, text, tx, fx);
+}
+
+fn spawn_post(
+    app: &App,
+    target: CommentTarget,
+    posting: Posting,
+    body: String,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let label = entity_label(app, &target);
+    let description = match posting {
+        Posting::Reply { .. } => format!("Replying to a thread on {label}"),
+        Posting::NewComment => format!("Commenting on {label}"),
+    };
+    spawn_mutation(target.entity, description, tx, fx, async move {
+        comments::post(&client, &target, &posting, &body).await
+    });
+}
+
+fn toggle_resolved(
+    app: &mut App,
+    panel: &CommentsPanel,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(thread) = panel.selected_thread() else {
+        app.show_error(NO_THREAD_SELECTED.to_string());
+        return;
+    };
+    if !thread.is_resolvable() {
+        app.show_error("This thread is a plain comment and cannot be resolved.".to_string());
+        return;
+    }
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let thread_id = thread.id.clone();
+    let target = panel.target.clone();
+    let resolve = !is_settled(thread);
+    let verb = if resolve { "Resolving" } else { "Reopening" };
+    let description = format!("{verb} a thread on {}", entity_label(app, &target));
+    spawn_mutation(target.entity, description, tx, fx, async move {
+        comments::set_resolved(&client, &target, &thread_id, resolve).await
+    });
+}
+
+fn open_diff(
+    app: &mut App,
+    panel: &mut CommentsPanel,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    if panel.target.entity == CommentEntity::Issue {
+        app.show_error("An issue has no diff to open.".to_string());
+        return;
+    }
+    let Some(position) = panel.selected_diff_position().cloned() else {
+        app.show_error("General comments are not attached to a line in the diff.".to_string());
+        return;
+    };
+    if app.diff_loading {
+        return;
+    }
+    panel.awaiting_diff = Some(DiffHandoff {
+        project: panel.target.project.clone(),
+        mr_iid: panel.target.iid,
+        position,
+    });
+    crate::handlers::tabs::spawn_open_diff(
+        app,
+        tx,
+        panel.target.iid,
+        panel.target.project.clone(),
+        fx,
+    );
+}
+
+/// Runs `task` in the background and reports its outcome on the tab of the
+/// conversation, which refetches that tab and the open panel.
+fn spawn_mutation(
+    entity: CommentEntity,
+    description: String,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+    task: impl Future<Output = anyhow::Result<()>> + Send + 'static,
+) {
+    let tab = tab_of(entity);
+    let tx = tx.clone();
+    let _ = tx.send(Event::CommandStarted(description));
+    fx.spawn(async move {
+        let result = task
+            .await
+            .map(|()| CommandOutcome::Mutated)
+            .map_err(|error| format!("{error:#}"));
+        let _ = tx.send(Event::CommandCompleted(tab, result));
+    });
+}
+
+fn tab_of(entity: CommentEntity) -> Tab {
+    match entity {
+        CommentEntity::Issue => Tab::Issues,
+        CommentEntity::MergeRequest => Tab::MergeRequests,
+    }
+}
+
+fn entity_label(app: &App, target: &CommentTarget) -> String {
+    let name = match target.entity {
+        CommentEntity::Issue => "Issue",
+        CommentEntity::MergeRequest => app.kind().term("mr_short"),
+    };
+    format!("{name} #{}", target.iid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::mr::DiscussionNote;
+    use crossterm::event::KeyEvent;
+
+    const NOTES: &str = r#"[
+        {"id": 1, "body": "inline question", "author": {"username": "sam"},
+         "created_at": "2026-01-01T00:00:00Z", "system": false, "discussion_id": "d1",
+         "resolvable": true, "resolved": false,
+         "position": {"new_path": "src/auth.rs", "old_path": "src/auth.rs", "new_line": 41}},
+        {"id": 2, "body": "plain remark", "author": {"username": "li"},
+         "created_at": "2026-01-02T00:00:00Z", "system": false, "discussion_id": "d2"}
+    ]"#;
+
+    fn app_with_panel(entity: CommentEntity) -> App {
+        let mut app = App::default();
+        let mut panel = CommentsPanel::new(CommentTarget {
+            entity,
+            project: "group/repo".to_string(),
+            iid: 42,
+        });
+        let notes: Vec<DiscussionNote> = serde_json::from_str(NOTES).expect("notes parse");
+        panel.apply_notes(&notes);
+        app.open_comments_panel(panel);
+        app
+    }
+
+    fn press(app: &mut App, code: KeyCode) -> Effects {
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+        handle_key(app, &KeyPress::from(KeyEvent::from(code)), &tx, &mut fx);
+        fx
+    }
+
+    fn toast(app: &App) -> Option<&str> {
+        app.toast_notice().map(crate::notice::Notice::text)
+    }
+
+    #[tokio::test]
+    async fn typing_a_reply_fills_the_input_row_and_esc_discards_it() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+
+        press(&mut app, KeyCode::Char('r'));
+        press(&mut app, KeyCode::Char('h'));
+        press(&mut app, KeyCode::Char('i'));
+        let typed = app
+            .comments_panel()
+            .and_then(|panel| panel.compose.as_ref())
+            .map(|compose| compose.buffer.value().to_string());
+        press(&mut app, KeyCode::Esc);
+
+        assert_eq!(typed.as_deref(), Some("hi"));
+        assert!(app.comments_panel().is_some_and(|p| p.compose.is_none()));
+    }
+
+    #[tokio::test]
+    async fn a_reply_key_typed_into_the_input_row_is_text_not_a_command() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        press(&mut app, KeyCode::Char('n'));
+
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, KeyCode::Char('x'));
+
+        let panel = app
+            .comments_panel()
+            .expect("typing does not close the panel");
+        assert_eq!(panel.compose.as_ref().map(|c| c.buffer.value()), Some("cx"));
+    }
+
+    #[tokio::test]
+    async fn an_empty_reply_posts_nothing_and_stays_open() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        press(&mut app, KeyCode::Char('r'));
+
+        let fx = press(&mut app, KeyCode::Enter);
+
+        assert!(fx.into_vec().is_empty());
+        assert!(app.comments_panel().is_some_and(|p| p.compose.is_some()));
+    }
+
+    #[tokio::test]
+    async fn resolving_a_plain_comment_is_refused_without_a_call() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        press(&mut app, KeyCode::Char('j'));
+
+        let fx = press(&mut app, KeyCode::Char('x'));
+
+        assert!(fx.into_vec().is_empty());
+        assert_eq!(
+            toast(&app),
+            Some("This thread is a plain comment and cannot be resolved.")
+        );
+    }
+
+    #[tokio::test]
+    async fn enter_on_an_issue_says_it_has_no_diff() {
+        let mut app = app_with_panel(CommentEntity::Issue);
+
+        press(&mut app, KeyCode::Enter);
+
+        assert_eq!(toast(&app), Some("An issue has no diff to open."));
+    }
+
+    #[tokio::test]
+    async fn enter_on_a_general_comment_keeps_the_panel_open() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        press(&mut app, KeyCode::Char('j'));
+
+        press(&mut app, KeyCode::Enter);
+
+        assert_eq!(
+            toast(&app),
+            Some("General comments are not attached to a line in the diff.")
+        );
+        assert!(app.comments_panel().is_some());
+    }
+
+    #[tokio::test]
+    async fn the_close_keys_close_the_panel() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(app.comments_panel().is_none());
+
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.comments_panel().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_remapped_reply_key_replaces_the_default() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        app.config.keybindings.set(Action::CommentsReply, &["m"]);
+
+        press(&mut app, KeyCode::Char('r'));
+        assert!(app.comments_panel().is_some_and(|p| p.compose.is_none()));
+        press(&mut app, KeyCode::Char('m'));
+
+        assert!(app.comments_panel().is_some_and(|p| p.compose.is_some()));
+    }
+
+    #[tokio::test]
+    async fn a_refetch_for_another_conversation_is_dropped() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        let other = CommentTarget {
+            entity: CommentEntity::MergeRequest,
+            project: "group/repo".to_string(),
+            iid: 7,
+        };
+
+        apply_fetched(&mut app, &other, Err("boom".to_string()));
+
+        assert_eq!(toast(&app), None);
+        assert_eq!(
+            app.comments_panel().map(|p| p.load.clone()),
+            Some(crate::comments_panel::LoadState::Loaded)
+        );
+    }
+}

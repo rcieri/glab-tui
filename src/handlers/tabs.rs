@@ -10,7 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 /// Fetches the MR/PR diff and opens the diff view when it is built. A second
 /// request while one is in flight is dropped: it would repeat every CLI call
 /// and build the view twice.
-fn spawn_open_diff(
+pub(crate) fn spawn_open_diff(
     app: &mut App,
     tx: &UnboundedSender<Event>,
     mr_iid: u64,
@@ -1057,6 +1057,13 @@ pub fn handle_active_tab_key(
             _ if app
                 .config
                 .keybindings
+                .matches(Action::IssuesViewComments, key_event) =>
+            {
+                crate::handlers::comments::open_for_selected_issue(app, tx, fx);
+            }
+            _ if app
+                .config
+                .keybindings
                 .matches(Action::IssuesCopyReference, key_event) =>
             {
                 if let Err(error) = app.copy_selected_issue_reference() {
@@ -1536,6 +1543,13 @@ pub fn handle_active_tab_key(
                                     "Failed to copy {label} reference: {error}"
                                 ));
                             }
+                        }
+                        _ if app
+                            .config
+                            .keybindings
+                            .matches(Action::MrsViewComments, key_event) =>
+                        {
+                            crate::handlers::comments::open_for_selected_mr(app, tx, fx);
                         }
                         _ if app
                             .config

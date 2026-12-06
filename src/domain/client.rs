@@ -339,6 +339,30 @@ impl GitlabClient {
         self.backend.delete_comment(project, mr_iid, comment).await
     }
 
+    pub async fn add_mr_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        self.backend.add_mr_comment(project, iid, body).await
+    }
+
+    pub async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>> {
+        self.backend.list_issue_notes(project, iid).await
+    }
+
+    pub async fn add_issue_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        self.backend.add_issue_comment(project, iid, body).await
+    }
+
+    pub async fn reply_to_issue_thread(
+        &self,
+        project: &str,
+        iid: u64,
+        thread_id: &str,
+        body: &str,
+    ) -> Result<()> {
+        self.backend
+            .reply_to_issue_thread(project, iid, thread_id, body)
+            .await
+    }
+
     // ── Pipeline mutations ──
     pub async fn run_pipeline(
         &self,

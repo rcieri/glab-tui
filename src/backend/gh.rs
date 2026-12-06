@@ -1710,6 +1710,24 @@ impl GhPrReview {
     }
 }
 
+/// `gh issue view --json comments`.
+#[derive(Deserialize)]
+struct GhIssueComments {
+    #[serde(default)]
+    comments: Vec<GhConversationComment>,
+}
+
+/// Builds an issue's comments as general notes keyed by their node id, the
+/// same shape a PR's conversation comments take.
+fn parse_issue_comments(raw: &str) -> Result<Vec<DiscussionNote>> {
+    let issue: GhIssueComments = serde_json::from_str(raw).context("parsing issue comments")?;
+    Ok(issue
+        .comments
+        .into_iter()
+        .map(GhConversationComment::into_note)
+        .collect())
+}
+
 /// Builds a PR's conversation comments and review summaries as notes with no
 /// position, so they group as general threads keyed by their node id.
 fn parse_pr_conversation(raw: &str) -> Result<Vec<DiscussionNote>> {
@@ -2329,6 +2347,55 @@ impl IssueOps for GhBackend {
         let args_refs: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
         self.cli.run(&args_refs, "UPDATING ISSUE").await?;
         Ok(())
+    }
+
+    async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>> {
+        let raw = self
+            .cli
+            .run(
+                &[
+                    "issue",
+                    "view",
+                    &iid.to_string(),
+                    "-R",
+                    project,
+                    "--json",
+                    "comments",
+                ],
+                "Fetching Issue Comments",
+            )
+            .await?;
+        parse_issue_comments(&raw)
+    }
+
+    async fn add_issue_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        self.cli
+            .run(
+                &[
+                    "issue",
+                    "comment",
+                    &iid.to_string(),
+                    "-R",
+                    project,
+                    "-b",
+                    body,
+                ],
+                "ADDING ISSUE COMMENT",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn reply_to_issue_thread(
+        &self,
+        _project: &str,
+        _iid: u64,
+        thread_id: &str,
+        _body: &str,
+    ) -> Result<()> {
+        anyhow::bail!(
+            "cannot reply to '{thread_id}': GitHub issue comments are not threads, post a new comment instead"
+        )
     }
 }
 
@@ -3349,6 +3416,16 @@ impl ReviewOps for GhBackend {
             .raw_api(&endpoint, "DELETE", None, "Deleting Comment")
             .await
             .map(|_| ())
+    }
+
+    async fn add_mr_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        self.cli
+            .run(
+                &["pr", "comment", &iid.to_string(), "-R", project, "-b", body],
+                "ADDING PR COMMENT",
+            )
+            .await?;
+        Ok(())
     }
 }
 

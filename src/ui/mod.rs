@@ -1,3 +1,4 @@
+mod comments_panel;
 pub mod compaction;
 pub mod dashboard;
 mod diff;

@@ -22,6 +22,7 @@ pub fn handle_refresh(
         None => true,
         Some(crate::app::Modal::Diff(d)) => !d.search_active,
         Some(crate::app::Modal::ReviewThreads(_)) => true,
+        Some(crate::app::Modal::Comments(panel)) => panel.compose.is_none(),
         Some(crate::app::Modal::Configure(c)) => !c.editing_page_size,
         _ => false,
     };
@@ -50,6 +51,14 @@ pub fn handle_refresh(
                     &client,
                     app.scope.as_str(),
                     parent_id,
+                    scoped.clone(),
+                );
+            }
+            if let Some(panel) = app.comments_panel() {
+                crate::handlers::comments::spawn_fetch(
+                    fx,
+                    client.clone(),
+                    panel.target.clone(),
                     scoped.clone(),
                 );
             }

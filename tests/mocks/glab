@@ -156,6 +156,17 @@ if [[ "$*" == *"api"* ]]; then
         else
             echo "[]"
         fi
+    elif [[ "$*" == *"/issues/"*"/discussions/"*"/notes"* ]]; then
+        # Answering an issue discussion.
+        echo '{"id": 1}'
+    elif [[ "$*" == *"/issues/"*"/discussions"* ]]; then
+        # Pages are requested one after the other; only the first carries the
+        # fixture, so a short page ends the listing.
+        if [[ "$*" == *"&page=1" ]]; then
+            cat "$FIXTURES_DIR/issue_discussions.json"
+        else
+            echo '[]'
+        fi
     elif [[ "$*" == *"/closed_by"* ]]; then
         cat "$FIXTURES_DIR/closed_by_mrs.json"
     elif [[ "$*" == *"/closes_issues"* ]]; then
@@ -276,7 +287,9 @@ elif [[ "$*" == *"mr view"* && -n "$TEST_GLAB_MR_SQUASH" ]]; then
 elif [[ "$*" == *"mr view"* ]]; then
     cat "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr note list"* ]]; then
-    cat "$FIXTURES_DIR/mr_notes.json"
+    # TEST_GLAB_MR_NOTES names another fixture, for tests that need a
+    # resolved thread.
+    cat "$FIXTURES_DIR/${TEST_GLAB_MR_NOTES:-mr_notes.json}"
 elif [[ "$*" == *"runner list"* ]]; then
     cat "$FIXTURES_DIR/runners.json"
 elif [[ "$*" == *"release list"* ]]; then
@@ -295,7 +308,9 @@ elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* 
         || "$*" == "ci cancel pipeline "* || "$*" == "release delete "* \
         || "$*" == "runner update "* || "$*" == "mr merge "* \
         || "$*" == "issue update "* || "$*" == "mr update "* \
-        || "$*" == "milestone edit "* || "$*" == "milestone delete "* ]]; then
+        || "$*" == "milestone edit "* || "$*" == "milestone delete "* \
+        || "$*" == "mr note create "* || "$*" == "mr note resolve "* \
+        || "$*" == "mr note reopen "* || "$*" == "issue note "* ]]; then
     # Mutations whose output glab-tui does not read.
     :
 else

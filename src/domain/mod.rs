@@ -1,5 +1,6 @@
 pub mod branches;
 pub mod client;
+pub mod comments;
 pub mod contributions;
 pub mod dashboard;
 pub mod deployments;

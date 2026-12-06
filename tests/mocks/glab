@@ -121,8 +121,13 @@ if [[ "$*" == *"api"* ]]; then
         exit 0
     fi
     if [[ "$2" == "graphql" && "$*" == *"mergeRequests(iids:"* ]]; then
-        # Approval and mergeability stay unknown.
-        echo '{"data": {"currentUser": {"username": "test-user"}, "project": {"mergeRequests": {"nodes": []}}}}'
+        if [[ -n "$TEST_GLAB_MR_STATE" ]]; then
+            # TEST_GLAB_MR_STATE names a fixture holding the MRs' state.
+            cat "$FIXTURES_DIR/$TEST_GLAB_MR_STATE"
+        else
+            # Approval, mergeability and head pipeline stay unknown.
+            echo '{"data": {"currentUser": {"username": "test-user"}, "project": {"mergeRequests": {"nodes": []}}}}'
+        fi
         exit 0
     fi
     if [[ "$2" == runners/* ]]; then

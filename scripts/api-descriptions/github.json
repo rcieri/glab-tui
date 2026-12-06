@@ -704,7 +704,7 @@
             "isResolved": {},
             "comments": {
               "nodes": {
-                "databaseId": {}
+                "fullDatabaseId": {}
               }
             }
           }

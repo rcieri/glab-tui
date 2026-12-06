@@ -588,6 +588,40 @@ fn test_gitlab_mrs_tab_opens_the_mr_with_glab_mr_view() {
     );
 }
 
+/// The MR list carries no head pipeline, so it comes from the MR state query,
+/// and the preview prefetch reads that pipeline's jobs for the Pipeline column.
+#[test]
+fn test_gitlab_mrs_tab_reads_the_head_pipeline_from_the_mr_state_query() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(
+        conf_dir.join("config.toml"),
+        "[mrs]\ncolumns = [\"ID\", \"Title\", \"Pipeline\"]\n",
+    )
+    .unwrap();
+    let mut session = TestSession::launch(
+        sandbox,
+        24,
+        160,
+        &[("TEST_GLAB_MR_STATE", "mr_state_head_pipeline_graphql.json")],
+    );
+    session
+        .wait_for_screen_contains("Issues", 30000)
+        .expect("app starts");
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains("Feature: Add pagination support", 15000)
+        .expect("the MRs tab lists the fixture MR");
+
+    session
+        .wait_for_cli_call("/pipelines/12345/jobs", 5000)
+        .expect("the head pipeline's jobs are fetched for the Pipeline column");
+    session
+        .wait_for_screen_contains("🟢", 5000)
+        .expect("the Pipeline column shows the one successful stage of the served jobs");
+}
+
 #[test]
 fn test_gitlab_jobs_help_offers_start_job() {
     let mut session = TestSession::new(false, 60, 100);

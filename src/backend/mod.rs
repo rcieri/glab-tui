@@ -627,23 +627,13 @@ pub trait MrOps: Send + Sync {
     }
 
     // ── MR review state (approval + mergeability) ──
-    /// Bulk-fetch both readiness axes for the given MR iids.
+    /// Bulk-fetch both readiness axes, and on GitLab the head pipeline, for
+    /// the given MR iids.
     ///
-    /// Returns a per-iid pair; either element may be `None`, meaning *unknown*.
-    /// An absent map entry likewise means unknown for that MR.
-    async fn list_mr_state(
-        &self,
-        project: &str,
-        iids: &[u64],
-    ) -> Result<
-        HashMap<
-            u64,
-            (
-                Option<crate::domain::mr_state::ApprovalState>,
-                Option<crate::domain::mr_state::MergeabilityState>,
-            ),
-        >,
-    >;
+    /// Returns a per-iid triple; any element may be `None`, meaning *unknown*
+    /// (for the head pipeline also: the MR has none). An absent map entry
+    /// likewise means unknown for that MR.
+    async fn list_mr_state(&self, project: &str, iids: &[u64]) -> Result<MrStateMap>;
 }
 
 #[async_trait]
@@ -916,12 +906,14 @@ pub trait RepoOps: Send + Sync {
     ) -> Result<Vec<String>>;
 }
 
-/// Approval and mergeability per MR/PR iid, either `None` when unknown.
+/// Approval, mergeability and head pipeline per MR/PR iid, each `None` when
+/// unknown. GitHub reports no head pipeline here.
 pub type MrStateMap = HashMap<
     u64,
     (
         Option<crate::domain::mr_state::ApprovalState>,
         Option<crate::domain::mr_state::MergeabilityState>,
+        Option<crate::domain::pipelines::Pipeline>,
     ),
 >;
 
@@ -1002,7 +994,7 @@ mod tests {
 
     fn mr_state_for(iid: u64) -> MrStateMap {
         let mut state: MrStateMap = HashMap::new();
-        state.insert(iid, (None, None));
+        state.insert(iid, (None, None, None));
         state
     }
 

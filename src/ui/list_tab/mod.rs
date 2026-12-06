@@ -552,10 +552,23 @@ impl<C: ColumnDef> ListTab<C> {
         area: Rect,
         table: TableContext<'_, C::Row, C::Extra<'_>>,
     ) {
+        self.render_with_trailing_rows(f, area, table, &[]);
+    }
+
+    /// `render`, with `trailing` drawn under the view: rows that the
+    /// search, the column filters, the sort and the cursor never reach.
+    pub fn render_with_trailing_rows(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        table: TableContext<'_, C::Row, C::Extra<'_>>,
+        trailing: &[C::Row],
+    ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
         let cursor_pos = self.cursor_pos.filter(|_| table.show_cursor);
-        let rows = self.view.iter().enumerate().map(|(pos, &idx)| {
+        let view_rows = self.view.iter().map(|&idx| &self.items[idx]);
+        let rows = view_rows.chain(trailing).enumerate().map(|(pos, row)| {
             let is_highlighted = cursor_pos == Some(pos);
             let row_style = if is_highlighted {
                 table.highlight_style
@@ -571,7 +584,6 @@ impl<C: ColumnDef> ListTab<C> {
                 row_style,
                 extra: &table.extra,
             };
-            let row = &self.items[idx];
             let mut cells: Vec<Cell> = columns.iter().map(|col| col.cell(row, &ctx)).collect();
             if let Some(is_checked_fn) = table.is_checked {
                 let is_checked = is_checked_fn(row);
@@ -1335,6 +1347,52 @@ mod tests {
 
         assert_eq!(list.cursor_row().map(|row| row.0), Some(9));
         assert_eq!(drawn(&mut list, 12, ()), with_cursor);
+    }
+
+    #[test]
+    fn trailing_rows_are_drawn_under_the_view_out_of_the_cursors_reach() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1), Numbered(2)]);
+        list.refresh(inputs("", None, None));
+        list.last();
+        list.next();
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(1));
+        list.previous();
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(2));
+
+        let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(12, 5)).expect("terminal");
+        terminal
+            .draw(|f| {
+                list.render_with_trailing_rows(
+                    f,
+                    f.area(),
+                    TableContext {
+                        kind: BackendKind::GitLab,
+                        block: Block::default(),
+                        header_style: Style::default(),
+                        highlight_style: Style::default(),
+                        theme: &ctx.theme,
+                        icons: ctx.icons,
+                        query: "",
+                        is_checked: None,
+                        show_cursor: true,
+                        extra: (),
+                    },
+                    &[Numbered(9)],
+                );
+            })
+            .expect("draw");
+        let lines: Vec<String> = (0..5)
+            .map(|y| {
+                (0..12)
+                    .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                    .collect()
+            })
+            .collect();
+        assert!(lines[3].contains('9'), "{lines:?}");
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(2));
     }
 
     #[test]

@@ -2845,6 +2845,7 @@ pub fn handle_active_tab_key(
         }
 
         match key_event.code {
+            #[cfg(feature = "self-update")]
             _ if app
                 .config
                 .keybindings

@@ -77,6 +77,7 @@ pub struct Cli {
     )]
     pub config: Option<std::path::PathBuf>,
 
+    #[cfg(feature = "self-update")]
     #[arg(short = 'u', long = "update", help = "Check and install updates")]
     pub update: bool,
 
@@ -565,6 +566,7 @@ pub fn run_repos_list() {
     }
 }
 
+#[cfg(feature = "self-update")]
 pub async fn run_update() {
     println!("Checking for updates...");
     match crate::utils::update::perform_self_update().await {

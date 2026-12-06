@@ -419,12 +419,20 @@ impl<C: ColumnDef> ListTab<C> {
         let header = TableRow::new(header_cells)
             .style(table.header_style)
             .height(1);
+        let arrow = format!(" {} ", table.icons.highlight_arrow);
+        // A table without a selection resets its scroll offset and drops the
+        // arrow column, so the hidden cursor stays selected under a blank
+        // arrow of the same width.
+        let symbol = match cursor {
+            Cursor::Shown => arrow,
+            Cursor::Hidden => " ".repeat(Line::from(arrow.as_str()).width()),
+        };
         let widget = Table::new(rows, widths)
             .header(header)
             .block(table.block)
             .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", table.icons.highlight_arrow));
-        self.table_state.select(cursor_pos);
+            .highlight_symbol(symbol);
+        self.table_state.select(self.cursor_pos);
         f.render_stateful_widget(widget, area, &mut self.table_state);
     }
 }
@@ -814,6 +822,67 @@ mod tests {
         fn cell(self, row: &Numbered, _ctx: &CellContext) -> Cell<'static> {
             Cell::from(row.0.to_string())
         }
+    }
+
+    fn drawn_lines(list: &mut ListTab<CountingColumn>, cursor: Cursor) -> Vec<String> {
+        let theme = Theme::default();
+        let icons = Icons::ascii();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(12, 5)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                let table = TableContext {
+                    block: Block::default(),
+                    header_style: Style::default(),
+                    highlight_style: Style::default(),
+                    theme: &theme,
+                    icons: &icons,
+                    query: "",
+                    is_checked: None,
+                };
+                list.render_with_cursor(frame, frame.area(), table, cursor);
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hiding_the_cursor_keeps_the_scroll_offset_and_the_column_positions() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items((1..=20).map(Numbered).collect());
+        list.refresh(inputs("", None, None));
+        list.last();
+
+        let shown = drawn_lines(&mut list, Cursor::Shown);
+        let hidden = drawn_lines(&mut list, Cursor::Hidden);
+
+        assert_eq!(
+            shown,
+            [
+                "   N        ",
+                "   17       ",
+                "   18       ",
+                "   19       ",
+                " > 20       "
+            ]
+        );
+        assert_eq!(
+            hidden,
+            [
+                "   N        ",
+                "   17       ",
+                "   18       ",
+                "   19       ",
+                "   20       "
+            ]
+        );
     }
 
     #[test]

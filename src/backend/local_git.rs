@@ -213,10 +213,18 @@ async fn is_worktree_of(
     )
     .await?;
     let listed = String::from_utf8_lossy(&listed.bytes);
-    Ok(listed
+    for worktree in listed
         .lines()
         .filter_map(|line| line.strip_prefix("worktree "))
-        .any(|worktree| std::path::Path::new(worktree) == path))
+    {
+        if tokio::fs::canonicalize(worktree)
+            .await
+            .is_ok_and(|worktree| worktree == path)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

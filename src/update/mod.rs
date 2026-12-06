@@ -2784,5 +2784,9 @@ mod tests {
         update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
 
         assert!(!app.has_modal());
+        assert_eq!(
+            app.header_notice().map(crate::notice::Notice::text),
+            Some("This tab has no filters to save as a preset")
+        );
     }
 }

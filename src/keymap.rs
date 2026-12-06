@@ -278,7 +278,7 @@ registry! {
     JobsRetry => ActionSpec::new(JOBS, "retry", &["r"], "Retry selected job(s)");
     JobsStartJob => ActionSpec::new(JOBS, "start_job", &["S"], "Start manual job").only(Support::GitLab);
     JobsSelectStage => ActionSpec::new(JOBS, "select_stage", &["s"], "Select all jobs in stage");
-    JobsCancel => ActionSpec::new(JOBS, "cancel", &["c"], "Cancel selected job(s)").destructive();
+    JobsCancel => ActionSpec::new(JOBS, "cancel", &["c"], "Cancel selected job(s)").destructive().only(Support::GitLab);
     JobsDownloadArtifact => ActionSpec::new(JOBS, "download_artifact", &["d"], "Download job artifact");
     JobsOpenInBrowser => ActionSpec::new(JOBS, "open_in_browser", &["o"], "Open selected job in browser");
     JobsViewTraceEditor => ActionSpec::new(JOBS, "view_trace_editor", &["e"], "Open job trace in external $EDITOR");

@@ -246,15 +246,7 @@ impl GitlabClient {
         &self,
         project: &str,
         iids: &[u64],
-    ) -> Result<
-        std::collections::HashMap<
-            u64,
-            (
-                Option<crate::domain::mr_state::ApprovalState>,
-                Option<crate::domain::mr_state::MergeabilityState>,
-            ),
-        >,
-    > {
+    ) -> Result<crate::backend::MrStateMap> {
         self.backend.list_mr_state(project, iids).await
     }
 

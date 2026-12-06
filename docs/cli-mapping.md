@@ -72,7 +72,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Retry pipeline | `POST /projects/{}/pipelines/{}/retry` | `glab ci retry` is job-only; no pipeline retry subcommand |
 | Start manual job | `POST /projects/{}/jobs/{}/play` | None recorded: `glab ci trigger <job-id>` plays that job directly |
 | Pipeline duration and user (repository scope) | `glab api graphql` over `project(fullPath:) { p0: pipelines(ids: [...]) { nodes { id duration user { username name } } } … }`, after the pipeline list pages: up to 5 aliases of at most 20 global ids each, so one query covers 100 pipelines, batched past that | `GET /projects/{}/pipelines` returns `PipelineBasicWithMetadata`, which has neither field, and `glab ci list` prints the same list. GitLab refuses more than 20 ids per `pipelines(ids:)`. A failed query leaves its pipelines' Duration and Actor unknown |
-| MR approval/mergeability state | `glab api graphql` over `mergeRequests(iids: [...])` | `glab mr list` exposes neither axis; one bulk query fills the Approval/Mergeable columns (batches of `MR_STATE_QUERY_BATCH_SIZE`, 100 iids) |
+| MR approval/mergeability state and head pipeline | `glab api graphql` over `mergeRequests(iids: [...])`, reading `headPipeline { id status ref updatedAt }` beside the approval and merge fields | `glab mr list` exposes neither axis, and the MR list (`MergeRequestBasic`, in both scopes) has no `head_pipeline`; one bulk query fills the Approval/Mergeable/Pipeline columns (batches of `MR_STATE_QUERY_BATCH_SIZE`, 100 iids) |
 | List group issues | `GET /groups/{}/issues?state=...&per_page=<N>&page=<P>` | `glab issue list -g` spans each project via separate requests; a single group endpoint aggregates across the whole group. Group path is `%2F` URL-encoded. |
 | List group MRs | `GET /groups/{}/merge_requests?state=...&per_page=<N>&page=<P>` | Same rationale as group issues |
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
@@ -107,6 +107,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Retry run | `gh run rerun <id> -R <repo>` |
 | Retry failed jobs (`R`) | `gh run rerun <id> --failed -R <repo>` |
 | Cancel run | `gh run cancel <id> -R <repo>` |
+| Cancel job | not supported — GitHub cancels only whole runs, so the Jobs tab's `cancel` key is GitLab only |
 | Retry job | `gh run rerun --job <id> -R <repo>` |
 | Create release | `gh release create <tag> -R <repo> -t <name> -n <notes>` |
 | Update release | `gh release edit <tag> -R <repo> -t <name> -n <desc>` |
@@ -128,7 +129,6 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Merge a stacked PR (`Backend::merge_pr_stack`) | `PUT /repos/{}/pulls/{}/merge-async` with `merge_method`, then `GET .../merge-async/{uuid}` every 2 s while `pending` | `gh pr merge` calls the GraphQL `mergePullRequest` mutation, which refuses stacked PRs. Merges the PR with every open PR below it, all or nothing (a merge-queue base enqueues them). Single merges of a stacked PR open `ConfirmAction::MergeStack`. Bulk merges look the selection up with `list_pr_stack_summaries` and route stacked PRs here |
 | List actions/runs | `GET repos/{}/actions/runs?per_page=<min(N, 100)>&page=<P>`, until N runs or a short page | `gh run list --json` has no actor, repository or head commit (Actor column, project path, triggering commit) |
 | List releases | `GET repos/{}/releases?per_page=<N>` | `gh release list --json` has no body or author (the release preview's description and author) |
-| Cancel job | `POST /repos/{}/actions/jobs/{}/cancel` | No per-job cancel in `gh` |
 | List runners | `GET /repos/{}/actions/runners?per_page=<N>` (labels become the runner's tags) | No native command |
 | List milestones | `GET /repos/{}/milestones?state=all&per_page=<N>` | No `gh milestone` command |
 | List notifications | `GET notifications[?all=true]` | No `gh notification` command |

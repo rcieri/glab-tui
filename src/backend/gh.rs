@@ -1102,14 +1102,14 @@ fn parse_pr_state_response(raw: &str, current_user: Option<&str>) -> Result<MrSt
             nodes(&node.latest_opinionated_reviews),
             nodes(&node.latest_reviews),
         );
-        let state = gh_state_from_fields(
+        let (approval, mergeability) = gh_state_from_fields(
             node.review_decision.as_deref(),
             node.mergeable.as_deref(),
             node.merge_state_status.as_deref(),
             &reviews,
             current_user,
         );
-        map.insert(node.number, state);
+        map.insert(node.number, (approval, mergeability, None));
     }
     Ok(map)
 }
@@ -1488,7 +1488,7 @@ mod related_issues_types {
 
 /// The REST review-comments endpoint carries no resolution state; only the
 /// GraphQL `reviewThreads` connection exposes `isResolved`. A comment's REST
-/// `id` is its GraphQL `databaseId`, and every REST reply names its thread's
+/// `id` is its GraphQL `fullDatabaseId`, and every REST reply names its thread's
 /// first comment in `in_reply_to_id`, so that first comment is enough to
 /// resolve the whole thread. `gh api graphql --paginate` feeds `$endCursor`
 /// back in until `pageInfo.hasNextPage` is false.
@@ -1499,7 +1499,7 @@ fn review_thread_resolution_graphql_query(owner: &str, repo: &str, pr_number: u6
         "query($endCursor: String) {{ repository(owner:\"{owner}\",name:\"{repo}\") {{ \
          pullRequest(number:{pr_number}) {{ reviewThreads(first:100, after:$endCursor) {{ \
          pageInfo {{ hasNextPage endCursor }} \
-         nodes {{ isResolved comments(first:1) {{ nodes {{ databaseId }} }} }} }} }} }} }}"
+         nodes {{ isResolved comments(first:1) {{ nodes {{ fullDatabaseId }} }} }} }} }} }} }}"
     )
 }
 
@@ -1767,8 +1767,19 @@ mod review_threads_types {
     }
     #[derive(Deserialize)]
     pub(super) struct GhComment {
-        #[serde(rename = "databaseId")]
+        /// A `BigInt`, which GraphQL sends as a string.
+        #[serde(rename = "fullDatabaseId", deserialize_with = "u64_from_string")]
         pub(super) database_id: u64,
+    }
+
+    fn u64_from_string<'de, D>(deserializer: D) -> Result<u64, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(|_| {
+            serde::de::Error::invalid_value(serde::de::Unexpected::Str(&text), &"a decimal u64")
+        })
     }
 }
 
@@ -3653,13 +3664,10 @@ impl CiOps for GhBackend {
         Ok(())
     }
 
-    async fn cancel_job(&self, project: &str, job_id: u64) -> Result<()> {
-        // GitHub cancels at the run level, but for individual jobs we use raw API
-        let endpoint = format!("/repos/{project}/actions/jobs/{job_id}/cancel");
-        self.cli
-            .raw_api(&endpoint, "POST", Some(""), "Cancelling Job")
-            .await?;
-        Ok(())
+    async fn cancel_job(&self, _project: &str, _job_id: u64) -> Result<()> {
+        Err(anyhow::anyhow!(
+            "Cancelling a single job is not supported on GitHub"
+        ))
     }
 
     async fn start_job(&self, _project: &str, _job_id: u64) -> Result<()> {
@@ -6276,16 +6284,39 @@ mod tests {
     fn review_thread_resolution_reads_every_page_gh_paginate_prints() {
         let raw = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{
             "pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[
-            {"isResolved":true,"comments":{"nodes":[{"databaseId":11}]}},
-            {"isResolved":false,"comments":{"nodes":[{"databaseId":21}]}}
+            {"isResolved":true,"comments":{"nodes":[{"fullDatabaseId":"11"}]}},
+            {"isResolved":false,"comments":{"nodes":[{"fullDatabaseId":"21"}]}}
         ]}}}}}
         {"data":{"repository":{"pullRequest":{"reviewThreads":{
             "pageInfo":{"hasNextPage":false,"endCursor":"c2"},"nodes":[
-            {"isResolved":false,"comments":{"nodes":[{"databaseId":31}]}},
+            {"isResolved":false,"comments":{"nodes":[{"fullDatabaseId":"3000000000"}]}},
             {"isResolved":true,"comments":{"nodes":[]}}
         ]}}}}}"#;
         let map = parse_review_thread_resolution(raw).unwrap();
-        assert_eq!(map, HashMap::from([(11, true), (21, false), (31, false)]));
+        assert_eq!(
+            map,
+            HashMap::from([(11, true), (21, false), (3_000_000_000, false)])
+        );
+    }
+
+    #[test]
+    fn review_thread_resolution_error_names_the_unreadable_id() {
+        let raw = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{
+            "pageInfo":{"hasNextPage":false,"endCursor":"c1"},"nodes":[
+            {"isResolved":true,"comments":{"nodes":[{"fullDatabaseId":"12a"}]}}
+        ]}}}}}"#;
+        let err = parse_review_thread_resolution(raw).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(
+            message.contains(r#"string "12a", expected a decimal u64"#),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn review_thread_resolution_query_selects_the_full_database_id() {
+        let q = review_thread_resolution_graphql_query("o", "r", 7);
+        assert!(q.contains("comments(first:1) { nodes { fullDatabaseId } }"));
     }
 
     #[test]

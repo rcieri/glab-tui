@@ -5334,6 +5334,234 @@ pub(crate) mod tests {
         }
     }
 
+    /// The registry rows every list tab offers alike: opening the
+    /// highlighted row in the browser, copying one of its values, visual
+    /// select mode and select-all. The Terminal tab's log is no list.
+    fn shared_list_actions() -> Vec<Action> {
+        Tab::ALL
+            .into_iter()
+            .filter(|tab| *tab != Tab::Terminal)
+            .flat_map(|tab| Action::in_context(KeyContext::Tab(tab)))
+            .filter(|action| {
+                let field = action.spec().field;
+                field == "open_in_browser"
+                    || field.starts_with("copy_")
+                    || field == "selection_toggle"
+                    || field == "select_all"
+            })
+            .collect()
+    }
+
+    /// An app on `tab` with one highlighted row that has every value a
+    /// shared list action reads: a project, a web URL and a commit SHA.
+    fn app_with_actionable_row(tab: Tab) -> App {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 100,
+            api_per_page: 100,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.scope = crate::scope::Scope::Repository("acme/a".to_string());
+        app.active_tab = tab;
+        let pipeline: crate::domain::pipelines::Pipeline =
+            serde_json::from_value(serde_json::json!({
+                "id": 7, "status": "success", "ref": "main", "updated_at": "",
+                "head_sha": "abc123", "project_path": "acme/a",
+                "web_url": "https://gitlab.com/acme/a/-/pipelines/7"
+            }))
+            .expect("pipeline fixture");
+        match tab {
+            Tab::Issues => app.issues.set_items(vec![crate::domain::issues::Issue {
+                iid: 1,
+                title: "Issue 1".to_string(),
+                state: "opened".to_string(),
+                labels: vec![],
+                updated_at: String::new(),
+                created_at: None,
+                closed_at: None,
+                author: crate::domain::issues::Author {
+                    username: "user".to_string(),
+                },
+                milestone: None,
+                assignees: vec![],
+                description: None,
+                due_date: None,
+                web_url: "https://gitlab.com/acme/a/-/issues/1".to_string(),
+                project_path: "acme/a".to_string(),
+                related_mrs: None,
+            }]),
+            Tab::MergeRequests => app.mrs.set_items(vec![mr_in("acme/a", 1, "user")]),
+            Tab::Pipelines => app.pipelines.set_items(vec![pipeline]),
+            Tab::Jobs => {
+                app.pipelines.set_items(vec![pipeline]);
+                app.active_pipeline_id = Some(7);
+                app.jobs.set_items(vec![
+                    serde_json::from_value(serde_json::json!({
+                        "id": 1, "status": "success", "stage": "test", "name": "unit",
+                        "web_url": "https://gitlab.com/acme/a/-/jobs/1"
+                    }))
+                    .expect("job fixture"),
+                ]);
+            }
+            Tab::Runners => app.runners.set_items(vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": 1, "description": "runner", "status": "online", "active": true,
+                    "web_url": "https://gitlab.com/acme/a/-/runners/1"
+                }))
+                .expect("runner fixture"),
+            ]),
+            Tab::Releases => app
+                .releases
+                .set_items(vec![crate::domain::releases::Release {
+                    name: "v1".to_string(),
+                    tag_name: "v1".to_string(),
+                    released_at: String::new(),
+                    description: None,
+                    author_name: None,
+                    commit_id: None,
+                    commit_title: None,
+                    assets_link: None,
+                    project_path: "acme/a".to_string(),
+                }]),
+            Tab::Todos => app
+                .todos
+                .set_items(vec![crate::domain::notifications::Notification {
+                    id: "1".to_string(),
+                    project_path: "acme/a".to_string(),
+                    title: "Todo 1".to_string(),
+                    target_type: "Issue".to_string(),
+                    target_iid: 1,
+                    state: "pending".to_string(),
+                    web_url: "https://gitlab.com/acme/a/-/issues/1".to_string(),
+                    ..Default::default()
+                }]),
+            Tab::Milestones => {
+                app.milestones
+                    .set_items(vec![crate::domain::milestones::Milestone {
+                        iid: 1,
+                        project_path: "acme/a".to_string(),
+                        ..Default::default()
+                    }])
+            }
+            Tab::Branches => app
+                .branches
+                .set_items(vec![crate::domain::branches::Branch {
+                    name: "main".to_string(),
+                    ..Default::default()
+                }]),
+            Tab::Environments => app.environments.set_items(
+                serde_json::from_value(serde_json::json!([{
+                    "id": 1, "name": "production", "state": "available",
+                    "external_url": "https://example.com"
+                }]))
+                .expect("environment fixture"),
+            ),
+            other => panic!("no list fixture for {other:?}"),
+        }
+        app.list_navigation_mut(tab).expect("a list tab").first();
+        app
+    }
+
+    /// What one keypress did: tasks spawned, text copied, whether select
+    /// mode is on and whether anything is selected.
+    #[derive(Debug, PartialEq)]
+    struct Observed {
+        spawned: usize,
+        copied: Option<String>,
+        select_mode: bool,
+        selected: bool,
+    }
+
+    fn press_and_observe(
+        app: &mut App,
+        copied: &std::cell::RefCell<Option<String>>,
+        press: &KeyPress,
+    ) -> Observed {
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+        handle_active_tab_key(app, press, &tx, &mut fx);
+        let select_mode = app.select_mode;
+        Observed {
+            spawned: fx
+                .into_vec()
+                .iter()
+                .filter(|effect| matches!(effect, crate::effect::Effect::Spawn(_)))
+                .count(),
+            copied: copied.borrow_mut().take(),
+            select_mode,
+            selected: app.clear_selections(),
+        }
+    }
+
+    /// What a copy action copies from `app_with_actionable_row`'s row.
+    fn expected_copy(action: Action) -> &'static str {
+        match action {
+            Action::IssuesCopyReference => "[#1: Issue 1](https://gitlab.com/acme/a/-/issues/1)",
+            Action::MrsCopyReference => "[!1: MR 1](https://gitlab.com/acme/a/-/merge_requests/1)",
+            Action::PipelinesCopyUrl => "https://gitlab.com/acme/a/-/pipelines/7",
+            Action::PipelinesCopyId => "#7",
+            Action::PipelinesCopySha | Action::JobsCopySha => "abc123",
+            Action::JobsCopyUrl => "https://gitlab.com/acme/a/-/jobs/1",
+            Action::JobsCopyId => "1",
+            Action::RunnersCopyUrl => "https://gitlab.com/acme/a/-/runners/1",
+            Action::RunnersCopyId => "1",
+            Action::TodosCopyUrl => "https://gitlab.com/acme/a/-/issues/1",
+            Action::TodosCopyReference => "#1",
+            Action::BranchesCopyBranch => "main",
+            Action::EnvironmentsCopyUrl => "https://example.com",
+            other => panic!("no expected copy for {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_shared_list_action_runs_under_a_remapped_key_on_every_tab_offering_it() {
+        let actions = shared_list_actions();
+        assert!(!actions.is_empty());
+        let nothing = Observed {
+            spawned: 0,
+            copied: None,
+            select_mode: false,
+            selected: false,
+        };
+        let remapped = KeyPress::from(KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE));
+        for action in actions {
+            let KeyContext::Tab(tab) = action.context() else {
+                unreachable!("shared list actions are tab actions");
+            };
+            let mut app = app_with_actionable_row(tab);
+            let copied = app.record_clipboard();
+            let default = app.config.keybindings.bindings(action)[0].clone();
+            let default_press = KeyPress::from(
+                crate::keybinding::binding_key_event(&default)
+                    .unwrap_or_else(|| panic!("{action:?}: default {default} is one key")),
+            );
+            app.config.keybindings.set(action, &["F12"]);
+
+            assert_eq!(
+                press_and_observe(&mut app, &copied, &default_press),
+                nothing,
+                "{action:?}: the old default {default} no longer runs it"
+            );
+
+            let observed = press_and_observe(&mut app, &copied, &remapped);
+            let field = action.spec().field;
+            let ran = match field {
+                "open_in_browser" => observed.spawned == 1,
+                "selection_toggle" => observed.select_mode,
+                "select_all" => observed.selected,
+                _ => observed.copied.as_deref() == Some(expected_copy(action)),
+            };
+            assert!(
+                ran,
+                "{action:?} ({field}) on {tab:?} did not run as expected: {observed:?}"
+            );
+        }
+    }
+
     #[test]
     fn tab_switch_in_zoom_false_blocks_tab_keys_only_when_preview_zooms() {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();

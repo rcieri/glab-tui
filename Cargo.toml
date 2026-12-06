@@ -1,6 +1,6 @@
 [package]
 name = "glab-tui-crate"
-version = "0.9.5"
+version = "0.10.0"
 edition = "2024"
 # Edition 2024 needs 1.85, the dependencies need 1.88.
 rust-version = "1.88"

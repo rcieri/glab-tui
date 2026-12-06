@@ -8,7 +8,10 @@ pub static PAUSED: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
 pub enum Event {
-    Tick,
+    /// The input thread's timer fired, at the given time. The periodic list
+    /// and attribute refreshes are timed by it, and `App::last_tick` keeps
+    /// it for the failed tabs' backoff (`TabFetches::fail` / `is_due`).
+    Tick(Instant),
     /// A keypress read from the terminal, before key sequences are resolved.
     Key(KeyEvent),
     /// A key, or a completed key sequence, as `App::key_buffer` resolved it.
@@ -96,11 +99,8 @@ pub enum Event {
         changes: Vec<(String, bool)>,
         result: Result<Vec<crate::domain::viewed_files::RejectedViewedPath>, String>,
     },
-    /// `show_read` is the filter the list was requested with. A result for a
-    /// filter the user has since toggled away from is stale.
     TodosFetched {
         notifications: Vec<crate::domain::notifications::Notification>,
-        show_read: bool,
     },
     TodoChanged(crate::domain::notifications::TodoChange, Result<(), String>),
     /// The comment or description behind GitHub notification `id`, read from
@@ -110,11 +110,7 @@ pub enum Event {
         detail_api_path: String,
         result: Result<crate::domain::notifications::NotificationDetail, String>,
     },
-    JobsTabFetched(
-        crate::domain::client::JobsSource,
-        u64,
-        Vec<crate::domain::pipelines::Job>,
-    ),
+    JobsTabFetched(u64, Vec<crate::domain::pipelines::Job>),
     CommandStarted(String),
     CommandCompleted(crate::app::Tab, Result<CommandOutcome, String>),
     /// Non-error feedback from a background task, shown in the header bar.
@@ -207,6 +203,8 @@ pub enum Event {
         project: String,
         result: Result<crate::domain::mr::MergeMethods, String>,
     },
+    /// A pipeline mutation on `Tab` is done: refetch its list.
+    RefreshAfterMutation(crate::app::Tab),
     /// An optimistic pipeline retry/cancel failed; restore the row's prior status.
     PipelineStatusRevert {
         pipeline_id: u64,
@@ -220,6 +218,14 @@ pub enum Event {
     /// A background fetch result, tagged with the scope generation that was
     /// current when the fetch started. Built only by `ScopedSender`.
     Scoped(ScopeGeneration, Box<Event>),
+    /// A reply of a tab's list fetch, tagged with the request it answers.
+    /// `update` applies `reply` only while `request` is the tab's current
+    /// request. Built only by `TabSender`.
+    TabReply {
+        tab: crate::app::Tab,
+        request: crate::tab_fetches::RequestId,
+        reply: Box<Event>,
+    },
 }
 
 /// What a command that succeeded did, which decides whether the lists it
@@ -296,6 +302,52 @@ impl ScopedSender {
     }
 }
 
+/// The sending half handed to one list fetch of one tab: every event it
+/// sends is wrapped in `Event::TabReply` with the fetch's request, then sent
+/// through a `ScopedSender`. `App::tab_sender` begins the request.
+#[derive(Clone, Debug)]
+pub struct TabSender {
+    scoped: ScopedSender,
+    tab: crate::app::Tab,
+    request: crate::tab_fetches::RequestId,
+}
+
+impl TabSender {
+    pub(crate) fn new(
+        scoped: ScopedSender,
+        tab: crate::app::Tab,
+        request: crate::tab_fetches::RequestId,
+    ) -> Self {
+        Self {
+            scoped,
+            tab,
+            request,
+        }
+    }
+
+    pub fn tab(&self) -> crate::app::Tab {
+        self.tab
+    }
+
+    pub fn request(&self) -> crate::tab_fetches::RequestId {
+        self.request
+    }
+
+    pub fn send(&self, event: Event) -> Result<(), mpsc::error::SendError<Event>> {
+        self.scoped.send(Event::TabReply {
+            tab: self.tab,
+            request: self.request,
+            reply: Box::new(event),
+        })
+    }
+
+    /// The scoped sender underneath, for an event that answers no tab
+    /// request (the Dashboard's activity feed).
+    pub(crate) fn scoped(&self) -> &ScopedSender {
+        &self.scoped
+    }
+}
+
 #[derive(Debug)]
 pub struct EventHandler {
     sender: mpsc::UnboundedSender<Event>,
@@ -350,7 +402,7 @@ impl EventHandler {
                 }
 
                 if last_tick.elapsed() >= tick_rate {
-                    if _sender.send(Event::Tick).is_err() {
+                    if _sender.send(Event::Tick(Instant::now())).is_err() {
                         break;
                     }
                     last_tick = Instant::now();
@@ -419,6 +471,9 @@ mod tests {
     #[test]
     fn unscoped_event_passes_through_any_generation() {
         let current = ScopeGeneration::default().next().next();
-        assert!(matches!(Event::Tick.for_scope(current), Some(Event::Tick)));
+        assert!(matches!(
+            Event::Tick(Instant::now()).for_scope(current),
+            Some(Event::Tick(_))
+        ));
     }
 }

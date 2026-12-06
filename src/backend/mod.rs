@@ -1,5 +1,6 @@
 mod bounded_output;
 mod capabilities;
+mod cli_args;
 mod cli_runner;
 pub mod gh;
 pub mod glab;

@@ -31,16 +31,6 @@ pub struct OpenedPipeline {
     pub parents: Vec<u64>,
 }
 
-/// The pipeline requested by the Jobs tab: the branch's newest one or the
-/// one the user opened.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JobsSource {
-    /// The newest pipeline of the checked-out branch.
-    Branch,
-    /// The pipeline opened from the Pipelines tab or picked on the Jobs tab.
-    Opened(u64),
-}
-
 impl GitlabClient {
     pub fn kind(&self) -> BackendKind {
         self.backend.kind()
@@ -48,14 +38,6 @@ impl GitlabClient {
 
     pub fn capabilities(&self, scope: &Scope) -> Capabilities {
         self.backend.capabilities(scope)
-    }
-
-    /// The pipeline the Jobs tab shows and refreshes.
-    pub fn jobs_source(&self) -> JobsSource {
-        match &self.opened_pipeline {
-            Some(opened) => JobsSource::Opened(opened.id),
-            None => JobsSource::Branch,
-        }
     }
 
     pub async fn new(config: &Config) -> Result<Self> {

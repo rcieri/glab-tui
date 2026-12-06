@@ -944,7 +944,7 @@ mod tests {
         app.scope = Scope::Repository("owner/repo".to_string());
         app.issues
             .set_items(vec![issue(30, "c"), issue(10, "a"), issue(20, "b")]);
-        app.refresh_list_view(crate::app::Tab::Issues);
+        app.refresh_list_view(crate::tab::Tab::Issues);
         app.selected_issues = [(String::new(), 30), (String::new(), 10)]
             .into_iter()
             .collect();
@@ -1122,7 +1122,7 @@ mod tests {
             )
             .unwrap(),
         ]);
-        app.refresh_list_view(crate::app::Tab::Issues);
+        app.refresh_list_view(crate::tab::Tab::Issues);
 
         let values = single_values(&app, CommandPane::Issues).unwrap();
         assert_eq!(
@@ -1148,7 +1148,7 @@ mod tests {
     #[test]
     fn branches_custom_command_resolves_branch_and_commit_sha() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Branches;
+        app.active_tab = crate::tab::Tab::Branches;
         app.scope = Scope::Repository("owner/repo".to_string());
         app.branches.set_items(vec![
             crate::domain::branches::Branch {

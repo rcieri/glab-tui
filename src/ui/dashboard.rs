@@ -29,7 +29,7 @@ use ratatui::{
 use super::helpers::{
     PROGRESS_BAR_WIDTH, badge_style_for, progress_bar, sort_header_label, status_dot,
 };
-use crate::app::{App, StaleData, Tab};
+use crate::app::{App, StaleData};
 use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};
 use crate::dashboard::{
@@ -48,6 +48,7 @@ use crate::domain::mr::MergeRequest;
 use crate::domain::pipelines::Pipeline;
 use crate::domain::releases::Release;
 use crate::scope::Scope;
+use crate::tab::Tab;
 use crate::utils::format::{format_ref, sanitize_untrusted, time_ago, truncate};
 use std::ops::Range;
 

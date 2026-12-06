@@ -1,5 +1,6 @@
-use crate::app::{App, EntityDocument, InspectorContent, Tab};
+use crate::app::{App, EntityDocument, InspectorContent};
 use crate::command_log::StatusFilter;
+use crate::tab::Tab;
 use crate::ui::list_tab::TableContext;
 use crate::ui::list_tab::issues::IssueCells;
 use crate::ui::list_tab::milestones::MilestoneCells;
@@ -1347,7 +1348,7 @@ mod tests {
             project_path: String::new(),
             related_mrs: None,
         }]);
-        app.refresh_list_view(crate::app::Tab::Issues);
+        app.refresh_list_view(crate::tab::Tab::Issues);
         app.detail_scroll = 999;
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -1887,7 +1888,7 @@ mod tests {
             project_path: "owner/repo".to_string(),
             related_mrs: None,
         }]);
-        app.refresh_list_view(crate::app::Tab::Issues);
+        app.refresh_list_view(crate::tab::Tab::Issues);
         app.selected_issues.insert(("owner/repo".to_string(), 1));
 
         let icons = std::sync::Arc::clone(&app.icons);

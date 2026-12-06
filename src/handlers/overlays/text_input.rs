@@ -3,8 +3,9 @@ use crate::domain::review::DraftComment;
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::entity_editor::{apply_field_text_change, rebuild_edit_menu};
 use crate::event::{CommandOutcome, Event};
+use crate::handlers;
 use crate::keybinding::KeyPress;
-use crate::{app, handlers};
+use crate::tab::Tab;
 use crossterm::event::KeyCode;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -157,13 +158,13 @@ pub fn handle_key(
                                 {
                                     Ok(_) => {
                                         let _ = tx.send(Event::CommandCompleted(
-                                            app::Tab::Branches,
+                                            Tab::Branches,
                                             Ok(CommandOutcome::Mutated),
                                         ));
                                     }
                                     Err(e) => {
                                         let _ = tx.send(Event::CommandCompleted(
-                                            app::Tab::Branches,
+                                            Tab::Branches,
                                             Err(format!("Failed: {e}")),
                                         ));
                                     }

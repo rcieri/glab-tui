@@ -9,9 +9,9 @@
 //! `[keybindings.<table>] <field> = "key"` (or a list of keys) replaces an
 //! action's default keys in its context: the old keys stop triggering it.
 
-use crate::app::Tab;
 use crate::custom_commands::ConfigProblem;
 use crate::keybinding::{KeyPress, is_readable_binding, keybinding_matches};
+use crate::tab::Tab;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

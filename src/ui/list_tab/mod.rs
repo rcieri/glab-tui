@@ -130,7 +130,8 @@ pub trait ColumnDef: Copy + Eq + 'static {
         self.only_on().is_none_or(|only| only == kind)
     }
 
-    fn width(self) -> Constraint;
+    /// The column's width in a table `table_width` cells wide.
+    fn width(self, table_width: u16) -> Constraint;
 
     fn header_alignment(self) -> Alignment {
         Alignment::Left
@@ -461,7 +462,7 @@ impl<C: ColumnDef> ListTab<C> {
                 Cell::from(Line::from(label).alignment(col.header_alignment()))
             })
             .collect();
-        let mut widths: Vec<Constraint> = columns.iter().map(|col| col.width()).collect();
+        let mut widths: Vec<Constraint> = columns.iter().map(|col| col.width(area.width)).collect();
         if show_checked_column {
             header_cells.insert(0, Cell::from(""));
             widths.insert(0, Constraint::Length(1));
@@ -930,7 +931,7 @@ mod tests {
             true
         }
 
-        fn width(self) -> Constraint {
+        fn width(self, _table_width: u16) -> Constraint {
             Constraint::Fill(1)
         }
 
@@ -996,7 +997,7 @@ mod tests {
             }
         }
 
-        fn width(self) -> Constraint {
+        fn width(self, _table_width: u16) -> Constraint {
             Constraint::Fill(1)
         }
 
@@ -1065,7 +1066,7 @@ mod tests {
             true
         }
 
-        fn width(self) -> Constraint {
+        fn width(self, _table_width: u16) -> Constraint {
             Constraint::Fill(1)
         }
 
@@ -1087,6 +1088,63 @@ mod tests {
         let lines = drawn(&mut list, 20, "MiB");
 
         assert!(lines[1].contains("7 MiB"), "{lines:?}");
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum TieredColumn {
+        Name,
+        Rest,
+    }
+
+    impl ColumnDef for TieredColumn {
+        type Row = Numbered;
+        type Extra<'a> = ();
+
+        const ALL: &'static [Self] = &[Self::Name, Self::Rest];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::Name => "Name",
+                Self::Rest => "Rest",
+            }
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn width(self, table_width: u16) -> Constraint {
+            match self {
+                Self::Name if table_width >= 30 => Constraint::Length(12),
+                Self::Name => Constraint::Length(6),
+                Self::Rest => Constraint::Fill(1),
+            }
+        }
+
+        fn text(self, _row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            match self {
+                Self::Name => Cow::Borrowed("abcdefghij"),
+                Self::Rest => Cow::Borrowed("-"),
+            }
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
+            Cell::from(self.text(row, ctx.kind).into_owned())
+        }
+    }
+
+    #[test]
+    fn a_column_narrows_with_the_table() {
+        let mut list: ListTab<TieredColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1)]);
+        list.refresh(inputs("", None, None));
+
+        assert!(drawn(&mut list, 40, ())[1].contains("abcdefghij"));
+        let narrow = drawn(&mut list, 24, ());
+        assert!(
+            narrow[1].contains("abcdef") && !narrow[1].contains("abcdefg"),
+            "{narrow:?}"
+        );
     }
 
     #[test]

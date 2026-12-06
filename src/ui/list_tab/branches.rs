@@ -88,7 +88,7 @@ impl ColumnDef for BranchColumn {
         matches!(self, Self::Date)
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Name => Constraint::Fill(1),
             Self::Default => Constraint::Length(12),

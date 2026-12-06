@@ -82,7 +82,7 @@ impl ColumnDef for JobColumn {
         }
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Id => Constraint::Length(8),
             Self::Stage => Constraint::Length(14),

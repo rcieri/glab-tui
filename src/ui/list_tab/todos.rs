@@ -74,7 +74,7 @@ impl ColumnDef for TodoColumn {
         matches!(self, Self::Updated)
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::State | Self::Id => Constraint::Length(8),
             Self::Project => Constraint::Length(24),

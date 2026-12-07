@@ -48,9 +48,6 @@ fn parse_glab_issues(raw: &str) -> Result<Vec<Issue>> {
 }
 
 /// Number of `--per-page per_request` calls needed to cover a `page_size` item budget.
-/// The most discussions GitLab returns per page.
-const DISCUSSIONS_PER_PAGE: usize = 100;
-
 fn page_count(page_size: usize, per_request: usize) -> usize {
     page_size.div_ceil(per_request.max(1)).max(1)
 }
@@ -1532,13 +1529,13 @@ impl IssueOps for GlabBackend {
 
     /// `glab issue note` only posts and `glab issue view --comments` prints
     /// flat notes without discussion ids, so the threads come from the
-    /// discussions API, a page of [`DISCUSSIONS_PER_PAGE`] at a time.
+    /// discussions API, a page of [`GITLAB_MAX_PER_PAGE`] at a time.
     async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>> {
         let encoded = Self::encode_path(project);
         let mut notes = Vec::new();
         for page in 1.. {
             let endpoint = format!(
-                "projects/{encoded}/issues/{iid}/discussions?per_page={DISCUSSIONS_PER_PAGE}&page={page}"
+                "projects/{encoded}/issues/{iid}/discussions?per_page={GITLAB_MAX_PER_PAGE}&page={page}"
             );
             let raw = self
                 .cli
@@ -1548,7 +1545,7 @@ impl IssueOps for GlabBackend {
                 serde_json::from_str(&raw).context("parsing issue discussions")?;
             let listed = discussions.len();
             notes.extend(flatten_discussions(discussions));
-            if listed < DISCUSSIONS_PER_PAGE {
+            if listed < GITLAB_MAX_PER_PAGE {
                 break;
             }
         }

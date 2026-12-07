@@ -18,6 +18,9 @@ jobs:
         with:
           app-id: ${{ secrets.AUTOUPDATE_APP_ID }}
           private-key: ${{ secrets.AUTOUPDATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+          permission-workflows: write
 
       - name: Update auto-merge PR branches
         uses: chinthakagodawita/autoupdate@0707656cd062a3b0cf8fa9b2cda1d1404d74437e # v1.7.0

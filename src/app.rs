@@ -8,7 +8,10 @@
 //!   `fetch::DiffScope::SinceLastReview`, which takes the range from
 //!   `ReviewOps::find_reviewed_range` and the diff from
 //!   `MrOps::get_mr_diff_between`. A refetch passes the resolved range back as
-//!   `DiffScope::Range`, so a review submitted meanwhile does not empty it.
+//!   `DiffScope::Range`, which keeps its reviewed commit, so a review
+//!   submitted meanwhile does not empty it, and moves to the MR/PR's current
+//!   head (`ReviewedRange::following_head`), so what is shown is the head the
+//!   host anchors a submitted comment on.
 //! - Such a diff numbers its old side against the reviewed commit, while notes
 //!   and drafts number theirs against the MR/PR base: `DiffView::anchors_note`
 //!   ignores the old side there, and removed lines take no comment. A comment

@@ -79,6 +79,20 @@ impl ReviewedRange {
             short_sha(&self.head_sha)
         )
     }
+
+    /// This range moved to the head and base the MR/PR has now (`current`, as
+    /// `find_reviewed_range` reads it), keeping its reviewed commit: a push
+    /// shows up, and a review submitted meanwhile does not empty the range.
+    pub fn following_head(self, current: Option<ReviewedRange>) -> ReviewedRange {
+        match current {
+            Some(current) => ReviewedRange {
+                head_sha: current.head_sha,
+                base_sha: current.base_sha,
+                ..self
+            },
+            None => self,
+        }
+    }
 }
 
 /// A commit id abbreviated the way the hosts show it.
@@ -87,3 +101,28 @@ pub fn short_sha(sha: &str) -> &str {
 }
 
 const SHORT_SHA_LEN: usize = 8;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn range(reviewed: char, head: char, base: char) -> ReviewedRange {
+        ReviewedRange {
+            reviewed_sha: reviewed.to_string().repeat(40),
+            head_sha: head.to_string().repeat(40),
+            base_sha: base.to_string().repeat(40),
+        }
+    }
+
+    #[test]
+    fn a_range_follows_a_push_but_keeps_the_commit_it_was_reviewed_at() {
+        let shown = range('a', 'b', '0');
+        let after_push_and_review = range('c', 'c', '1');
+
+        assert_eq!(
+            shown.clone().following_head(Some(after_push_and_review)),
+            range('a', 'c', '1')
+        );
+        assert_eq!(shown.clone().following_head(None), shown);
+    }
+}

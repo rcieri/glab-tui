@@ -13,7 +13,8 @@ pub enum DiffScope {
     SinceLastReview,
     /// A range resolved earlier, kept when an open since-last-review diff is
     /// fetched again after a mutation (a review just submitted would
-    /// otherwise leave nothing to show).
+    /// otherwise leave nothing to show). Its head moves to the MR/PR's
+    /// current head first.
     Range(domain::review::ReviewedRange),
 }
 
@@ -52,7 +53,11 @@ pub async fn fetch_diff_view(
                 let range = find_range_since_last_review(client, project_path, mr_iid).await?;
                 since_review_diffs(client, project_path, mr_iid, range).await
             }
-            DiffScope::Range(range) => since_review_diffs(client, project_path, mr_iid, range).await,
+            DiffScope::Range(kept) => {
+                let current = client.find_reviewed_range(project_path, mr_iid).await?;
+                let range = kept.following_head(current);
+                since_review_diffs(client, project_path, mr_iid, range).await
+            }
         }
     };
     let (diff_res, comments_res, viewed_files) = tokio::join!(

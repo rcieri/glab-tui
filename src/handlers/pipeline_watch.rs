@@ -2,7 +2,7 @@
 //! the announcement of one that stopped running. The watch state and its
 //! rules live in `crate::pipeline_watch`.
 
-use crate::app::App;
+use crate::app::{App, Tab};
 use crate::effect::Effects;
 use crate::event::Event;
 use crate::pipeline_watch::{PollReply, PollVerdict, WatchTarget, is_running, watch_label};
@@ -88,13 +88,14 @@ pub fn spawn_due_polls(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effe
 }
 
 /// Applies an `Event::WatchedPipelinePolled` reply.
-pub fn apply_poll(app: &mut App, reply: PollReply, fx: &mut Effects) {
+pub fn apply_poll(app: &mut App, reply: PollReply, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     let pipeline_id = reply.pipeline_id;
     match app.pipeline_watches.settle(reply) {
         PollVerdict::KeepWatching | PollVerdict::NotWatched => {}
         PollVerdict::GaveUp { message } => app.raise_error_toast(message),
         PollVerdict::Finished(finished) => {
             let scope = app.scope.as_str();
+            let mut is_listed = false;
             let levels = app.pipelines.items.iter_mut().chain(
                 app.pipeline_nav
                     .iter_mut()
@@ -108,7 +109,17 @@ pub fn apply_poll(app: &mut App, reply: PollReply, fx: &mut Effects) {
                 };
                 if project == finished.project {
                     listed.status = finished.status.clone();
+                    is_listed = true;
                 }
+            }
+            // A list request in flight may have read the pipeline before it
+            // stopped running. A new request supersedes it, so its reply is
+            // dropped instead of putting the old status back.
+            if is_listed
+                && app.tab_fetches.is_loading(Tab::Pipelines)
+                && let Some(client) = app.gitlab_client.clone()
+            {
+                crate::fetch::spawn_tab_refresh(fx, &client.muted(), app, Tab::Pipelines, tx);
             }
             app.pipeline_jobs.remove(&pipeline_id);
             app.update_filter_selection();
@@ -245,8 +256,9 @@ mod tests {
         app.config.watch_notification = notification;
         toggle(app, 7);
         let poll = start_poll(app, Instant::now());
+        let tx = app.tx.clone();
         let mut fx = Effects::default();
-        apply_poll(app, reply(poll, Ok("failed")), &mut fx);
+        apply_poll(app, reply(poll, Ok("failed")), &tx, &mut fx);
         fx.into_vec()
     }
 
@@ -269,6 +281,28 @@ mod tests {
         assert_eq!(app.pipelines.items[0].status, "failed");
         assert!(!app.pipeline_jobs.contains_key(&7));
         assert!(!app.pipeline_watches.is_watched(7));
+    }
+
+    #[test]
+    fn a_list_reply_read_before_the_watch_finished_does_not_put_the_old_status_back() {
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+        toggle(&mut app, 7);
+        let stale = app.start_tab_fetch(Tab::Pipelines, app.tx.clone()).request();
+        let poll = start_poll(&mut app, Instant::now());
+        let tx = app.tx.clone();
+        apply_poll(&mut app, reply(poll, Ok("failed")), &tx, &mut Effects::default());
+
+        crate::update::update(
+            &mut app,
+            Event::TabReply {
+                tab: Tab::Pipelines,
+                request: stale,
+                reply: Box::new(Event::PipelinesFetched(vec![pipeline(7, "running")])),
+            },
+        );
+
+        assert_eq!(app.pipelines.items[0].status, "failed");
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
     }
 
     #[test]
@@ -297,7 +331,8 @@ mod tests {
         );
         let poll = start_poll(&mut app, Instant::now());
 
-        apply_poll(&mut app, reply(poll, Ok("failed")), &mut Effects::default());
+        let tx = app.tx.clone();
+        apply_poll(&mut app, reply(poll, Ok("failed")), &tx, &mut Effects::default());
 
         assert_eq!(app.pipelines.items[0].status, "running");
         assert!(!app.pipeline_jobs.contains_key(&7));
@@ -320,7 +355,8 @@ mod tests {
             },
         );
         let poll = start_poll(&mut app, Instant::now());
-        apply_poll(&mut app, reply(poll, Ok("failed")), &mut Effects::default());
+        let tx = app.tx.clone();
+        apply_poll(&mut app, reply(poll, Ok("failed")), &tx, &mut Effects::default());
 
         crate::handlers::tabs::tests::dispatch(
             &mut app,
@@ -355,9 +391,11 @@ mod tests {
         let interval = app.config.watch_interval();
         for attempt in 0..3 {
             let poll = start_poll(&mut app, start + interval * attempt);
+            let tx = app.tx.clone();
             apply_poll(
                 &mut app,
                 reply(poll, Err("HTTP 404")),
+                &tx,
                 &mut Effects::default(),
             );
         }

@@ -6411,6 +6411,81 @@
         ]
       }
     },
+    "/api/v4/projects/{id}/issues/{noteable_id}/notes": {
+      "post": {
+        "operationId": "PostApiV4ProjectsIdIssuesNoteableIdNotes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "noteable_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "confidential": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "created_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "internal": {
+                    "type": "boolean"
+                  },
+                  "merge_request_diff_head_sha": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::add_issue_comment (glab api -X POST --input -, response not parsed)"
+        ]
+      }
+    },
     "/api/v4/projects/{id}/jobs/{job_id}/play": {
       "post": {
         "operationId": "PostApiV4ProjectsIdJobsJobIdPlay",
@@ -7026,6 +7101,81 @@
         },
         "x-read-at": [
           "GlabBackend::delete_draft_notes (response not parsed)"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/merge_requests/{noteable_id}/notes": {
+      "post": {
+        "operationId": "PostApiV4ProjectsIdMergeRequestsNoteableIdNotes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "noteable_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "confidential": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "created_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "internal": {
+                    "type": "boolean"
+                  },
+                  "merge_request_diff_head_sha": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::add_mr_comment (glab api -X POST --input -, response not parsed)"
         ]
       }
     },

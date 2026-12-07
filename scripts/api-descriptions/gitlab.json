@@ -306,6 +306,14 @@
     },
     {
       "method": "post",
+      "path": "/api/v4/projects/{id}/issues/{noteable_id}/notes",
+      "code": [
+        "GlabBackend::add_issue_comment (glab api -X POST --input -, response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "post",
       "path": "/api/v4/projects/{id}/jobs/{job_id}/play",
       "code": [
         "GlabBackend::start_job (response not parsed)"
@@ -366,6 +374,14 @@
       "path": "/api/v4/projects/{id}/merge_requests/{merge_request_iid}/draft_notes/{draft_note_id}",
       "code": [
         "GlabBackend::delete_draft_notes (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "post",
+      "path": "/api/v4/projects/{id}/merge_requests/{noteable_id}/notes",
+      "code": [
+        "GlabBackend::add_mr_comment (glab api -X POST --input -, response not parsed)"
       ],
       "read": {}
     },

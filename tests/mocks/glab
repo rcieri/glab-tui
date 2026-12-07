@@ -159,6 +159,9 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/issues/"*"/discussions/"*"/notes"* ]]; then
         # Answering an issue discussion.
         echo '{"id": 1}'
+    elif [[ " $* " == *" -X POST "* && ( "$*" == *"/issues/"*"/notes"* || "$*" == *"/merge_requests/"*"/notes"* ) ]]; then
+        # A new comment on an issue or MR; glab-tui reads no reply.
+        echo '{"id": 1}'
     elif [[ "$*" == *"/issues/"*"/discussions"* ]]; then
         # Pages are requested one after the other and a short page ends the
         # listing, so only the page holding the fixture is short.
@@ -319,7 +322,7 @@ elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* 
         || "$*" == "issue update "* || "$*" == "mr update "* \
         || "$*" == "milestone edit "* || "$*" == "milestone delete "* \
         || "$*" == "mr note create "* || "$*" == "mr note resolve "* \
-        || "$*" == "mr note reopen "* || "$*" == "issue note "* ]]; then
+        || "$*" == "mr note reopen "* ]]; then
     # Mutations whose output glab-tui does not read.
     :
 else

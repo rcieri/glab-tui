@@ -191,10 +191,14 @@ fn test_gitlab_mr_new_comment_is_a_general_note() {
 
     session
         .wait_for_cli_call(
-            "glab mr note create 2 -R test-owner/test-repo -m Nice",
+            "glab api -X POST --input - projects/test-owner%2Ftest-repo/merge_requests/2/notes",
             10000,
         )
         .expect("n posts a new general comment");
+    assert_eq!(
+        last_request_body(&mut session),
+        serde_json::json!({ "body": "Nice" })
+    );
 }
 
 #[test]
@@ -386,7 +390,7 @@ fn test_gitlab_issue_panel_lists_the_notes_of_every_discussions_page() {
 }
 
 #[test]
-fn test_gitlab_issue_new_comment_uses_the_native_note_command() {
+fn test_gitlab_issue_new_comment_is_a_note() {
     let mut session = gitlab_issue_panel(&[]);
     session
         .wait_for_screen_contains("Comments 3 · 0 unresolved", 15000)
@@ -396,8 +400,15 @@ fn test_gitlab_issue_new_comment_uses_the_native_note_command() {
     type_and_send(&mut session, "Nice");
 
     session
-        .wait_for_cli_call("glab issue note 7 -R test-owner/test-repo -m Nice", 10000)
+        .wait_for_cli_call(
+            "glab api -X POST --input - projects/test-owner%2Ftest-repo/issues/7/notes",
+            10000,
+        )
         .expect("n posts a new comment on the issue");
+    assert_eq!(
+        last_request_body(&mut session),
+        serde_json::json!({ "body": "Nice" })
+    );
 }
 
 #[test]
@@ -457,8 +468,15 @@ fn test_github_pr_reply_to_a_conversation_comment_is_a_new_comment() {
     type_and_send(&mut session, "Done");
 
     session
-        .wait_for_cli_call("gh pr comment 11 -R test-owner/test-repo -b Done", 10000)
+        .wait_for_cli_call(
+            "gh api -X POST --input - /repos/test-owner/test-repo/issues/11/comments",
+            10000,
+        )
         .expect("a reply on a conversation comment is a new PR comment");
+    assert_eq!(
+        last_request_body(&mut session),
+        serde_json::json!({ "body": "Done" })
+    );
 }
 
 #[test]
@@ -495,8 +513,15 @@ fn test_github_pr_new_comment_is_a_conversation_comment() {
     type_and_send(&mut session, "Nice");
 
     session
-        .wait_for_cli_call("gh pr comment 11 -R test-owner/test-repo -b Nice", 10000)
+        .wait_for_cli_call(
+            "gh api -X POST --input - /repos/test-owner/test-repo/issues/11/comments",
+            10000,
+        )
         .expect("n posts a conversation comment");
+    assert_eq!(
+        last_request_body(&mut session),
+        serde_json::json!({ "body": "Nice" })
+    );
 }
 
 #[test]
@@ -544,9 +569,9 @@ fn test_github_issue_panel_lists_comments_and_posts_replies_as_comments() {
         .wait_for_screen_contains("Reproduced, bisecting now.", 5000)
         .expect("each comment is its own thread");
     assert!(
-        session
-            .get_cli_calls()
-            .contains("gh issue view 7 -R test-owner/test-repo --json comments"),
+        session.get_cli_calls().contains(
+            "gh api --paginate /repos/test-owner/test-repo/issues/7/comments?per_page=100"
+        ),
         "{}",
         session.get_cli_calls()
     );
@@ -555,9 +580,16 @@ fn test_github_issue_panel_lists_comments_and_posts_replies_as_comments() {
     type_and_send(&mut session, "Done");
 
     session
-        .wait_for_cli_call("gh issue comment 7 -R test-owner/test-repo -b Done", 10000)
+        .wait_for_cli_call(
+            "gh api -X POST --input - /repos/test-owner/test-repo/issues/7/comments",
+            10000,
+        )
         .expect("a reply on a GitHub issue is a new comment");
+    assert_eq!(
+        last_request_body(&mut session),
+        serde_json::json!({ "body": "Done" })
+    );
     session
-        .wait_for_cli_call_count("issue view 7", 2, 10000)
+        .wait_for_cli_call_count("issues/7/comments?per_page=100", 2, 10000)
         .expect("a post refetches the panel");
 }

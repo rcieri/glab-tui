@@ -1527,9 +1527,9 @@ impl IssueOps for GlabBackend {
         Ok(())
     }
 
-    /// `glab issue note` only posts and `glab issue view --comments` prints
-    /// flat notes without discussion ids, so the threads come from the
-    /// discussions API, a page of [`GITLAB_MAX_PER_PAGE`] at a time.
+    /// `glab issue view --comments` prints flat notes without discussion ids,
+    /// so the threads come from the discussions API, a page of
+    /// [`GITLAB_MAX_PER_PAGE`] at a time.
     async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>> {
         let encoded = Self::encode_path(project);
         let mut notes = Vec::new();
@@ -1553,11 +1553,10 @@ impl IssueOps for GlabBackend {
     }
 
     async fn add_issue_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        let endpoint = format!("projects/{}/issues/{iid}/notes", Self::encode_path(project));
+        let payload = serde_json::json!({ "body": body }).to_string();
         self.cli
-            .run(
-                &["issue", "note", &iid.to_string(), "-R", project, "-m", body],
-                "ADDING ISSUE COMMENT",
-            )
+            .raw_api(&endpoint, "POST", Some(&payload), "ADDING ISSUE COMMENT")
             .await?;
         Ok(())
     }
@@ -2410,20 +2409,13 @@ impl ReviewOps for GlabBackend {
     }
 
     async fn add_mr_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        let endpoint = format!(
+            "projects/{}/merge_requests/{iid}/notes",
+            Self::encode_path(project)
+        );
+        let payload = serde_json::json!({ "body": body }).to_string();
         self.cli
-            .run(
-                &[
-                    "mr",
-                    "note",
-                    "create",
-                    &iid.to_string(),
-                    "-R",
-                    project,
-                    "-m",
-                    body,
-                ],
-                "ADDING MR COMMENT",
-            )
+            .raw_api(&endpoint, "POST", Some(&payload), "ADDING MR COMMENT")
             .await?;
         Ok(())
     }

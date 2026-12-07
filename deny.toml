@@ -1,3 +1,6 @@
+[graph]
+all-features = true
+
 [advisories]
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is a direct dependency, and every version is affected. Unmaintained, not a vulnerability. Remove once chrono is replaced (#808)." },
@@ -17,6 +20,11 @@ allow = [
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
+deny = [
+    { crate = "tree-sitter", reason = "tree-sitter needs a cargo feature, an MSRV decision and CC_* cross-compile support in the same change (docs/syntax-highlighting.md). Lift this ban in that change." },
+    { crate = "tree-sitter-language", reason = "Every tree-sitter grammar crate depends on it, arborium's included. Same conditions as tree-sitter (docs/syntax-highlighting.md)." },
+    { crate = "arborium-tree-sitter", reason = "arborium depends on it. Same conditions as tree-sitter (docs/syntax-highlighting.md)." },
+]
 skip = [
     { crate = "foldhash", reason = "hashbrown 0.15 (petgraph, via arboard's tree_magic_mini) uses 0.1 while hashbrown 0.16/0.17 (ratatui) use 0.2." },
     { crate = "hashbrown", reason = "petgraph (via arboard's tree_magic_mini), kasuari and ratatui each pin a different hashbrown minor." },

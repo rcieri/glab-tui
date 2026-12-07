@@ -191,6 +191,18 @@ impl GitlabClient {
         self.backend.get_mr_diff(project, iid).await
     }
 
+    pub async fn check_out_mr_worktree(
+        &self,
+        project: &str,
+        iid: u64,
+        checkout: &str,
+        worktree: &str,
+    ) -> Result<crate::backend::WorktreeCheckout> {
+        self.backend
+            .check_out_mr_worktree(project, iid, checkout, worktree)
+            .await
+    }
+
     pub async fn get_pr_stack(
         &self,
         project: &str,
@@ -257,15 +269,7 @@ impl GitlabClient {
         &self,
         project: &str,
         iids: &[u64],
-    ) -> Result<
-        std::collections::HashMap<
-            u64,
-            (
-                Option<crate::domain::mr_state::ApprovalState>,
-                Option<crate::domain::mr_state::MergeabilityState>,
-            ),
-        >,
-    > {
+    ) -> Result<crate::backend::MrStateMap> {
         self.backend.list_mr_state(project, iids).await
     }
 

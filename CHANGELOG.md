@@ -4,8 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking Changes
+- **Diff view takes `o`**: `o` now opens the file under the cursor in `$EDITOR` (`open_in_editor`), so a `[[custom_keybindings.diff]]` entry bound to `o` no longer runs and is reported as never running. Remap `keybindings.diff.open_in_editor` to keep it (#602).
+
 ### Features
 - **Issue types, severity, weight and epics**: The Issues tab gains `Type`, `Severity`, `Epic` and (GitLab) `Weight` columns, each one glyph or value plus text, with `Type` and `Severity` shown by default on GitLab. They filter and sort like any column, and the search takes `type:`, `sev:` and `epic:` qualifiers (`type:incident sev:s1`, `none` for issues without one). `T` opens the issue edit menu on the new Type, Severity, Weight and Epic rows, and `E` switches the table to an epic tree, issues grouped under their epic. On GitLab the type, severity and epic are read from the issue and set with one `PUT projects/:id/issues/:iid` (`issue_type`, `severity` for incidents, `epic_id`), the epic selector lists `groups/:id/epics` and the weight goes through `glab issue update --weight`. On GitHub the type is the repository's Issue Type (`gh issue edit --type`, read with `issueType`) or, where it has none, a `type::` label, the severity a `severity::S1` to `S4` label created when missing, and the epic the parent issue (`--parent`, `--remove-parent`, read with `parent`). A GitHub organization lists issue types but no epics.
+- **Open the diff line in `$EDITOR`**: `o` in the diff view opens the file under the cursor at the cursor's line, in the syntax the editor reads (`+line file`, `file:line` for Helix, Sublime Text and Zed, `--goto file:line` for VS Code and its forks), from the local checkout (#602).
+- **MR/PR worktrees**: `add_worktree` under `[keybindings.diff]` or `[keybindings.mrs]`, unbound by default, checks the MR/PR head out into a detached git worktree beside the checkout (`<checkout>-pr-<n>` / `<checkout>-mr-<n>`), fetching the commit only when the checkout lacks it, from the remote whose URL names the project (`origin` unless a fork clone points another remote at it), and leaving your branch, index and working tree alone. Pressed again after a push, it moves the worktree to the new head, carrying uncommitted edits over (git refuses the move when the new head would overwrite one or an ignored file). `o` then opens files from that worktree. The README documents a difftastic (`difft`) custom binding for structural diffs (#602).
+
+### Bug Fixes
+- **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
 
 ## [0.10.0] - 2026-12-05
 
@@ -30,6 +38,10 @@ All notable changes to this project will be documented in this file.
 - **CI, build, and dependencies**: Removed the redundant `homepage` field from `Cargo.toml` (#875), separated the dev toolchain from the MSRV in CI (#799), installed audit tools with stable Rust (#796), fixed `cargo-deny` advisories checks (#804, #809), and updated dependencies including `toml` (#784), `clap` 4.6.9 (#806), `rust-toolchain` 1.100.1 (#839), `taiki-e/install-action` 2.90.11 (#783, #805, #807, #837), and patch updates (#838).
 
 ---
+
+### Bug Fixes
+- **Todos ID filter reads the shown reference**: The Todos tab's ID column filter offers and matches the reference the column shows (`#7`, `!3`) instead of the notification id, and the search finds a todo by it. Filters saved with a notification id still match. An older glab-tui matches the ID filter against notification ids only, so a layout saved with a reference shows no todos there until that filter is cleared (#814).
+- **No job cancel on GitHub**: Cancelling a job on the Jobs tab (`c`) always failed on GitHub with `Not Found` and the job's status flipped back, because GitHub has no endpoint to cancel one job, only whole runs. Like `start_job`, the `cancel` key is now GitLab only: the help leaves it out on GitHub, and pressing it there does nothing (#781).
 
 ## [0.9.5] - 2026-11-15
 

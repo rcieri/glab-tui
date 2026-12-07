@@ -5069,7 +5069,7 @@ const PIPELINE_STATUS_COLUMN: &str = "Status";
 /// The Status cell texts the pipeline status filter key steps through.
 const PIPELINE_STATUS_FILTER_CYCLE: [&str; 3] = ["RUNNING", "FAILED", "SUCCESS"];
 
-fn is_text_column(col: &str) -> bool {
+pub(crate) fn is_text_column(col: &str) -> bool {
     matches!(
         col,
         "Project" | "Title" | "Name" | "Ref" | "Tag" | "Release Name"

@@ -223,27 +223,6 @@ impl ColumnDef for RunnerColumn {
             ),
         }
     }
-
-    fn matches_exclusion(
-        self,
-        row: &Runner,
-        excluded: &std::collections::HashSet<String>,
-        kind: BackendKind,
-    ) -> bool {
-        match self {
-            Self::Active | Self::Tags => self.matches_filter(row, excluded, kind),
-            Self::Id
-            | Self::Description
-            | Self::Status
-            | Self::Type
-            | Self::Version
-            | Self::LastContact => crate::app::column_filter_excludes(
-                self.label(),
-                &self.filter_values(row, kind),
-                excluded,
-            ),
-        }
-    }
 }
 
 /// A cell whose value the backend may not provide: `--` in muted text when

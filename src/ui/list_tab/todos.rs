@@ -42,19 +42,6 @@ fn state_word(row: &Notification) -> &'static str {
     if row.is_unread() { "NEW" } else { "READ" }
 }
 
-impl TodoColumn {
-    /// The offered filter values plus the ones older configs saved.
-    fn saved_values(self, row: &Notification, kind: BackendKind) -> Vec<String> {
-        let mut values = self.filter_values(row, kind);
-        match self {
-            Self::Type => values.push(row.target_type.clone()),
-            Self::Id => values.push(row.id.clone()),
-            Self::State | Self::Project | Self::Title | Self::Updated => {}
-        }
-        values
-    }
-}
-
 impl ColumnDef for TodoColumn {
     type Row = Notification;
 
@@ -155,16 +142,13 @@ impl ColumnDef for TodoColumn {
         selected: &HashSet<String>,
         kind: BackendKind,
     ) -> bool {
-        crate::app::column_filter_matches(self.label(), &self.saved_values(row, kind), selected)
-    }
-
-    fn matches_exclusion(
-        self,
-        row: &Notification,
-        excluded: &HashSet<String>,
-        kind: BackendKind,
-    ) -> bool {
-        crate::app::column_filter_excludes(self.label(), &self.saved_values(row, kind), excluded)
+        let mut values = self.filter_values(row, kind);
+        match self {
+            Self::Type => values.push(row.target_type.clone()),
+            Self::Id => values.push(row.id.clone()),
+            Self::State | Self::Project | Self::Title | Self::Updated => {}
+        }
+        crate::app::column_filter_matches(self.label(), &values, selected)
     }
 
     fn cell(self, row: &Notification, ctx: &CellContext) -> Cell<'static> {

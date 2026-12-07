@@ -169,15 +169,22 @@ pub trait ColumnDef: Copy + Eq + 'static {
         crate::app::column_filter_matches(self.label(), &self.filter_values(row, kind), selected)
     }
 
-    /// Whether the column exclusion `excluded` hides `row`. A column that
-    /// overrides `matches_filter` overrides this too.
+    /// Whether the column exclusion `excluded` hides `row`.
     fn matches_exclusion(
         self,
         row: &Self::Row,
         excluded: &HashSet<String>,
         kind: BackendKind,
     ) -> bool {
-        crate::app::column_filter_excludes(self.label(), &self.filter_values(row, kind), excluded)
+        if crate::app::is_text_column(self.label()) {
+            crate::app::column_filter_excludes(
+                self.label(),
+                &self.filter_values(row, kind),
+                excluded,
+            )
+        } else {
+            self.matches_filter(row, excluded, kind)
+        }
     }
 
     fn from_label(label: &str) -> Option<Self> {

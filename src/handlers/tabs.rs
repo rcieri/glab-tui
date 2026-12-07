@@ -2901,6 +2901,7 @@ pub fn handle_active_tab_key(
                     }
                 } else if app.active_tab == crate::app::Tab::Pipelines && app.nav_depth() > 0 {
                     app.ascend();
+                    app.update_filter_selection();
                 } else if app.dashboard.queue_table.is_some() && !app.search_query.is_empty() {
                     app.clear_search_query();
                 } else if app.close_queue_table()

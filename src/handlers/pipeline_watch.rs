@@ -306,6 +306,33 @@ mod tests {
     }
 
     #[test]
+    fn esc_out_of_a_descent_keeps_the_highlight_on_a_row_the_status_filter_still_lists() {
+        let mut app = app_listing(vec![pipeline(8, "running"), pipeline(7, "running")]);
+        app.detail_visible = false;
+        assert_eq!(app.cycle_pipeline_status_filter(), Some("RUNNING"));
+        app.pipelines.state.select(Some(1));
+        toggle(&mut app, 7);
+        app.descend_into(
+            7,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(9, "running")],
+                pending: Vec::new(),
+            },
+        );
+        let poll = start_poll(&mut app, Instant::now());
+        apply_poll(&mut app, reply(poll, Ok("failed")), &mut Effects::default());
+
+        crate::handlers::tabs::tests::dispatch(
+            &mut app,
+            &crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc),
+        );
+
+        assert_eq!(app.nav_depth(), 0);
+        assert_eq!(app.filtered_pipelines().len(), 1);
+        assert_eq!(app.pipelines.state.selected(), Some(0));
+    }
+
+    #[test]
     fn the_configured_notification_decides_between_bell_and_desktop() {
         let mut app = app_listing(vec![pipeline(7, "running")]);
         let effects = finish(&mut app, WatchNotification::Bell);

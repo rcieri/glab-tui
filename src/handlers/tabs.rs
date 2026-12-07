@@ -51,6 +51,17 @@ fn spawn_open_diff(
     });
 }
 
+/// What the key that opened a diff asks for. The whole diff wins when a remap
+/// puts `view_diff` on `view_diff_since_review`'s key, as `Keymap::resolve`
+/// lets the action registered first win.
+fn opened_diff_scope(keymap: &crate::keymap::Keymap, press: &KeyPress) -> crate::fetch::DiffScope {
+    if keymap.matches(Action::MrsViewDiff, press) {
+        crate::fetch::DiffScope::Whole
+    } else {
+        crate::fetch::DiffScope::SinceLastReview
+    }
+}
+
 fn show_selected_all_notice(app: &mut App, added: usize) {
     if added == 0 {
         return;
@@ -1436,15 +1447,7 @@ pub fn handle_active_tab_key(
                                 .keybindings
                                 .matches(Action::MrsViewDiffSinceReview, key_event) =>
                         {
-                            let scope = if app
-                                .config
-                                .keybindings
-                                .matches(Action::MrsViewDiffSinceReview, key_event)
-                            {
-                                crate::fetch::DiffScope::SinceLastReview
-                            } else {
-                                crate::fetch::DiffScope::Whole
-                            };
+                            let scope = opened_diff_scope(&app.config.keybindings, key_event);
                             let project_context = if !mr.project_path.is_empty() {
                                 mr.project_path.clone()
                             } else {
@@ -4200,6 +4203,23 @@ pub(crate) mod tests {
         assert_eq!(
             app.pipelines.items[0].status, "running",
             "the remapped key retries"
+        );
+    }
+
+    #[test]
+    fn view_diff_remapped_onto_the_since_review_key_opens_the_whole_diff() {
+        let alt_d = KeyPress::from(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT));
+        let mut keymap = crate::keymap::Keymap::default();
+        assert_eq!(
+            opened_diff_scope(&keymap, &alt_d),
+            crate::fetch::DiffScope::SinceLastReview
+        );
+
+        keymap.set(Action::MrsViewDiff, &["Alt+d"]);
+
+        assert_eq!(
+            opened_diff_scope(&keymap, &alt_d),
+            crate::fetch::DiffScope::Whole
         );
     }
 

@@ -1,5 +1,7 @@
 use crate::AppTerminal;
+use std::ffi::OsString;
 use std::io::Write;
+use std::path::Path;
 
 pub fn try_push_keyboard_enhancement_flags<W: Write>(w: &mut W) {
     if crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
@@ -18,9 +20,81 @@ pub fn try_pop_keyboard_enhancement_flags<W: Write>(w: &mut W) {
     }
 }
 
-pub fn editor_command(file_path: &std::path::Path) -> std::process::Command {
-    let raw = editor_command_string();
-    editor_process(&raw, file_path)
+/// `$EDITOR` opening `file_path`, at `line` when given, in the line syntax
+/// of the editor's program (see [`LineSyntax`]).
+pub fn editor_command(file_path: &Path, line: Option<u32>) -> std::process::Command {
+    let editor = editor_command_string();
+    let arguments = editor_arguments(&editor, file_path, line);
+    editor_process(&editor, &arguments)
+}
+
+/// How an editor's command line names the line to open a file at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineSyntax {
+    /// `+<line> <file>`: vi, Vim, Neovim, Emacs, nano, Kakoune, micro and
+    /// most other terminal editors, so it is also the fallback.
+    PlusLine,
+    /// `<file>:<line>`.
+    PathSuffix,
+    /// `--goto <file>:<line>`: VS Code and its forks.
+    GotoFlag,
+}
+
+const PATH_SUFFIX_EDITORS: &[&str] = &["hx", "helix", "subl", "sublime_text", "zed", "zeditor"];
+const GOTO_FLAG_EDITORS: &[&str] = &[
+    "code",
+    "code-insiders",
+    "codium",
+    "vscodium",
+    "cursor",
+    "windsurf",
+];
+
+impl LineSyntax {
+    /// The syntax of the program `editor` (a whole `$EDITOR` value) starts.
+    fn of(editor: &str) -> Self {
+        let program = editor_program_name(editor);
+        if PATH_SUFFIX_EDITORS.contains(&program.as_str()) {
+            LineSyntax::PathSuffix
+        } else if GOTO_FLAG_EDITORS.contains(&program.as_str()) {
+            LineSyntax::GotoFlag
+        } else {
+            LineSyntax::PlusLine
+        }
+    }
+}
+
+/// The lowercase file stem of the program an `$EDITOR` value runs:
+/// `nvim` for `/usr/bin/nvim -u x.lua`, `code` for
+/// `"C:\Program Files\VS Code\bin\code.cmd" --wait` or `'code' --wait`.
+fn editor_program_name(editor: &str) -> String {
+    let editor = editor.trim_start();
+    let program = match editor.chars().next() {
+        Some(quote @ ('"' | '\'')) => editor[1..].split(quote).next().unwrap_or_default(),
+        _ => editor.split_whitespace().next().unwrap_or_default(),
+    };
+    let file_name = program.rsplit(['/', '\\']).next().unwrap_or_default();
+    let stem = match file_name.rsplit_once('.') {
+        Some((stem, _extension)) if !stem.is_empty() => stem,
+        _ => file_name,
+    };
+    stem.to_ascii_lowercase()
+}
+
+fn editor_arguments(editor: &str, file_path: &Path, line: Option<u32>) -> Vec<OsString> {
+    let Some(line) = line else {
+        return vec![file_path.into()];
+    };
+    let path_with_line = || {
+        let mut argument = OsString::from(file_path);
+        argument.push(format!(":{line}"));
+        argument
+    };
+    match LineSyntax::of(editor) {
+        LineSyntax::PlusLine => vec![format!("+{line}").into(), file_path.into()],
+        LineSyntax::PathSuffix => vec![path_with_line()],
+        LineSyntax::GotoFlag => vec!["--goto".into(), path_with_line()],
+    }
 }
 
 pub fn editor_command_string() -> String {
@@ -50,37 +124,41 @@ pub fn editor_name() -> String {
 /// Wraps the entire command line in an outer pair of quotes:
 /// `cmd.exe /S /C "<command>"`
 /// Under `cmd /S /C`, `cmd.exe` strips exactly the outermost pair of quotes,
-/// leaving all inner quotes (around `$EDITOR` and around the file path) intact,
+/// leaving all inner quotes (around `$EDITOR` and around each argument) intact,
 /// without inserting backslashes that corrupt file paths or fail argument parsing.
 #[cfg(any(windows, test))]
-pub(crate) fn windows_editor_command_string(editor: &str, file_path: &std::path::Path) -> String {
-    let path_str = file_path.to_string_lossy();
-    format!("\"{editor} \"{path_str}\"\"")
+pub(crate) fn windows_editor_command_string(editor: &str, arguments: &[OsString]) -> String {
+    let quoted: String = arguments
+        .iter()
+        .map(|argument| format!(" \"{}\"", argument.to_string_lossy()))
+        .collect();
+    format!("\"{editor}{quoted}\"")
 }
 
-/// Creates a shell command that executes the editor string, passing the file path
-/// as a positional argument (`"$@"` on Unix, raw `/S /C` command line on Windows)
-/// so arguments in `$EDITOR` (e.g. `code --wait`, `nvim -u minimal.lua`,
-/// `omarchy-launch-editor --inline`) are honored without breaking path escaping.
+/// Creates a shell command that executes the editor string, passing the
+/// arguments as positional arguments (`"$@"` on Unix, raw `/S /C` command line
+/// on Windows) so arguments in `$EDITOR` (e.g. `code --wait`, `nvim -u
+/// minimal.lua`, `omarchy-launch-editor --inline`) are honored without
+/// breaking path escaping.
 ///
 /// Prefer [`editor_command`] for normal use; this is exposed as `pub(crate)` for
 /// unit testing of the command-building logic.
 #[cfg(windows)]
-pub(crate) fn editor_process(editor: &str, file_path: &std::path::Path) -> std::process::Command {
+pub(crate) fn editor_process(editor: &str, arguments: &[OsString]) -> std::process::Command {
     use std::os::windows::process::CommandExt;
     let mut cmd = std::process::Command::new("cmd");
     cmd.args(["/S", "/C"]);
-    cmd.raw_arg(windows_editor_command_string(editor, file_path));
+    cmd.raw_arg(windows_editor_command_string(editor, arguments));
     cmd
 }
 
 #[cfg(not(windows))]
-pub(crate) fn editor_process(editor: &str, file_path: &std::path::Path) -> std::process::Command {
+pub(crate) fn editor_process(editor: &str, arguments: &[OsString]) -> std::process::Command {
     let mut cmd = std::process::Command::new("sh");
     cmd.arg("-c")
         .arg(format!("{editor} \"$@\""))
         .arg("sh")
-        .arg(file_path);
+        .args(arguments);
     cmd
 }
 
@@ -97,7 +175,7 @@ pub fn edit_in_editor_with_suffix(
     std::io::Write::write_all(&mut tmp, current_val.as_bytes()).ok()?;
     let file_path = tmp.into_temp_path();
 
-    let mut editor = editor_command(&file_path);
+    let mut editor = editor_command(&file_path, None);
     let status = suspend_and_run(&mut editor, terminal).ok()?;
     if !status.success() {
         return None;
@@ -114,8 +192,7 @@ pub fn edit_in_editor_with_suffix(
 
 /// Shows `content` in the editor through a temp file named after `prefix`.
 /// The file is left in place: an editor that returns before reading it
-/// (`code` without `--wait`) would otherwise find it gone. A non-zero exit is
-/// reported as an error so a missing editor binary does not fail silently.
+/// (`code` without `--wait`) would otherwise find it gone.
 pub fn view_in_editor(
     content: &str,
     prefix: &str,
@@ -127,8 +204,17 @@ pub fn view_in_editor(
         .tempfile()?;
     tmp.write_all(content.as_bytes())?;
     let file_path = tmp.into_temp_path().keep()?;
+    open_in_editor(&file_path, None, terminal)
+}
 
-    let status = suspend_and_run(&mut editor_command(&file_path), terminal)?;
+/// Opens `file_path` in the editor, at `line` when given. A non-zero exit is
+/// reported as an error so a missing editor binary does not fail silently.
+pub fn open_in_editor(
+    file_path: &Path,
+    line: Option<u32>,
+    terminal: &mut AppTerminal,
+) -> std::io::Result<()> {
+    let status = suspend_and_run(&mut editor_command(file_path, line), terminal)?;
     if status.success() {
         Ok(())
     } else {
@@ -260,7 +346,7 @@ mod tests {
     #[test]
     fn editor_process_preserves_arguments_and_passes_file_as_positional_arg() {
         let file_path = Path::new("/tmp/test note.md");
-        let cmd = editor_process("nvim -u minimal.lua --clean", file_path);
+        let cmd = editor_process("nvim -u minimal.lua --clean", &[file_path.into()]);
         if cfg!(windows) {
             assert_eq!(cmd.get_program(), "cmd");
             let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
@@ -284,7 +370,7 @@ mod tests {
     #[test]
     fn windows_editor_command_string_preserves_inner_quotes_under_cmd_s_c() {
         let file_path = Path::new(r"C:\Users\User Name\AppData\Local\Temp\test note.md");
-        let raw = windows_editor_command_string("code --wait", file_path);
+        let raw = windows_editor_command_string("code --wait", &[file_path.into()]);
         assert_eq!(
             raw,
             "\"code --wait \"C:\\Users\\User Name\\AppData\\Local\\Temp\\test note.md\"\""
@@ -292,11 +378,55 @@ mod tests {
 
         let quoted_editor = windows_editor_command_string(
             "\"C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd\" --wait",
-            file_path,
+            &["--goto".into(), file_path.into()],
         );
         assert_eq!(
             quoted_editor,
-            "\"\"C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd\" --wait \"C:\\Users\\User Name\\AppData\\Local\\Temp\\test note.md\"\""
+            "\"\"C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd\" --wait \"--goto\" \"C:\\Users\\User Name\\AppData\\Local\\Temp\\test note.md\"\""
+        );
+    }
+
+    #[test]
+    fn editor_arguments_name_the_line_in_each_editors_syntax() {
+        let file = Path::new("/repo/src/lib.rs");
+        let arguments = |editor: &str| -> Vec<String> {
+            editor_arguments(editor, file, Some(12))
+                .into_iter()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect()
+        };
+
+        assert_eq!(arguments("nvim"), ["+12", "/repo/src/lib.rs"]);
+        assert_eq!(
+            arguments("/usr/bin/vim -u NONE"),
+            ["+12", "/repo/src/lib.rs"]
+        );
+        assert_eq!(arguments("emacsclient -t"), ["+12", "/repo/src/lib.rs"]);
+        assert_eq!(
+            arguments("my-launcher --inline"),
+            ["+12", "/repo/src/lib.rs"]
+        );
+        assert_eq!(arguments("hx"), ["/repo/src/lib.rs:12"]);
+        assert_eq!(arguments("helix"), ["/repo/src/lib.rs:12"]);
+        assert_eq!(arguments("zed --wait"), ["/repo/src/lib.rs:12"]);
+        assert_eq!(arguments("code --wait"), ["--goto", "/repo/src/lib.rs:12"]);
+        assert_eq!(
+            arguments("\"C:\\Program Files\\Microsoft VS Code\\bin\\Code.cmd\" --wait"),
+            ["--goto", "/repo/src/lib.rs:12"]
+        );
+        assert_eq!(
+            arguments("'/opt/VS Code/bin/code' --wait"),
+            ["--goto", "/repo/src/lib.rs:12"]
+        );
+        assert_eq!(arguments("'hx'"), ["/repo/src/lib.rs:12"]);
+    }
+
+    #[test]
+    fn editor_arguments_without_a_line_are_the_file_alone() {
+        let file = Path::new("/repo/notes.md");
+        assert_eq!(
+            editor_arguments("code --wait", file, None),
+            [OsString::from("/repo/notes.md")]
         );
     }
 

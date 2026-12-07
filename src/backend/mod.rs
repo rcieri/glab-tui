@@ -1,5 +1,6 @@
 mod bounded_output;
 mod capabilities;
+mod cli_args;
 mod cli_runner;
 pub mod gh;
 pub mod glab;
@@ -9,6 +10,7 @@ pub mod rate_limit;
 pub mod subprocess;
 
 pub use capabilities::Capabilities;
+pub(crate) use local_git::is_linked_worktree_of;
 
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
@@ -125,6 +127,15 @@ pub struct MergeOptions<'a> {
     pub auto_merge: bool,
     pub sha: Option<&'a str>,
     pub squashes_every_merge: bool,
+}
+
+/// What checking an MR/PR head out into its worktree did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeCheckout {
+    /// The worktree was added.
+    Added,
+    /// The worktree existed and was moved to the head.
+    Moved,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -449,6 +460,18 @@ pub trait MrOps: Send + Sync {
     async fn get_mr(&self, project: &str, iid: u64) -> Result<MergeRequest>;
 
     async fn get_mr_diff(&self, project: &str, iid: u64) -> Result<String>;
+    /// Checks the head commit of MR/PR `iid` out detached at `worktree`,
+    /// fetching that commit into `checkout` first when it lacks it. Adds the
+    /// worktree when the path is free, else moves the existing one, which
+    /// must be a worktree of `checkout`. Leaves the branch, index and working
+    /// tree of `checkout` alone.
+    async fn check_out_mr_worktree(
+        &self,
+        project: &str,
+        iid: u64,
+        checkout: &str,
+        worktree: &str,
+    ) -> Result<WorktreeCheckout>;
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn reopen_mr(&self, project: &str, iid: u64) -> Result<()>;
     /// Locks or unlocks the MR/PR's conversation.
@@ -610,23 +633,13 @@ pub trait MrOps: Send + Sync {
     }
 
     // ── MR review state (approval + mergeability) ──
-    /// Bulk-fetch both readiness axes for the given MR iids.
+    /// Bulk-fetch both readiness axes, and on GitLab the head pipeline, for
+    /// the given MR iids.
     ///
-    /// Returns a per-iid pair; either element may be `None`, meaning *unknown*.
-    /// An absent map entry likewise means unknown for that MR.
-    async fn list_mr_state(
-        &self,
-        project: &str,
-        iids: &[u64],
-    ) -> Result<
-        HashMap<
-            u64,
-            (
-                Option<crate::domain::mr_state::ApprovalState>,
-                Option<crate::domain::mr_state::MergeabilityState>,
-            ),
-        >,
-    >;
+    /// Returns a per-iid triple; any element may be `None`, meaning *unknown*
+    /// (for the head pipeline also: the MR has none). An absent map entry
+    /// likewise means unknown for that MR.
+    async fn list_mr_state(&self, project: &str, iids: &[u64]) -> Result<MrStateMap>;
 }
 
 #[async_trait]
@@ -899,12 +912,14 @@ pub trait RepoOps: Send + Sync {
     ) -> Result<Vec<String>>;
 }
 
-/// Approval and mergeability per MR/PR iid, either `None` when unknown.
+/// Approval, mergeability and head pipeline per MR/PR iid, each `None` when
+/// unknown. GitHub reports no head pipeline here.
 pub type MrStateMap = HashMap<
     u64,
     (
         Option<crate::domain::mr_state::ApprovalState>,
         Option<crate::domain::mr_state::MergeabilityState>,
+        Option<crate::domain::pipelines::Pipeline>,
     ),
 >;
 
@@ -985,7 +1000,7 @@ mod tests {
 
     fn mr_state_for(iid: u64) -> MrStateMap {
         let mut state: MrStateMap = HashMap::new();
-        state.insert(iid, (None, None));
+        state.insert(iid, (None, None, None));
         state
     }
 

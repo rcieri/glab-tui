@@ -80,13 +80,7 @@ pub fn handle_key(
                 if let Ok(new_size) = app.page_size_input.trim().parse::<usize>()
                     && new_size > 0
                 {
-                    app.page_size = new_size;
-                    app.config.page_size = new_size;
-                    if let Some(ref mut client) = app.gitlab_client {
-                        client.page_size = new_size;
-                    }
-                    app.refreshed_tabs.clear();
-                    refresh_active_tab(app, tx, fx);
+                    crate::handlers::refresh::change_page_size(app, new_size, tx, fx);
                 }
                 if let Some(c) = app.configure_mut() {
                     c.editing_page_size = false;
@@ -289,8 +283,6 @@ fn previous_section_start(rows: &[ConfigureRow], cursor: usize) -> usize {
 
 fn refresh_active_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     if let Some(client) = app.gitlab_client.clone() {
-        app.start_loading_tab(app.shown_tab());
-        let tx = app.scoped_sender(tx.clone());
         spawn_refresh_shown_tab(
             fx,
             &client,
@@ -505,21 +497,23 @@ mod tests {
                 .count(),
             1
         );
-        assert!(app.loading_tabs.contains(&Tab::MergeRequests));
-        assert!(app.loading_tabs.contains(&Tab::Issues));
+        assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
     #[test]
     fn a_new_page_size_makes_every_other_list_read_again_on_its_next_visit() {
         let mut app = configure_open_on(Tab::Issues);
         app.gitlab_client = Some(client());
-        app.refreshed_tabs
-            .extend([Tab::Issues, Tab::MergeRequests, Tab::Dashboard]);
+        app.tab_fetches
+            .mark_refreshed([Tab::Issues, Tab::MergeRequests, Tab::Dashboard]);
 
         enter_page_size(&mut app, "200");
 
-        assert!(app.refreshed_tabs.is_empty());
-        assert!(app.loading_tabs.contains(&Tab::Issues));
+        for tab in [Tab::Issues, Tab::MergeRequests, Tab::Dashboard] {
+            assert!(!app.tab_fetches.is_refreshed(tab));
+        }
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
     #[test]

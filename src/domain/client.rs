@@ -32,16 +32,6 @@ pub struct OpenedPipeline {
     pub parents: Vec<u64>,
 }
 
-/// The pipeline requested by the Jobs tab: the branch's newest one or the
-/// one the user opened.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JobsSource {
-    /// The newest pipeline of the checked-out branch.
-    Branch,
-    /// The pipeline opened from the Pipelines tab or picked on the Jobs tab.
-    Opened(u64),
-}
-
 impl GitlabClient {
     pub fn kind(&self) -> BackendKind {
         self.backend.kind()
@@ -49,14 +39,6 @@ impl GitlabClient {
 
     pub fn capabilities(&self, scope: &Scope) -> Capabilities {
         self.backend.capabilities(scope)
-    }
-
-    /// The pipeline the Jobs tab shows and refreshes.
-    pub fn jobs_source(&self) -> JobsSource {
-        match &self.opened_pipeline {
-            Some(opened) => JobsSource::Opened(opened.id),
-            None => JobsSource::Branch,
-        }
     }
 
     pub async fn new(config: &Config) -> Result<Self> {
@@ -207,6 +189,18 @@ impl GitlabClient {
         self.backend.get_mr_diff(project, iid).await
     }
 
+    pub async fn check_out_mr_worktree(
+        &self,
+        project: &str,
+        iid: u64,
+        checkout: &str,
+        worktree: &str,
+    ) -> Result<crate::backend::WorktreeCheckout> {
+        self.backend
+            .check_out_mr_worktree(project, iid, checkout, worktree)
+            .await
+    }
+
     pub async fn get_pr_stack(
         &self,
         project: &str,
@@ -273,15 +267,7 @@ impl GitlabClient {
         &self,
         project: &str,
         iids: &[u64],
-    ) -> Result<
-        std::collections::HashMap<
-            u64,
-            (
-                Option<crate::domain::mr_state::ApprovalState>,
-                Option<crate::domain::mr_state::MergeabilityState>,
-            ),
-        >,
-    > {
+    ) -> Result<crate::backend::MrStateMap> {
         self.backend.list_mr_state(project, iids).await
     }
 

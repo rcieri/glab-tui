@@ -2187,6 +2187,177 @@
         ],
         "type": "object"
       },
+      "pull-request": {
+        "additionalProperties": false,
+        "properties": {
+          "_links": {},
+          "active_lock_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "additions": {
+            "type": "integer"
+          },
+          "assignee": {},
+          "assignees": {},
+          "author_association": {
+            "type": "string"
+          },
+          "auto_merge": {},
+          "base": {},
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changed_files": {
+            "type": "integer"
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comments": {
+            "type": "integer"
+          },
+          "comments_url": {
+            "type": "string"
+          },
+          "commits": {
+            "type": "integer"
+          },
+          "commits_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "deletions": {
+            "type": "integer"
+          },
+          "diff_url": {
+            "type": "string"
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "head": {
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "repo": {},
+              "sha": {
+                "type": "string"
+              },
+              "user": {}
+            },
+            "required": [
+              "sha"
+            ],
+            "type": "object"
+          },
+          "html_url": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "issue_url": {
+            "type": "string"
+          },
+          "labels": {},
+          "locked": {
+            "type": "boolean"
+          },
+          "maintainer_can_modify": {
+            "type": "boolean"
+          },
+          "merge_commit_sha": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mergeable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mergeable_state": {
+            "type": "string"
+          },
+          "merged": {
+            "type": "boolean"
+          },
+          "merged_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "merged_by": {},
+          "milestone": {},
+          "node_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "patch_url": {
+            "type": "string"
+          },
+          "rebaseable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "requested_reviewers": {},
+          "requested_teams": {},
+          "review_comment_url": {
+            "type": "string"
+          },
+          "review_comments": {
+            "type": "integer"
+          },
+          "review_comments_url": {
+            "type": "string"
+          },
+          "stack": {},
+          "state": {
+            "type": "string"
+          },
+          "statuses_url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "user": {}
+        },
+        "required": [
+          "head"
+        ],
+        "type": "object"
+      },
       "pull-request-event": {
         "additionalProperties": false,
         "properties": {
@@ -5068,6 +5239,52 @@
         },
         "x-read-at": [
           "GhBackend::edit_comment, github_comment_endpoint, -X PATCH --input - (response unread)"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/pulls/{pull_number}": {
+      "get": {
+        "operationId": "PullsGet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "pull_number",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/pull-request"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::check_out_mr_worktree, GhPrHead/GhCommitRef"
         ]
       }
     },

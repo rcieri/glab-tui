@@ -2,7 +2,7 @@ use crate::app;
 use crate::domain;
 use crate::domain::state_query::StateQueries;
 use crate::effect::Effects;
-use crate::event::{Event, ScopedSender};
+use crate::event::{Event, ScopedSender, TabSender};
 use crate::git_helpers::get_current_branch;
 
 /// Fetches an MR/PR diff with its review comments and, when `sync_viewed`,
@@ -433,66 +433,79 @@ async fn fetch_current_branch_jobs(
 }
 
 /// Refetch Issues and MRs/PRs whose State column filter now asks the server
-/// for different states. Called from `Event::Tick`, so every path that edits a
-/// filter (the picker, jumping to an item, a scope switch) refetches without
-/// each one having to remember to.
+/// for different states. `update` calls it after every event, so every path
+/// that edits a filter (the picker, jumping to an item, a scope switch)
+/// refetches without each one having to remember to, and the refetch begins
+/// before a reply listed for the previous states can be applied.
 pub fn dispatch_state_query_refetch(
-    fx: &mut Effects,
-    client: &domain::client::GitlabClient,
     app: &mut app::App,
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+    fx: &mut Effects,
 ) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
     let tabs = app.take_state_query_refetches();
     if tabs.is_empty() {
         return;
     }
     let states = app.requested_state_queries();
     for tab in tabs {
-        app.start_loading_tab(tab);
-        spawn_refresh_active_tab(
-            fx,
-            client,
-            &app.scope,
-            states,
-            tab,
-            app.scoped_sender(tx.clone()),
-        );
+        let tab_tx = app.start_tab_fetch(tab, tx.clone());
+        spawn_refresh_active_tab(fx, &client, &app.scope, states, tab_tx);
     }
 }
 
-/// Fetch `tab`'s list in the background. The Dashboard has no list of its
-/// own and refreshes through `spawn_refresh_dashboard`, which reads the app
-/// to decide what to fetch.
+/// Marks `tab` loading, begins a new request for its list and fetches it in
+/// the background.
+/// A tab the client cannot list begins no request, so the one in flight
+/// stays current.
+pub fn spawn_tab_refresh(
+    fx: &mut Effects,
+    client: &domain::client::GitlabClient,
+    app: &mut app::App,
+    tab: app::Tab,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    if !tab.is_listable_with(client.capabilities(&app.scope)) {
+        return;
+    }
+    let states = app.requested_state_queries();
+    let tab_tx = app.start_tab_fetch(tab, tx.clone());
+    spawn_refresh_active_tab(fx, client, &app.scope, states, tab_tx);
+}
+
+/// Fetch the list of `tx`'s tab in the background. The Dashboard has no list
+/// of its own and refreshes through `spawn_refresh_dashboard`, which reads
+/// the app to decide what to fetch.
 pub fn spawn_refresh_active_tab(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
     scope: &crate::scope::Scope,
     states: StateQueries,
-    tab: app::Tab,
-    tx: ScopedSender,
+    tx: TabSender,
 ) {
-    if tab.is_listable_with(client.capabilities(scope)) {
-        fx.spawn(refresh_tab(client.clone(), scope.clone(), states, tab, tx));
+    if tx.tab().is_listable_with(client.capabilities(scope)) {
+        fx.spawn(refresh_tab(client.clone(), scope.clone(), states, tx));
     }
 }
 
-/// Lists `tab`'s rows and reports them, or the failure, on `tx`. Code
-/// already running inside a task awaits it. Event handlers go through
-/// `spawn_refresh_active_tab`.
+/// Lists the rows of `tx`'s tab and reports them, or the failure, on `tx`.
+/// Event handlers go through `spawn_refresh_active_tab`, and the background
+/// prefetcher's task spawns it for each tab.
 pub async fn refresh_tab(
     client: domain::client::GitlabClient,
     scope: crate::scope::Scope,
     states: StateQueries,
-    tab: app::Tab,
-    tx: ScopedSender,
+    tx: TabSender,
 ) {
-    if !tab.is_listable_with(client.capabilities(&scope)) {
+    if !tx.tab().is_listable_with(client.capabilities(&scope)) {
         return;
     }
-    if tab == app::Tab::Dashboard {
+    if tx.tab() == app::Tab::Dashboard {
         let _ = tx.send(Event::DashboardRefreshed);
     } else {
-        refresh_list(client, scope, states, tab, tx).await;
+        refresh_list(client, scope, states, tx).await;
     }
 }
 
@@ -503,19 +516,13 @@ pub fn spawn_refresh_shown_tab(
     client: &domain::client::GitlabClient,
     app: &mut app::App,
     refresh: crate::dashboard::DashboardRefresh,
-    tx: ScopedSender,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
     if app.shown_tab() == app::Tab::Dashboard {
         spawn_refresh_dashboard(fx, client, app, refresh, tx);
     } else {
-        spawn_refresh_active_tab(
-            fx,
-            client,
-            &app.scope,
-            app.requested_state_queries(),
-            app.active_tab,
-            tx,
-        );
+        let tab = app.active_tab;
+        spawn_tab_refresh(fx, client, app, tab, tx);
     }
 }
 
@@ -526,7 +533,7 @@ pub fn spawn_refresh_dashboard(
     client: &domain::client::GitlabClient,
     app: &mut app::App,
     refresh: crate::dashboard::DashboardRefresh,
-    tx: ScopedSender,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
     let plan = app.dashboard_fetch_plan(refresh);
     if plan.restarts_slow_refresh {
@@ -534,22 +541,29 @@ pub fn spawn_refresh_dashboard(
     }
     if plan.fetches_nothing() {
         // No task, so the cards never flash `Loading` for a refresh that reads nothing.
-        app.complete_loading_tab(app::Tab::Dashboard, "Success");
+        app.tab_fetches.complete(app::Tab::Dashboard);
         return;
     }
     app.start_loading_tab(app::Tab::Dashboard);
     for tab in &plan.sources {
         app.start_loading_tab(*tab);
         if refresh == crate::dashboard::DashboardRefresh::Full {
-            app.fetch_failures.remove(tab);
+            app.tab_fetches.clear_failure_reason(*tab);
         }
     }
+    let sources: Vec<TabSender> = plan
+        .sources
+        .iter()
+        .map(|source| app.tab_sender(*source, tx.clone()))
+        .collect();
+    let dashboard_tx = app.tab_sender(app::Tab::Dashboard, tx.clone());
     fx.spawn(refresh_dashboard(
         client.clone(),
         app.scope.clone(),
         app.requested_state_queries(),
-        plan,
-        tx,
+        sources,
+        plan.reads_activity,
+        dashboard_tx,
     ));
 }
 
@@ -557,25 +571,21 @@ async fn refresh_dashboard(
     client: domain::client::GitlabClient,
     scope: crate::scope::Scope,
     states: StateQueries,
-    plan: crate::dashboard::DashboardFetchPlan,
-    tx: ScopedSender,
+    sources: Vec<TabSender>,
+    reads_activity: bool,
+    tx: TabSender,
 ) {
     let client = client.muted();
-    let mut fetches: Vec<_> = plan
-        .sources
+    let mut fetches: Vec<_> = sources
         .into_iter()
-        .map(|source| {
-            tokio::spawn(refresh_list(
-                client.clone(),
-                scope.clone(),
-                states,
-                source,
-                tx.clone(),
-            ))
-        })
+        .map(|source| tokio::spawn(refresh_list(client.clone(), scope.clone(), states, source)))
         .collect();
-    if plan.reads_activity {
-        fetches.push(spawn_contributions_fetch(&client, &scope, tx.clone()));
+    if reads_activity {
+        fetches.push(spawn_contributions_fetch(
+            &client,
+            &scope,
+            tx.scoped().clone(),
+        ));
     }
     for fetch in fetches {
         let _ = fetch.await;
@@ -587,9 +597,9 @@ async fn refresh_list(
     client: domain::client::GitlabClient,
     scope: crate::scope::Scope,
     states: StateQueries,
-    tab: app::Tab,
-    tx: ScopedSender,
+    tx: TabSender,
 ) {
+    let tab = tx.tab();
     let repo_path = scope.as_str().to_string();
     match tab {
         app::Tab::Dashboard => {}
@@ -693,13 +703,11 @@ async fn refresh_list(
             }
         },
         app::Tab::Todos => {
-            let show_read = client.show_read_notifications;
-            match domain::notifications::list_notifications(&client, show_read).await {
+            match domain::notifications::list_notifications(&client, client.show_read_notifications)
+                .await
+            {
                 Ok(notifications) => {
-                    let _ = tx.send(Event::TodosFetched {
-                        notifications,
-                        show_read,
-                    });
+                    let _ = tx.send(Event::TodosFetched { notifications });
                 }
                 Err(e) => {
                     let _ = tx.send(Event::FetchFailed(
@@ -711,11 +719,7 @@ async fn refresh_list(
         }
         app::Tab::Jobs => match fetch_jobs_tab(&client, &repo_path).await {
             Ok((pipeline_id, jobs)) => {
-                let _ = tx.send(Event::JobsTabFetched(
-                    client.jobs_source(),
-                    pipeline_id,
-                    jobs,
-                ));
+                let _ = tx.send(Event::JobsTabFetched(pipeline_id, jobs));
             }
             Err(message) => {
                 let _ = tx.send(Event::FetchFailed(tab, message));
@@ -807,19 +811,24 @@ fn fetches_mr_state(client: &domain::client::GitlabClient, scope: &crate::scope:
     !client.is_github || scope.is_repository()
 }
 
-/// Puts the fetched approval and mergeability on `mr`. On GitHub a review
-/// requested again from the signed-in user is owed, whatever they reviewed
-/// before (`reopen_requested_review`).
+/// Puts the fetched approval, mergeability and head pipeline on `mr`. A
+/// head pipeline the state query did not report leaves the listed one. On
+/// GitHub a review requested again from the signed-in user is owed, whatever
+/// they reviewed before (`reopen_requested_review`).
 fn apply_mr_state(
     is_github: bool,
     mr: &mut domain::mr::MergeRequest,
-    (approval, mergeability): &(
+    (approval, mergeability, head_pipeline): &(
         Option<domain::mr_state::ApprovalState>,
         Option<domain::mr_state::MergeabilityState>,
+        Option<domain::pipelines::Pipeline>,
     ),
 ) {
     mr.approval = approval.clone();
     mr.mergeability = mergeability.clone();
+    if head_pipeline.is_some() {
+        mr.head_pipeline = head_pipeline.clone();
+    }
     if is_github {
         crate::backend::gh::reopen_requested_review(mr.approval.as_mut(), &mr.reviewers);
     }
@@ -1110,7 +1119,7 @@ pub fn spawn_refresh_all_tabs(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
     app: &mut app::App,
-    tx: ScopedSender,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
     let client = client.clone();
     let scope = app.scope.clone();
@@ -1122,23 +1131,18 @@ pub fn spawn_refresh_all_tabs(
             *tab != app.active_tab
                 && !matches!(tab, app::Tab::Terminal | app::Tab::Dashboard)
                 && tab.is_listable_with(client.capabilities(&app.scope))
-                && !app.loading_tabs.contains(tab)
-                && !app.loaded_tabs.contains(tab)
+                && !app.tab_fetches.is_loading(*tab)
+                && !app.tab_fetches.is_loaded(*tab)
         })
         .collect();
-    for tab in &tabs {
-        app.start_loading_tab(*tab);
-    }
+    let senders: Vec<TabSender> = tabs
+        .into_iter()
+        .map(|tab| app.start_tab_fetch(tab, tx.clone()))
+        .collect();
     fx.spawn(async move {
-        for tab in tabs {
+        for tab_tx in senders {
             crate::backend::rate_limit::pace_bulk_operation().await;
-            tokio::spawn(refresh_tab(
-                client.clone(),
-                scope.clone(),
-                states,
-                tab,
-                tx.clone(),
-            ));
+            tokio::spawn(refresh_tab(client.clone(), scope.clone(), states, tab_tx));
         }
     });
 }
@@ -1506,7 +1510,6 @@ mod tests {
         app.scope = crate::scope::Scope::Group("group".to_string());
         let client = dummy_client();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let tx = app.scoped_sender(tx);
         let mut fx = crate::effect::Effects::default();
 
         spawn_refresh_dashboard(
@@ -1514,19 +1517,19 @@ mod tests {
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Periodic,
-            tx.clone(),
+            &tx,
         );
-        assert!(app.loading_tabs.contains(&app::Tab::Milestones));
+        assert!(app.tab_fetches.is_loading(app::Tab::Milestones));
 
-        app.loading_tabs.clear();
+        app.tab_fetches.stop_all_loading();
         spawn_refresh_dashboard(
             &mut fx,
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Periodic,
-            tx,
+            &tx,
         );
-        assert!(!app.loading_tabs.contains(&app::Tab::Milestones));
+        assert!(!app.tab_fetches.is_loading(app::Tab::Milestones));
     }
 
     #[test]
@@ -1538,7 +1541,6 @@ mod tests {
         app.start_loading_tab(app::Tab::Dashboard);
         let client = dummy_client();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let tx = app.scoped_sender(tx);
         let mut fx = crate::effect::Effects::default();
 
         spawn_refresh_dashboard(
@@ -1546,11 +1548,11 @@ mod tests {
             &client,
             &mut app,
             crate::dashboard::DashboardRefresh::Periodic,
-            tx,
+            &tx,
         );
 
         assert!(fx.into_vec().is_empty());
-        assert!(app.loading_tabs.is_empty());
+        assert!(!app.tab_fetches.is_any_loading());
     }
 
     /// A GitHub app on the PRs tab with the inspector open on PR #11.
@@ -1661,14 +1663,15 @@ mod tests {
     fn app_inspecting_notification_1() -> app::App {
         let mut app = app_inspecting_pr_11();
         app.active_tab = app::Tab::Todos;
-        app.todos.items = vec![crate::domain::notifications::Notification {
-            id: "1".to_string(),
-            target_type: "Issue".to_string(),
-            target_iid: 9,
-            detail_api_path: Some("repos/owner/repo/issues/9".to_string()),
-            ..Default::default()
-        }];
-        app.todos.state.select(Some(0));
+        app.todos
+            .set_items(vec![crate::domain::notifications::Notification {
+                id: "1".to_string(),
+                target_type: "Issue".to_string(),
+                target_iid: 9,
+                detail_api_path: Some("repos/owner/repo/issues/9".to_string()),
+                ..Default::default()
+            }]);
+        app.todos.select(&"1".to_string());
         app
     }
 
@@ -1715,13 +1718,17 @@ mod tests {
     fn inspector_fetches_no_notification_body_already_known_or_failed() {
         let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
         let mut known = app_inspecting_notification_1();
-        known.todos.items[0].body = Some("Hello".to_string());
+        known
+            .todos
+            .update(&"1".to_string(), |t| t.body = Some("Hello".to_string()));
         let mut failed = app_inspecting_notification_1();
         failed
             .failed_todo_details
             .insert("1".to_string(), "HTTP 404".to_string());
         let mut gitlab = app_inspecting_notification_1();
-        gitlab.todos.items[0].detail_api_path = None;
+        gitlab
+            .todos
+            .update(&"1".to_string(), |t| t.detail_api_path = None);
 
         for mut app in [known, failed, gitlab] {
             let client = app.gitlab_client.clone().unwrap();
@@ -1744,7 +1751,7 @@ mod tests {
         let mut app = app_inspecting_notification_1();
         let client = app.gitlab_client.clone().unwrap();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let listed = app.todos.items.clone();
+        let listed = app.todos.items().to_vec();
         app.failed_todo_details
             .insert("1".to_string(), "HTTP 502".to_string());
         let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
@@ -1900,13 +1907,43 @@ mod tests {
     fn reviewed_by_octocat() -> (
         Option<ApprovalState>,
         Option<domain::mr_state::MergeabilityState>,
+        Option<domain::pipelines::Pipeline>,
     ) {
         let approval = ApprovalState {
             you_reviewed: true,
             current_user: Some("octocat".to_string()),
             ..ApprovalState::default()
         };
-        (Some(approval), None)
+        (Some(approval), None, None)
+    }
+
+    fn head_pipeline(id: u64) -> domain::pipelines::Pipeline {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "status": "failed",
+            "ref": "refs/merge-requests/1/head",
+            "updated_at": "2026-11-30T10:00:00Z",
+        }))
+        .expect("pipeline fixture")
+    }
+
+    #[test]
+    fn a_head_pipeline_from_the_state_query_lands_on_the_mr() {
+        let mut mr = mr_fixture(1, "author", None);
+
+        apply_mr_state(false, &mut mr, &(None, None, Some(head_pipeline(12345))));
+
+        assert_eq!(mr.head_pipeline.map(|p| p.id), Some(12345));
+    }
+
+    #[test]
+    fn a_state_without_a_head_pipeline_keeps_the_listed_one() {
+        let mut mr = mr_fixture(1, "author", None);
+        mr.head_pipeline = Some(head_pipeline(777));
+
+        apply_mr_state(true, &mut mr, &(None, None, None));
+
+        assert_eq!(mr.head_pipeline.map(|p| p.id), Some(777));
     }
 
     #[test]

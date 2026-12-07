@@ -52,11 +52,16 @@ command = "tmux new-window -c {{.RepoPath}} 'nvim -c \":DiffviewOpen {{.BaseRefN
 
 # --- Diff view (open an MR/PR with D) -----------------------------------------
 
-# Open the file at the line under the cursor, in a worktree of the MR branch.
+# Built in: `o` opens the file at the cursor line in $EDITOR, and
+# `[keybindings.diff] add_worktree = "W"` checks the MR/PR head out into a
+# worktree beside the checkout (`o` then opens files from it).
+
+# Structural diff of the file under the cursor with difftastic (`difft`), in a
+# pager. Both branches must be on origin, so not for MRs/PRs from a fork.
 [[custom_keybindings.diff]]
-key = "o"
-name = "open line in nvim (worktree)"
-command = "lazyworktree create --from-pr {{.PrNumber}} --update-on-existing --exec 'nvim +{{.LineNumber}} {{.FilePath}}'"
+key = "S"
+name = "structural diff (difftastic)"
+command = "cd {{.RepoPath}} && git fetch --quiet origin +{{.BaseRefName}}:refs/remotes/origin/{{.BaseRefName}} +{{.HeadRefName}}:refs/remotes/origin/{{.HeadRefName}} && DFT_COLOR=always GIT_PAGER='less -R' git -c diff.external=difft diff --ext-diff origin/{{.BaseRefName}}...origin/{{.HeadRefName}} -- {{.FilePath}}"
 
 # --- Issues -------------------------------------------------------------------
 

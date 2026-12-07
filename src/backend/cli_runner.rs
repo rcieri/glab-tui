@@ -8,6 +8,8 @@
 //! * `raw_api` (`<program> api [-X <method>] [--input -] <endpoint>`) runs
 //!   through `subprocess::output`.
 //! * `open_url` runs `git web--browse` (logged, no timeout or rate-limit slot).
+//! * `open_with_cli` has the CLI open a page itself, with the backend's web
+//!   flag (`-w` for glab, `--web` for gh).
 //! * `CliRunner::git()` builds the runner for `git`; each backend holds one in
 //!   its `cli` field.
 
@@ -17,7 +19,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinSet;
 
 use super::bounded_output::{CapturedStdout, output_bounded};
-use super::logged_command::{ChildOutput, LoggedCommand};
+use super::logged_command::{ChildOutput, CommandFailed, LoggedCommand};
 use crate::command_log::{Invocation, Program};
 use crate::event::Event;
 
@@ -128,7 +130,7 @@ impl CliRunner {
             if keeps_failed_stdout(&output.stdout.bytes) {
                 return Ok(output.stdout);
             }
-            anyhow::bail!("{binary} command failed: {reason}")
+            Err(CommandFailed(format!("{binary} command failed: {reason}")).into())
         }
     }
 
@@ -228,13 +230,35 @@ impl CliRunner {
                 let child_output = ChildOutput::from(&out);
                 let reason = logged.failure_reason(&child_output);
                 logged.finish(self.tx(), format!("Failed: {reason}"), child_output);
-                anyhow::bail!("{binary} api failed: {reason}")
+                Err(CommandFailed(format!("{binary} api failed: {reason}")).into())
             }
             Err(e) => {
                 logged.finish(self.tx(), format!("Failed: {e}"), ChildOutput::NOT_STARTED);
                 Err(e)
             }
         }
+    }
+
+    /// `<subcommand> [-R <project>] <web flag>`, logged under `label`. The web
+    /// flag is `-w` for glab and `--web` for gh; the git runner has none and
+    /// fails. An empty `project` leaves out `-R`.
+    pub(crate) async fn open_with_cli(
+        &self,
+        subcommand: &[&str],
+        project: &str,
+        label: &str,
+    ) -> Result<()> {
+        let web_flag = match self.program {
+            Program::Glab => "-w",
+            Program::Gh => "--web",
+            Program::Git => anyhow::bail!("git has no page to open"),
+        };
+        let mut args = subcommand.to_vec();
+        if !project.is_empty() {
+            args.extend(["-R", project]);
+        }
+        args.push(web_flag);
+        self.run(&args, label).await.map(|_| ())
     }
 
     /// Opens `url` in the user's browser via `git web--browse`, logged under

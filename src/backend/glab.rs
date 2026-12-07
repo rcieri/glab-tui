@@ -1268,7 +1268,7 @@ fn parse_mr_discussions(raw: &str) -> Result<Vec<DiscussionNote>> {
 }
 
 impl GlabBackend {
-    /// Posts the closing comment, then locks, or unlocks, the discussion of
+    /// Locks, then posts the closing comment, or unlocks, the discussion of
     /// issue or MR `iid`. `noun` is `issue` or `mr`, `note` the arguments
     /// that post a comment on it.
     async fn set_discussion_lock(
@@ -1280,20 +1280,18 @@ impl GlabBackend {
         change: &LockChange,
     ) -> Result<()> {
         let number = iid.to_string();
-        let flag = match change {
-            LockChange::Unlock => "--unlock-discussion",
-            LockChange::Lock { comment, .. } => {
-                if let Some(comment) = comment {
-                    let mut args = note.to_vec();
-                    args.extend([&number, "-m", comment, "-R", project]);
-                    self.cli.run(&args, "COMMENTING").await?;
-                }
-                "--lock-discussion"
-            }
+        let (flag, comment) = match change {
+            LockChange::Unlock => ("--unlock-discussion", None),
+            LockChange::Lock { comment, .. } => ("--lock-discussion", comment.as_deref()),
         };
         self.cli
             .run(&[noun, "update", &number, flag, "-R", project], "LOCKING")
             .await?;
+        if let Some(comment) = comment {
+            let mut args = note.to_vec();
+            args.extend([&number, "-m", comment, "-R", project]);
+            self.cli.run(&args, "COMMENTING").await?;
+        }
         Ok(())
     }
 }

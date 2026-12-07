@@ -57,8 +57,9 @@ pub struct ThreadLock {
 /// The change a lock dialog asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LockChange {
-    /// `comment` is posted before the lock, since a locked conversation
-    /// refuses comments from everyone but collaborators.
+    /// `comment` is posted after the lock: whoever may lock may still
+    /// comment, and a failed lock then leaves no comment for a retry to post
+    /// twice.
     Lock {
         reason: Option<LockReason>,
         comment: Option<String>,

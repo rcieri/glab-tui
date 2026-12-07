@@ -669,7 +669,7 @@ These two sections apply to every tab.
 | `o` | Open selected issue in browser | `open_in_browser` |
 | `Space` | Select issue for bulk editing | `select_issue` |
 | `v` | Toggle select mode (yazi-style contiguous selection) | `selection_toggle` |
-| `L` | Lock or unlock the selected issue's conversation (a dialog; on GitHub it picks a reason and can post a closing comment first) | `toggle_lock` |
+| `L` | Lock or unlock the selected issue's conversation (a dialog; on GitHub it picks a reason and can post a closing comment) | `toggle_lock` |
 | `M` | Jump to related Merge Requests / Pull Requests (single target jumps directly; multiple targets open a selector) | `jump_related_mrs` |
 | `J` | Scroll description panel down | `scroll_down` |
 | `K` | Scroll description panel up | `scroll_up` |
@@ -703,7 +703,7 @@ These two sections apply to every tab.
 | `m` | Merge selected MR (squash + remove source branch). On GitHub, a stacked PR merges together with every open PR below it in its stack, all or nothing, and the dialog lists them first | `merge_mr` |
 | `y` | Copy selected MR/PR as formatted Markdown link (`[!42: Title](URL)` / `[#42: Title](URL)`) | `copy_reference` |
 | `Y` | Browse and jump to PR in a GitHub stacked PR chain | `view_stack` |
-| `L` | Lock or unlock the selected MR/PR's conversation (a dialog; on GitHub it picks a reason and can post a closing comment first) | `toggle_lock` |
+| `L` | Lock or unlock the selected MR/PR's conversation (a dialog; on GitHub it picks a reason and can post a closing comment) | `toggle_lock` |
 | `I` | Jump to linked issues from selected MR | `jump_linked_issues` |
 | `D` | View diff of selected MR in terminal | `view_diff` |
 | `P` | View related pipelines from MR detail | `view_related_pipelines` |

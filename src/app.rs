@@ -4478,7 +4478,7 @@ impl SubmitDialog {
 
     /// The body and the groups of the lock dialog: GitHub's reason radio
     /// (GitLab records none), the option to close an open row as well, and the
-    /// closing comment posted before the lock.
+    /// closing comment posted after the lock.
     fn lock_form(
         app: &App,
         project_path: &str,

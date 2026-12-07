@@ -2045,7 +2045,7 @@ impl GhBackend {
         Some(locked.into_iter().map(|item| item.number).collect())
     }
 
-    /// Posts the closing comment, then locks, or unlocks, the conversation of
+    /// Locks, then posts the closing comment, or unlocks, the conversation of
     /// issue or PR `iid` (`noun` is `issue` or `pr`).
     async fn set_conversation_lock(
         &self,
@@ -2062,6 +2062,11 @@ impl GhBackend {
                     .await?;
             }
             LockChange::Lock { reason, comment } => {
+                let mut args = vec![noun, "lock", &number, "-R", project];
+                if let Some(reason) = reason {
+                    args.extend(["--reason", reason.flag_value()]);
+                }
+                self.cli.run(&args, "LOCKING").await?;
                 if let Some(comment) = comment {
                     self.cli
                         .run(
@@ -2070,11 +2075,6 @@ impl GhBackend {
                         )
                         .await?;
                 }
-                let mut args = vec![noun, "lock", &number, "-R", project];
-                if let Some(reason) = reason {
-                    args.extend(["--reason", reason.flag_value()]);
-                }
-                self.cli.run(&args, "LOCKING").await?;
             }
         }
         Ok(())

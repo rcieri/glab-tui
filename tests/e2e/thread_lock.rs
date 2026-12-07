@@ -65,7 +65,7 @@ fn type_comment(session: &mut TestSession, keys: &[u8], comment: &str) {
 }
 
 #[test]
-fn github_lock_posts_the_comment_then_locks_an_issue_with_the_picked_reason() {
+fn github_lock_locks_an_issue_with_the_picked_reason_then_posts_the_comment() {
     let mut session = open_lock_dialog(true, false, &[], "Crash on startup", "Lock #7");
     for reason in ["No reason", "Off-topic", "Resolved", "Spam", "Too heated"] {
         session
@@ -79,12 +79,12 @@ fn github_lock_posts_the_comment_then_locks_an_issue_with_the_picked_reason() {
     assert_eq!(
         confirmed_calls(
             &mut session,
-            "gh issue lock",
+            "gh issue comment",
             &["gh issue comment", "gh issue lock"]
         ),
         [
-            format!("gh issue comment 7 -R {REPO} --body Fixed upstream"),
             format!("gh issue lock 7 -R {REPO} --reason resolved"),
+            format!("gh issue comment 7 -R {REPO} --body Fixed upstream"),
         ]
     );
 }
@@ -151,7 +151,7 @@ fn github_dialog_reads_unlock_for_a_locked_pull_request_and_unlocks_it() {
 }
 
 #[test]
-fn gitlab_lock_posts_the_comment_then_locks_an_issue_without_a_reason() {
+fn gitlab_lock_locks_an_issue_without_a_reason_then_posts_the_comment() {
     let mut session = open_lock_dialog(false, false, &[], "Worktree for seven", "Lock #7");
     session
         .wait_for_screen_without("Reason", 1000)
@@ -162,12 +162,12 @@ fn gitlab_lock_posts_the_comment_then_locks_an_issue_without_a_reason() {
     assert_eq!(
         confirmed_calls(
             &mut session,
-            "glab issue update",
+            "glab issue note",
             &["glab issue note", "glab issue update"]
         ),
         [
-            format!("glab issue note 7 -m Fixed upstream -R {REPO}"),
             format!("glab issue update 7 --lock-discussion -R {REPO}"),
+            format!("glab issue note 7 -m Fixed upstream -R {REPO}"),
         ]
     );
 }
@@ -195,8 +195,8 @@ fn gitlab_lock_of_a_merge_request_also_closes_it_when_asked() {
             &["glab mr note", "glab mr update", "glab mr close"]
         ),
         [
-            format!("glab mr note create 2 -m Superseded -R {REPO}"),
             format!("glab mr update 2 --lock-discussion -R {REPO}"),
+            format!("glab mr note create 2 -m Superseded -R {REPO}"),
             format!("glab mr close 2 -R {REPO}"),
         ]
     );

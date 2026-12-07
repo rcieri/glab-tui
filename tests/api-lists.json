@@ -17,21 +17,5 @@
       "reason": "GlabBackend::create_branch sends branch and ref as query parameters; the description lists them as required JSON body fields and no query parameter, and whether GitLab reads them from the query is not confirmed"
     }
   ],
-  "findings": [
-    {
-      "key": "github POST /repos/{owner}/{repo}/actions/jobs/{job_id}/cancel",
-      "reason": "GhBackend::cancel_job posts to an endpoint GitHub's REST API does not have: only runs/{run_id}/cancel and force-cancel exist",
-      "issue": "https://github.com/rcieri/glab-tui/issues/781"
-    },
-    {
-      "key": "gitlab DELETE /api/v4/projects/{id}/repository/branches/{branch} unencoded slash",
-      "reason": "GlabBackend::delete_branch puts the branch name into the path without URL-encoding it, so a name such as feature/x does not fit {branch}",
-      "issue": "https://github.com/rcieri/glab-tui/issues/782"
-    },
-    {
-      "key": "github graphql PullRequestReviewComment.databaseId deprecated",
-      "reason": "review_thread_resolution_graphql_query reads databaseId to match a thread's first comment to its REST comment id; the schema deprecates it in favour of fullDatabaseId, the same id as a string",
-      "issue": "https://github.com/rcieri/glab-tui/issues/786"
-    }
-  ]
+  "findings": []
 }

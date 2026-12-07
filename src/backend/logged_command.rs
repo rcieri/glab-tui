@@ -39,6 +39,27 @@ impl<'a> From<&'a std::process::Output> for ChildOutput<'a> {
     }
 }
 
+/// The error of a call that ran and failed, so its `Failed` row with the
+/// stderr is in the Terminal tab. Refusals made before any call carry no such
+/// row and are plain errors.
+#[derive(Debug)]
+pub(crate) struct CommandFailed(pub String);
+
+impl std::fmt::Display for CommandFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CommandFailed {}
+
+impl CommandFailed {
+    /// Whether `error`, or any error it wraps, is a logged call's failure.
+    pub(crate) fn caused(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| cause.is::<CommandFailed>())
+    }
+}
+
 /// Started just before the child is spawned; `finish` sends the entry to the
 /// Terminal tab.
 pub(crate) struct LoggedCommand {

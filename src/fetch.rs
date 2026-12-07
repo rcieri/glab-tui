@@ -822,19 +822,24 @@ fn fetches_mr_state(client: &domain::client::GitlabClient, scope: &crate::scope:
     !client.is_github || scope.is_repository()
 }
 
-/// Puts the fetched approval and mergeability on `mr`. On GitHub a review
-/// requested again from the signed-in user is owed, whatever they reviewed
-/// before (`reopen_requested_review`).
+/// Puts the fetched approval, mergeability and head pipeline on `mr`. A
+/// head pipeline the state query did not report leaves the listed one. On
+/// GitHub a review requested again from the signed-in user is owed, whatever
+/// they reviewed before (`reopen_requested_review`).
 fn apply_mr_state(
     is_github: bool,
     mr: &mut domain::mr::MergeRequest,
-    (approval, mergeability): &(
+    (approval, mergeability, head_pipeline): &(
         Option<domain::mr_state::ApprovalState>,
         Option<domain::mr_state::MergeabilityState>,
+        Option<domain::pipelines::Pipeline>,
     ),
 ) {
     mr.approval = approval.clone();
     mr.mergeability = mergeability.clone();
+    if head_pipeline.is_some() {
+        mr.head_pipeline = head_pipeline.clone();
+    }
     if is_github {
         crate::backend::gh::reopen_requested_review(mr.approval.as_mut(), &mr.reviewers);
     }
@@ -1667,14 +1672,15 @@ mod tests {
     fn app_inspecting_notification_1() -> app::App {
         let mut app = app_inspecting_pr_11();
         app.active_tab = app::Tab::Todos;
-        app.todos.items = vec![crate::domain::notifications::Notification {
-            id: "1".to_string(),
-            target_type: "Issue".to_string(),
-            target_iid: 9,
-            detail_api_path: Some("repos/owner/repo/issues/9".to_string()),
-            ..Default::default()
-        }];
-        app.todos.state.select(Some(0));
+        app.todos
+            .set_items(vec![crate::domain::notifications::Notification {
+                id: "1".to_string(),
+                target_type: "Issue".to_string(),
+                target_iid: 9,
+                detail_api_path: Some("repos/owner/repo/issues/9".to_string()),
+                ..Default::default()
+            }]);
+        app.todos.select(&"1".to_string());
         app
     }
 
@@ -1721,13 +1727,17 @@ mod tests {
     fn inspector_fetches_no_notification_body_already_known_or_failed() {
         let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
         let mut known = app_inspecting_notification_1();
-        known.todos.items[0].body = Some("Hello".to_string());
+        known
+            .todos
+            .update(&"1".to_string(), |t| t.body = Some("Hello".to_string()));
         let mut failed = app_inspecting_notification_1();
         failed
             .failed_todo_details
             .insert("1".to_string(), "HTTP 404".to_string());
         let mut gitlab = app_inspecting_notification_1();
-        gitlab.todos.items[0].detail_api_path = None;
+        gitlab
+            .todos
+            .update(&"1".to_string(), |t| t.detail_api_path = None);
 
         for mut app in [known, failed, gitlab] {
             let client = app.gitlab_client.clone().unwrap();
@@ -1750,7 +1760,7 @@ mod tests {
         let mut app = app_inspecting_notification_1();
         let client = app.gitlab_client.clone().unwrap();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let listed = app.todos.items.clone();
+        let listed = app.todos.items().to_vec();
         app.failed_todo_details
             .insert("1".to_string(), "HTTP 502".to_string());
         let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
@@ -1904,13 +1914,43 @@ mod tests {
     fn reviewed_by_octocat() -> (
         Option<ApprovalState>,
         Option<domain::mr_state::MergeabilityState>,
+        Option<domain::pipelines::Pipeline>,
     ) {
         let approval = ApprovalState {
             you_reviewed: true,
             current_user: Some("octocat".to_string()),
             ..ApprovalState::default()
         };
-        (Some(approval), None)
+        (Some(approval), None, None)
+    }
+
+    fn head_pipeline(id: u64) -> domain::pipelines::Pipeline {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "status": "failed",
+            "ref": "refs/merge-requests/1/head",
+            "updated_at": "2026-11-30T10:00:00Z",
+        }))
+        .expect("pipeline fixture")
+    }
+
+    #[test]
+    fn a_head_pipeline_from_the_state_query_lands_on_the_mr() {
+        let mut mr = mr_fixture(1, "author", None);
+
+        apply_mr_state(false, &mut mr, &(None, None, Some(head_pipeline(12345))));
+
+        assert_eq!(mr.head_pipeline.map(|p| p.id), Some(12345));
+    }
+
+    #[test]
+    fn a_state_without_a_head_pipeline_keeps_the_listed_one() {
+        let mut mr = mr_fixture(1, "author", None);
+        mr.head_pipeline = Some(head_pipeline(777));
+
+        apply_mr_state(true, &mut mr, &(None, None, None));
+
+        assert_eq!(mr.head_pipeline.map(|p| p.id), Some(777));
     }
 
     #[test]

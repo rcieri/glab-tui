@@ -79,7 +79,7 @@ impl ColumnDef for VariableColumn {
         }
     }
 
-    fn text(self, row: &Variable) -> Cow<'_, str> {
+    fn text(self, row: &Variable, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Key => Cow::Borrowed(&row.key),
             Self::Kind => Cow::Borrowed(row.kind.label()),
@@ -109,7 +109,7 @@ impl ColumnDef for VariableColumn {
             Self::Kind | Self::Flags | Self::Updated => Style::default().fg(theme.text_muted),
         };
         render_fuzzy_cell(
-            &self.text(row),
+            &self.text(row, ctx.kind),
             ctx.query,
             ctx.is_highlighted,
             false,
@@ -119,11 +119,11 @@ impl ColumnDef for VariableColumn {
         )
     }
 
-    fn filter_values(self, row: &Variable) -> Vec<String> {
+    fn filter_values(self, row: &Variable, kind: BackendKind) -> Vec<String> {
         match self {
             Self::Flags => row.flags().into_iter().map(str::to_string).collect(),
             Self::Key | Self::Kind | Self::Environment | Self::Updated => {
-                let text = self.text(row);
+                let text = self.text(row, kind);
                 if text.is_empty() {
                     Vec::new()
                 } else {
@@ -133,11 +133,15 @@ impl ColumnDef for VariableColumn {
         }
     }
 
-    fn matches_filter(self, row: &Variable, selected: &HashSet<String>) -> bool {
+    fn matches_filter(self, row: &Variable, selected: &HashSet<String>, kind: BackendKind) -> bool {
         match self {
             Self::Flags => row.flags().iter().any(|flag| selected.contains(*flag)),
             Self::Key | Self::Kind | Self::Environment | Self::Updated => {
-                crate::app::column_filter_matches(self.label(), &self.filter_values(row), selected)
+                crate::app::column_filter_matches(
+                    self.label(),
+                    &self.filter_values(row, kind),
+                    selected,
+                )
             }
         }
     }
@@ -246,6 +250,6 @@ mod tests {
     fn a_row_without_flags_shows_a_dash() {
         let list = gitlab_rows();
         let plain = &list.items()[1];
-        assert_eq!(VariableColumn::Flags.text(plain), "-");
+        assert_eq!(VariableColumn::Flags.text(plain, BackendKind::GitLab), "-");
     }
 }

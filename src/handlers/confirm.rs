@@ -101,6 +101,10 @@ fn cancel_pipeline(app: &mut App) {
 }
 
 fn cancel_jobs(app: &mut App) {
+    // GitHub cancels only whole runs, never a single job.
+    if app.is_github() {
+        return;
+    }
     let Some(job_id) = app.selected_job().map(|j| j.id()) else {
         return;
     };
@@ -259,5 +263,23 @@ mod tests {
                 "{action:?} opened a non-destructive dialog"
             );
         }
+    }
+
+    #[test]
+    fn cancelling_a_job_on_github_opens_no_dialog() {
+        let mut app = app_for_destructive_action(Action::JobsCancel);
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+
+        dispatch(&mut app, &KeyEvent::from(KeyCode::Char('c')));
+
+        assert!(app.submit_dialog().is_none());
     }
 }

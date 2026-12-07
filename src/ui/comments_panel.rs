@@ -9,7 +9,7 @@ use crate::domain::mr::DiscussionNote;
 use crate::domain::review_threads::{ReviewThread, ThreadAnchor};
 use crate::keymap::Action;
 use crate::ui::render_ctx::RenderCtx;
-use crate::utils::format::{sanitize_untrusted, time_ago};
+use crate::utils::format::{displayable, sanitize_untrusted, time_ago};
 use crate::utils::markdown::render_markdown;
 use ratatui::{
     Frame,
@@ -357,9 +357,11 @@ fn input_line(
 /// columns that end at the cursor so what is being typed stays visible.
 fn typed_spans(compose: &Compose, ctx: &RenderCtx<'_>, columns: usize) -> Vec<Span<'static>> {
     let text_style = Style::default().fg(ctx.theme.text_normal);
-    let value = sanitize_untrusted(compose.buffer.value()).into_owned();
-    let cursor = compose.buffer.cursor_byte_offset().min(value.len());
-    let (head, tail) = value.split_at(cursor);
+    let (raw_head, raw_tail) = compose
+        .buffer
+        .value()
+        .split_at(compose.buffer.cursor_byte_offset());
+    let (head, tail) = (displayable(raw_head), displayable(raw_tail));
     let room = columns.saturating_sub(1);
     let head: String = {
         let kept: Vec<char> = head.chars().rev().take(room).collect();
@@ -734,5 +736,30 @@ mod tests {
             .collect();
 
         assert_eq!(text, format!("› {}END_", "a".repeat(14)));
+    }
+
+    #[test]
+    fn a_stripped_control_before_the_cursor_keeps_the_cursor_between_characters() {
+        let (icons, theme) = ascii_ctx();
+        let ctx = RenderCtx {
+            theme,
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+        let mut panel = panel(NOTES);
+        panel.begin_reply();
+        if let Some(compose) = panel.compose.as_mut() {
+            compose.buffer.set_value("\u{85}€€".to_string());
+            compose.buffer.move_cursor_left();
+        }
+        let labels = KeyLabels::new(&App::default());
+
+        let text: String = input_line(&panel, &labels, &ctx, 20)
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+
+        assert_eq!(text, "› €_€");
     }
 }

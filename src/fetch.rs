@@ -457,7 +457,8 @@ pub fn dispatch_state_query_refetch(
 }
 
 /// Marks `tab` loading, begins a new request for its list and fetches it in
-/// the background.
+/// the background. Files goes through `spawn_refresh_files`, which keeps the
+/// pipeline the user picked.
 /// A tab the client cannot list begins no request, so the one in flight
 /// stays current.
 pub fn spawn_tab_refresh(
@@ -467,6 +468,10 @@ pub fn spawn_tab_refresh(
     tab: app::Tab,
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
+    if tab == app::Tab::Files {
+        spawn_refresh_files(fx, client, app, tx);
+        return;
+    }
     if !tab.is_listable_with(client.capabilities(&app.scope)) {
         return;
     }
@@ -520,8 +525,6 @@ pub fn spawn_refresh_shown_tab(
 ) {
     if app.shown_tab() == app::Tab::Dashboard {
         spawn_refresh_dashboard(fx, client, app, refresh, tx);
-    } else if app.shown_tab() == app::Tab::Files {
-        spawn_refresh_files(fx, client, app, tx);
     } else {
         let tab = app.active_tab;
         spawn_tab_refresh(fx, client, app, tab, tx);

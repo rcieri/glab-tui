@@ -2579,10 +2579,11 @@ impl DiffView {
         let Some(lines) = lines_by_path.get(&draft.file_path) else {
             return false;
         };
-        let has_end = (draft.end_line_num, draft.end_old_line_num) != (None, None);
-        std::iter::once(draft.line_num)
-            .chain(has_end.then_some(draft.end_line_num))
-            .all(|line| line.is_some_and(|line| lines.contains(&line)))
+        let Some(start) = draft.line_num else {
+            return false;
+        };
+        let end = draft.end_line_num.unwrap_or(start);
+        (start.min(end)..=start.max(end)).all(|line| lines.contains(&line))
     }
 
     /// The new-side line numbers of a whole MR/PR diff by file path, for
@@ -13245,6 +13246,26 @@ index abcdef..ffffff 100644
 
         assert!(diff_view.contains_draft_anchor(&draft_on("src/app.rs", 11)));
         assert!(!diff_view.contains_draft_anchor(&draft_on("src/main.rs", 21)));
+    }
+
+    #[test]
+    fn a_since_review_range_needs_every_line_in_the_whole_diff() {
+        let mut diff_view = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+        let range = |end_line_num| DraftComment {
+            file_path: "src/app.rs".to_string(),
+            line_num: Some(3),
+            old_line_num: None,
+            end_line_num: Some(end_line_num),
+            end_old_line_num: None,
+            body: "Why?".to_string(),
+        };
+        diff_view.whole_diff_new_lines = Some(HashMap::from([(
+            "src/app.rs".to_string(),
+            HashSet::from([3, 4, 6, 7]),
+        )]));
+
+        assert!(diff_view.is_in_whole_diff(&range(4)));
+        assert!(!diff_view.is_in_whole_diff(&range(7)));
     }
 
     #[test]

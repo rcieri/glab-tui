@@ -41,7 +41,16 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 app.pipelines.state.select(selected);
             }
         }
-        Event::PipelineJobs(id, jobs) => {
+        Event::PipelineJobs {
+            pipeline_id,
+            request,
+            ..
+        } if app.predates_forgotten_jobs(pipeline_id, request) => {}
+        Event::PipelineJobs {
+            pipeline_id: id,
+            jobs,
+            ..
+        } => {
             app.fetching_pipelines.remove(&id);
             app.pipeline_jobs.insert(id, jobs.clone());
 

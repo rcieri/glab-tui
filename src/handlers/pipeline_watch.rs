@@ -121,7 +121,7 @@ pub fn apply_poll(app: &mut App, reply: PollReply, tx: &UnboundedSender<Event>, 
             {
                 crate::fetch::spawn_tab_refresh(fx, &client.muted(), app, Tab::Pipelines, tx);
             }
-            app.pipeline_jobs.remove(&pipeline_id);
+            app.forget_pipeline_jobs(pipeline_id);
             app.update_filter_selection();
             let notification = app.config.watch_notification;
             if notification.rings_bell() {
@@ -287,10 +287,17 @@ mod tests {
     fn a_list_reply_read_before_the_watch_finished_does_not_put_the_old_status_back() {
         let mut app = app_listing(vec![pipeline(7, "running")]);
         toggle(&mut app, 7);
-        let stale = app.start_tab_fetch(Tab::Pipelines, app.tx.clone()).request();
+        let stale = app
+            .start_tab_fetch(Tab::Pipelines, app.tx.clone())
+            .request();
         let poll = start_poll(&mut app, Instant::now());
         let tx = app.tx.clone();
-        apply_poll(&mut app, reply(poll, Ok("failed")), &tx, &mut Effects::default());
+        apply_poll(
+            &mut app,
+            reply(poll, Ok("failed")),
+            &tx,
+            &mut Effects::default(),
+        );
 
         crate::update::update(
             &mut app,
@@ -332,7 +339,12 @@ mod tests {
         let poll = start_poll(&mut app, Instant::now());
 
         let tx = app.tx.clone();
-        apply_poll(&mut app, reply(poll, Ok("failed")), &tx, &mut Effects::default());
+        apply_poll(
+            &mut app,
+            reply(poll, Ok("failed")),
+            &tx,
+            &mut Effects::default(),
+        );
 
         assert_eq!(app.pipelines.items[0].status, "running");
         assert!(!app.pipeline_jobs.contains_key(&7));
@@ -356,7 +368,12 @@ mod tests {
         );
         let poll = start_poll(&mut app, Instant::now());
         let tx = app.tx.clone();
-        apply_poll(&mut app, reply(poll, Ok("failed")), &tx, &mut Effects::default());
+        apply_poll(
+            &mut app,
+            reply(poll, Ok("failed")),
+            &tx,
+            &mut Effects::default(),
+        );
 
         crate::handlers::tabs::tests::dispatch(
             &mut app,

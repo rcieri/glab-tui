@@ -18,7 +18,13 @@ pub enum Event {
     KeyPress(crate::keybinding::KeyPress),
     Mouse(MouseEvent),
     Resize(u16, u16),
-    PipelineJobs(u64, Vec<crate::domain::pipelines::Job>),
+    /// The jobs of `pipeline_id`, listed by the fetch `App::begin_jobs_request`
+    /// numbered `request`.
+    PipelineJobs {
+        pipeline_id: u64,
+        request: crate::app::JobsRequest,
+        jobs: Vec<crate::domain::pipelines::Job>,
+    },
     /// The children of the pipeline currently descended into, re-fetched.
     ChildLevelFetched(u64, crate::domain::pipelines::ChildLevel),
     /// What lies below a pipeline opened from the Pipelines tab.

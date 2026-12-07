@@ -781,17 +781,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_highlighted_watched_pipeline_that_finished_refetches_its_jobs_at_once() {
-        let _guard = crate::config::lock_test_env();
-        let home = tempfile::tempdir().unwrap();
-        let _env = crate::config::EnvGuard::isolate_home(home.path());
-        let mut app = app_with_client();
-        app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(7, "running")];
-        app.pipelines.state.select(Some(0));
-        app.pipeline_jobs.insert(7, Vec::new());
-        crate::handlers::pipeline_watch::toggle(&mut app, 7);
+    fn finish_highlighted_watch(app: &mut App) {
+        crate::handlers::pipeline_watch::toggle(app, 7);
         let interval = app.config.watch_interval();
         let polls: Vec<_> = app
             .pipeline_watches
@@ -801,14 +792,55 @@ mod tests {
         let [poll] = polls[..] else {
             panic!("expected one due poll, got {} polls", polls.len());
         };
-
         update(
-            &mut app,
+            app,
             Event::WatchedPipelinePolled(crate::pipeline_watch::PollReply {
                 pipeline_id: 7,
                 poll,
                 result: Ok("success".to_string()),
             }),
+        );
+    }
+
+    fn app_highlighting_running_pipeline_7() -> App {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipelines.items = vec![pipeline(7, "running")];
+        app.pipelines.state.select(Some(0));
+        app
+    }
+
+    #[test]
+    fn a_highlighted_watched_pipeline_that_finished_refetches_its_jobs_at_once() {
+        let _guard = crate::config::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(home.path());
+        let mut app = app_highlighting_running_pipeline_7();
+        app.pipeline_jobs.insert(7, Vec::new());
+
+        finish_highlighted_watch(&mut app);
+
+        assert!(!app.pipeline_jobs.contains_key(&7));
+        assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
+    }
+
+    #[test]
+    fn a_jobs_reply_read_before_a_watched_pipeline_finished_is_dropped_for_a_fresh_fetch() {
+        let _guard = crate::config::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(home.path());
+        let mut app = app_highlighting_running_pipeline_7();
+        let stale = app.begin_jobs_request();
+        app.fetching_pipelines.insert(7);
+
+        finish_highlighted_watch(&mut app);
+        update(
+            &mut app,
+            Event::PipelineJobs {
+                pipeline_id: 7,
+                request: stale,
+                jobs: Vec::new(),
+            },
         );
 
         assert!(!app.pipeline_jobs.contains_key(&7));
@@ -835,7 +867,15 @@ mod tests {
         app.pipelines.items = vec![pipeline(1002, "running")];
         app.pipelines.state.select(Some(0));
         update(&mut app, opened("running"));
-        update(&mut app, Event::PipelineJobs(2001, Vec::new()));
+        let request = app.begin_jobs_request();
+        update(
+            &mut app,
+            Event::PipelineJobs {
+                pipeline_id: 2001,
+                request,
+                jobs: Vec::new(),
+            },
+        );
         assert!(app.ascend());
 
         update(&mut app, opened("failed"));
@@ -1377,7 +1417,15 @@ mod tests {
         ];
         app.pipelines.state.select(Some(0));
 
-        update(&mut app, Event::PipelineJobs(9, jobs(&[90])));
+        let request = app.begin_jobs_request();
+        update(
+            &mut app,
+            Event::PipelineJobs {
+                pipeline_id: 9,
+                request,
+                jobs: jobs(&[90]),
+            },
+        );
 
         let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);

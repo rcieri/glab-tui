@@ -49,6 +49,7 @@ fn may_move_highlight(event: &Event) -> bool {
             | Event::Resize(..)
             | Event::CommandStarted(_)
             | Event::Notice(_)
+            | Event::MrWorktreeCheckedOut { .. }
             | Event::TerminalCommandLogged(_)
             | Event::CommandRerun { .. }
             | Event::ViewerFailed(_)

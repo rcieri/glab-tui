@@ -17,6 +17,9 @@
       },
       "kind": "interface"
     },
+    "BigInt": {
+      "kind": "scalar"
+    },
     "Boolean": {
       "kind": "scalar"
     },
@@ -266,9 +269,8 @@
     },
     "PullRequestReviewComment": {
       "fields": {
-        "databaseId": {
-          "deprecated": "`databaseId` will be removed because it does not support 64-bit signed integer identifiers. Use `fullDatabaseId` instead. Removal on 2024-07-01 UTC.",
-          "type": "Int"
+        "fullDatabaseId": {
+          "type": "BigInt"
         }
       },
       "kind": "object"

@@ -20,6 +20,7 @@ pub mod git_helpers;
 pub mod handlers;
 pub mod keybinding;
 pub mod keymap;
+pub mod local_checkout;
 pub mod notice;
 pub mod project_board;
 pub mod review_submit;

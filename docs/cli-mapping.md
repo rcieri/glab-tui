@@ -13,7 +13,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List MRs | `glab mr list --output json -R <repo> [--all] --page N --per-page <api_per_page>` (`--all` unless only open MRs are requested) | Loops up to `page_size/api_per_page` pages |
 | Get single MR | `glab mr view <iid> --output json -R <repo>` | N/A |
 | Get MR diff | `glab mr diff <iid> -R <repo>` | N/A |
-| List MR notes | `glab mr note list <iid> --output json -R <repo>` (prints discussions `{id, notes: [...]}`, which `parse_mr_discussions` flattens into notes tagged with their discussion id) | glab fetches every page itself |
+| List MR notes | `glab mr note list <iid> --output json -R <repo>` (prints discussions `{id, notes: [...]}`, which `parse_discussions` flattens into notes tagged with their discussion id) | glab fetches every page itself |
 | Current branch's pipeline (Jobs tab) | `glab ci list --output json -R <repo> --ref <branch> --per-page 1` and `glab mr list --output json -R <repo> --source-branch <branch> --per-page 1`, then `glab ci list … --ref refs/merge-requests/<iid>/head --per-page 1` when the branch has an open MR. Newest id wins | Single targeted calls, never a full MR or pipeline listing |
 | List runners | `glab runner list --output json -R <repo> --per-page <N>` | Single call (then one GraphQL query fills tags, version, last contact and IP — see Runner details below) |
 | List releases | `glab release list --output json -R <repo> --per-page <N>` | Single call |
@@ -78,6 +78,9 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
 | List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
 | Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
+| List issue notes (comments panel) | `GET /projects/{}/issues/{}/discussions?per_page=100&page=<P>`, until a short page | `glab issue view --comments` prints flat notes without their discussion ids |
+| Reply to an issue thread (comments panel) | `POST /projects/{}/issues/{}/discussions/{}/notes` | `glab issue note` cannot post into a discussion |
+| Comment on an issue or MR (comments panel) | `POST /projects/{}/issues/{}/notes` / `POST /projects/{}/merge_requests/{}/notes` | `glab issue note` and `glab mr note create` look the issue or MR up before making this one request |
 
 ## GhBackend (`src/backend/gh.rs`)
 
@@ -152,6 +155,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete milestone | `DELETE repos/{}/milestones/{}` | No `gh milestone` command |
 | Submit review | `POST /repos/{}/pulls/{}/reviews` (`body`, `event`, `comments[]` with `side`/`start_line`) | `gh pr review` has no inline comments; one call carries the whole review |
 | Reply to review thread | `POST /repos/{}/pulls/{}/comments` with `in_reply_to` | `gh pr comment` cannot reply to a review comment |
+| List issue comments (comments panel) | `gh api --paginate /repos/{}/issues/{}/comments?per_page=100` | `gh issue view --json comments` pages the same comments through GraphQL, with nothing `--paginate` lacks |
+| Comment on an issue or PR (comments panel) | `POST /repos/{}/issues/{}/comments` (a PR's conversation comments are issue comments) | `gh issue comment` and `gh pr comment` look the issue or PR up before posting |
 
 ## User-Triggered Mutations
 

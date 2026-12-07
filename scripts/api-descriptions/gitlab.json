@@ -521,6 +521,20 @@
       }
     },
     {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/secure_files",
+      "code": [
+        "GlabBackend::list_secure_files, SecureFile"
+      ],
+      "read": {
+        "id": {},
+        "name": {},
+        "checksum": {},
+        "created_at": {},
+        "expires_at": {}
+      }
+    },
+    {
       "method": "put",
       "path": "/api/v4/runners/{id}",
       "code": [

@@ -4,7 +4,8 @@
 //! GitHub shows the artifacts of the run alone.
 //!
 //! The mock `glab` serves two secure files (`ios-distribution.p12`, long
-//! expired, then `gcp-sa.json`, which never expires) for `securefile list`,
+//! expired, then `gcp-sa.json`, which never expires) for
+//! `GET /projects/:id/secure_files`,
 //! and the job `rspec` with its 4.1 MB `artifacts.zip` for the pipeline jobs,
 //! in pipeline 99999: the open merge request's pipeline is newer than the
 //! branch's own. Its downloads write `<file name>` for a secure file, and
@@ -101,7 +102,7 @@ fn gitlab_lists_secure_files_and_the_artifacts_of_the_branch_pipeline() {
     wait_for_row(&mut session, "rspec", |row| row.contains("4.1 MB"));
     let calls = session.get_cli_calls();
     assert!(
-        calls.contains("securefile list -R test-owner/test-repo --per-page"),
+        calls.contains("test-owner%2Ftest-repo/secure_files?per_page="),
         "{calls}"
     );
     assert!(calls.contains("/pipelines/99999/jobs?per_page="), "{calls}");

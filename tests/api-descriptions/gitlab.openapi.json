@@ -510,6 +510,56 @@
         },
         "type": "object"
       },
+      "APIEntitiesCiSecureFile": {
+        "additionalProperties": false,
+        "properties": {
+          "checksum": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checksum_algorithm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_extension": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "metadata": {},
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "APIEntitiesCommit": {
         "additionalProperties": false,
         "properties": {
@@ -7813,6 +7863,60 @@
         },
         "x-read-at": [
           "GlabBackend::list_branches, GiBr"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/secure_files": {
+      "get": {
+        "operationId": "GetApiV4ProjectsIdSecureFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/APIEntitiesCiSecureFile"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::list_secure_files, SecureFile"
         ]
       }
     },

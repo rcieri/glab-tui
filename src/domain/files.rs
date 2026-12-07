@@ -31,7 +31,7 @@ const CHECKSUM_HEAD_CHARS: usize = 4;
 const CHECKSUM_TAIL_CHARS: usize = 4;
 const NO_EXPIRY_LABEL: &str = "--";
 
-/// A project secure file, as `glab securefile list` prints it.
+/// A project secure file, as `GET /projects/:id/secure_files` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct SecureFile {
     pub id: u64,
@@ -385,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn secure_file_json_from_glab_parses_with_its_optional_fields() {
+    fn secure_file_json_from_gitlab_parses_with_its_optional_fields() {
         let files: Vec<SecureFile> = serde_json::from_str(
             r#"[
                 {"id": 1, "name": "ios.p12", "checksum": "3f9a0000000000000000000000000000c21e",
@@ -394,7 +394,7 @@ mod tests {
                 {"id": 2, "name": "gcp.json", "checksum": "17ee", "created_at": null}
             ]"#,
         )
-        .expect("glab securefile list output");
+        .expect("GET /projects/:id/secure_files output");
 
         assert_eq!(files[0].short_checksum(), "3f9a\u{2026}c21e");
         assert_eq!(

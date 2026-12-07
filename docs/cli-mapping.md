@@ -22,7 +22,6 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List todos | `glab todo list --output=json` | Single call (done todos are added from the raw API only while the Todos tab shows read items) |
 | List labels | `glab label list --output json -R <repo> --per-page <api_per_page>` | Single call (label colors feed the Labels column) |
 | Merge settings (merge dialog) | `glab repo view --output json -- <repo>` (reads `merge_method` and `squash_option`) | Single call per project, once per session |
-| List secure files (Files tab) | `glab securefile list -R <repo> --per-page <min(page_size, 100)>` | Single call. None recorded: glab prints the JSON of `GET /projects/{}/secure_files` unchanged |
 
 ### Mutations — Native Subcommands
 
@@ -60,6 +59,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List a pipeline's failed jobs (`R`) | `GET /projects/{}/pipelines/{}/jobs?scope[]=failed&per_page=100&page=<P>` | Same as above. Returns the latest attempt of each failed job. Pages are read until a short one, all before the first retry, since a retried job leaves the listing |
 | Get job trace | `GET /projects/{}/jobs/{}/trace` (read up to `JOB_TRACE_MAX_BYTES`) | `glab ci trace` is interactive/streaming; we need programmatic text output |
 | Follow job trace (follow mode poll) | `GET /projects/{}/jobs/{}/trace?byte_offset=<N>&byte_limit=<≤500 KiB>` | Only the bytes after what is shown; a server that ignores the parameters is detected and polled with full (bounded) reads |
+| List secure files (Files tab) | `GET /projects/{}/secure_files?per_page=<min(page_size, 100)>` | None recorded: `glab securefile list` prints the same fields and takes `--page` / `--per-page` |
 | List pipeline artifacts (Files tab) | `GET /projects/{}/pipelines/{}/jobs?per_page=<min(page_size, 100)>`, one row per job whose `artifacts` hold a `file_type: archive` entry | Same as List pipeline jobs. No glab subcommand lists artifacts |
 | Download job artifact (Files tab) | `GET /projects/{}/jobs/{}/artifacts` (read up to `ARTIFACT_MAX_BYTES`, saved as `<job id>-<job>.zip`) | `glab job artifact` takes a ref and a job name and serves that ref's newest successful job, not the listed one |
 | Keep artifact (Files tab) | `POST /projects/{}/jobs/{}/artifacts/keep` | No native command |

@@ -183,6 +183,8 @@ if [[ "$*" == *"api"* ]]; then
         cat "$FIXTURES_DIR/environments.json"
     elif [[ "$*" == *"/deployments"* ]]; then
         cat "$FIXTURES_DIR/deployments.json"
+    elif [[ "$*" == *"/secure_files"* ]]; then
+        cat "$FIXTURES_DIR/secure_files.json"
     elif [[ "$*" == *"/bridges"* ]]; then
         # Must precede /pipelines: a bridges URL contains it.
         cat "$FIXTURES_DIR/bridges.json"
@@ -264,8 +266,6 @@ elif [[ "$*" == *"ci list"* ]]; then
     cat "$FIXTURES_DIR/pipelines.json"
 elif [[ "$*" == "todo list"* ]]; then
     cat "$FIXTURES_DIR/todos.json"
-elif [[ "$*" == "securefile list"* ]]; then
-    cat "$FIXTURES_DIR/secure_files.json"
 elif [[ "$*" == "securefile download "* ]]; then
     # Saves the file where --path says, in the directory glab-tui runs in.
     while [[ $# -gt 0 ]]; do

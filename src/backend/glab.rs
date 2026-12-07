@@ -2760,15 +2760,12 @@ impl CiOps for GlabBackend {
 #[async_trait]
 impl FileOps for GlabBackend {
     async fn list_secure_files(&self, project: &str, page_size: usize) -> Result<Vec<SecureFile>> {
-        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE).to_string();
-        // glab prints the JSON of `GET /projects/{id}/secure_files` unchanged,
-        // so the subcommand and the API call are interchangeable here.
+        let encoded = Self::encode_path(project);
+        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
+        let endpoint = format!("/projects/{encoded}/secure_files?per_page={per_page}");
         let raw = self
             .cli
-            .run(
-                &["securefile", "list", "-R", project, "--per-page", &per_page],
-                "Fetching Secure Files",
-            )
+            .raw_api(&endpoint, "GET", None, "Fetching Secure Files")
             .await?;
         Ok(serde_json::from_str(&raw)?)
     }

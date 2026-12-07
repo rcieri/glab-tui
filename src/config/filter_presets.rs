@@ -11,6 +11,9 @@
 //! therefore exactly the list of the highest-precedence file setting it, and
 //! [`FilterPresets::save`] writes it back there (the global file when no file
 //! sets it), so a save never copies one file's presets into another.
+//! Deleting a file's last preset leaves `<tab> = []` there when a file
+//! merged before it sets the tab's list too, so that list stays hidden and
+//! later saves keep going to the same file.
 //!
 //! A save replaces only the tab's own `[[filter_presets.<tab>]]` tables and
 //! keeps the rest of the file as written, comments and key order included.
@@ -23,7 +26,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use toml_edit::{ArrayOfTables, Decor, DocumentMut, Item, Table};
+use toml_edit::{Array, ArrayOfTables, Decor, DocumentMut, Item, Table};
 
 const SECTION: &str = "filter_presets";
 const RESERVED_NAME_PREFIX: &str = "+";
@@ -205,21 +208,26 @@ impl FilterPresets {
     /// must parse, so that it is never replaced by the presets alone.
     pub fn save(&self, tab: Tab) -> anyhow::Result<PathBuf> {
         let pane = tab.to_str();
+        let repo_local_paths = super::repo_local_config_paths();
         let mut repo_local = None;
-        for path in super::repo_local_config_paths().into_iter().rev() {
-            if let Some(file) = read_document(&path)?
+        for (index, path) in repo_local_paths.iter().enumerate().rev() {
+            if let Some(file) = read_document(path)?
                 && sets_pane(&file, pane)
             {
-                repo_local = Some((path, file));
+                repo_local = Some((index, file));
                 break;
             }
         }
-        let (path, mut file) = match repo_local {
-            Some(found) => found,
+        let (path, mut file, lower_files) = match repo_local {
+            Some((index, file)) => (
+                repo_local_paths[index].clone(),
+                file,
+                Some(&repo_local_paths[..index]),
+            ),
             None => {
                 let path = super::Config::config_path();
                 let file = read_document(&path)?.unwrap_or_default();
-                (path, file)
+                (path, file, None)
             }
         };
 
@@ -243,7 +251,11 @@ impl FilterPresets {
         };
         let presets = self.for_tab(tab);
         if presets.is_empty() {
-            tables.remove(pane);
+            if lower_files.is_some_and(|lower| lower_file_sets_pane(lower, pane)) {
+                tables.insert(pane, Item::Value(Array::new().into()));
+            } else {
+                tables.remove(pane);
+            }
         } else {
             let mut written = render_presets(pane, presets)?;
             if let Some(Item::ArrayOfTables(saved)) = tables.get(pane) {
@@ -265,6 +277,20 @@ impl FilterPresets {
             .with_context(|| format!("writing {}", path.display()))?;
         Ok(path)
     }
+}
+
+/// Whether a file `Config::load` merges before a repo-local file sets
+/// `pane`: the global file or one of `lower_repo_local`. Read as leniently
+/// as `Config::load` reads them, since an unreadable file sets nothing.
+fn lower_file_sets_pane(lower_repo_local: &[PathBuf], pane: &str) -> bool {
+    std::iter::once(&super::Config::config_path())
+        .chain(lower_repo_local)
+        .any(|lower| {
+            read_document(lower)
+                .ok()
+                .flatten()
+                .is_some_and(|file| sets_pane(&file, pane))
+        })
 }
 
 /// `presets` as the `[[filter_presets.<pane>]]` tables of a TOML document,
@@ -633,6 +659,55 @@ nav_position = "top"
         assert_eq!(
             std::fs::read_to_string(&global).unwrap(),
             "[[filter_presets.issues]]\nname = \"g\"\n"
+        );
+    }
+
+    fn repo_local_config(contents: &str) -> PathBuf {
+        let repo = std::env::current_dir().unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join(".glab-tui")).unwrap();
+        let path = repo.join(".glab-tui").join("config.toml");
+        private_fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn deleting_the_last_preset_of_a_list_shadowing_another_keeps_an_empty_list() {
+        let _config = isolate_config();
+        let repo_local = repo_local_config("[[filter_presets.issues]]\nname = \"l\"\n");
+        let global = Config::config_path();
+        private_fs::write(&global, "[[filter_presets.issues]]\nname = \"g\"\n").unwrap();
+        let mut config = Config::load();
+        config.filter_presets.remove(Tab::Issues, "l");
+
+        assert_eq!(config.filter_presets.save(Tab::Issues).unwrap(), repo_local);
+        assert_eq!(
+            std::fs::read_to_string(&repo_local).unwrap(),
+            "[filter_presets]\nissues = []\n"
+        );
+        assert_eq!(Config::load().filter_presets.for_tab(Tab::Issues), []);
+
+        config.filter_presets.upsert(Tab::Issues, preset("new"));
+
+        assert_eq!(config.filter_presets.save(Tab::Issues).unwrap(), repo_local);
+        assert_eq!(
+            std::fs::read_to_string(&global).unwrap(),
+            "[[filter_presets.issues]]\nname = \"g\"\n"
+        );
+    }
+
+    #[test]
+    fn deleting_the_last_preset_of_a_list_shadowing_none_drops_its_table() {
+        let _config = isolate_config();
+        let repo_local =
+            repo_local_config("page_size = 42\n\n[[filter_presets.issues]]\nname = \"l\"\n");
+        let mut config = Config::load();
+        config.filter_presets.remove(Tab::Issues, "l");
+
+        assert_eq!(config.filter_presets.save(Tab::Issues).unwrap(), repo_local);
+        assert_eq!(
+            std::fs::read_to_string(&repo_local).unwrap(),
+            "page_size = 42\n"
         );
     }
 }

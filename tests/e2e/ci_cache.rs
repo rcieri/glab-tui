@@ -89,10 +89,9 @@ fn github_lists_caches_largest_first_under_a_usage_header() {
 
     let calls = session.get_cli_calls();
     assert!(
-        calls.lines().any(|call| call.starts_with(
-            "gh cache list -R test-owner/test-repo --json id,key,ref,sizeInBytes,createdAt,lastAccessedAt -L "
-        )),
-        "the caches come from gh cache list:\n{calls}"
+        calls.lines().any(|call| call
+            == "gh cache list -R test-owner/test-repo --json id,key,ref,sizeInBytes,createdAt,lastAccessedAt -L 100 --sort size_in_bytes"),
+        "the caches come from gh cache list, largest first:\n{calls}"
     );
     assert!(
         calls.contains("gh api /repos/test-owner/test-repo/actions/cache/usage")

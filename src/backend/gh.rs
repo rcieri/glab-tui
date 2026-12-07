@@ -3754,6 +3754,8 @@ impl CiOps for GhBackend {
                     CACHE_JSON_FIELDS,
                     "-L",
                     &limit,
+                    "--sort",
+                    "size_in_bytes",
                 ],
                 "Fetching CI Caches",
             )

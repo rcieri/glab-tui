@@ -61,7 +61,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Follow job trace (follow mode poll) | `GET /projects/{}/jobs/{}/trace?byte_offset=<N>&byte_limit=<≤500 KiB>` | Only the bytes after what is shown; a server that ignores the parameters is detected and polled with full (bounded) reads |
 | List secure files (Files tab) | `GET /projects/{}/secure_files?per_page=<min(page_size, 100)>` | None recorded: `glab securefile list` prints the same fields and takes `--page` / `--per-page` |
 | List pipeline artifacts (Files tab) | `GET /projects/{}/pipelines/{}/jobs?per_page=<min(page_size, 100)>`, one row per job whose `artifacts` hold a `file_type: archive` entry | Same as List pipeline jobs. No glab subcommand lists artifacts |
-| Download job artifact (Files tab) | `GET /projects/{}/jobs/{}/artifacts` (read up to `ARTIFACT_MAX_BYTES`, saved as `<job id>-<job>.zip`) | `glab job artifact` takes a ref and a job name and serves that ref's newest successful job, not the listed one |
+| Download job artifact (Files tab) | `GET /projects/{}/jobs/{}/artifacts` (streamed to a temporary file renamed to `<job id>-<job>.zip`, refused past `ARTIFACT_MAX_BYTES`) | `glab job artifact` takes a ref and a job name and serves that ref's newest successful job, not the listed one |
 | Keep artifact (Files tab) | `POST /projects/{}/jobs/{}/artifacts/keep` | No native command |
 | List done todos | `GET todos?state=done` | `glab todo list` only shows pending |
 | List branches | `GET /projects/{}/repository/branches?per_page=<N>` | No `glab branch` command |

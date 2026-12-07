@@ -6375,7 +6375,7 @@
           }
         },
         "x-read-at": [
-          "GlabBackend::download_pipeline_artifact (zip archive, read as bytes)"
+          "GlabBackend::download_pipeline_artifact (zip archive, streamed to a file)"
         ]
       }
     },

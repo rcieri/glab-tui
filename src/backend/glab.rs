@@ -1,6 +1,6 @@
 use super::bounded_output::CapturedStdout;
 use super::cli_args::{normalize_labels, strip_ats};
-use super::cli_runner::CliRunner;
+use super::cli_runner::{CliRunner, SavedOutput};
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, FileOps, IssueOps, MilestoneOps, MrOps,
     MrStateMap, NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
@@ -2870,28 +2870,32 @@ impl FileOps for GlabBackend {
         _pipeline: &ArtifactPipeline,
         artifact: &Artifact,
     ) -> Result<()> {
-        let encoded = Self::encode_path(project);
-        let endpoint = format!("/projects/{encoded}/jobs/{}/artifacts", artifact.id);
-        let archive = self
-            .cli
-            .run_capped(
-                &["api", &endpoint],
-                "Downloading Artifact",
-                ARTIFACT_MAX_BYTES,
-            )
-            .await?;
-        if archive.is_truncated {
-            anyhow::bail!(
+        let too_large = || {
+            anyhow::anyhow!(
                 "the archive of job {} is larger than {} MiB, the most glab-tui saves of an artifact",
                 artifact.id,
                 ARTIFACT_MAX_BYTES / (1024 * 1024)
-            );
+            )
+        };
+        if artifact.size_bytes > ARTIFACT_MAX_BYTES {
+            return Err(too_large());
         }
+        let encoded = Self::encode_path(project);
+        let endpoint = format!("/projects/{encoded}/jobs/{}/artifacts", artifact.id);
         let file_name = job_archive_file_name(artifact.id, &artifact.job_name);
-        tokio::fs::write(&file_name, archive.bytes)
-            .await
-            .with_context(|| format!("saving {file_name}"))?;
-        Ok(())
+        let saved = self
+            .cli
+            .run_to_file(
+                &["api", &endpoint],
+                "Downloading Artifact",
+                std::path::Path::new(&file_name),
+                ARTIFACT_MAX_BYTES,
+            )
+            .await?;
+        match saved {
+            SavedOutput::Saved => Ok(()),
+            SavedOutput::TooLarge => Err(too_large()),
+        }
     }
 
     async fn keep_artifact(&self, project: &str, artifact: &Artifact) -> Result<()> {
@@ -5232,6 +5236,31 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_artifact_listed_past_the_limit_is_refused_before_any_download() {
+        let artifact = Artifact {
+            id: 54321,
+            job_name: "rspec".to_string(),
+            name: "artifacts.zip".to_string(),
+            size_bytes: ARTIFACT_MAX_BYTES + 1,
+            expires_at: None,
+            is_expired: false,
+        };
+        let pipeline = ArtifactPipeline {
+            id: 7,
+            ref_name: "main".to_string(),
+            created_at: None,
+        };
+        let error = GlabBackend::new()
+            .download_pipeline_artifact("test-owner/test-repo", &pipeline, &artifact)
+            .await
+            .expect_err("the listed size is over the limit");
+        assert_eq!(
+            error.to_string(),
+            "the archive of job 54321 is larger than 1024 MiB, the most glab-tui saves of an artifact"
         );
     }
 }

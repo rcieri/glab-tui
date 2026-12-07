@@ -21,9 +21,10 @@ use serde::Deserialize;
 /// How close to expiring a file or artifact is highlighted.
 pub const EXPIRY_WARNING_DAYS: i64 = 7;
 
-/// The largest GitLab job archive glab-tui saves. The archive is read whole
-/// before it is written, as `glab job artifact` read it too.
-pub const ARTIFACT_MAX_BYTES: usize = 1024 * 1024 * 1024;
+/// The largest GitLab job archive glab-tui saves. The archive is streamed to
+/// a temporary file beside its target, so this bounds the disk a download
+/// takes, not memory.
+pub const ARTIFACT_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 const BYTES_PER_STEP: u64 = 1024;
 const SIZE_UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];

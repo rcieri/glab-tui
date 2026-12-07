@@ -2328,9 +2328,11 @@ const MR_VERSIONS_PER_PAGE: usize = 100;
 
 /// GitLab has no review object, so the viewer's latest note or approval stands
 /// for one: the reviewed commit is the head the MR had when it was written.
-/// `versions` are the newest `MR_VERSIONS_PER_PAGE` versions, so a review
-/// older than all of them, or a version list without one readable date, is an
-/// error rather than "never reviewed".
+/// `versions` are the newest `MR_VERSIONS_PER_PAGE` versions, newest first as
+/// GitLab lists them, so the first one is the MR's head whatever its date. A
+/// review older than all of them, or a version newer than the reviewed one
+/// whose date cannot be read (it may be the one current at the review), is an
+/// error rather than a guess.
 fn viewer_reviewed_range(
     viewer: &str,
     notes: &[DiscussionNote],
@@ -2348,20 +2350,22 @@ fn viewer_reviewed_range(
     else {
         return Ok(None);
     };
-    let dated: Vec<_> = versions
-        .iter()
-        .filter_map(|version| Some((parse_rfc3339(version.created_at.as_deref()?)?, version)))
-        .collect();
-    let Some((_, newest)) = dated.iter().max_by_key(|(created_at, _)| *created_at) else {
-        anyhow::bail!(
-            "the MR has no version with a readable date to compare your last note or approval against"
-        );
+    let Some(newest) = versions.first() else {
+        anyhow::bail!("the MR has no version to compare your last note or approval against");
     };
-    let Some((_, reviewed)) = dated
-        .iter()
-        .filter(|(created_at, _)| *created_at <= reviewed_at)
-        .max_by_key(|(created_at, _)| *created_at)
-    else {
+    let mut reviewed = None;
+    for version in versions {
+        let Some(created_at) = version.created_at.as_deref().and_then(parse_rfc3339) else {
+            anyhow::bail!(
+                "a version of the MR has no readable date, so the one current at your last note or approval is unknown"
+            );
+        };
+        if created_at <= reviewed_at {
+            reviewed = Some(version);
+            break;
+        }
+    }
+    let Some(reviewed) = reviewed else {
         anyhow::bail!(
             "your last note or approval predates the {MR_VERSIONS_PER_PAGE} newest versions of the MR, the most glab-tui reads"
         );
@@ -5360,18 +5364,31 @@ mod tests {
     }
 
     #[test]
-    fn viewer_reviewed_range_fails_when_no_version_has_a_readable_date() {
+    fn viewer_reviewed_range_fails_when_the_mr_has_no_version() {
         let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
-        for versions in [
-            "[]",
-            r#"[{"head_commit_sha": "aaaa", "base_commit_sha": "0001", "created_at": "not a date"}]"#,
-            r#"[{"head_commit_sha": "aaaa", "base_commit_sha": "0001", "created_at": null}]"#,
-        ] {
+        let error = viewer_reviewed_range("test-user", &notes, &mr_versions("[]")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the MR has no version to compare your last note or approval against"
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_a_version_newer_than_the_reviewed_one_has_no_readable_date()
+    {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        for head_date in ["\"not a date\"", "null"] {
+            let versions = format!(
+                r#"[
+                    {{"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": {head_date}}},
+                    {{"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-01T09:00:00.000Z"}}
+                ]"#
+            );
             let error =
-                viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap_err();
+                viewer_reviewed_range("test-user", &notes, &mr_versions(&versions)).unwrap_err();
             assert_eq!(
                 error.to_string(),
-                "the MR has no version with a readable date to compare your last note or approval against"
+                "a version of the MR has no readable date, so the one current at your last note or approval is unknown"
             );
         }
     }

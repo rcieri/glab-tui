@@ -198,18 +198,22 @@ impl FilterPresets {
     }
 
     /// Writes `tab`'s presets into the config file they were read from (see
-    /// the module doc) and returns that file. Repo-local files that do not
-    /// parse are skipped, as `Config::load` skips them. The file written to
+    /// the module doc) and returns that file. A repo-local file that cannot
+    /// be read or parsed stops the save instead of being skipped as
+    /// `Config::load` skips it: the list may have come from that file, and
+    /// the global file would then be overwritten with it. The file written to
     /// must parse, so that it is never replaced by the presets alone.
     pub fn save(&self, tab: Tab) -> anyhow::Result<PathBuf> {
         let pane = tab.to_str();
-        let repo_local = super::repo_local_config_paths()
-            .into_iter()
-            .rev()
-            .find_map(|path| {
-                let file = read_document(&path).ok().flatten()?;
-                sets_pane(&file, pane).then_some((path, file))
-            });
+        let mut repo_local = None;
+        for path in super::repo_local_config_paths().into_iter().rev() {
+            if let Some(file) = read_document(&path)?
+                && sets_pane(&file, pane)
+            {
+                repo_local = Some((path, file));
+                break;
+            }
+        }
         let (path, mut file) = match repo_local {
             Some(found) => found,
             None => {
@@ -601,5 +605,34 @@ nav_position = "top"
             )
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "page_size = [\n");
+    }
+
+    #[test]
+    fn a_repo_local_file_that_stops_parsing_keeps_the_save_out_of_the_global_file() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join(".glab-tui")).unwrap();
+        let repo_local = repo.join(".glab-tui").join("config.toml");
+        private_fs::write(&repo_local, "[[filter_presets.issues]]\nname = \"l\"\n").unwrap();
+        let global = Config::config_path();
+        private_fs::write(&global, "[[filter_presets.issues]]\nname = \"g\"\n").unwrap();
+        let mut config = Config::load();
+        private_fs::write(&repo_local, "[[filter_presets.issues]\n").unwrap();
+        config.filter_presets.upsert(Tab::Issues, preset("new"));
+
+        let error = config.filter_presets.save(Tab::Issues).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "{} does not parse; fix it before saving a filter preset",
+                repo_local.display()
+            )
+        );
+        assert_eq!(
+            std::fs::read_to_string(&global).unwrap(),
+            "[[filter_presets.issues]]\nname = \"g\"\n"
+        );
     }
 }

@@ -94,6 +94,11 @@ pub enum ForegroundJob {
     ViewJobTrace { job_id: u64 },
     /// Shows a deployment's job log read-only in the editor.
     ViewDeploymentLog { deployment_id: u64, log: JobTrace },
+    /// Opens a file of a local checkout in the editor, at `line` when given.
+    OpenFile {
+        path: std::path::PathBuf,
+        line: Option<u32>,
+    },
     /// Edits `text` in the editor. The result comes back as
     /// `Event::EditorClosed` for `purpose`.
     Edit {
@@ -159,6 +164,16 @@ impl ForegroundJob {
                     .map(|error| {
                         Event::ViewerFailed(format!(
                             "Failed to open deployment log in editor: {error}"
+                        ))
+                    })
+            }
+            ForegroundJob::OpenFile { path, line } => {
+                crate::editor::open_in_editor(&path, line, terminal)
+                    .err()
+                    .map(|error| {
+                        Event::ViewerFailed(format!(
+                            "Failed to open {} in editor: {error}",
+                            path.display()
                         ))
                     })
             }

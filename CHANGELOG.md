@@ -6,9 +6,15 @@ All notable changes to this project will be documented in this file.
 
 ### Breaking Changes
 - **New review keys and folded lockfiles**: The diff view now handles `H` (`toggle_hunk_reviewed`), `F` (`toggle_fold`) and `X` (`export_review`), and the MRs/PRs tab `Alt+d` (`view_diff_since_review`), so `[[custom_keybindings.diff]]` and `[[custom_keybindings.mrs]]` entries bound to them no longer run and are reported as never running. Remap the built-ins under `[keybindings.diff]` / `[keybindings.mrs]` to keep them. Lockfiles and minified assets now open folded in the diff view. Set `[review] collapsed_files = []` to show every file in full (#605).
+- **Diff view takes `o`**: `o` now opens the file under the cursor in `$EDITOR` (`open_in_editor`), so a `[[custom_keybindings.diff]]` entry bound to `o` no longer runs and is reported as never running. Remap `keybindings.diff.open_in_editor` to keep it (#602).
 
 ### Features
 - **Review since your last review, hunk marks, folded files, comment types and Markdown export**: `Alt+d` on an MR/PR opens a diff of only the commits pushed since your last submitted review (GitHub: your latest submitted review, GitLab: the MR version at your latest comment or approval), built with git in a local clone of the project. In the diff view, `H` marks a single hunk as reviewed (saved per MR/PR, kept across pushes that only move the hunk), files matching `[review] collapsed_files` open folded into one row and `F` folds or unfolds a file for the session, `[review] comment_types` makes `c` / `C` / `e` ask for a type and post the comment as `[type] text`, and `X` copies the draft comments and unresolved threads to the clipboard as Markdown. `glab-tui review export <IID>` prints the same Markdown to stdout (#605).
+- **Open the diff line in `$EDITOR`**: `o` in the diff view opens the file under the cursor at the cursor's line, in the syntax the editor reads (`+line file`, `file:line` for Helix, Sublime Text and Zed, `--goto file:line` for VS Code and its forks), from the local checkout (#602).
+- **MR/PR worktrees**: `add_worktree` under `[keybindings.diff]` or `[keybindings.mrs]`, unbound by default, checks the MR/PR head out into a detached git worktree beside the checkout (`<checkout>-pr-<n>` / `<checkout>-mr-<n>`), fetching the commit only when the checkout lacks it, from the remote whose URL names the project (`origin` unless a fork clone points another remote at it), and leaving your branch, index and working tree alone. Pressed again after a push, it moves the worktree to the new head, carrying uncommitted edits over (git refuses the move when the new head would overwrite one or an ignored file). `o` then opens files from that worktree. The README documents a difftastic (`difft`) custom binding for structural diffs (#602).
+
+### Bug Fixes
+- **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
 
 ## [0.10.0] - 2026-12-05
 
@@ -33,6 +39,10 @@ All notable changes to this project will be documented in this file.
 - **CI, build, and dependencies**: Removed the redundant `homepage` field from `Cargo.toml` (#875), separated the dev toolchain from the MSRV in CI (#799), installed audit tools with stable Rust (#796), fixed `cargo-deny` advisories checks (#804, #809), and updated dependencies including `toml` (#784), `clap` 4.6.9 (#806), `rust-toolchain` 1.100.1 (#839), `taiki-e/install-action` 2.90.11 (#783, #805, #807, #837), and patch updates (#838).
 
 ---
+
+### Bug Fixes
+- **Todos ID filter reads the shown reference**: The Todos tab's ID column filter offers and matches the reference the column shows (`#7`, `!3`) instead of the notification id, and the search finds a todo by it. Filters saved with a notification id still match. An older glab-tui matches the ID filter against notification ids only, so a layout saved with a reference shows no todos there until that filter is cleared (#814).
+- **No job cancel on GitHub**: Cancelling a job on the Jobs tab (`c`) always failed on GitHub with `Not Found` and the job's status flipped back, because GitHub has no endpoint to cancel one job, only whole runs. Like `start_job`, the `cancel` key is now GitLab only: the help leaves it out on GitHub, and pressing it there does nothing (#781).
 
 ## [0.9.5] - 2026-11-15
 

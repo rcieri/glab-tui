@@ -207,7 +207,7 @@ fn parse_runner_details_response(json: &str) -> Option<HashMap<u64, GiRunnerDeta
         let Some(id) = node
             .get("id")
             .and_then(|v| v.as_str())
-            .and_then(parse_runner_gid)
+            .and_then(parse_gid_number)
         else {
             continue;
         };
@@ -267,9 +267,9 @@ fn parse_runner_details_response(json: &str) -> Option<HashMap<u64, GiRunnerDeta
     Some(details)
 }
 
-/// The numeric id of a GraphQL runner global id
+/// The numeric id at the end of any GraphQL global id
 /// (`gid://gitlab/Ci::Runner/9876` -> `9876`).
-fn parse_runner_gid(gid: &str) -> Option<u64> {
+fn parse_gid_number(gid: &str) -> Option<u64> {
     gid.rsplit('/').next()?.parse().ok()
 }
 
@@ -332,7 +332,7 @@ fn parse_pipeline_details_response(json: &str) -> Option<HashMap<u64, GiPipeline
         let Some(id) = node
             .get("id")
             .and_then(|v| v.as_str())
-            .and_then(parse_runner_gid)
+            .and_then(parse_gid_number)
         else {
             continue;
         };
@@ -516,9 +516,36 @@ pub fn parse_mr_state_response(json: &str) -> anyhow::Result<MrStateMap> {
             computing: is_transient_merge_status(raw_status),
         };
 
-        out.insert(iid, (Some(approval), Some(mergeability)));
+        let head_pipeline = node.get("headPipeline").and_then(parse_head_pipeline);
+
+        out.insert(iid, (Some(approval), Some(mergeability), head_pipeline));
     }
     Ok(out)
+}
+
+/// An MR's `headPipeline` in the shape `GET /projects/:id/merge_requests/:iid`
+/// gives `head_pipeline`: the numeric id from the global id
+/// (`gid://gitlab/Ci::Pipeline/12345`) and the status enum in lower case.
+/// `None` for `null` or a node missing its id, status or update time.
+fn parse_head_pipeline(node: &serde_json::Value) -> Option<Pipeline> {
+    let text = |field: &str| node.get(field)?.as_str();
+    Some(Pipeline {
+        id: parse_gid_number(text("id")?)?,
+        status: text("status")?.to_ascii_lowercase(),
+        r#ref: text("ref").unwrap_or_default().to_string(),
+        updated_at: text("updatedAt")?.to_string(),
+        name: String::new(),
+        display_title: String::new(),
+        event: String::new(),
+        head_sha: String::new(),
+        actor_login: String::new(),
+        duration_seconds: None,
+        created_at: None,
+        source: None,
+        project_path: String::new(),
+        web_url: None,
+        commit: None,
+    })
 }
 
 /// Assemble indexed responses into index order, failing on the first error.
@@ -912,6 +939,7 @@ impl GlabBackend {
              approvedBy {{ nodes {{ username }} }} \
              reviewers {{ nodes {{ username mergeRequestInteraction {{ reviewState }} }} }} \
              conflicts shouldBeRebased detailedMergeStatus \
+             headPipeline {{ id status ref updatedAt }} \
              }} }} }} }}"
         );
 
@@ -1910,6 +1938,25 @@ impl MrOps for GlabBackend {
         .await
     }
 
+    async fn check_out_mr_worktree(
+        &self,
+        project: &str,
+        iid: u64,
+        checkout: &str,
+        worktree: &str,
+    ) -> Result<super::WorktreeCheckout> {
+        let head = self.mr_diff_refs(project, iid).await?.head_sha;
+        super::local_git::check_out_detached_worktree(
+            self.cli.tx(),
+            checkout,
+            project,
+            &format!("refs/merge-requests/{iid}/head"),
+            &head,
+            worktree,
+        )
+        .await
+    }
+
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()> {
         self.cli
             .run(
@@ -2449,8 +2496,8 @@ impl ReviewOps for GlabBackend {
                     "mr",
                     "note",
                     action,
-                    thread_id,
                     &iid.to_string(),
+                    thread_id,
                     "-R",
                     project,
                 ],
@@ -3588,8 +3635,7 @@ impl RepoOps for GlabBackend {
                 && let Ok(proj) = serde_json::from_str::<GiProj>(&proj_raw)
                 && let Some(def) = proj.default_branch
             {
-                let br_encoded = url_encode_branch(&def);
-                let br_endpoint = format!("/projects/{encoded}/repository/branches/{br_encoded}");
+                let br_endpoint = branch_endpoint(project, &def);
                 if let Ok(br_raw) = self
                     .cli
                     .raw_api(&br_endpoint, "GET", None, "Fetching Default Branch")
@@ -3629,10 +3675,7 @@ impl RepoOps for GlabBackend {
         branch_name: &str,
         ref_branch: &str,
     ) -> Result<()> {
-        let encoded = Self::encode_path(project);
-        let endpoint = format!(
-            "/projects/{encoded}/repository/branches?branch={branch_name}&ref={ref_branch}"
-        );
+        let endpoint = create_branch_endpoint(project, branch_name, ref_branch);
         self.cli
             .raw_api(&endpoint, "POST", None, "Creating Branch")
             .await?;
@@ -3640,8 +3683,7 @@ impl RepoOps for GlabBackend {
     }
 
     async fn delete_branch(&self, project: &str, branch_name: &str) -> Result<()> {
-        let encoded = Self::encode_path(project);
-        let endpoint = format!("/projects/{encoded}/repository/branches/{branch_name}");
+        let endpoint = branch_endpoint(project, branch_name);
         self.cli
             .raw_api(&endpoint, "DELETE", None, "Deleting Branch")
             .await?;
@@ -3922,10 +3964,25 @@ fn gitlab_host_or_default() -> String {
     crate::git_helpers::remote_host("origin").unwrap_or_else(|| DEFAULT_GITLAB_HOST.to_string())
 }
 
-/// Branch name for a GitLab API path segment: only `/` is escaped, the
-/// rest is passed through as the API request checks expect.
-fn url_encode_branch(name: &str) -> String {
-    name.replace('/', "%2F")
+/// The repository branch endpoint of `branch` in `project`, with the
+/// branch name percent-encoded as one path segment.
+fn branch_endpoint(project: &str, branch: &str) -> String {
+    format!(
+        "/projects/{}/repository/branches/{}",
+        GlabBackend::encode_path(project),
+        super::encode_path_segment(branch)
+    )
+}
+
+/// The endpoint creating `branch` from `ref_branch` in `project`. GitLab
+/// reads both names from the query string.
+fn create_branch_endpoint(project: &str, branch: &str, ref_branch: &str) -> String {
+    format!(
+        "/projects/{}/repository/branches?branch={}&ref={}",
+        GlabBackend::encode_path(project),
+        super::encode_path_segment(branch),
+        super::encode_path_segment(ref_branch)
+    )
 }
 
 /// The runner's settings page on `host`, under the project or group that
@@ -4070,10 +4127,35 @@ mod tests {
     }
 
     #[test]
-    fn url_encode_branch_escapes_slash() {
-        assert_eq!(url_encode_branch("main"), "main");
-        assert_eq!(url_encode_branch("feature/foo"), "feature%2Ffoo");
-        assert_eq!(url_encode_branch("a/b/c"), "a%2Fb%2Fc");
+    fn branch_endpoint_encodes_the_branch_name_as_one_path_segment() {
+        assert_eq!(
+            branch_endpoint("group/repo", "main"),
+            "/projects/group%2Frepo/repository/branches/main"
+        );
+        assert_eq!(
+            branch_endpoint("group/repo", "feature/foo"),
+            "/projects/group%2Frepo/repository/branches/feature%2Ffoo"
+        );
+        assert_eq!(
+            branch_endpoint("group/repo", "fix#1"),
+            "/projects/group%2Frepo/repository/branches/fix%231"
+        );
+        assert_eq!(
+            branch_endpoint("group/repo", "50%off"),
+            "/projects/group%2Frepo/repository/branches/50%25off"
+        );
+    }
+
+    #[test]
+    fn create_branch_endpoint_encodes_both_names_as_query_values() {
+        assert_eq!(
+            create_branch_endpoint("group/repo", "feature/foo", "main"),
+            "/projects/group%2Frepo/repository/branches?branch=feature%2Ffoo&ref=main"
+        );
+        assert_eq!(
+            create_branch_endpoint("group/repo", "fix#1", "a&b"),
+            "/projects/group%2Frepo/repository/branches?branch=fix%231&ref=a%26b"
+        );
     }
 
     #[test]
@@ -4619,7 +4701,7 @@ mod tests {
     #[test]
     fn parses_approval_counts_and_approvers() {
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
-        let (approval, _) = map.get(&1448).unwrap();
+        let (approval, _, _) = map.get(&1448).unwrap();
         let a = approval.as_ref().unwrap();
         assert!(a.approved);
         assert_eq!(a.approvals_required, Some(1));
@@ -4667,7 +4749,7 @@ mod tests {
     fn conflicts_are_read_from_the_boolean_not_the_merge_status() {
         // !1448 is approved AND conflicted — the two axes must not interfere.
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
-        let (approval, merge) = map.get(&1448).unwrap();
+        let (approval, merge, _) = map.get(&1448).unwrap();
         assert!(merge.as_ref().unwrap().conflicts);
         assert!(approval.as_ref().unwrap().approved);
     }
@@ -4677,7 +4759,7 @@ mod tests {
         // !402 is approved AND needs rebase — detailedMergeStatus: NEED_REBASE
         // must not suppress the approval, mirroring the conflicts case above.
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
-        let (approval, merge) = map.get(&402).unwrap();
+        let (approval, merge, _) = map.get(&402).unwrap();
         assert!(merge.as_ref().unwrap().needs_rebase);
         assert!(approval.as_ref().unwrap().approved);
     }
@@ -4688,6 +4770,36 @@ mod tests {
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
         assert!(map.get(&5281).unwrap().1.as_ref().unwrap().computing);
         assert!(!map.get(&1448).unwrap().1.as_ref().unwrap().computing);
+    }
+
+    #[test]
+    fn head_pipeline_is_read_with_its_numeric_id_and_lower_case_status() {
+        let body = r#"{
+          "data": {
+            "currentUser": { "username": "chandler.anderson" },
+            "project": { "mergeRequests": { "nodes": [
+              {
+                "iid": "7",
+                "detailedMergeStatus": "MERGEABLE",
+                "headPipeline": {
+                  "id": "gid://gitlab/Ci::Pipeline/12345",
+                  "status": "WAITING_FOR_RESOURCE",
+                  "ref": "refs/merge-requests/7/head",
+                  "updatedAt": "2026-11-30T10:00:00Z"
+                }
+              },
+              { "iid": "8", "detailedMergeStatus": "MERGEABLE", "headPipeline": null }
+            ] } }
+          }
+        }"#;
+        let map = parse_mr_state_response(body).unwrap();
+
+        let pipeline = map.get(&7).unwrap().2.as_ref().unwrap();
+        assert_eq!(pipeline.id, 12345);
+        assert_eq!(pipeline.status, "waiting_for_resource");
+        assert_eq!(pipeline.r#ref, "refs/merge-requests/7/head");
+        assert_eq!(pipeline.updated_at, "2026-11-30T10:00:00Z");
+        assert!(map.get(&8).unwrap().2.is_none());
     }
 
     #[test]
@@ -4801,7 +4913,7 @@ mod tests {
     #[test]
     fn parses_current_user_onto_every_state() {
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
-        let (approval, _) = map.get(&1448).unwrap();
+        let (approval, _, _) = map.get(&1448).unwrap();
         assert_eq!(
             approval.as_ref().unwrap().current_user.as_deref(),
             Some("chandler.anderson")

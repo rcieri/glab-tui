@@ -1,11 +1,13 @@
 use crate::app::App;
+use crate::backend::WorktreeCheckout;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
-use crate::event::{CommandOutcome, Event};
+use crate::event::{CommandOutcome, Event, WorktreeFailure};
 use crate::keybinding::{KeyPress, is_shortcut};
 use crate::keymap::{Action, KeyContext};
 use crate::{app, handlers};
 use crossterm::event::KeyCode;
+use std::path::{Path, PathBuf};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// Runs a review mutation in the background and reports its outcome on the
@@ -48,6 +50,84 @@ pub(crate) fn post_review_comment(
                 std::slice::from_ref(&comment),
             )
             .await
+    });
+}
+
+/// The local file under the diff cursor and the line to open it at: in the
+/// MR/PR's worktree once one was added, else in the project's checkout.
+fn local_file_at_cursor(
+    app: &App,
+    diff_view: &crate::app::DiffView,
+) -> Result<(PathBuf, Option<u32>), String> {
+    let (file, line) = diff_view
+        .cursor_file_position()
+        .ok_or_else(|| "there is no file under the cursor".to_string())?;
+    let checkout = crate::local_checkout::for_project(&app.scope, &diff_view.project_path)?;
+    let root =
+        crate::local_checkout::mr_files_root(Path::new(&checkout), app.kind(), diff_view.mr_iid);
+    let path = crate::local_checkout::file_in(&root, &file)
+        .ok_or_else(|| format!("{file} is not a path inside {}", root.display()))?;
+    if !path.is_file() {
+        return Err(format!("{file} is not in {}", root.display()));
+    }
+    Ok((path, line))
+}
+
+/// Checks the head of MR/PR `iid` of `project` out in its worktree beside the
+/// project's checkout, in the background: adds the worktree, or moves the
+/// existing one to the head. Refuses at once when there is no checkout or a
+/// checkout into the same worktree is still running.
+pub(crate) fn spawn_check_out_mr_worktree(
+    app: &mut App,
+    project: String,
+    iid: u64,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let kind = app.kind();
+    let reference = format!(
+        "{} {}{iid}",
+        kind.term("mr_short"),
+        kind.mr_reference_prefix()
+    );
+    let paths = crate::local_checkout::for_project(&app.scope, &project).and_then(|checkout| {
+        let worktree = crate::local_checkout::mr_worktree_path(Path::new(&checkout), kind, iid)
+            .ok_or_else(|| format!("{checkout} has no directory name to name a worktree after"))?;
+        Ok((checkout, worktree.to_string_lossy().into_owned()))
+    });
+    let (checkout, worktree) = match paths {
+        Ok(paths) => paths,
+        Err(reason) => {
+            app.show_error(format!(
+                "Cannot check out {reference} in a worktree: {reason}"
+            ));
+            return;
+        }
+    };
+    if !app.checking_out_worktrees.insert(worktree.clone()) {
+        app.show_notice(format!("Already checking out {reference} in {worktree}"));
+        return;
+    }
+    app.show_notice(format!("Checking out {reference} in {worktree}..."));
+    let tx = tx.clone();
+    fx.spawn(async move {
+        let result = match client
+            .check_out_mr_worktree(&project, iid, &checkout, &worktree)
+            .await
+        {
+            Ok(WorktreeCheckout::Added) => Ok(format!("Checked out {reference} in {worktree}")),
+            Ok(WorktreeCheckout::Moved) => Ok(format!(
+                "Moved the {reference} worktree to its head: {worktree}"
+            )),
+            Err(error) => Err(WorktreeFailure {
+                message: format!("Could not check out {reference} in a worktree: {error:#}"),
+                failed_call_logged: crate::backend::logged_command::CommandFailed::caused(&error),
+            }),
+        };
+        let _ = tx.send(Event::MrWorktreeCheckedOut { worktree, result });
     });
 }
 
@@ -603,6 +683,23 @@ pub fn handle_key(
                 Some(entry) => begin_diff_comment(app, diff_view, entry, fx),
                 None => app.push_modal(crate::app::Modal::Diff(diff_view)),
             }
+        }
+        Some(Action::DiffOpenInEditor) => {
+            let file = local_file_at_cursor(app, &diff_view);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+            match file {
+                Ok((path, line)) => {
+                    app.show_notice(format!("Opening {} in $EDITOR...", path.display()));
+                    fx.suspend(ForegroundJob::OpenFile { path, line });
+                }
+                Err(reason) => app.show_error(format!("Cannot open the file: {reason}")),
+            }
+        }
+        Some(Action::DiffAddWorktree) => {
+            let project = diff_view.project_path.clone();
+            let mr_iid = diff_view.mr_iid;
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+            spawn_check_out_mr_worktree(app, project, mr_iid, tx, fx);
         }
         _ => {
             app.push_modal(crate::app::Modal::Diff(diff_view));

@@ -472,6 +472,49 @@ fn test_review_resolve_on_github_is_unsupported() {
     assert_failed_quietly(&output, "isn't supported on GitHub");
 }
 
+#[test]
+fn test_review_resolve_and_reopen_on_gitlab_passes_iid_before_thread_id() {
+    let sandbox = Sandbox::new(false).unwrap();
+
+    let resolve_out = run_review(
+        &sandbox,
+        &["resolve", "2", "--thread", "disc-abc123"],
+        "",
+        &[],
+    );
+    assert!(
+        resolve_out.status.success(),
+        "resolve should succeed, stderr: {}",
+        String::from_utf8_lossy(&resolve_out.stderr)
+    );
+
+    let reopen_out = run_review(
+        &sandbox,
+        &["resolve", "2", "--thread", "disc-abc123", "--unresolve"],
+        "",
+        &[],
+    );
+    assert!(
+        reopen_out.status.success(),
+        "reopen should succeed, stderr: {}",
+        String::from_utf8_lossy(&reopen_out.stderr)
+    );
+
+    let calls = cli_calls(&sandbox);
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == "glab mr note resolve 2 disc-abc123 -R test-owner/test-repo"),
+        "expected `glab mr note resolve <iid> <discussion-id>`, got: {calls:#?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == "glab mr note reopen 2 disc-abc123 -R test-owner/test-repo"),
+        "expected `glab mr note reopen <iid> <discussion-id>`, got: {calls:#?}"
+    );
+}
+
 fn run_review_with_hung_cli(is_github: bool, hang_env: &str, hang_match: &str) -> Output {
     let sandbox = Sandbox::new(is_github).unwrap();
     let config_dir = sandbox.config_dir.join("glab-tui");

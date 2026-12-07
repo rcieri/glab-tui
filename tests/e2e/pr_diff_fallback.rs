@@ -23,7 +23,7 @@ const CURSOR_MARKER: &str = "❯";
 
 /// Runs git in `dir` with an identity and no signing, so the developer's
 /// global config cannot break commit creation.
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -46,7 +46,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn write(repo: &Path, path: &str, content: &str) {
+pub(crate) fn write(repo: &Path, path: &str, content: &str) {
     let file = repo.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file, content).unwrap();
@@ -55,7 +55,7 @@ fn write(repo: &Path, path: &str, content: &str) {
 /// Commits the PR's base on `main` and its head on `rewrite-build`, then
 /// returns to `main` with a staged and an unstaged local edit, the way a
 /// clone in daily use looks. Returns the base and head commit ids.
-fn commit_pr(repo: &Path) -> (String, String) {
+pub(crate) fn commit_pr(repo: &Path) -> (String, String) {
     git(repo, &["checkout", "-q", "-b", "main"]);
     write(repo, "build.sh", "#!/bin/sh\nmake all\n");
     write(repo, "tools/old.md", "# Old build\n");
@@ -86,7 +86,7 @@ fn commit_pr(repo: &Path) -> (String, String) {
 }
 
 /// Everything the fallback promises not to touch in the clone.
-fn clone_state(repo: &Path) -> [String; 5] {
+pub(crate) fn clone_state(repo: &Path) -> [String; 5] {
     [
         git(repo, &["symbolic-ref", "HEAD"]),
         git(repo, &["for-each-ref"]),
@@ -99,7 +99,7 @@ fn clone_state(repo: &Path) -> [String; 5] {
 /// Sends keys one at a time (the app reads a burst of bytes as one sequence)
 /// and keeps draining the app's output in between: a PTY whose buffer fills
 /// up blocks the app's redraw, and with it the event loop.
-fn press_keys(session: &mut TestSession, keys: &[u8]) {
+pub(crate) fn press_keys(session: &mut TestSession, keys: &[u8]) {
     for key in keys {
         session.send_input(&[*key]);
         session.settle(150);
@@ -107,7 +107,7 @@ fn press_keys(session: &mut TestSession, keys: &[u8]) {
 }
 
 /// Launch, switch to the PRs tab and press `D` on the fixture PR.
-fn open_pr_diff(session: &mut TestSession) {
+pub(crate) fn open_pr_diff(session: &mut TestSession) {
     session
         .wait_for_screen_contains("Issues", 30000)
         .expect("app should reach the Issues tab");
@@ -182,7 +182,7 @@ fn too_large_pr_diff_is_built_from_the_local_clone() {
 }
 
 /// Presses `j` until the diff cursor sits on the row containing `code`.
-fn move_cursor_to(session: &mut TestSession, code: &str) {
+pub(crate) fn move_cursor_to(session: &mut TestSession, code: &str) {
     for _ in 0..20 {
         session.settle(150);
         let screen = session.emulator.get_text();

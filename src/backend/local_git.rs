@@ -171,7 +171,8 @@ pub(crate) async fn diff_commits(
         DiffRange::Between => vec![commits.base, commits.head],
     };
     // Pinned flags keep user diff config (colour, external drivers, textconv,
-    // prefixes, octal-quoted paths) out of the text the diff view parses.
+    // submodule format, prefixes, octal-quoted paths) out of the text the diff
+    // view parses.
     let mut args = vec![
         "-c",
         "core.quotePath=false",
@@ -179,6 +180,8 @@ pub(crate) async fn diff_commits(
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
+        "--ignore-submodules=none",
+        "--submodule=short",
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ];
@@ -907,6 +910,57 @@ mod tests {
             "{diff}"
         );
         assert!(!diff.contains("-base"), "{diff}");
+    }
+
+    #[tokio::test]
+    async fn a_submodule_pointer_change_stays_a_unified_hunk_whatever_the_clone_config() {
+        let root = tempfile::tempdir().unwrap();
+        let clone = root.path();
+        git(clone, &["init", "-q", "-b", "main"]);
+        let gitlink = |oid: &str| {
+            git(
+                clone,
+                &[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("160000,{oid},sub"),
+                ],
+            );
+            git(clone, &["commit", "-q", "-m", oid]);
+            git(clone, &["rev-parse", "HEAD"]).trim().to_string()
+        };
+        let before = gitlink(&"1".repeat(40));
+        let after = gitlink(&"2".repeat(40));
+        git(clone, &["config", "diff.ignoreSubmodules", "all"]);
+        git(clone, &["config", "diff.submodule", "log"]);
+
+        let diff = diff_commits(
+            None,
+            clone.to_str().unwrap(),
+            &CommitDiff {
+                base: &before,
+                head: &after,
+                range: DiffRange::Between,
+                head_ref: "pull/7/head",
+                subject: "PR #7",
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+        .unwrap();
+
+        let (old, new) = ("1".repeat(40), "2".repeat(40));
+        assert_eq!(
+            diff,
+            format!(
+                "diff --git a/sub b/sub\nindex {}..{} 160000\n--- a/sub\n+++ b/sub\n\
+                 @@ -1 +1 @@\n-Subproject commit {old}\n+Subproject commit {new}\n",
+                &old[..7],
+                &new[..7],
+            )
+        );
     }
 
     #[tokio::test]

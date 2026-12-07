@@ -101,14 +101,16 @@ fn thread_heading(thread: &ReviewThread) -> String {
     format!("{}{side_suffix}{outdated_suffix}", inline_code(&location))
 }
 
+/// The author label is a paragraph of its own, so a body that opens with a
+/// fence, a list or a heading still starts a Markdown block.
 fn quoted_note(author: &str, body: &str) -> String {
     let body = sanitize_untrusted(body);
-    let mut lines = body.trim_end().lines();
-    let first = lines.next().unwrap_or_default();
-    let mut quoted = format!("> **@{}**: {first}", sanitize_untrusted(author))
-        .trim_end()
-        .to_string();
-    for line in lines {
+    let body = body.trim_end();
+    let mut quoted = format!("> **@{}**:", sanitize_untrusted(author));
+    if !body.is_empty() {
+        quoted.push_str("\n>");
+    }
+    for line in body.lines() {
         quoted.push_str("\n> ");
         quoted.push_str(line);
         quoted.truncate(quoted.trim_end().len());
@@ -292,19 +294,54 @@ mod tests {
              \n\
              ### `src/lib.rs:3`\n\
              \n\
-             > **@reviewer**: Why this call?\n\
+             > **@reviewer**:\n\
+             >\n\
+             > Why this call?\n\
              >\n\
              > Please explain.\n\
              \n\
-             > **@author**: Fixed.\n\
+             > **@author**:\n\
+             >\n\
+             > Fixed.\n\
              \n\
              ### `src/lib.rs:90` (outdated)\n\
              \n\
-             > **@reviewer**: Stale remark.\n\
+             > **@reviewer**:\n\
+             >\n\
+             > Stale remark.\n\
              \n\
              ### General\n\
              \n\
-             > **@reviewer**: Overall remark."
+             > **@reviewer**:\n\
+             >\n\
+             > Overall remark."
+        );
+    }
+
+    #[test]
+    fn a_note_opening_with_a_code_fence_keeps_the_fence_at_the_start_of_a_line() {
+        let notes = [note(
+            1,
+            "open",
+            "reviewer",
+            "```suggestion\nlet page = fetch_page();\n```",
+            Some(position("src/lib.rs", 3)),
+            Some(false),
+        )];
+
+        assert_eq!(
+            review_markdown("!12", &[], &threads(&notes)),
+            "# Review of !12\n\
+             \n\
+             ## Open threads (1)\n\
+             \n\
+             ### `src/lib.rs:3`\n\
+             \n\
+             > **@reviewer**:\n\
+             >\n\
+             > ```suggestion\n\
+             > let page = fetch_page();\n\
+             > ```"
         );
     }
 
@@ -390,7 +427,9 @@ mod tests {
              \n\
              ### `src/lib.rs:3`\n\
              \n\
-             > **@reviewer**: Question."
+             > **@reviewer**:\n\
+             >\n\
+             > Question."
         );
     }
 
@@ -430,7 +469,7 @@ mod tests {
 
         assert!(!markdown.contains('\u{1b}'));
         assert!(markdown.contains("red text"));
-        assert!(markdown.contains("> **@evil**: ok"));
+        assert!(markdown.contains("> **@evil**:\n>\n> ok"));
     }
 
     #[test]

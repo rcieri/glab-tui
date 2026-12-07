@@ -558,13 +558,19 @@ Was old_fetch still needed?
 
 ### `src/lib.rs:3`
 
-> **@reviewer-user**: Anchored question on this call.
+> **@reviewer-user**:
+>
+> Anchored question on this call.
 
-> **@test-user**: Answered in the next push.
+> **@test-user**:
+>
+> Answered in the next push.
 
 ### `src/lib.rs:90` (outdated)
 
-> **@reviewer-user**: Outdated remark on a rebased line.
+> **@reviewer-user**:
+>
+> Outdated remark on a rebased line.
 ";
 
 /// `review export 2` on GitLab with no drafts saved.
@@ -575,13 +581,19 @@ const GITLAB_EXPORT_WITHOUT_DRAFTS: &str = "\
 
 ### `src/lib.rs:3`
 
-> **@reviewer-user**: Anchored question on this call.
+> **@reviewer-user**:
+>
+> Anchored question on this call.
 
-> **@test-user**: Answered in the next push.
+> **@test-user**:
+>
+> Answered in the next push.
 
 ### `src/lib.rs:90` (outdated)
 
-> **@reviewer-user**: Outdated remark on a rebased line.
+> **@reviewer-user**:
+>
+> Outdated remark on a rebased line.
 ";
 
 #[test]
@@ -696,17 +708,25 @@ Was old_fetch still needed?
 
 ### `src/lib.rs:3`
 
-> **@reviewer-user**: Anchored question on this call.
+> **@reviewer-user**:
+>
+> Anchored question on this call.
 
-> **@test-user**: Answered in the next push.
+> **@test-user**:
+>
+> Answered in the next push.
 
 ### `src/lib.rs:90` (outdated)
 
-> **@reviewer-user**: Outdated remark on a rebased line.
+> **@reviewer-user**:
+>
+> Outdated remark on a rebased line.
 
 ### `src/lib.rs:3`
 
-> **@reviewer-user**: Open thread on the second page.
+> **@reviewer-user**:
+>
+> Open thread on the second page.
 "
     );
 }

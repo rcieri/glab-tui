@@ -3867,6 +3867,14 @@ impl SubmitDialog {
     const LOCK_REASON: GroupId = GroupId("lock_reason");
     const LOCK_OPTIONS: GroupId = GroupId("lock_options");
     const LOCK_COMMENT: GroupId = GroupId("lock_comment");
+    /// The reason radio's rows, in its order, so the selected row maps back.
+    const LOCK_REASON_CHOICES: [Option<LockReason>; 5] = [
+        None,
+        Some(LockReason::OffTopic),
+        Some(LockReason::Resolved),
+        Some(LockReason::Spam),
+        Some(LockReason::TooHeated),
+    ];
 
     /// The extra button at form button index `button`, if it is one.
     pub fn choice_at(&self, button: usize) -> Option<DialogChoice> {
@@ -3939,8 +3947,8 @@ impl SubmitDialog {
         let reason = self
             .form
             .radio(Self::LOCK_REASON)
-            .and_then(|radio| radio.selected.checked_sub(1))
-            .and_then(|index| LockReason::ALL.get(index).copied());
+            .and_then(|radio| Self::LOCK_REASON_CHOICES.get(radio.selected).copied())
+            .flatten();
         let comment = self
             .form
             .line_input(Self::LOCK_COMMENT)
@@ -4472,9 +4480,9 @@ impl SubmitDialog {
         };
         let mut groups = Vec::new();
         if app.is_github() {
-            let choices = std::iter::once("No reason")
-                .chain(LockReason::ALL.iter().map(|reason| reason.label()))
-                .map(String::from)
+            let choices = Self::LOCK_REASON_CHOICES
+                .iter()
+                .map(|choice| choice.map_or("No reason", LockReason::label).to_string())
                 .collect();
             groups.push(
                 Group::new(GroupKind::Radio(Radio::new(choices, 0)))

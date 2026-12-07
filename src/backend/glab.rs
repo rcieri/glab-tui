@@ -2283,11 +2283,13 @@ async fn since_review_checkout(project: &str, iid: u64) -> Result<String> {
 
 /// One entry of `GET /projects/:id/merge_requests/:iid/versions`: the head
 /// commit the MR had after a push, and the merge base its diff starts from.
+/// GitLab's API description lets every field be null, so a field only fails
+/// the read where `viewer_reviewed_range` uses it.
 #[derive(Deserialize)]
 struct GiMrVersion {
-    head_commit_sha: String,
-    base_commit_sha: String,
-    created_at: String,
+    head_commit_sha: Option<String>,
+    base_commit_sha: Option<String>,
+    created_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2348,7 +2350,7 @@ fn viewer_reviewed_range(
     };
     let dated: Vec<_> = versions
         .iter()
-        .filter_map(|version| Some((parse_rfc3339(&version.created_at)?, version)))
+        .filter_map(|version| Some((parse_rfc3339(version.created_at.as_deref()?)?, version)))
         .collect();
     let Some((_, newest)) = dated.iter().max_by_key(|(created_at, _)| *created_at) else {
         anyhow::bail!(
@@ -2365,9 +2367,18 @@ fn viewer_reviewed_range(
         );
     };
     Ok(Some(ReviewedRange {
-        reviewed_sha: reviewed.head_commit_sha.clone(),
-        head_sha: newest.head_commit_sha.clone(),
-        base_sha: newest.base_commit_sha.clone(),
+        reviewed_sha: reviewed
+            .head_commit_sha
+            .clone()
+            .context("the MR version current at your last note or approval has no head commit")?,
+        head_sha: newest
+            .head_commit_sha
+            .clone()
+            .context("the newest version of the MR has no head commit")?,
+        base_sha: newest
+            .base_commit_sha
+            .clone()
+            .context("the newest version of the MR has no base commit")?,
     }))
 }
 
@@ -5354,6 +5365,7 @@ mod tests {
         for versions in [
             "[]",
             r#"[{"head_commit_sha": "aaaa", "base_commit_sha": "0001", "created_at": "not a date"}]"#,
+            r#"[{"head_commit_sha": "aaaa", "base_commit_sha": "0001", "created_at": null}]"#,
         ] {
             let error =
                 viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap_err();
@@ -5362,6 +5374,38 @@ mod tests {
                 "the MR has no version with a readable date to compare your last note or approval against"
             );
         }
+    }
+
+    #[test]
+    fn viewer_reviewed_range_reads_past_null_fields_of_versions_it_does_not_use() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        let versions = r#"[
+            {"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": "2026-07-03T09:00:00.000Z"},
+            {"head_commit_sha": "bbbb", "base_commit_sha": null, "created_at": "2026-07-02T09:00:00.000Z"},
+            {"head_commit_sha": null, "base_commit_sha": null, "created_at": null}
+        ]"#;
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap(),
+            Some(ReviewedRange {
+                reviewed_sha: "bbbb".to_string(),
+                head_sha: "cccc".to_string(),
+                base_sha: "0003".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_the_newest_version_has_no_base_commit() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        let versions = r#"[
+            {"head_commit_sha": "cccc", "base_commit_sha": null, "created_at": "2026-07-03T09:00:00.000Z"},
+            {"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-02T09:00:00.000Z"}
+        ]"#;
+        let error = viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the newest version of the MR has no base commit"
+        );
     }
 
     #[test]

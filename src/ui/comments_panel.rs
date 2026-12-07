@@ -8,6 +8,7 @@ use crate::domain::comments::is_settled;
 use crate::domain::mr::DiscussionNote;
 use crate::domain::review_threads::{ReviewThread, ThreadAnchor};
 use crate::keymap::Action;
+use crate::ui::compaction::{self, MIN_PREVIEW_COLUMNS};
 use crate::ui::render_ctx::RenderCtx;
 use crate::utils::format::{displayable, sanitize_untrusted, time_ago};
 use crate::utils::markdown::render_markdown;
@@ -19,11 +20,11 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Wrap},
 };
 
-/// Narrowest area the panel shares with the inspector: below it the panel
-/// takes the whole area.
-const SPLIT_MIN_WIDTH: u16 = 96;
 /// Share of a splittable area the panel takes, on its right.
 const PANEL_SHARE_PERCENT: u16 = 50;
+/// Columns the panel keeps beside the inspector before it takes the whole
+/// pane: a thread header with its path and the hint row's first keys.
+const MIN_PANEL_COLUMNS: u16 = 48;
 /// Rendered lines of a thread's first comment shown while it is not selected.
 const COLLAPSED_BODY_LINES: usize = 3;
 /// Columns before a comment's text: the thread glyph and a space.
@@ -89,13 +90,25 @@ pub(crate) fn render_comments_panel(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mu
     app.overlay_stack.push((OverlayKind::Comments, area));
 }
 
-/// Where the panel goes inside `base`, the pane the inspector draws in.
+/// What the panel gives up when `base`, the pane the inspector draws in, is
+/// too narrow to share.
+#[derive(Clone, Copy)]
+enum PanelRule {
+    TakeWholePane,
+}
+
+/// Where the panel goes inside `base`: its right share while it keeps
+/// `MIN_PANEL_COLUMNS` and the inspector keeps `MIN_PREVIEW_COLUMNS`, else
+/// all of `base`.
 fn panel_area(base: Rect) -> Rect {
-    if base.width < SPLIT_MIN_WIDTH {
-        return base;
-    }
     let width = base.width * PANEL_SHARE_PERCENT / 100;
-    Rect::new(base.x + base.width - width, base.y, width, base.height)
+    let split = Rect::new(base.x + base.width - width, base.y, width, base.height);
+    compaction::compact(
+        split,
+        &[PanelRule::TakeWholePane],
+        |area| area.width >= MIN_PANEL_COLUMNS && base.width - area.width >= MIN_PREVIEW_COLUMNS,
+        |_, PanelRule::TakeWholePane| base,
+    )
 }
 
 fn draw(
@@ -628,14 +641,15 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_splits_a_wide_pane_and_takes_all_of_a_narrow_one() {
+    fn the_panel_splits_a_pane_wide_enough_for_both_halves_and_takes_a_narrower_one() {
+        let shared = 2 * MIN_PANEL_COLUMNS;
         assert_eq!(
-            panel_area(Rect::new(10, 2, 100, 30)),
-            Rect::new(60, 2, 50, 30)
+            panel_area(Rect::new(10, 2, shared, 30)),
+            Rect::new(10 + MIN_PANEL_COLUMNS, 2, MIN_PANEL_COLUMNS, 30)
         );
         assert_eq!(
-            panel_area(Rect::new(10, 2, 60, 30)),
-            Rect::new(10, 2, 60, 30)
+            panel_area(Rect::new(10, 2, shared - 1, 30)),
+            Rect::new(10, 2, shared - 1, 30)
         );
     }
 

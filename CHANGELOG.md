@@ -6,10 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Breaking Changes
 - **`w` on the Pipelines tab watches the pipeline**: `[[custom_keybindings.pipelines]]` and `[[custom_keybindings.universal]]` entries bound to `w` no longer run on the Pipelines tab and are reported as never running there. Remap `pipelines.toggle_watch` to keep them (#603).
+- **Diff view takes `o`**: `o` now opens the file under the cursor in `$EDITOR` (`open_in_editor`), so a `[[custom_keybindings.diff]]` entry bound to `o` no longer runs and is reported as never running. Remap `keybindings.diff.open_in_editor` to keep it (#602).
 
 ### Features
 - **Pipeline watch**: `w` (`toggle_watch`) on a running pipeline or run watches it: glab-tui polls that pipeline alone every `watch_interval_seconds` (default 15) with one API call, never holding a process open between polls, and once it stops running updates its row and announces the outcome in the header, with the terminal bell and with a desktop notification (`notify-send` on Linux, `osascript` on macOS, skipped where neither is installed). `watch_notification = "bell" | "desktop" | "both"` picks the channels. Watched rows show an eye in the Status column, `w` again stops watching, watches keep running after a group switch and after a repository switch on the same host (switching to a repository on another host stops the GitLab watches with an error, since `glab` would poll that host), and a watch gives up with an error after three failed polls in a row (#603).
 - **Configurable periodic refresh**: `refresh_interval_seconds` sets how often the shown tab's list refreshes on the Dashboard, Issues, MRs/PRs, Pipelines, Jobs and Todos tabs. The Dashboard, which reads several lists per refresh, still reads them at most every five minutes. The default stays 60 seconds, and `0` turns the periodic refresh off for those who would rather save API calls (#603).
+- **Open the diff line in `$EDITOR`**: `o` in the diff view opens the file under the cursor at the cursor's line, in the syntax the editor reads (`+line file`, `file:line` for Helix, Sublime Text and Zed, `--goto file:line` for VS Code and its forks), from the local checkout (#602).
+- **MR/PR worktrees**: `add_worktree` under `[keybindings.diff]` or `[keybindings.mrs]`, unbound by default, checks the MR/PR head out into a detached git worktree beside the checkout (`<checkout>-pr-<n>` / `<checkout>-mr-<n>`), fetching the commit only when the checkout lacks it, from the remote whose URL names the project (`origin` unless a fork clone points another remote at it), and leaving your branch, index and working tree alone. Pressed again after a push, it moves the worktree to the new head, carrying uncommitted edits over (git refuses the move when the new head would overwrite one or an ignored file). `o` then opens files from that worktree. The README documents a difftastic (`difft`) custom binding for structural diffs (#602).
+
+### Bug Fixes
+- **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
 
 ## [0.10.0] - 2026-12-05
 
@@ -36,6 +42,7 @@ All notable changes to this project will be documented in this file.
 ---
 
 ### Bug Fixes
+- **Todos ID filter reads the shown reference**: The Todos tab's ID column filter offers and matches the reference the column shows (`#7`, `!3`) instead of the notification id, and the search finds a todo by it. Filters saved with a notification id still match. An older glab-tui matches the ID filter against notification ids only, so a layout saved with a reference shows no todos there until that filter is cleared (#814).
 - **No job cancel on GitHub**: Cancelling a job on the Jobs tab (`c`) always failed on GitHub with `Not Found` and the job's status flipped back, because GitHub has no endpoint to cancel one job, only whole runs. Like `start_job`, the `cancel` key is now GitLab only: the help leaves it out on GitHub, and pressing it there does nothing (#781).
 
 ## [0.9.5] - 2026-11-15

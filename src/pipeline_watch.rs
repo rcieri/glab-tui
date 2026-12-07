@@ -14,6 +14,9 @@
 //! GitLab watch (`stop_gitlab_watches`) instead of letting its polls reach
 //! that host. `gh api` does not read the working directory's host, so
 //! GitHub watches carry on.
+//!
+//! The `w` key and the polls live in `handlers::pipeline_watch`, the
+//! outcome's desktop notification in `desktop_notification`.
 
 use crate::domain::client::GitlabClient;
 use crate::domain::dashboard::PipelineOutcome;

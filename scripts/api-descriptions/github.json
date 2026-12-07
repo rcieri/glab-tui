@@ -479,6 +479,18 @@
     },
     {
       "method": "get",
+      "path": "/repos/{owner}/{repo}/pulls/{pull_number}",
+      "code": [
+        "GhBackend::check_out_mr_worktree, GhPrHead/GhCommitRef"
+      ],
+      "read": {
+        "head": {
+          "sha": {}
+        }
+      }
+    },
+    {
+      "method": "get",
       "path": "/repos/{owner}/{repo}/pulls/{pull_number}/comments",
       "code": [
         "GhBackend::list_mr_notes, --paginate, GhReviewComment"

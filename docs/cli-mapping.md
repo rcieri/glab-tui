@@ -44,10 +44,10 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Unsubscribe from a todo's issue/MR | `glab issue\|mr unsubscribe <iid> -R <project>` |
 | Revoke MR approval | `glab mr revoke <iid> -R <repo>` |
 | Rebase MR | `glab mr rebase <iid> -R <repo>` |
-| MR diff refs (review anchors) | `glab mr view <iid> --output json -R <repo>` (`diff_refs`) |
+| MR diff refs (review anchors, MR worktree head) | `glab mr view <iid> --output json -R <repo>` (`diff_refs`) |
 | Review summary note | `glab mr note create <iid> -R <repo> -m <body>` |
 | Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
-| Resolve/reopen review thread | `glab mr note resolve\|reopen <discussion-id> <iid> -R <repo>` |
+| Resolve/reopen review thread | `glab mr note resolve\|reopen <iid> <discussion-id> -R <repo>` |
 
 ### Data Fetching — Raw API
 
@@ -91,7 +91,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List PRs | `gh pr list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call. `<s>` is `open` / `merged` / `closed` when the State filter selects exactly that state, otherwise `all`. `closed` also returns merged PRs, which the State filter hides. No review or merge fields: see PR review and merge state |
 | Get single PR | `gh pr view <iid> --json ... -R <repo>` | N/A |
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
-| Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
+| Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags --refmap= origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
+| Check out MR/PR worktree | `gh api /repos/<repo>/pulls/<iid>` (`head.sha`; GitLab: `diff_refs`), then `git fetch --no-tags --refmap= <remote> pull/<iid>/head` (`refs/merge-requests/<iid>/head`) when missing, where `<remote>` is the checkout's remote whose URL names `<repo>`, else `origin`, and `git worktree add --detach`, or for an existing path `git worktree list --porcelain` (it must be a worktree of the checkout) and `git -C <worktree> switch --detach --no-overwrite-ignore` | N/A |
 | PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
 | Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId` | Single call. PR runs carry the head branch |
 | List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |

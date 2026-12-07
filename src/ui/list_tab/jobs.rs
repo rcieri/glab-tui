@@ -1,15 +1,14 @@
 use std::borrow::Cow;
 
 use ratatui::layout::{Alignment, Constraint};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey, cell_filter_values};
 use crate::backend::BackendKind;
-use crate::config::{Icons, Theme};
 use crate::domain::pipelines::{Job, status_display};
-use crate::ui::helpers::render_fuzzy_cell;
+use crate::ui::helpers::{pipeline_status_badge, render_fuzzy_cell};
 use crate::utils::format::truncate;
 
 const RUNNER_MAX_CHARS: usize = 20;
@@ -34,23 +33,6 @@ pub enum JobColumn {
     Runner,
     Needs,
     Duration,
-}
-
-/// The status cell's text, foreground and badge background. The text is
-/// the word the Status filter matches.
-fn status_badge(status: &str, theme: &Theme, icons: &Icons) -> (String, Color, Color) {
-    let word = status_display(status);
-    let (icon, fg, bg) = match word {
-        "SUCCESS" => (&icons.status_success, theme.green, theme.green_bg),
-        "FAILED" => (&icons.status_failed, theme.red, theme.red_bg),
-        "RUNNING" => (&icons.status_running, theme.blue, theme.blue_bg),
-        "CANCEL" => (&icons.status_canceled, theme.text_muted, theme.inactive_bg),
-        "PENDING" => (&icons.status_pending, theme.yellow, theme.yellow_bg),
-        "SKIP" => (&icons.status_skipped, theme.text_muted, theme.inactive_bg),
-        "MANUAL" => (&icons.status_manual, theme.text_muted, theme.inactive_bg),
-        _ => (&icons.status_unknown, theme.text_muted, theme.inactive_bg),
-    };
-    (format!("{icon} {word}"), fg, bg)
 }
 
 fn duration_text(seconds: u64) -> String {
@@ -119,7 +101,7 @@ impl ColumnDef for JobColumn {
         }
     }
 
-    fn text(self, row: &Job) -> Cow<'_, str> {
+    fn text(self, row: &Job, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Id => Cow::Owned(row.id().to_string()),
             Self::Stage => Cow::Borrowed(row.stage()),
@@ -137,24 +119,24 @@ impl ColumnDef for JobColumn {
     }
 
     /// Status is found by the word the cell shows and by the raw status.
-    fn search_text(self, row: &Job) -> Cow<'_, str> {
+    fn search_text(self, row: &Job, kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Status if status_display(row.status()) != row.status() => {
                 Cow::Owned(format!("{} {}", status_display(row.status()), row.status()))
             }
-            _ => self.text(row),
+            _ => self.text(row, kind),
         }
     }
 
-    fn sort_key(self, row: &Job) -> SortKey {
+    fn sort_key(self, row: &Job, kind: BackendKind) -> SortKey {
         match self {
             Self::Id => SortKey::Number(row.id()),
             Self::Duration => SortKey::Number(row.duration_seconds().unwrap_or(0)),
-            _ => SortKey::Text(self.text(row).into_owned()),
+            _ => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 
-    fn filter_values(self, row: &Job) -> Vec<String> {
+    fn filter_values(self, row: &Job, kind: BackendKind) -> Vec<String> {
         match self {
             Self::Needs => row.needs().to_vec(),
             // Filters hold the duration in seconds.
@@ -163,7 +145,7 @@ impl ColumnDef for JobColumn {
                 .map(|seconds| vec![seconds.to_string()])
                 .unwrap_or_default(),
             Self::Id | Self::Stage | Self::Status | Self::Name | Self::Matrix | Self::Runner => {
-                cell_filter_values(self.text(row))
+                cell_filter_values(self.text(row, kind))
             }
         }
     }
@@ -193,7 +175,7 @@ impl ColumnDef for JobColumn {
                 Alignment::Left,
             ),
             Self::Status => {
-                let (text, fg, badge_bg) = status_badge(row.status(), theme, ctx.icons);
+                let (text, fg, badge_bg) = pipeline_status_badge(row.status(), ctx.icons, theme);
                 let bg = if ctx.is_highlighted {
                     theme.highlight_bg
                 } else {
@@ -222,7 +204,7 @@ impl ColumnDef for JobColumn {
                 )
             }
             Self::Runner => fuzzy(
-                &truncate(&self.text(row), RUNNER_MAX_CHARS),
+                &truncate(&self.text(row, ctx.kind), RUNNER_MAX_CHARS),
                 Style::default().fg(theme.text_normal),
                 Alignment::Left,
             ),
@@ -230,7 +212,7 @@ impl ColumnDef for JobColumn {
                 let needs = if row.needs().is_empty() {
                     Cow::Borrowed(NO_VALUE)
                 } else {
-                    self.text(row)
+                    self.text(row, ctx.kind)
                 };
                 Cell::from(Span::styled(
                     truncate(&needs, NEEDS_MAX_CHARS),
@@ -238,7 +220,7 @@ impl ColumnDef for JobColumn {
                 ))
             }
             Self::Duration => Cell::from(Span::styled(
-                self.text(row).into_owned(),
+                self.text(row, ctx.kind).into_owned(),
                 Style::default().fg(theme.text_normal),
             )),
         }
@@ -248,6 +230,7 @@ impl ColumnDef for JobColumn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Icons, Theme};
     use crate::ui::list_tab::{ListTab, ViewInputs};
 
     fn job(json: serde_json::Value) -> Job {
@@ -386,8 +369,8 @@ mod tests {
             "manual",
         ] {
             let row = job(serde_json::json!({"id": 1, "status": status, "stage": "", "name": ""}));
-            let (text, ..) = status_badge(status, &theme, &icons);
-            let filter = JobColumn::Status.filter_values(&row);
+            let (text, ..) = pipeline_status_badge(status, &icons, &theme);
+            let filter = JobColumn::Status.filter_values(&row, BackendKind::GitLab);
             assert_eq!(
                 text.split_once(' ').map(|(_, word)| word.to_string()),
                 filter.first().cloned(),

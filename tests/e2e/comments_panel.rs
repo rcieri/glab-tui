@@ -211,7 +211,7 @@ fn test_gitlab_mr_x_resolves_an_open_thread_and_reopens_a_resolved_one() {
     session.press_keys(b"x");
     session
         .wait_for_cli_call(
-            "glab mr note resolve disc-anchored 2 -R test-owner/test-repo",
+            "glab mr note resolve 2 disc-anchored -R test-owner/test-repo",
             10000,
         )
         .expect("x resolves the selected thread");
@@ -220,7 +220,7 @@ fn test_gitlab_mr_x_resolves_an_open_thread_and_reopens_a_resolved_one() {
     session.press_keys(b"jjjx");
     session
         .wait_for_cli_call(
-            "glab mr note reopen disc-resolved 2 -R test-owner/test-repo",
+            "glab mr note reopen 2 disc-resolved -R test-owner/test-repo",
             10000,
         )
         .expect("x reopens a resolved thread");

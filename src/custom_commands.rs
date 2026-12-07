@@ -858,7 +858,7 @@ command = "true"
         let config = config_with(
             r#"
 [[diff]]
-key = "o"
+key = "S"
 command = "nvim +{{.LineNumber}} {{.FilePath}}"
 [[mrs]]
 key = "O"
@@ -867,9 +867,9 @@ command = "nvim {{.FilePath}}"
         );
         let (commands, problems) = CustomCommands::load(&config);
 
-        assert!(commands.find_in_diff(&key('o')).is_some());
+        assert!(commands.find_in_diff(&key('S')).is_some());
         assert!(
-            commands.find(Tab::MergeRequests, &key('o')).is_none(),
+            commands.find(Tab::MergeRequests, &key('S')).is_none(),
             "a diff binding must not fire on the list view"
         );
         let reasons: Vec<&str> = problems.iter().map(|p| p.problem.as_str()).collect();

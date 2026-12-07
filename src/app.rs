@@ -4464,9 +4464,21 @@ impl SubmitDialog {
             .unwrap_or_default()
     }
 
+    fn is_thread_open(app: &App, project_path: &str, kind: ThreadKind, iid: u64) -> bool {
+        let state = match kind {
+            ThreadKind::Issue => app
+                .issue_index(project_path, iid)
+                .map(|i| &app.issues.items[i].state),
+            ThreadKind::MergeRequest => app
+                .mr_index(project_path, iid)
+                .map(|i| &app.mrs.items[i].state),
+        };
+        state.is_some_and(|state| state == "opened")
+    }
+
     /// The body and the groups of the lock dialog: GitHub's reason radio
-    /// (GitLab records none), the option to close as well, and the closing
-    /// comment posted before the lock.
+    /// (GitLab records none), the option to close an open row as well, and the
+    /// closing comment posted before the lock.
     fn lock_form(
         app: &App,
         project_path: &str,
@@ -4490,14 +4502,16 @@ impl SubmitDialog {
                     .with_label(format!("Reason (shown publicly on the {noun})")),
             );
         }
-        groups.push(
-            Group::new(GroupKind::Toggles(Toggles::new(vec![Toggle::new(
-                format!("Also close the {noun}"),
-                false,
-            )])))
-            .with_id(Self::LOCK_OPTIONS)
-            .with_label("Options"),
-        );
+        if Self::is_thread_open(app, project_path, kind, iid) {
+            groups.push(
+                Group::new(GroupKind::Toggles(Toggles::new(vec![Toggle::new(
+                    format!("Also close the {noun}"),
+                    false,
+                )])))
+                .with_id(Self::LOCK_OPTIONS)
+                .with_label("Options"),
+            );
+        }
         groups.push(
             Group::new(GroupKind::LineInput(LineInput::new(String::new(), None)))
                 .with_id(Self::LOCK_COMMENT)
@@ -11922,6 +11936,17 @@ mod tests {
         assert!(dialog.form.radio(SubmitDialog::LOCK_REASON).is_none());
         assert!(dialog.form.line_input(SubmitDialog::LOCK_COMMENT).is_some());
         assert!(dialog.is_on_submit());
+    }
+
+    #[test]
+    fn a_lock_dialog_offers_no_close_for_a_row_that_is_not_open() {
+        let mut app = app_with_issue(true, Some(false));
+        app.issues.items[0].state = "closed".to_string();
+
+        let dialog = lock_dialog(&app);
+
+        assert!(dialog.form.toggles(SubmitDialog::LOCK_OPTIONS).is_none());
+        assert!(!dialog.thread_lock().expect("a lock").also_close);
     }
 
     #[test]

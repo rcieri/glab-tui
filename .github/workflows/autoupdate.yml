@@ -5,6 +5,10 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+concurrency:
+  group: autoupdate
+  cancel-in-progress: true
+
 permissions: {}
 
 jobs:

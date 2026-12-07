@@ -13,11 +13,13 @@
 //!   `spawn_refresh_active_tab` (`refresh_tab(Tab::Dashboard)` only sends
 //!   `Event::DashboardRefreshed`). `App::dashboard_fetch_plan(DashboardRefresh)`
 //!   picks sources and whether the activity feed is read: `Full` reads every
-//!   shown source; `Missing` only sources not in `refreshed_tabs` and `NotLoaded`
-//!   feed; `Periodic` nothing until `SLOW_REFRESH_INTERVAL` (5 min) passes
+//!   shown source; `Missing` only sources not yet refreshed
+//!   (`TabFetches::is_refreshed`) and a `NotLoaded` feed; `Periodic` nothing until `SLOW_REFRESH_INTERVAL` (5 min) passes
 //!   since `slow_refreshed_at`, then every shown source and the feed (except
 //!   org pipelines, which only `Full`/`Missing` read). Every plan skips hidden
-//!   or already-loading tabs and marks fetched tabs loading.
+//!   or already-loading tabs and marks fetched tabs loading, and `Missing`
+//!   and `Periodic` skip a source whose failure backoff has not passed
+//!   (`TabFetches::is_due`).
 //! * **Activity feed:** Repository scope reads `HISTORY_DAYS` (30) via
 //!   `domain::contributions::list_contributions` into
 //!   `DashboardState::contributions` (`ContributionFeed`, reset on scope
@@ -33,7 +35,7 @@
 //! * **Queues, failures & counts:** MR queues use `MergeRequest::workflow` for
 //!   the signed-in user and approvals otherwise; `needs_review_state` is
 //!   omitted in GitHub orgs and `needs_due_dates` on GitHub. Cards show
-//!   `Loading` or `App::fetch_failures` (which `dashboard_card_shows_failure`
+//!   `Loading` or `TabFetches::failure_reason` (which `dashboard_card_shows_failure`
 //!   suppresses duplicate toasts for) and `App::dashboard_count_cut`
 //!   (`StateFilter` or `FetchLimit` at `Backend::max_listed_rows`).
 //! * **Queue tables:** `Enter` on an MR/PR or Issues queue row calls
@@ -57,6 +59,7 @@ use crate::domain::mr::MergeRequest;
 use crate::domain::pipelines::Pipeline;
 use crate::domain::releases::Release;
 use crate::domain::state_query::StateQuery;
+use crate::tab_fetches::Trigger;
 use crate::utils::format::parse_rfc3339;
 use chrono::{DateTime, Utc};
 use ratatui::layout::Rect;
@@ -661,13 +664,22 @@ impl App {
         let sources: Vec<Tab> = self
             .shown_dashboard_sources()
             .filter(|tab| {
-                tab.is_listable_with(self.capabilities()) && !self.loading_tabs.contains(tab)
+                tab.is_listable_with(self.capabilities()) && !self.tab_fetches.is_loading(*tab)
             })
             .filter(|tab| match refresh {
                 DashboardRefresh::Full => true,
-                DashboardRefresh::Missing => !self.refreshed_tabs.contains(tab),
+                DashboardRefresh::Missing => {
+                    self.tab_fetches
+                        .is_due(*tab, self.last_tick, Trigger::Unrefreshed)
+                }
                 DashboardRefresh::Periodic => {
-                    is_slow_refresh_due && !self.is_read_only_on_request(*tab)
+                    is_slow_refresh_due
+                        && !self.is_read_only_on_request(*tab)
+                        && self.tab_fetches.is_due(
+                            *tab,
+                            self.last_tick,
+                            Trigger::Timer { elapsed: true },
+                        )
                 }
             })
             .collect();
@@ -852,8 +864,8 @@ impl App {
     pub fn dashboard_card_shows_failure(&self, tab: Tab, reason: &str) -> bool {
         self.shown_tab() == Tab::Dashboard
             && self
-                .fetch_failures
-                .get(&tab)
+                .tab_fetches
+                .failure_reason(tab)
                 .is_some_and(|shown| shown == reason)
             && self
                 .dashboard_cards()
@@ -944,19 +956,17 @@ impl App {
         );
         match result {
             Ok(history) if history.read_error.is_some() && is_complete_feed_shown => {
-                self.stale_tabs
-                    .insert(Tab::Dashboard, crate::app::StaleData::RefreshFailed);
+                self.tab_fetches.mark_refresh_failed(Tab::Dashboard);
             }
             Ok(history) if history.read_error.is_some() => {
                 self.dashboard.contributions = ContributionFeed::Loaded(history);
             }
             Ok(history) => {
                 self.dashboard.contributions = ContributionFeed::Loaded(history);
-                self.stale_tabs.remove(&Tab::Dashboard);
+                self.tab_fetches.clear_stale(Tab::Dashboard);
             }
             Err(_) if matches!(self.dashboard.contributions, ContributionFeed::Loaded(_)) => {
-                self.stale_tabs
-                    .insert(Tab::Dashboard, crate::app::StaleData::RefreshFailed);
+                self.tab_fetches.mark_refresh_failed(Tab::Dashboard);
             }
             Err(reason) => self.dashboard.contributions = ContributionFeed::Failed(reason),
         }
@@ -1561,8 +1571,8 @@ mod tests {
                 .restarts_slow_refresh
         );
 
-        app.refreshed_tabs
-            .extend([Tab::MergeRequests, Tab::Issues, Tab::Milestones]);
+        app.tab_fetches
+            .mark_refreshed([Tab::MergeRequests, Tab::Issues, Tab::Milestones]);
         assert_eq!(
             app.dashboard_fetch_plan(DashboardRefresh::Missing),
             DashboardFetchPlan {
@@ -1671,7 +1681,7 @@ mod tests {
                 .filter(|&t| t != Tab::Releases)
                 .collect(),
         );
-        app.loading_tabs.insert(Tab::Issues);
+        app.tab_fetches.start(Tab::Issues);
 
         assert_eq!(
             app.dashboard_fetch_plan(DashboardRefresh::Full).sources,
@@ -1682,8 +1692,8 @@ mod tests {
     #[test]
     fn entering_the_tab_reads_only_what_was_not_read_yet() {
         let mut app = repository_app();
-        app.refreshed_tabs
-            .extend([Tab::MergeRequests, Tab::Issues, Tab::Pipelines]);
+        app.tab_fetches
+            .mark_refreshed([Tab::MergeRequests, Tab::Issues, Tab::Pipelines]);
         app.dashboard.contributions = ContributionFeed::Loaded(ContributionHistory::default());
 
         assert_eq!(
@@ -1712,12 +1722,12 @@ mod tests {
             ContributionFeed::Loaded(_)
         ));
         assert_eq!(
-            app.stale_tabs.get(&Tab::Dashboard),
-            Some(&crate::app::StaleData::RefreshFailed)
+            app.tab_fetches.stale(Tab::Dashboard),
+            Some(crate::app::StaleData::RefreshFailed)
         );
 
         app.apply_contributions(Ok(ContributionHistory::default()));
-        assert_eq!(app.stale_tabs.get(&Tab::Dashboard), None);
+        assert_eq!(app.tab_fetches.stale(Tab::Dashboard), None);
     }
 
     #[test]
@@ -1733,7 +1743,7 @@ mod tests {
             &app.dashboard.contributions,
             ContributionFeed::Loaded(history) if history.read_error.is_some()
         ));
-        assert_eq!(app.stale_tabs.get(&Tab::Dashboard), None);
+        assert_eq!(app.tab_fetches.stale(Tab::Dashboard), None);
 
         app.apply_contributions(Ok(ContributionHistory::default()));
         app.apply_contributions(Ok(cut_short));
@@ -1742,8 +1752,8 @@ mod tests {
             ContributionFeed::Loaded(history) if history.read_error.is_none()
         ));
         assert_eq!(
-            app.stale_tabs.get(&Tab::Dashboard),
-            Some(&crate::app::StaleData::RefreshFailed)
+            app.tab_fetches.stale(Tab::Dashboard),
+            Some(crate::app::StaleData::RefreshFailed)
         );
     }
 
@@ -1992,9 +2002,9 @@ mod tests {
             crossterm::event::KeyModifiers::NONE,
         );
 
-        assert!(app.loading_tabs.contains(&Tab::Dashboard));
-        assert!(app.loading_tabs.contains(&Tab::Issues));
-        assert!(app.loading_tabs.contains(&Tab::Pipelines));
+        assert!(app.tab_fetches.is_loading(Tab::Dashboard));
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
     }
 
     #[test]
@@ -2055,8 +2065,13 @@ mod tests {
     #[test]
     fn a_card_above_a_queue_table_already_shows_its_list_failure() {
         let mut app = drafts_queue_table(2);
-        app.fetch_failures
-            .insert(Tab::Issues, "HTTP 500".to_string());
+        app.tab_fetches.fail(
+            Tab::Issues,
+            crate::tab_fetches::Kept::Nothing {
+                reason: "HTTP 500".to_string(),
+            },
+            std::time::Instant::now(),
+        );
 
         assert!(app.dashboard_card_shows_failure(Tab::Issues, "HTTP 500"));
     }

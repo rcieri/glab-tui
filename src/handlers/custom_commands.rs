@@ -765,7 +765,7 @@ fn insert_repo_values(
         Some(project) => {
             let checkout = checkouts
                 .entry(project.clone())
-                .or_insert_with(|| local_checkout(&app.scope, &project));
+                .or_insert_with(|| crate::local_checkout::for_project(&app.scope, &project));
             match checkout {
                 Ok(path) => values.insert("RepoPath", path.clone()),
                 Err(reason) => values.insert_unavailable("RepoPath", reason.clone()),
@@ -797,21 +797,6 @@ fn row_project(project_path: &str, web_url: Option<&str>, scope: &Scope) -> Opti
         .and_then(crate::git_helpers::parse_project_path_from_web_url)
         .filter(|project| !project.is_empty())
         .or_else(|| scope.is_repository().then(|| scope.as_str().to_string()))
-}
-
-/// Local checkout of `project`. In repository scope that is the checkout
-/// glab-tui runs in, even when `gh` points it at an upstream of the fork;
-/// in group scope it is the recently used checkout whose remote matches.
-fn local_checkout(scope: &Scope, project: &str) -> Result<String, String> {
-    if scope.is_repository() {
-        return crate::git_helpers::repo_root()
-            .ok_or_else(|| "the working directory is not inside a git checkout".to_string());
-    }
-    crate::utils::cache::find_local_checkout(project).ok_or_else(|| {
-        format!(
-            "no local checkout of {project} is known; open it once with the repository switcher"
-        )
-    })
 }
 
 #[cfg(test)]

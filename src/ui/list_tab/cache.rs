@@ -5,6 +5,7 @@ use ratatui::layout::{Alignment, Constraint};
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey};
+use crate::backend::BackendKind;
 use crate::domain::ci_caches::{CiCache, format_bytes};
 use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::parse_rfc3339;
@@ -48,6 +49,10 @@ impl ColumnDef for CacheColumn {
         !matches!(self, Self::Created)
     }
 
+    fn shows_age(self) -> bool {
+        matches!(self, Self::Used)
+    }
+
     fn width(self) -> Constraint {
         match self {
             Self::Key => Constraint::Fill(1),
@@ -58,7 +63,7 @@ impl ColumnDef for CacheColumn {
         }
     }
 
-    fn text(self, row: &CiCache) -> Cow<'_, str> {
+    fn text(self, row: &CiCache, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Key => Cow::Borrowed(&row.key),
             Self::Ref => Cow::Borrowed(&row.ref_name),
@@ -76,7 +81,7 @@ impl ColumnDef for CacheColumn {
             _ => ctx.row_style,
         };
         render_fuzzy_cell(
-            &self.text(row),
+            &self.text(row, ctx.kind),
             ctx.query,
             ctx.is_highlighted,
             false,
@@ -88,7 +93,7 @@ impl ColumnDef for CacheColumn {
 
     /// Sizes sort by bytes and the Used column by how long the cache sat
     /// idle, so the order matches what the cells say instead of their text.
-    fn sort_key(self, row: &CiCache) -> SortKey {
+    fn sort_key(self, row: &CiCache, kind: BackendKind) -> SortKey {
         match self {
             Self::Size => SortKey::Number(row.size_in_bytes),
             Self::Used => SortKey::Number(
@@ -99,7 +104,7 @@ impl ColumnDef for CacheColumn {
                 parse_rfc3339(&row.created_at)
                     .map_or(0, |at| u64::try_from(at.timestamp()).unwrap_or(0)),
             ),
-            Self::Key | Self::Ref => SortKey::Text(self.text(row).into_owned()),
+            Self::Key | Self::Ref => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 
@@ -113,7 +118,6 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
-    use crate::backend::BackendKind;
     use crate::ui::list_tab::{ListTab, ViewInputs};
 
     fn caches() -> ListTab<CacheColumn> {
@@ -193,8 +197,11 @@ mod tests {
     fn the_created_cell_shows_the_date_only() {
         let list = caches();
         let first = &list.items()[0];
-        assert_eq!(CacheColumn::Created.text(first), "2020-03-01");
-        assert_eq!(CacheColumn::Size.text(first), "2 KB");
+        assert_eq!(
+            CacheColumn::Created.text(first, BackendKind::GitHub),
+            "2020-03-01"
+        );
+        assert_eq!(CacheColumn::Size.text(first, BackendKind::GitHub), "2 KB");
     }
 
     #[test]

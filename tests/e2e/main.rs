@@ -12,6 +12,7 @@ mod cli_contract;
 mod config;
 mod custom_keybindings;
 mod dashboard;
+mod diff_local_checkout;
 mod edit_people;
 mod environments;
 mod gitlab_merge;

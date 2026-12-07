@@ -523,7 +523,7 @@ mod tests {
                 .count(),
             1
         );
-        assert!(app.loading_tabs.contains(&Tab::MergeRequests));
+        assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
     }
 
     #[test]

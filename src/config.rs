@@ -149,7 +149,7 @@ pub(crate) struct IsolatedConfig {
     _home: IsolatedHome,
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 impl IsolatedConfig {
     pub(crate) fn path(&self) -> &std::path::Path {
         self._home.path()

@@ -142,7 +142,7 @@ pub(crate) fn render_tab_issues(
         return;
     }
     let icons = ctx.icons;
-    if app.issues.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.issues.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading issues...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -524,7 +524,7 @@ pub(crate) fn render_tab_merge_requests(
         return;
     }
     let icons = ctx.icons;
-    if app.mrs.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.mrs.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading {}...",
@@ -924,48 +924,15 @@ pub(crate) fn render_tab_merge_requests(
                 if let Some(pipe) = resolved_pipe {
                     let stages_dots = if let Some(jobs) = app.pipeline_jobs.get(&pipe.id()) {
                         super::helpers::get_stages_dots(jobs, ctx.icons)
-                    } else {
+                    } else if app.fetching_pipelines.contains(&pipe.id()) {
                         icons.label_loading.clone()
+                    } else {
+                        String::new()
                     };
 
                     if stages_dots.is_empty() {
-                        let (pipe_text, pipe_color, pipe_bg) = match pipe.status() {
-                            "success" => (
-                                format!("{} SUCCESS", icons.status_success),
-                                theme.green,
-                                theme.green_bg,
-                            ),
-                            "failed" => (
-                                format!("{} FAILED", icons.status_failed),
-                                theme.red,
-                                theme.red_bg,
-                            ),
-                            "running" => (
-                                format!("{} RUNNING", icons.status_running),
-                                theme.blue,
-                                theme.blue_bg,
-                            ),
-                            "canceled" => (
-                                format!("{} CANCEL", icons.status_canceled),
-                                theme.text_muted,
-                                theme.inactive_bg,
-                            ),
-                            "pending" => (
-                                format!("{} PENDING", icons.status_pending),
-                                theme.yellow,
-                                theme.yellow_bg,
-                            ),
-                            "skipped" => (
-                                format!("{} SKIP", icons.status_skipped),
-                                theme.text_muted,
-                                theme.inactive_bg,
-                            ),
-                            _ => (
-                                format!("{} UNKNOWN", icons.status_unknown),
-                                theme.text_muted,
-                                theme.inactive_bg,
-                            ),
-                        };
+                        let (pipe_text, pipe_color, pipe_bg) =
+                            super::helpers::pipeline_status_badge(pipe.status(), icons, theme);
                         let bg = if is_selected {
                             theme.highlight_bg
                         } else {
@@ -1307,7 +1274,7 @@ pub(crate) fn render_tab_pipelines(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.pipelines.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.pipelines.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(if is_github {
                 format!("\n\n {} Loading actions...", icons.label_loading)
@@ -1384,48 +1351,8 @@ pub(crate) fn render_tab_pipelines(
         let shown = app.shown_columns(Tab::Pipelines);
         let rows = filtered_pipelines.iter().enumerate().map(|(idx, p)| {
             let is_row_highlighted = app.pipelines.state.selected() == Some(idx);
-            let (status_text, status_color, bg_color) = match p.status() {
-                "success" => (
-                    format!("{} SUCCESS", icons.status_success),
-                    theme.green,
-                    theme.green_bg,
-                ),
-                "failed" => (
-                    format!("{} FAILED", icons.status_failed),
-                    theme.red,
-                    theme.red_bg,
-                ),
-                "running" => (
-                    format!("{} RUNNING", icons.status_running),
-                    theme.blue,
-                    theme.blue_bg,
-                ),
-                "canceled" => (
-                    format!("{} CANCEL", icons.status_canceled),
-                    theme.text_muted,
-                    theme.inactive_bg,
-                ),
-                "pending" => (
-                    format!("{} PENDING", icons.status_pending),
-                    theme.yellow,
-                    theme.yellow_bg,
-                ),
-                "skipped" => (
-                    format!("{} SKIP", icons.status_skipped),
-                    theme.text_muted,
-                    theme.inactive_bg,
-                ),
-                "manual" => (
-                    format!("{} MANUAL", icons.status_manual),
-                    theme.text_muted,
-                    theme.inactive_bg,
-                ),
-                _ => (
-                    format!("{} UNKNOWN", icons.status_unknown),
-                    theme.text_muted,
-                    theme.inactive_bg,
-                ),
-            };
+            let (status_text, status_color, bg_color) =
+                super::helpers::pipeline_status_badge(p.status(), icons, theme);
             let stages_dots = if let Some(jobs) = app.pipeline_jobs.get(&p.id()) {
                 super::helpers::get_stages_dots(jobs, ctx.icons)
             } else {
@@ -1714,7 +1641,7 @@ pub(crate) fn render_tab_jobs(
     let header_style = ctx.header_style();
     let theme = &ctx.theme;
     let icons = ctx.icons;
-    if app.jobs.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.jobs.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading jobs...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -1740,6 +1667,7 @@ pub(crate) fn render_tab_jobs(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block.clone().title(format!(" {jobs_title} ")),
                 header_style,
                 highlight_style: ctx.highlight_style(),
@@ -1944,7 +1872,7 @@ pub(crate) fn render_tab_runners(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.runners.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.runners.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading runners...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -1968,6 +1896,7 @@ pub(crate) fn render_tab_runners(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block,
                 header_style,
                 highlight_style: ctx.highlight_style(),
@@ -2004,7 +1933,7 @@ pub(crate) fn render_tab_releases(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.releases.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.releases.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading releases...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -2028,6 +1957,7 @@ pub(crate) fn render_tab_releases(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block,
                 header_style,
                 highlight_style: ctx.highlight_style(),
@@ -2055,13 +1985,13 @@ pub(crate) fn render_tab_todos(
     let header_style = ctx.header_style();
     let theme = &ctx.theme;
     let icons = ctx.icons;
-    if app.todos.items.is_empty() {
+    if app.todos.items().is_empty() {
         let entity_label = if ctx.kind.is_github() {
             "notifications"
         } else {
             "todos"
         };
-        if app.loading_tabs.contains(&app.active_tab) {
+        if app.tab_fetches.is_loading(app.active_tab) {
             f.render_widget(
                 Paragraph::new(format!(
                     "\n\n {} Loading {}...",
@@ -2094,168 +2024,20 @@ pub(crate) fn render_tab_todos(
         );
     } else {
         let kind = ctx.kind;
-        let mut filtered_todos = App::filtered_todos_list(
-            &app.todos.items,
-            &app.search_query,
-            &app.enabled_columns,
-            app.group_ascending
-                .get(&Tab::Todos)
-                .copied()
-                .unwrap_or(true),
-            app.group_by_column.get(&Tab::Todos).unwrap_or(&None),
-            kind,
+        app.todos.render(
+            f,
+            content_area,
+            TableContext {
+                kind,
+                block: main_block,
+                header_style,
+                highlight_style: ctx.highlight_style(),
+                theme,
+                icons,
+                query: &app.search_query,
+                is_checked: Some(&|todo| app.selected_todos.contains(&todo.id)),
+            },
         );
-        App::apply_column_filters(
-            &mut filtered_todos,
-            &app.column_filters,
-            Tab::Todos,
-            |n, col| App::todo_filter_values(n, col, kind),
-        );
-        let permutation = app.column_permutation(Tab::Todos);
-        let shown = app.shown_columns(Tab::Todos);
-        let rows = filtered_todos.iter().enumerate().map(|(idx, n)| {
-            let is_row_highlighted = app.todos.state.selected() == Some(idx);
-            let is_checked = app.selected_todos.contains(&n.id);
-            let row_bg = if is_row_highlighted {
-                theme.highlight_bg
-            } else {
-                ratatui::style::Color::Reset
-            };
-            let badge_cell = |label: &str, value: &str| {
-                let (fg, bg, is_bold, text) = super::helpers::badge_style_for(
-                    label,
-                    value,
-                    is_row_highlighted,
-                    row_bg,
-                    theme,
-                    icons,
-                );
-                let mut style = Style::default().fg(fg).bg(bg.unwrap_or(row_bg));
-                if is_bold {
-                    style = style.add_modifier(Modifier::BOLD);
-                }
-                super::helpers::render_fuzzy_cell(
-                    &text.unwrap_or_else(|| value.to_string()),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    style,
-                    Alignment::Center,
-                    &ctx.theme,
-                )
-            };
-
-            let mut row_cells = vec![Cell::from(ratatui::text::Span::styled(
-                " ",
-                if is_checked {
-                    Style::default().bg(theme.checked_bg)
-                } else {
-                    Style::default()
-                },
-            ))];
-            if shown.contains("State") {
-                row_cells.push(badge_cell("State", &n.state));
-            }
-            if shown.contains("Project") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &n.project_path,
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_muted),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Type") {
-                row_cells.push(badge_cell("Type", n.type_label(kind)));
-            }
-            if shown.contains("ID") {
-                let reference = n.reference(kind).unwrap_or_else(|| "—".to_string());
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &reference,
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.blue),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Title") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&n.title, 80),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Updated") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &time_ago(&n.updated_at),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.yellow),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            let row_style = if is_row_highlighted {
-                Style::default().bg(theme.highlight_bg)
-            } else {
-                Style::default()
-            };
-            let row_cells = crate::column_order::permute_after(row_cells, 1, &permutation);
-            Row::new(row_cells).style(row_style).height(1)
-        });
-
-        let mut header_cells = vec![Cell::from("")];
-        let mut widths = vec![Constraint::Length(1)];
-
-        let sort = app.sort_for(Tab::Todos);
-        let header_line = |name: &str| Line::from(sort_header_label(name, sort, icons));
-        let header = |name: &str| Cell::from(header_line(name));
-
-        if shown.contains("State") {
-            header_cells.push(Cell::from(
-                header_line("State").alignment(Alignment::Center),
-            ));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("Project") {
-            header_cells.push(header("Project"));
-            widths.push(Constraint::Length(24));
-        }
-        if shown.contains("Type") {
-            header_cells.push(Cell::from(header_line("Type").alignment(Alignment::Center)));
-            widths.push(Constraint::Length(14));
-        }
-        if shown.contains("ID") {
-            header_cells.push(header("ID"));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("Title") {
-            header_cells.push(header("Title"));
-            widths.push(Constraint::Fill(1));
-        }
-        if shown.contains("Updated") {
-            header_cells.push(header("Updated"));
-            widths.push(Constraint::Length(16));
-        }
-        let header_cells = crate::column_order::permute_after(header_cells, 1, &permutation);
-        let widths = crate::column_order::permute_after(widths, 1, &permutation);
-
-        let table = Table::new(rows, widths)
-            .header(Row::new(header_cells).style(header_style).height(1))
-            .block(main_block)
-            .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", icons.highlight_arrow));
-
-        f.render_stateful_widget(table, content_area, &mut app.todos.state);
 
         let preview_block = Block::default()
             .borders(Borders::ALL)
@@ -2266,28 +2048,24 @@ pub(crate) fn render_tab_todos(
                     .add_modifier(Modifier::BOLD),
             )
             .border_style(Style::default().fg(theme.border));
-        if let Some(selected) = app.todos.state.selected() {
-            if let Some(n) = filtered_todos.get(selected) {
-                let doc = crate::entity_editor::build_todo_document(
-                    n,
-                    kind,
-                    app.failed_todo_details.get(&n.id).map(String::as_str),
-                );
-                let max_detail_scroll = super::inspector::render_entity_inspector(
-                    f,
-                    ctx,
-                    &doc,
-                    detail_rect,
-                    super::inspector::InspectorMode::ReadOnly {
-                        scroll: app.detail_scroll,
-                        title_suffix: "",
-                    },
-                    &app.label_colors,
-                );
-                settle_detail_scroll(app, max_detail_scroll);
-            } else {
-                f.render_widget(Paragraph::new("").block(preview_block), detail_rect);
-            }
+        if let Some(n) = app.todos.cursor_row() {
+            let doc = crate::entity_editor::build_todo_document(
+                n,
+                kind,
+                app.failed_todo_details.get(&n.id).map(String::as_str),
+            );
+            let max_detail_scroll = super::inspector::render_entity_inspector(
+                f,
+                ctx,
+                &doc,
+                detail_rect,
+                super::inspector::InspectorMode::ReadOnly {
+                    scroll: app.detail_scroll,
+                    title_suffix: "",
+                },
+                &app.label_colors,
+            );
+            settle_detail_scroll(app, max_detail_scroll);
         } else {
             f.render_widget(
                 Paragraph::new("Select an item to view preview...")
@@ -2318,7 +2096,7 @@ pub(crate) fn render_tab_milestones(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.milestones.items.is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.milestones.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading milestones...",
@@ -2572,7 +2350,7 @@ pub(crate) fn render_tab_branches(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.branches.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.branches.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading branches...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -2585,6 +2363,7 @@ pub(crate) fn render_tab_branches(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block,
                 header_style,
                 highlight_style,
@@ -2620,7 +2399,7 @@ pub(crate) fn render_tab_environments(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.environments.items().is_empty() && app.loading_tabs.contains(&app.active_tab) {
+    if app.environments.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading environments...",
@@ -2636,6 +2415,7 @@ pub(crate) fn render_tab_environments(
             f,
             content_area,
             TableContext {
+                kind: ctx.kind,
                 block: main_block,
                 header_style,
                 highlight_style,
@@ -3258,6 +3038,168 @@ mod tests {
     }
 
     #[test]
+    fn mr_pipeline_cell_shows_the_status_while_no_jobs_are_fetched() {
+        let backend = TestBackend::new(160, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.active_tab = Tab::MergeRequests;
+        app.enabled_columns.insert(
+            Tab::MergeRequests,
+            ["ID", "Title", "Pipeline"].map(String::from).into(),
+        );
+        let mr = |iid: u64, title: &str, pipeline_id: u64, status: &str| {
+            serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u1" }, "target_branch": "main", "draft": false,
+                "head_pipeline": {
+                    "id": pipeline_id, "status": status,
+                    "ref": format!("refs/merge-requests/{iid}/head"), "updated_at": ""
+                }
+            })
+        };
+        app.mrs.items = serde_json::from_value(serde_json::json!([
+            mr(1, "fetching", 10, "success"),
+            mr(2, "idle", 20, "success"),
+            mr(3, "manual", 30, "manual"),
+            mr(4, "scheduled", 40, "scheduled")
+        ]))
+        .unwrap();
+        app.mrs.state.select(Some(0));
+        app.fetching_pipelines.insert(10);
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_tab_merge_requests(
+                    f,
+                    ctx,
+                    &mut app,
+                    Rect::new(0, 0, area.width, 10),
+                    Rect::new(0, 10, area.width, 10),
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rows = buffer_rows(&terminal);
+        let row = |title: &str| {
+            rows.iter()
+                .find(|row| row.contains(title))
+                .unwrap_or_else(|| panic!("no row for {title} in {rows:#?}"))
+                .clone()
+        };
+        assert!(row("fetching").contains(icons.label_loading.as_str()));
+        assert!(row("idle").contains("SUCCESS"));
+        assert!(row("manual").contains("MANUAL"));
+        assert!(row("scheduled").contains("PENDING"));
+    }
+
+    #[test]
+    fn mr_pipeline_cell_and_pipelines_tab_badge_a_status_alike() {
+        const WORDS: [&str; 8] = [
+            "SUCCESS", "FAILED", "RUNNING", "CANCEL", "PENDING", "SKIP", "MANUAL", "UNKNOWN",
+        ];
+        let statuses = [
+            "success",
+            "failed",
+            "running",
+            "canceled",
+            "canceling",
+            "pending",
+            "created",
+            "waiting_for_resource",
+            "waiting_for_callback",
+            "preparing",
+            "scheduled",
+            "skipped",
+            "manual",
+        ];
+        let badge_word = |terminal: &Terminal<TestBackend>, title: &str| -> &'static str {
+            let rows = buffer_rows(terminal);
+            let row = rows
+                .iter()
+                .find(|row| row.contains(title))
+                .unwrap_or_else(|| panic!("no row for {title} in {rows:#?}"));
+            WORDS
+                .into_iter()
+                .find(|word| row.contains(word))
+                .unwrap_or_else(|| panic!("no status badge in {row}"))
+        };
+        for status in statuses {
+            let title = format!("zz{status}");
+            let mut app = App::default();
+            app.gitlab_client = Some(crate::domain::client::GitlabClient {
+                is_github: false,
+                backend: crate::backend::create_backend(false),
+                tx: None,
+                page_size: 30,
+                api_per_page: 30,
+                show_read_notifications: false,
+                opened_pipeline: None,
+            });
+            app.enabled_columns.insert(
+                Tab::MergeRequests,
+                ["ID", "Title", "Pipeline"].map(String::from).into(),
+            );
+            app.enabled_columns.insert(
+                Tab::Pipelines,
+                ["ID", "Status", "Ref"].map(String::from).into(),
+            );
+            app.mrs.items = serde_json::from_value(serde_json::json!([{
+                "iid": 1, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u1" }, "target_branch": "main", "draft": false,
+                "head_pipeline": {
+                    "id": 10, "status": status,
+                    "ref": "refs/merge-requests/1/head", "updated_at": ""
+                }
+            }]))
+            .unwrap();
+            app.pipelines.items = serde_json::from_value(serde_json::json!([
+                { "id": 10, "status": status, "ref": title, "updated_at": "" }
+            ]))
+            .unwrap();
+
+            let mut words = Vec::new();
+            for (tab, render) in [
+                (Tab::MergeRequests, render_tab_merge_requests as TabRenderer),
+                (Tab::Pipelines, render_tab_pipelines),
+            ] {
+                app.active_tab = tab;
+                let mut terminal = Terminal::new(TestBackend::new(160, 20)).unwrap();
+                let icons = std::sync::Arc::clone(&app.icons);
+                let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+                terminal
+                    .draw(|f| {
+                        let area = f.area();
+                        render(
+                            f,
+                            ctx,
+                            &mut app,
+                            Rect::new(0, 0, area.width, 10),
+                            Rect::new(0, 10, area.width, 10),
+                            Block::default(),
+                        );
+                    })
+                    .unwrap();
+                words.push(badge_word(&terminal, &title));
+            }
+            assert_eq!(words[0], words[1], "{status}");
+            assert_ne!(words[0], "UNKNOWN", "{status}");
+        }
+    }
+
+    #[test]
     fn render_tab_mrs_loading_text_is_host_aware() {
         use crate::backend::gh::GhBackend;
         use crate::backend::glab::GlabBackend;
@@ -3277,7 +3219,7 @@ mod tests {
             opened_pipeline: None,
         });
         app.active_tab = Tab::MergeRequests;
-        app.loading_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.start(Tab::MergeRequests);
 
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -3313,7 +3255,7 @@ mod tests {
             opened_pipeline: None,
         });
         app.active_tab = Tab::MergeRequests;
-        app.loading_tabs.insert(Tab::MergeRequests);
+        app.tab_fetches.start(Tab::MergeRequests);
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
 
@@ -3868,10 +3810,11 @@ mod tests {
                         );
                     }
                     Tab::Todos => {
-                        app.todos.items = vec![crate::domain::notifications::Notification {
-                            title: CELL.to_string(),
-                            ..Default::default()
-                        }];
+                        app.todos
+                            .set_items(vec![crate::domain::notifications::Notification {
+                                title: CELL.to_string(),
+                                ..Default::default()
+                            }]);
                     }
                     Tab::Milestones => {
                         app.milestones.items = vec![crate::domain::milestones::Milestone {

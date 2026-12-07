@@ -128,7 +128,7 @@ fn render_cache_list(
     render_header(f, ctx, app, header);
     render_status(f, ctx, app, status);
 
-    if app.ci_caches.items().is_empty() && app.loading_tabs.contains(&Tab::Cache) {
+    if app.ci_caches.items().is_empty() && app.tab_fetches.is_loading(Tab::Cache) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading caches...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -144,6 +144,7 @@ fn render_cache_list(
         table,
         TableContext {
             block: main_block,
+            kind: ctx.kind,
             header_style: ctx.header_style(),
             highlight_style: ctx.highlight_style(),
             theme,

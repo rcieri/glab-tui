@@ -111,9 +111,12 @@ fn quoted_note(author: &str, body: &str) -> String {
         quoted.push_str("\n>");
     }
     for line in body.lines() {
-        quoted.push_str("\n> ");
-        quoted.push_str(line);
-        quoted.truncate(quoted.trim_end().len());
+        if line.trim().is_empty() {
+            quoted.push_str("\n>");
+        } else {
+            quoted.push_str("\n> ");
+            quoted.push_str(line);
+        }
     }
     quoted
 }
@@ -477,5 +480,13 @@ mod tests {
         let drafts = [draft("src/`odd`.rs", Some(1), None)];
 
         assert!(review_markdown("!1", &drafts, &[]).contains("### ``src/`odd`.rs:1``\n"));
+    }
+
+    #[test]
+    fn trailing_spaces_of_body_lines_keep_their_hard_breaks() {
+        assert_eq!(
+            quoted_note("reviewer", "First  \nSecond  \n\nThird\n"),
+            "> **@reviewer**:\n>\n> First  \n> Second  \n>\n> Third"
+        );
     }
 }

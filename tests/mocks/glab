@@ -160,9 +160,18 @@ if [[ "$*" == *"api"* ]]; then
         # Answering an issue discussion.
         echo '{"id": 1}'
     elif [[ "$*" == *"/issues/"*"/discussions"* ]]; then
-        # Pages are requested one after the other; only the first carries the
-        # fixture, so a short page ends the listing.
-        if [[ "$*" == *"&page=1" ]]; then
+        # Pages are requested one after the other and a short page ends the
+        # listing, so only the page holding the fixture is short.
+        if [[ -n "$TEST_GLAB_ISSUE_DISCUSSION_PAGES" && "$*" =~ [?\&]page=1([^0-9]|$) ]]; then
+            printf '['
+            for id in $(seq 401 500); do
+                [[ $id -gt 401 ]] && printf ','
+                printf '{"id": "disc-page-%s", "individual_note": true, "notes": [{"id": %s, "type": null, "body": "Filler %s", "author": {"id": 3, "username": "filler-user", "name": "Filler"}, "created_at": "2026-07-05T09:00:00Z", "system": false, "position": null, "resolvable": false, "resolved": false}]}' "$id" "$id" "$id"
+            done
+            printf ']\n'
+        elif [[ -n "$TEST_GLAB_ISSUE_DISCUSSION_PAGES" && "$*" =~ [?\&]page=2([^0-9]|$) ]]; then
+            cat "$FIXTURES_DIR/issue_discussions.json"
+        elif [[ -z "$TEST_GLAB_ISSUE_DISCUSSION_PAGES" && "$*" =~ [?\&]page=1([^0-9]|$) ]]; then
             cat "$FIXTURES_DIR/issue_discussions.json"
         else
             echo '[]'

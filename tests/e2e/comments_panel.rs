@@ -38,8 +38,8 @@ fn gitlab_mr_panel(envs: &[(&str, &str)]) -> TestSession {
     session
 }
 
-fn gitlab_issue_panel() -> TestSession {
-    let mut session = TestSession::new(false, 40, 140);
+fn gitlab_issue_panel(envs: &[(&str, &str)]) -> TestSession {
+    let mut session = TestSession::with_envs(false, 40, 140, envs);
     session
         .wait_for_screen_contains(ISSUE_TITLE, 30000)
         .expect("Issues tab should list the fixture issue");
@@ -306,7 +306,7 @@ fn test_failed_comments_fetch_is_reported_in_the_panel_and_a_toast() {
 
 #[test]
 fn test_gitlab_issue_panel_lists_discussions_and_replies_through_the_api() {
-    let mut session = gitlab_issue_panel();
+    let mut session = gitlab_issue_panel(&[]);
 
     session
         .wait_for_screen_contains("Comments 3 · 0 unresolved", 15000)
@@ -349,8 +349,24 @@ fn test_gitlab_issue_panel_lists_discussions_and_replies_through_the_api() {
 }
 
 #[test]
+fn test_gitlab_issue_panel_lists_the_notes_of_every_discussions_page() {
+    let mut session = gitlab_issue_panel(&[("TEST_GLAB_ISSUE_DISCUSSION_PAGES", "1")]);
+
+    session
+        .wait_for_screen_contains("Comments 103 · 0 unresolved", 15000)
+        .expect("100 notes from the full first page and 3 from the second");
+    assert!(
+        session.get_cli_calls().contains(
+            "glab api projects/test-owner%2Ftest-repo/issues/7/discussions?per_page=100&page=2"
+        ),
+        "{}",
+        session.get_cli_calls()
+    );
+}
+
+#[test]
 fn test_gitlab_issue_new_comment_uses_the_native_note_command() {
-    let mut session = gitlab_issue_panel();
+    let mut session = gitlab_issue_panel(&[]);
     session
         .wait_for_screen_contains("Comments 3 · 0 unresolved", 15000)
         .expect("the panel should list the notes");
@@ -365,7 +381,7 @@ fn test_gitlab_issue_new_comment_uses_the_native_note_command() {
 
 #[test]
 fn test_issue_threads_cannot_be_resolved_and_have_no_diff() {
-    let mut session = gitlab_issue_panel();
+    let mut session = gitlab_issue_panel(&[]);
     session
         .wait_for_screen_contains("Comments 3 · 0 unresolved", 15000)
         .expect("the panel should list the notes");

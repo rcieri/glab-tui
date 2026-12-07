@@ -1,0 +1,28 @@
+name: Autoupdate PRs
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  autoupdate:
+    name: Update PR branches
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update auto-merge PR branches
+        uses: chinthakagodawita/autoupdate@v1.7.0
+        with:
+          # Note: pushes made with GITHUB_TOKEN do not trigger new pull_request
+          # workflow runs. Because main requires up-to-date status checks,
+          # switch this to a PAT or GitHub App token (actions/create-github-app-token)
+          # if you want CI checks to re-run automatically after a branch update.
+          GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          PR_FILTER: "auto_merge"
+          PR_READY_STATE: "ready_for_review"
+          EXCLUDED_LABELS: "do-not-update"
+          MERGE_CONFLICT_ACTION: "ignore"

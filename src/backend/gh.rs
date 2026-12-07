@@ -2097,7 +2097,8 @@ impl IssueOps for GhBackend {
             Scope::Repository(project) => {
                 let state = gh_issue_state_flag(state);
                 let total = gh_max_listed_rows(scope, page_size);
-                let raw = self.cli.run(&[
+                let limit = total.to_string();
+                let args = [
                     "issue",
                     "list",
                     "--json",
@@ -2107,13 +2108,13 @@ impl IssueOps for GhBackend {
                     "--state",
                     state,
                     "--limit",
-                    &total.to_string(),
-                ],
-                "Fetching Issues",)
-                    .await?;
-
-                let mut issues = parse_gh_issues(&raw)?;
-                let locked = self.locked_numbers("issue", project, state, total).await;
+                    &limit,
+                ];
+                let (raw, locked) = tokio::join!(
+                    self.cli.run(&args, "Fetching Issues"),
+                    self.locked_numbers("issue", project, state, total),
+                );
+                let mut issues = parse_gh_issues(&raw?)?;
                 for issue in &mut issues {
                     if issue.project_path.is_empty() {
                         issue.project_path = project.to_string();
@@ -2447,7 +2448,8 @@ impl MrOps for GhBackend {
             Scope::Repository(project) => {
                 let state = gh_pr_state_flag(state);
                 let total = gh_max_listed_rows(scope, page_size);
-                let raw = self.cli.run(&[
+                let limit = total.to_string();
+                let args = [
                     "pr",
                     "list",
                     "--json",
@@ -2457,10 +2459,13 @@ impl MrOps for GhBackend {
                     "--state",
                     state,
                     "--limit",
-                    &total.to_string(),
-                ],
-                "Fetching PRs",)
-                    .await?;
+                    &limit,
+                ];
+                let (raw, locked) = tokio::join!(
+                    self.cli.run(&args, "Fetching PRs"),
+                    self.locked_numbers("pr", project, state, total),
+                );
+                let raw = raw?;
 
                 #[derive(Deserialize)]
                 struct GhPr {
@@ -2512,7 +2517,6 @@ impl MrOps for GhBackend {
                 }
 
                 let gh_prs: Vec<GhPr> = serde_json::from_str(&raw)?;
-                let locked = self.locked_numbers("pr", project, state, total).await;
                 Ok(gh_prs
                     .into_iter()
                     .map(|gp| {

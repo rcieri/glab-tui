@@ -1916,12 +1916,7 @@ impl MrOps for GlabBackend {
         iid: u64,
         range: &ReviewedRange,
     ) -> Result<String> {
-        let checkout = local_git::find_checkout(project).await?.ok_or_else(|| {
-            anyhow::anyhow!(
-                "the diff of MR !{iid} since your last review needs a local clone of \
-                 {project}; run glab-tui in a clone of {project} once, then retry"
-            )
-        })?;
+        let checkout = since_review_checkout(project, iid).await?;
         local_git::diff_commits(
             self.cli.tx(),
             &checkout,
@@ -1933,6 +1928,29 @@ impl MrOps for GlabBackend {
                 subject: &format!("MR !{iid} since your last review"),
                 fetch_label: "Fetching MR Commits",
                 diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+    }
+
+    async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = since_review_checkout(project, iid).await?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.base_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::SinceMergeBase,
+                head_ref: &format!("refs/merge-requests/{iid}/head"),
+                subject: &format!("MR !{iid}"),
+                fetch_label: "Fetching MR Commits",
+                diff_label: "Diffing Whole MR",
             },
         )
         .await
@@ -2253,11 +2271,22 @@ impl MrOps for GlabBackend {
     }
 }
 
+/// The clone a since-review diff of MR `iid` is built in.
+async fn since_review_checkout(project: &str, iid: u64) -> Result<String> {
+    local_git::find_checkout(project).await?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "the diff of MR !{iid} since your last review needs a local clone of \
+             {project}; run glab-tui in a clone of {project} once, then retry"
+        )
+    })
+}
+
 /// One entry of `GET /projects/:id/merge_requests/:iid/versions`: the head
-/// commit the MR had after a push.
+/// commit the MR had after a push, and the merge base its diff starts from.
 #[derive(Deserialize)]
 struct GiMrVersion {
     head_commit_sha: String,
+    base_commit_sha: String,
     created_at: String,
 }
 
@@ -2338,6 +2367,7 @@ fn viewer_reviewed_range(
     Ok(Some(ReviewedRange {
         reviewed_sha: reviewed.head_commit_sha.clone(),
         head_sha: newest.head_commit_sha.clone(),
+        base_sha: newest.base_commit_sha.clone(),
     }))
 }
 
@@ -5236,9 +5266,9 @@ mod tests {
     }
 
     const MR_VERSIONS: &str = r#"[
-        {"head_commit_sha": "cccc", "created_at": "2026-07-03T09:00:00.000Z"},
-        {"head_commit_sha": "bbbb", "created_at": "2026-07-02T09:00:00.000Z"},
-        {"head_commit_sha": "aaaa", "created_at": "2026-07-01T09:00:00.000Z"}
+        {"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": "2026-07-03T09:00:00.000Z"},
+        {"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-02T09:00:00.000Z"},
+        {"head_commit_sha": "aaaa", "base_commit_sha": "0001", "created_at": "2026-07-01T09:00:00.000Z"}
     ]"#;
 
     #[test]
@@ -5252,6 +5282,7 @@ mod tests {
             Some(ReviewedRange {
                 reviewed_sha: "bbbb".to_string(),
                 head_sha: "cccc".to_string(),
+                base_sha: "0003".to_string(),
             })
         );
     }
@@ -5322,7 +5353,7 @@ mod tests {
         let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
         for versions in [
             "[]",
-            r#"[{"head_commit_sha": "aaaa", "created_at": "not a date"}]"#,
+            r#"[{"head_commit_sha": "aaaa", "base_commit_sha": "0001", "created_at": "not a date"}]"#,
         ] {
             let error =
                 viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap_err();

@@ -14,7 +14,9 @@
 //!   ignores the old side there, and removed lines take no comment. A comment
 //!   or a saved draft is also only accepted on a new-side line of the whole
 //!   MR/PR diff (`DiffView::whole_diff_new_lines`, read by `is_in_whole_diff`
-//!   and `contains_draft_anchor`), since the host refuses any other.
+//!   and `contains_draft_anchor`), since the host refuses any other. That
+//!   diff comes from `MrOps::get_mr_diff_at` at the range's own head, never
+//!   from a second live read that a push could move to another head.
 //! - Review marks made on such a diff describe the range, not the MR/PR's
 //!   files, so `DiffView::persists_review_marks` is false and none is saved or
 //!   synced. `App::since_review_marks` keeps them for the session, by project,
@@ -13254,6 +13256,7 @@ index abcdef..ffffff 100644
         diff_view.since_review = Some(crate::domain::review::ReviewedRange {
             reviewed_sha: "a".repeat(40),
             head_sha: "b".repeat(40),
+            base_sha: "c".repeat(40),
         });
 
         assert!(!diff_view.contains_anchor(&removed));
@@ -13280,6 +13283,7 @@ index abcdef..ffffff 100644
         diff_view.since_review = Some(crate::domain::review::ReviewedRange {
             reviewed_sha: "a".repeat(40),
             head_sha: "b".repeat(40),
+            base_sha: "c".repeat(40),
         });
         diff_view.whole_diff_new_lines = Some(DiffView::new_side_lines(whole_diff));
         let draft_on = |file_path: &str, line_num| DraftComment {

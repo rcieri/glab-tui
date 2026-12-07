@@ -742,6 +742,16 @@ impl GhBackend {
     }
 }
 
+/// The clone a since-review diff of PR `pr_number` is built in.
+async fn since_review_checkout(project: &str, pr_number: u64) -> Result<String> {
+    local_git::find_checkout(project).await?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "the diff of PR #{pr_number} since your last review needs a local clone of \
+             {project}; run glab-tui in a clone of {project} once, then retry"
+        )
+    })
+}
+
 /// Marker GitHub puts in the error when a PR's diff exceeds the 20,000 lines
 /// it serves (`PullRequest.diff too_large`, HTTP 406).
 const PR_DIFF_TOO_LARGE_MARKER: &str = "too_large";
@@ -1617,13 +1627,15 @@ impl GhPrReview {
     }
 }
 
-/// `gh pr view --json reviews,headRefOid`.
+/// `gh pr view --json reviews,headRefOid,baseRefOid`.
 #[derive(Deserialize)]
 struct GhPrReviewedCommits {
     #[serde(default)]
     reviews: Vec<GhReviewedCommit>,
     #[serde(rename = "headRefOid")]
     head: String,
+    #[serde(rename = "baseRefOid")]
+    base: String,
 }
 
 #[derive(Deserialize)]
@@ -1661,6 +1673,7 @@ fn viewer_reviewed_range(viewer: &str, pr: GhPrReviewedCommits) -> Option<Review
     Some(ReviewedRange {
         reviewed_sha,
         head_sha: pr.head,
+        base_sha: pr.base,
     })
 }
 
@@ -2798,12 +2811,7 @@ impl MrOps for GhBackend {
         iid: u64,
         range: &ReviewedRange,
     ) -> Result<String> {
-        let checkout = local_git::find_checkout(project).await?.ok_or_else(|| {
-            anyhow::anyhow!(
-                "the diff of PR #{iid} since your last review needs a local clone of \
-                 {project}; run glab-tui in a clone of {project} once, then retry"
-            )
-        })?;
+        let checkout = since_review_checkout(project, iid).await?;
         local_git::diff_commits(
             self.cli.tx(),
             &checkout,
@@ -2815,6 +2823,29 @@ impl MrOps for GhBackend {
                 subject: &format!("PR #{iid} since your last review"),
                 fetch_label: "Fetching PR Commits",
                 diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+    }
+
+    async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = since_review_checkout(project, iid).await?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.base_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::SinceMergeBase,
+                head_ref: &pr_head_ref(iid),
+                subject: &format!("PR #{iid}"),
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Whole PR",
             },
         )
         .await
@@ -3208,7 +3239,7 @@ impl ReviewOps for GhBackend {
             "-R",
             project,
             "--json",
-            "reviews,headRefOid",
+            "reviews,headRefOid,baseRefOid",
         ];
         let (viewer, raw) = tokio::join!(
             self.current_user(),
@@ -6651,6 +6682,7 @@ mod tests {
     }
 
     const HEAD_SHA: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    const BASE_SHA: &str = "dddddddddddddddddddddddddddddddddddddddd";
     const FIRST_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const SECOND_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -6662,7 +6694,7 @@ mod tests {
 
     fn pr_json(reviews: &[String]) -> String {
         format!(
-            r#"{{"headRefOid":"{HEAD_SHA}","reviews":[{}]}}"#,
+            r#"{{"headRefOid":"{HEAD_SHA}","baseRefOid":"{BASE_SHA}","reviews":[{}]}}"#,
             reviews.join(",")
         )
     }
@@ -6678,6 +6710,7 @@ mod tests {
             Some(ReviewedRange {
                 reviewed_sha: SECOND_SHA.to_string(),
                 head_sha: HEAD_SHA.to_string(),
+                base_sha: BASE_SHA.to_string(),
             })
         );
     }

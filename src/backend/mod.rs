@@ -465,6 +465,15 @@ pub trait MrOps: Send + Sync {
         iid: u64,
         range: &ReviewedRange,
     ) -> Result<String>;
+    /// The whole MR/PR diff at the range's head, `base_sha...head_sha`, built
+    /// with git in a local clone of `project`, so it describes the same head
+    /// as `get_mr_diff_between`.
+    async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String>;
     /// Checks the head commit of MR/PR `iid` out detached at `worktree`,
     /// fetching that commit into `checkout` first when it lacks it. Adds the
     /// worktree when the path is free, else moves the existing one, which

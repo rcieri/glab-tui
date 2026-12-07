@@ -6,7 +6,8 @@
 //! `gh_pr_comments.json` for the review comments, fails `pr diff` as
 //! `MOCK_GH_PR_DIFF_ERROR` says, and answers the commit-id lookup with
 //! `MOCK_GH_BASE_OID` / `MOCK_GH_HEAD_OID`, and the review lookup
-//! (`gh_pr_reviews.json`) with `MOCK_GH_REVIEWED_OID` / `MOCK_GH_HEAD_OID`.
+//! (`gh_pr_reviews.json`) with `MOCK_GH_REVIEWED_OID` / `MOCK_GH_HEAD_OID` /
+//! `MOCK_GH_BASE_OID`.
 //! The sandbox repository is the local clone: glab-tui registers it on
 //! startup, and its `origin` names the PR's repository.
 
@@ -302,13 +303,14 @@ fn pressing_d_again_while_the_diff_loads_fetches_it_once() {
 }
 
 /// Commits the PR's base on `main`, then on `rewrite-build` the commit the
-/// viewer reviewed and one pushed after the review. Returns the reviewed and
-/// head commit ids.
-fn commit_pr_reviewed_then_pushed(repo: &Path) -> (String, String) {
+/// viewer reviewed and one pushed after the review. Returns the base, reviewed
+/// and head commit ids.
+fn commit_pr_reviewed_then_pushed(repo: &Path) -> (String, String, String) {
     git(repo, &["checkout", "-q", "-b", "main"]);
     write(repo, "src/app.rs", "fn main() {}\n");
     git(repo, &["add", "."]);
     git(repo, &["commit", "-q", "-m", "base"]);
+    let base = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
 
     git(repo, &["checkout", "-q", "-b", "rewrite-build"]);
     write(
@@ -324,14 +326,14 @@ fn commit_pr_reviewed_then_pushed(repo: &Path) -> (String, String) {
     git(repo, &["commit", "-q", "-m", "pushed after the review"]);
     let head = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
     git(repo, &["checkout", "-q", "main"]);
-    (reviewed, head)
+    (base, reviewed, head)
 }
 
 #[test]
 fn alt_d_opens_only_the_changes_since_the_last_review() {
     let sandbox = Sandbox::new(true).unwrap();
     let repo = sandbox.repo_dir.clone();
-    let (reviewed, head) = commit_pr_reviewed_then_pushed(&repo);
+    let (base, reviewed, head) = commit_pr_reviewed_then_pushed(&repo);
     let before = clone_state(&repo);
     let mut session = TestSession::launch(
         sandbox,
@@ -340,6 +342,7 @@ fn alt_d_opens_only_the_changes_since_the_last_review() {
         &[
             ("MOCK_GH_REVIEWED_OID", &reviewed),
             ("MOCK_GH_HEAD_OID", &head),
+            ("MOCK_GH_BASE_OID", &base),
             ("GIT_SSH_COMMAND", "false"),
         ],
     );
@@ -368,12 +371,13 @@ fn alt_d_opens_only_the_changes_since_the_last_review() {
     assert_eq!(clone_state(&repo), before);
     let calls = session.get_cli_calls();
     assert!(
-        calls.contains("gh pr view 1 -R test-owner/test-repo --json reviews,headRefOid"),
+        calls.contains("gh pr view 1 -R test-owner/test-repo --json reviews,headRefOid,baseRefOid"),
         "the review lookup should run: {calls}"
     );
     assert!(
-        calls.contains("gh pr diff 1 -R test-owner/test-repo"),
-        "the whole PR diff should be read for the lines a comment can anchor on: {calls}"
+        !calls.contains("gh pr diff "),
+        "the whole PR diff a comment anchors on is built at the range's head in the clone, \
+         not read from the live PR: {calls}"
     );
 }
 

@@ -596,6 +596,7 @@ mod tests {
             diff_view.since_review = Some(crate::domain::review::ReviewedRange {
                 reviewed_sha: "a".repeat(40),
                 head_sha: "b".repeat(40),
+                base_sha: "c".repeat(40),
             });
             Event::DiffFetched {
                 diff_view: Box::new(diff_view),

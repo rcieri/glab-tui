@@ -59,11 +59,15 @@ pub fn draft_comments_phrase(count: usize) -> String {
     }
 }
 
-/// The head commit the viewer last submitted a review on, and the MR/PR's current head commit.
+/// The head commit the viewer last submitted a review on, the MR/PR's current
+/// head commit, and the base the whole MR/PR diff at that head is taken
+/// against (`base_sha...head_sha`), so the range and the whole diff describe
+/// the same head.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ReviewedRange {
     pub reviewed_sha: String,
     pub head_sha: String,
+    pub base_sha: String,
 }
 
 impl ReviewedRange {

@@ -1189,6 +1189,7 @@ mod tests {
         app.diff_view_mut().unwrap().since_review = Some(crate::domain::review::ReviewedRange {
             reviewed_sha: "a".repeat(40),
             head_sha: "b".repeat(40),
+            base_sha: "c".repeat(40),
         });
 
         send(&mut app, KeyCode::Char('c'));
@@ -1209,6 +1210,7 @@ mod tests {
         view.since_review = Some(crate::domain::review::ReviewedRange {
             reviewed_sha: "a".repeat(40),
             head_sha: "b".repeat(40),
+            base_sha: "c".repeat(40),
         });
         view.whole_diff_new_lines = Some(std::collections::HashMap::from([(
             "b".to_string(),

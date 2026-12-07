@@ -189,6 +189,15 @@ impl GitlabClient {
         self.backend.get_mr_diff_between(project, iid, range).await
     }
 
+    pub async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        self.backend.get_mr_diff_at(project, iid, range).await
+    }
+
     pub async fn check_out_mr_worktree(
         &self,
         project: &str,

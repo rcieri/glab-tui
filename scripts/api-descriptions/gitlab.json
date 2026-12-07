@@ -321,6 +321,7 @@
       ],
       "read": {
         "head_commit_sha": {},
+        "base_commit_sha": {},
         "created_at": {}
       }
     },

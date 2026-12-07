@@ -306,6 +306,11 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # false to keep marks local. No effect on GitLab, which has no API for it.
 # sync_viewed_files = true
 
+# Icon glyphs. "nerd" (default) needs a Nerd Font in the terminal; without one
+# the glyphs fall back to other fonts, often double-width, and borders and
+# columns drift out of line. "ascii" draws every icon as one ASCII character.
+# icons = "nerd"
+
 # [review]
 # Tags offered before each diff comment. The one picked prefixes the comment
 # as "[nit] ...". Empty (the default) asks nothing.
@@ -314,11 +319,6 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # session). A pattern without "/" matches the file name at any depth, "*" stays
 # in one directory, "**" spans directories. [] folds nothing.
 # collapsed_files = ["*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.min.css"]
-
-# Icon glyphs. "nerd" (default) needs a Nerd Font in the terminal; without one
-# the glyphs fall back to other fonts, often double-width, and borders and
-# columns drift out of line. "ascii" draws every icon as one ASCII character.
-# icons = "nerd"
 
 # Override individual colors (takes precedence over theme_preset)
 # [theme]

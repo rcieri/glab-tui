@@ -1433,6 +1433,26 @@ mod tests {
     }
 
     #[test]
+    fn a_jobs_tab_mutation_refresh_dropped_by_a_finished_watch_refetches_the_jobs_tab() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        let mutation_refresh = app.begin_jobs_request();
+        app.forget_pipeline_jobs(7);
+
+        update(
+            &mut app,
+            Event::PipelineJobs {
+                pipeline_id: 7,
+                request: mutation_refresh,
+                jobs: jobs(&[72]),
+            },
+        );
+
+        let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
+        assert_eq!(shown, vec![70, 71]);
+        assert!(app.tab_fetches.is_loading(Tab::Jobs));
+    }
+
+    #[test]
     fn esc_on_the_pipelines_tab_leaves_the_jobs_tab_rows_and_log_alone() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.active_tab = Tab::Pipelines;

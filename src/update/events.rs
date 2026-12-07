@@ -45,7 +45,17 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             pipeline_id,
             request,
             ..
-        } if app.predates_forgotten_jobs(pipeline_id, request) => {}
+        } if app.predates_forgotten_jobs(pipeline_id, request) => {
+            // A Jobs-tab mutation numbers its refresh before the mutation runs,
+            // so its reply can be read after the jobs were forgotten. Nothing
+            // else replaces the optimistic rows it was meant to settle.
+            if app.active_tab == app::Tab::Jobs
+                && app.active_pipeline_id == Some(pipeline_id)
+                && let Some(client) = app.gitlab_client.clone()
+            {
+                refetch_tab(app, &client.muted(), app::Tab::Jobs, tx, fx);
+            }
+        }
         Event::PipelineJobs {
             pipeline_id: id,
             jobs,

@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey};
+use crate::backend::BackendKind;
 use crate::domain::keys::abbreviate_ssh_fingerprint;
 use crate::domain::keys::{GpgKey, GpgKeyStatus, KeyExpiry, SshKey, SshKeyUsage};
 use crate::ui::helpers::render_fuzzy_cell;
@@ -83,7 +84,7 @@ impl ColumnDef for SshKeyColumn {
         }
     }
 
-    fn text(self, row: &SshKey) -> Cow<'_, str> {
+    fn text(self, row: &SshKey, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Title => Cow::Borrowed(&row.title),
             Self::Type => Cow::Borrowed(&row.key_type),
@@ -93,13 +94,13 @@ impl ColumnDef for SshKeyColumn {
         }
     }
 
-    fn sort_key(self, row: &SshKey) -> SortKey {
+    fn sort_key(self, row: &SshKey, kind: BackendKind) -> SortKey {
         match self {
             Self::Expires => SortKey::Number(
                 row.expires_at
                     .map_or(u64::MAX, |at| u64::try_from(at.timestamp()).unwrap_or(0)),
             ),
-            _ => SortKey::Text(self.text(row).into_owned()),
+            _ => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 
@@ -121,7 +122,7 @@ impl ColumnDef for SshKeyColumn {
                 plain_cell(&expiry.label(), ctx.row_style.fg(color), ctx)
             }
             Self::Title | Self::Type | Self::Usage => {
-                plain_cell(&self.text(row), ctx.row_style, ctx)
+                plain_cell(&self.text(row, ctx.kind), ctx.row_style, ctx)
             }
         }
     }
@@ -174,7 +175,7 @@ impl ColumnDef for GpgKeyColumn {
         }
     }
 
-    fn text(self, row: &GpgKey) -> Cow<'_, str> {
+    fn text(self, row: &GpgKey, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::KeyId => Cow::Owned(row.display_id()),
             Self::Email => Cow::Owned(
@@ -193,13 +194,13 @@ impl ColumnDef for GpgKeyColumn {
         }
     }
 
-    fn sort_key(self, row: &GpgKey) -> SortKey {
+    fn sort_key(self, row: &GpgKey, kind: BackendKind) -> SortKey {
         match self {
             Self::Created => SortKey::Number(
                 row.created_at
                     .map_or(0, |at| u64::try_from(at.timestamp()).unwrap_or(0)),
             ),
-            _ => SortKey::Text(self.text(row).into_owned()),
+            _ => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 
@@ -213,7 +214,9 @@ impl ColumnDef for GpgKeyColumn {
                 };
                 plain_cell(row.status.label(), ctx.row_style.fg(color), ctx)
             }
-            Self::KeyId | Self::Created => plain_cell(&self.text(row), ctx.row_style, ctx),
+            Self::KeyId | Self::Created => {
+                plain_cell(&self.text(row, ctx.kind), ctx.row_style, ctx)
+            }
         }
     }
 }
@@ -243,14 +246,13 @@ fn email_cell(row: &GpgKey, ctx: &CellContext) -> Cell<'static> {
         }
         Cell::from(Line::from(spans)).style(ctx.row_style)
     } else {
-        plain_cell(&GpgKeyColumn::Email.text(row), ctx.row_style, ctx)
+        plain_cell(&GpgKeyColumn::Email.text(row, ctx.kind), ctx.row_style, ctx)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::BackendKind;
     use crate::domain::keys::{parse_github_gpg_keys, parse_gitlab_ssh_keys};
     use crate::ui::list_tab::{ListTab, ViewInputs};
 
@@ -293,7 +295,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(GpgKeyColumn::Email.text(&keys[0]), "a@x.io, b@x.io");
+        assert_eq!(
+            GpgKeyColumn::Email.text(&keys[0], BackendKind::GitHub),
+            "a@x.io, b@x.io"
+        );
     }
 
     #[test]

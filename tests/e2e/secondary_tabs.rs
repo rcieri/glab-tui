@@ -284,7 +284,7 @@ fn branches_tab_lists_filters_and_deletes_the_matching_branch() {
     confirm_dialog(&mut session, "Delete Branch 'feature/pagination'");
     session
         .wait_for_cli_call(
-            "glab api -X DELETE /projects/test-owner%2Ftest-repo/repository/branches/feature",
+            "glab api -X DELETE /projects/test-owner%2Ftest-repo/repository/branches/feature%2Fpagination\n",
             5000,
         )
         .expect("confirming should delete the branch the search selected");

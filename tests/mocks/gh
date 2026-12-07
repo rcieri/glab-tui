@@ -225,7 +225,8 @@ fi
 
 # Pull requests. MOCK_GH_PR_DIFF_ERROR makes `pr diff` fail the way GitHub
 # does: `too_large` for a diff over 20,000 lines, `not_found` otherwise.
-# MOCK_GH_BASE_OID / MOCK_GH_HEAD_OID answer the commit-id lookup.
+# MOCK_GH_BASE_OID / MOCK_GH_HEAD_OID answer the commit-id lookups, and
+# MOCK_GH_HEAD_OID the PR's `head.sha` from the pulls API.
 if [[ "$1" == "pr" && "$2" == "diff" ]]; then
     case "$MOCK_GH_PR_DIFF_ERROR" in
         too_large)
@@ -303,10 +304,8 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == "api /repos/test-owner/test-repo" ]]; then
         # Repository info: the branch list reads the default branch from it.
         echo '{"default_branch": "main"}'
-    elif [[ "$*" == *"/actions/jobs/"*"/cancel"* ]]; then
-        # GitHub has no per-job cancel endpoint (#781).
-        echo 'gh: Not Found (HTTP 404)' >&2
-        exit 1
+    elif [[ "$*" =~ ^api\ /repos/test-owner/test-repo/pulls/[0-9]+$ ]]; then
+        printf '{"head": {"sha": "%s"}}\n' "$MOCK_GH_HEAD_OID"
     elif [[ "$*" == *"/git/refs/heads/"* && "$*" != *" -X "* ]]; then
         # Resolving the branch a new one is created from.
         echo '{"ref": "refs/heads/main", "object": {"sha": "a1b2c3d4e5f67890123456789012345678901234"}}'

@@ -134,6 +134,7 @@ fn table_context<'a, R>(
     active: bool,
 ) -> TableContext<'a, R> {
     TableContext {
+        kind: ctx.kind,
         block: Block::default(),
         header_style: ctx.header_style(),
         highlight_style: if active {

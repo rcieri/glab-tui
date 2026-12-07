@@ -19,7 +19,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinSet;
 
 use super::bounded_output::{CapturedStdout, output_bounded};
-use super::logged_command::{ChildOutput, LoggedCommand};
+use super::logged_command::{ChildOutput, CommandFailed, LoggedCommand};
 use crate::command_log::{Invocation, Program};
 use crate::event::Event;
 
@@ -138,7 +138,7 @@ impl CliRunner {
             if keeps_failed_stdout(&output.stdout.bytes) {
                 return Ok(output.stdout);
             }
-            anyhow::bail!("{binary} command failed: {reason}")
+            Err(CommandFailed(format!("{binary} command failed: {reason}")).into())
         }
     }
 
@@ -238,7 +238,7 @@ impl CliRunner {
                 let child_output = ChildOutput::from(&out);
                 let reason = logged.failure_reason(&child_output);
                 logged.finish(self.tx(), format!("Failed: {reason}"), child_output);
-                anyhow::bail!("{binary} api failed: {reason}")
+                Err(CommandFailed(format!("{binary} api failed: {reason}")).into())
             }
             Err(e) => {
                 logged.finish(self.tx(), format!("Failed: {e}"), ChildOutput::NOT_STARTED);

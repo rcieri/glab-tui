@@ -23,7 +23,7 @@ jobs:
 
       - name: Update auto-merge PR branches
         uses: chinthakagodawita/autoupdate@v1.7.0
-        with:
+        env:
           GITHUB_TOKEN: "${{ steps.app-token.outputs.token }}"
           PR_FILTER: "auto_merge"
           PR_READY_STATE: "ready_for_review"

@@ -372,8 +372,8 @@ fn alt_d_opens_only_the_changes_since_the_last_review() {
         "the review lookup should run: {calls}"
     );
     assert!(
-        !calls.lines().any(|line| line.starts_with("gh pr diff ")),
-        "the whole PR diff should not be fetched: {calls}"
+        calls.contains("gh pr diff 1 -R test-owner/test-repo"),
+        "the whole PR diff should be read for the lines a comment can anchor on: {calls}"
     );
 }
 

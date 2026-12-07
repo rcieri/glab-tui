@@ -24,7 +24,8 @@ pub enum DiffScope {
 /// diff. The `DiffView` is built on a blocking thread, so the event loop keeps
 /// drawing (and the loading overlay stays up) while a large diff is parsed and
 /// highlighted. A since-last-review diff never syncs the viewed state: its
-/// marks stay in the session.
+/// marks stay in the session. It also fetches the whole diff, whose new-side
+/// lines are the only ones the host accepts comments on.
 pub async fn fetch_diff_view(
     client: &domain::client::GitlabClient,
     project_path: &str,
@@ -44,21 +45,27 @@ pub async fn fetch_diff_view(
             None
         }
     };
+    let whole_diff = || client.get_mr_diff(project_path, mr_iid);
     let diff = async {
         match scope {
-            DiffScope::Whole => anyhow::Ok((client.get_mr_diff(project_path, mr_iid).await?, None)),
+            DiffScope::Whole => anyhow::Ok((whole_diff().await?, None)),
             DiffScope::SinceLastReview => {
-                let range = find_range_since_last_review(client, project_path, mr_iid).await?;
-                let raw_diff = client
-                    .get_mr_diff_between(project_path, mr_iid, &range)
-                    .await?;
-                Ok((raw_diff, Some(range)))
+                let between = async {
+                    let range = find_range_since_last_review(client, project_path, mr_iid).await?;
+                    let raw_diff = client
+                        .get_mr_diff_between(project_path, mr_iid, &range)
+                        .await?;
+                    anyhow::Ok((raw_diff, range))
+                };
+                let ((raw_diff, range), whole) = tokio::try_join!(between, whole_diff())?;
+                Ok((raw_diff, Some((range, whole))))
             }
             DiffScope::Range(range) => {
-                let raw_diff = client
-                    .get_mr_diff_between(project_path, mr_iid, &range)
-                    .await?;
-                Ok((raw_diff, Some(range)))
+                let (raw_diff, whole) = tokio::try_join!(
+                    client.get_mr_diff_between(project_path, mr_iid, &range),
+                    whole_diff(),
+                )?;
+                Ok((raw_diff, Some((range, whole))))
             }
         }
     };
@@ -71,7 +78,10 @@ pub async fn fetch_diff_view(
     let project_path = project_path.to_string();
     let diff_view = tokio::task::spawn_blocking(move || {
         let mut view = app::DiffView::new(mr_iid, project_path, raw_diff);
-        view.since_review = since_review;
+        if let Some((range, whole_raw_diff)) = since_review {
+            view.since_review = Some(range);
+            view.whole_diff_new_lines = Some(app::DiffView::new_side_lines(whole_raw_diff));
+        }
         Box::new(view)
     })
     .await?;

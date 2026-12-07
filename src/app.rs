@@ -1728,6 +1728,10 @@ pub struct DiffView {
     /// Set when the diff shows only what changed since the viewer's last
     /// review instead of the whole MR/PR.
     pub since_review: Option<crate::domain::review::ReviewedRange>,
+    /// On a since-review diff, the new-side line numbers of the whole MR/PR
+    /// diff by file path. The hosts only accept comments on those, and a rebase
+    /// or a revert can bring lines into the range that the whole diff lacks.
+    pub whole_diff_new_lines: Option<HashMap<String, HashSet<u32>>>,
 }
 
 /// Narrowest line-number column, and what any diff under 10 000 lines gets —
@@ -2155,6 +2159,7 @@ impl DiffView {
             reviewed_hunks: HashMap::new(),
             folded_files: HashSet::new(),
             since_review: None,
+            whole_diff_new_lines: None,
         };
 
         view.update_active_lines();
@@ -2520,11 +2525,44 @@ impl DiffView {
             .any(|line| self.anchors_note(position, Some(line), Some(line)))
     }
 
-    /// Whether every line the draft is anchored to is still in the diff.
+    /// Whether every line the draft is anchored to is still in the diff and,
+    /// on a since-review diff, also in the whole MR/PR diff.
     pub fn contains_draft_anchor(&self, draft: &DraftComment) -> bool {
         draft
             .anchor_positions()
             .all(|position| self.contains_anchor(&position))
+            && self.is_in_whole_diff(draft)
+    }
+
+    /// Whether the host can anchor a comment like `draft`: always on a whole
+    /// diff, and on a since-review diff only when every line it names is a
+    /// new-side line of the whole MR/PR diff.
+    pub fn is_in_whole_diff(&self, draft: &DraftComment) -> bool {
+        let Some(lines_by_path) = &self.whole_diff_new_lines else {
+            return true;
+        };
+        let Some(lines) = lines_by_path.get(&draft.file_path) else {
+            return false;
+        };
+        let has_end = (draft.end_line_num, draft.end_old_line_num) != (None, None);
+        std::iter::once(draft.line_num)
+            .chain(has_end.then_some(draft.end_line_num))
+            .all(|line| line.is_some_and(|line| lines.contains(&line)))
+    }
+
+    /// The new-side line numbers of a whole MR/PR diff by file path, for
+    /// `whole_diff_new_lines`.
+    pub fn new_side_lines(raw_diff: String) -> HashMap<String, HashSet<u32>> {
+        let mut lines_by_path: HashMap<String, HashSet<u32>> = HashMap::new();
+        for line in Self::without_highlighting(0, String::new(), raw_diff).all_lines {
+            if let Some(new_line) = line.new_line_num {
+                lines_by_path
+                    .entry(line.file_path)
+                    .or_default()
+                    .insert(new_line);
+            }
+        }
+        lines_by_path
     }
 
     /// Opens the anchor's file and puts the diff cursor on the anchor line, or
@@ -13333,6 +13371,32 @@ index abcdef..ffffff 100644
             "src/app.rs"
         );
         assert_ne!(diff_view.lines[diff_view.cursor_idx].old_line_num, Some(11));
+    }
+
+    #[test]
+    fn a_since_review_diff_keeps_only_drafts_on_lines_of_the_whole_diff() {
+        let whole_diff = TWO_FILE_DIFF
+            .split("diff --git a/src/main.rs")
+            .next()
+            .expect("first file")
+            .to_string();
+        let mut diff_view = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+        diff_view.since_review = Some(crate::domain::review::ReviewedRange {
+            reviewed_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+        });
+        diff_view.whole_diff_new_lines = Some(DiffView::new_side_lines(whole_diff));
+        let draft_on = |file_path: &str, line_num| DraftComment {
+            file_path: file_path.to_string(),
+            line_num: Some(line_num),
+            old_line_num: None,
+            end_line_num: None,
+            end_old_line_num: None,
+            body: "Why?".to_string(),
+        };
+
+        assert!(diff_view.contains_draft_anchor(&draft_on("src/app.rs", 11)));
+        assert!(!diff_view.contains_draft_anchor(&draft_on("src/main.rs", 21)));
     }
 
     #[test]

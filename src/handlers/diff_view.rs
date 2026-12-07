@@ -673,7 +673,8 @@ pub(crate) fn add_diff_comment(
 /// Starts a comment on the cursor line or the selection, asking for its type
 /// first when `[review] comment_types` lists any. A since-last-review diff
 /// refuses removed lines: their numbers belong to the reviewed commit, not to
-/// the base the MR/PR's comments are anchored on.
+/// the base the MR/PR's comments are anchored on. It also refuses lines the
+/// whole diff lacks, which the host would reject, failing the whole review.
 fn begin_diff_comment(
     app: &mut App,
     mut diff_view: Box<app::DiffView>,
@@ -693,9 +694,18 @@ fn begin_diff_comment(
         );
         return;
     }
+    let draft = draft_at(&range);
+    if !diff_view.is_in_whole_diff(&draft) {
+        app.push_modal(app::Modal::Diff(diff_view));
+        app.show_error(
+            "This line is not part of the whole diff (a rebase or a revert brought it into \
+             this range), so it cannot be commented on."
+                .to_string(),
+        );
+        return;
+    }
     diff_view.selection_start = None;
     diff_view.selection_end = None;
-    let draft = draft_at(&range);
     app.push_modal(app::Modal::Diff(diff_view));
     let comment_types = &app.config.review.comment_types;
     if comment_types.iter().any(|tag| !tag.trim().is_empty()) {
@@ -1089,6 +1099,49 @@ mod tests {
                 "Removed lines cannot be commented on in a since-last-review diff. Open the \
                  whole diff to comment on them."
             )
+        );
+    }
+
+    fn since_review_diff_with_cursor_on_new(app: &mut App, whole_diff_lines_of_b: &[u32]) {
+        diff_with_cursor_on(app, "+new");
+        let view = app.diff_view_mut().unwrap();
+        view.since_review = Some(crate::domain::review::ReviewedRange {
+            reviewed_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+        });
+        view.whole_diff_new_lines = Some(std::collections::HashMap::from([(
+            "b".to_string(),
+            whole_diff_lines_of_b.iter().copied().collect(),
+        )]));
+    }
+
+    #[test]
+    fn a_since_last_review_diff_refuses_lines_the_whole_diff_lacks() {
+        let mut app = App::default();
+        since_review_diff_with_cursor_on_new(&mut app, &[7]);
+
+        send(&mut app, KeyCode::Char('c'));
+
+        assert!(app.text_input().is_none());
+        assert_eq!(
+            app.toast_notice().map(|notice| notice.text()),
+            Some(
+                "This line is not part of the whole diff (a rebase or a revert brought it into \
+                 this range), so it cannot be commented on."
+            )
+        );
+    }
+
+    #[test]
+    fn a_since_last_review_diff_takes_comments_on_lines_of_the_whole_diff() {
+        let mut app = App::default();
+        since_review_diff_with_cursor_on_new(&mut app, &[1]);
+
+        send(&mut app, KeyCode::Char('c'));
+
+        assert_eq!(
+            app.text_input().map(|input| input.title.as_str()),
+            Some(" Add Comment to b ")
         );
     }
 }

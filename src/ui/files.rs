@@ -164,6 +164,7 @@ fn render_secure_files(
         f,
         table_area,
         TableContext {
+            kind: ctx.kind,
             block: Block::default(),
             header_style: ctx.header_style(),
             highlight_style: ctx.highlight_style(),
@@ -223,6 +224,7 @@ fn render_artifacts(
         f,
         table_area,
         TableContext {
+            kind: ctx.kind,
             block: Block::default(),
             header_style: ctx.header_style(),
             highlight_style: ctx.highlight_style(),

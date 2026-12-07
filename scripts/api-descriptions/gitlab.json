@@ -575,6 +575,12 @@
           "conflicts": {},
           "shouldBeRebased": {},
           "detailedMergeStatus": {},
+          "headPipeline": {
+            "id": {},
+            "status": {},
+            "ref": {},
+            "updatedAt": {}
+          },
           "userPermissions": {
             "canApprove": {}
           },

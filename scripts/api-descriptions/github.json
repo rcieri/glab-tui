@@ -89,15 +89,6 @@
       }
     },
     {
-      "method": "post",
-      "path": "/repos/{owner}/{repo}/actions/jobs/{job_id}/cancel",
-      "code": [
-        "GhBackend::cancel_job (response unread)"
-      ],
-      "read": {},
-      "spec_absent_ok": "GitHub REST has no per-job cancel; only runs/{run_id}/cancel and force-cancel exist. The request check needs the operation marked here to report the call as known but missing; the finding with its issue (#781) is in tests/api-lists.json"
-    },
-    {
       "method": "get",
       "path": "/repos/{owner}/{repo}/actions/runners",
       "code": [
@@ -494,6 +485,18 @@
         "GhBackend::edit_comment, github_comment_endpoint, -X PATCH --input - (response unread)"
       ],
       "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/pulls/{pull_number}",
+      "code": [
+        "GhBackend::check_out_mr_worktree, GhPrHead/GhCommitRef"
+      ],
+      "read": {
+        "head": {
+          "sha": {}
+        }
+      }
     },
     {
       "method": "get",

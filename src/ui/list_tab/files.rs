@@ -185,7 +185,7 @@ impl ColumnDef for SecureFileColumn {
         }
     }
 
-    fn text(self, row: &SecureFileRow) -> Cow<'_, str> {
+    fn text(self, row: &SecureFileRow, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Name => Cow::Borrowed(&row.file.name),
             Self::Sha256 => Cow::Owned(row.file.short_checksum()),
@@ -200,10 +200,10 @@ impl ColumnDef for SecureFileColumn {
         }
     }
 
-    fn search_text(self, row: &SecureFileRow) -> Cow<'_, str> {
+    fn search_text(self, row: &SecureFileRow, kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Sha256 => Cow::Borrowed(&row.file.checksum),
-            _ => self.text(row),
+            _ => self.text(row, kind),
         }
     }
 
@@ -212,27 +212,27 @@ impl ColumnDef for SecureFileColumn {
         match self {
             Self::Name => plain_cell(&row.file.name, normal, ctx),
             Self::Sha256 => plain_cell(
-                &self.text(row),
+                &self.text(row, ctx.kind),
                 Style::default().fg(ctx.theme.text_muted),
                 ctx,
             ),
             Self::Expires => match row.download {
                 Some(state) => download_cell(state, ctx),
-                None => expiry_cell(&self.text(row), row.file.expiry(Utc::now()), ctx),
+                None => expiry_cell(&self.text(row, ctx.kind), row.file.expiry(Utc::now()), ctx),
             },
             Self::Uploaded => plain_cell(
-                &self.text(row),
+                &self.text(row, ctx.kind),
                 Style::default().fg(ctx.theme.text_muted),
                 ctx,
             ),
         }
     }
 
-    fn sort_key(self, row: &SecureFileRow) -> SortKey {
+    fn sort_key(self, row: &SecureFileRow, kind: BackendKind) -> SortKey {
         match self {
             Self::Expires => expiry_sort_key(row.file.expires_at.as_deref()),
             Self::Uploaded => SortKey::Text(row.file.created_at.clone().unwrap_or_default()),
-            Self::Name | Self::Sha256 => SortKey::Text(self.text(row).into_owned()),
+            Self::Name | Self::Sha256 => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 }
@@ -280,7 +280,7 @@ impl ColumnDef for ArtifactColumn {
         }
     }
 
-    fn text(self, row: &ArtifactRow) -> Cow<'_, str> {
+    fn text(self, row: &ArtifactRow, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Job => Cow::Borrowed(&row.artifact.job_name),
             Self::Name => Cow::Borrowed(&row.artifact.name),
@@ -294,7 +294,7 @@ impl ColumnDef for ArtifactColumn {
         match self {
             Self::Job => plain_cell(&row.artifact.job_name, normal, ctx),
             Self::Name => plain_cell(&row.artifact.name, normal, ctx),
-            Self::Size => plain_cell(&self.text(row), normal, ctx),
+            Self::Size => plain_cell(&self.text(row, ctx.kind), normal, ctx),
             Self::Expires => match row.download {
                 Some(state) => download_cell(state, ctx),
                 None => {
@@ -305,11 +305,11 @@ impl ColumnDef for ArtifactColumn {
         }
     }
 
-    fn sort_key(self, row: &ArtifactRow) -> SortKey {
+    fn sort_key(self, row: &ArtifactRow, kind: BackendKind) -> SortKey {
         match self {
             Self::Size => SortKey::Number(row.artifact.size_bytes),
             Self::Expires => expiry_sort_key(row.artifact.expires_at.as_deref()),
-            Self::Job | Self::Name => SortKey::Text(self.text(row).into_owned()),
+            Self::Job | Self::Name => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 }
@@ -348,6 +348,7 @@ mod tests {
                     frame,
                     frame.area(),
                     crate::ui::list_tab::TableContext {
+                        kind: BackendKind::GitLab,
                         block: ratatui::widgets::Block::default(),
                         header_style: Style::default(),
                         highlight_style: Style::default(),

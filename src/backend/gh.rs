@@ -1,11 +1,12 @@
-use super::bounded_output::{CapturedStdout, output_bounded};
+use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
-use super::logged_command::LoggedCommand;
+use super::local_git::{has_commit, is_object_id, run_git_command};
 use super::{
-    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, NotificationOps,
-    ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
+    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    merge_tolerating_partial_failure,
 };
-use crate::command_log::{Invocation, Program};
+use crate::command_log::Program;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
@@ -29,21 +30,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::HashMap;
-use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
-
-fn strip_ats(s: &str) -> String {
-    if s.is_empty() {
-        return s.to_string();
-    }
-    s.split(',')
-        .map(|a| a.trim().trim_start_matches('@').to_string())
-        .collect::<Vec<_>>()
-        .join(",")
-}
-fn normalize_labels(s: &str) -> String {
-    s.replace(", ", ",")
-}
 
 #[derive(Deserialize)]
 struct GhRepo {
@@ -389,48 +376,37 @@ fn requested_reviewer(request: &serde_json::Value) -> Option<crate::domain::mr::
 /// Summarizes PR reviews into unique reviewers, current approvers, and
 /// whether any reviewer currently requests changes.
 ///
-/// Keeps each author's newest opinionated review (`APPROVED`, `CHANGES_REQUESTED`,
-/// or `DISMISSED`). A later `COMMENTED` review does not clear an earlier
-/// approval or change request.
-pub fn split_review_authors(reviews: &[serde_json::Value]) -> LatestReviews {
-    let mut all_authors = Vec::new();
-    let mut latest_opinion: std::collections::BTreeMap<String, &str> =
-        std::collections::BTreeMap::new();
-
-    for r in reviews {
-        let Some(author) = r
-            .get("author")
-            .and_then(|a| a.get("login"))
-            .and_then(|l| l.as_str())
-        else {
-            continue;
-        };
-        if !all_authors.iter().any(|a: &String| a == author) {
-            all_authors.push(author.to_string());
-        }
-        if let Some(state) = r.get("state").and_then(|s| s.as_str()) {
-            if state.eq_ignore_ascii_case("APPROVED") {
-                latest_opinion.insert(author.to_string(), "APPROVED");
-            } else if state.eq_ignore_ascii_case("CHANGES_REQUESTED") {
-                latest_opinion.insert(author.to_string(), "CHANGES_REQUESTED");
-            } else if state.eq_ignore_ascii_case("DISMISSED") {
-                latest_opinion.insert(author.to_string(), "DISMISSED");
-            }
+/// `opinionated` holds each author's latest opinionated review (`APPROVED`,
+/// `CHANGES_REQUESTED` or `DISMISSED`, GitHub's `latestOpinionatedReviews`),
+/// so a later `COMMENTED` review does not clear an approval or a change
+/// request. `latest` holds each author's latest review of any kind
+/// (`latestReviews`), comment-only reviews included.
+fn split_review_authors(
+    opinionated: &[pr_state_types::GhReviewNode],
+    latest: &[pr_state_types::GhReviewNode],
+) -> LatestReviews {
+    let mut authors: Vec<String> = Vec::new();
+    for author in latest.iter().filter_map(|review| review.author.as_ref()) {
+        if !authors.contains(&author.login) {
+            authors.push(author.login.clone());
         }
     }
 
     let mut approvers = Vec::new();
     let mut has_changes_requested = false;
-    for (author, state) in latest_opinion {
-        if state == "APPROVED" {
-            approvers.push(author);
-        } else if state == "CHANGES_REQUESTED" {
-            has_changes_requested = true;
+    for review in opinionated {
+        let Some(author) = &review.author else {
+            continue;
+        };
+        match review.state.as_deref() {
+            Some("APPROVED") => approvers.push(author.login.clone()),
+            Some("CHANGES_REQUESTED") => has_changes_requested = true,
+            _ => {}
         }
     }
 
     LatestReviews {
-        authors: all_authors,
+        authors,
         approvers,
         has_changes_requested,
     }
@@ -484,7 +460,7 @@ fn gh_pr_state_flag(state: StateQuery) -> &'static str {
     }
 }
 
-/// Map GitHub's list fields onto the host-neutral state structs.
+/// Map GitHub's PR review and merge fields onto the host-neutral state structs.
 ///
 /// `mergeStateStatus == "BLOCKED"` means blocked by branch protection, NOT a
 /// merge conflict — conflicts come only from `mergeable == "CONFLICTING"`.
@@ -541,7 +517,7 @@ pub fn gh_state_from_fields(
         },
         changes_requested,
         you_approved,
-        // Needs canApprove, which gh pr list does not provide.
+        // Needs canApprove, which the PR state query does not ask for.
         awaiting_you: false,
         current_user: current_user.map(|s| s.to_string()),
         you_reviewed,
@@ -561,16 +537,17 @@ pub fn gh_state_from_fields(
 /// GitHub drops a reviewer from `reviewRequests` once they review and adds
 /// them back when the author asks again, so being listed there means a
 /// review is owed now, whatever reviews they left before.
-fn reopen_requested_review(
+pub(crate) fn reopen_requested_review(
     approval: Option<&mut crate::domain::mr_state::ApprovalState>,
     reviewers: &[crate::domain::mr::Reviewer],
-    current_user: Option<&str>,
 ) {
     let Some(approval) = approval else {
         return;
     };
-    let is_requested =
-        current_user.is_some_and(|me| reviewers.iter().any(|r| !r.is_team && r.username == me));
+    let is_requested = approval
+        .current_user
+        .as_deref()
+        .is_some_and(|me| reviewers.iter().any(|r| !r.is_team && r.username == me));
     if is_requested {
         approval.you_reviewed = false;
     }
@@ -588,6 +565,7 @@ fn reopen_requested_review(
 /// per-refresh request the design forbids.
 static GH_CURRENT_USER: tokio::sync::OnceCell<Option<String>> = tokio::sync::OnceCell::const_new();
 
+#[derive(Clone)]
 pub struct GhBackend {
     cli: CliRunner,
 }
@@ -755,16 +733,6 @@ impl GhBackend {
             .with_context(|| format!("parsing the commit ids of PR #{pr_number}"))?;
         diff_pr_in_checkout(self.cli.tx(), &checkout, pr_number, &commits).await
     }
-
-    /// `gh <subcommand> [-R <project>] --web`.
-    async fn open_with_gh(&self, subcommand: &[&str], project: &str, label: &str) -> Result<()> {
-        let mut args = subcommand.to_vec();
-        if !project.is_empty() {
-            args.extend(["-R", project]);
-        }
-        args.push("--web");
-        self.cli.run(&args, label).await.map(|_| ())
-    }
 }
 
 /// Marker GitHub puts in the error when a PR's diff exceeds the 20,000 lines
@@ -797,61 +765,16 @@ struct PrDiffCommits {
     head: String,
 }
 
-/// A full SHA-1 or SHA-256 object name. Anything else is refused before it
-/// reaches a git command line, where it could be read as an option.
-fn is_object_id(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// `git -C <checkout>` that can never prompt: the TUI owns the terminal.
-fn git_in(checkout: &str) -> Command {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(checkout)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null());
-    command
-}
-
-async fn has_commit(checkout: &str, oid: &str) -> bool {
-    git_in(checkout)
-        .args(["cat-file", "-e", &format!("{oid}^{{commit}}")])
-        .output()
-        .await
-        .is_ok_and(|output| output.status.success())
-}
-
-async fn run_git_command(
-    tx: Option<&UnboundedSender<Event>>,
-    checkout: &str,
-    args: &[&str],
-    desc: &str,
-    max_stdout_bytes: Option<usize>,
-) -> Result<CapturedStdout> {
-    let git_args: Vec<&str> = ["-C", checkout]
-        .into_iter()
-        .chain(args.iter().copied())
-        .collect();
-    let logged = LoggedCommand::start(desc, Invocation::new(Program::Git, &git_args));
-    let output = output_bounded(git_in(checkout).args(args), max_stdout_bytes)
-        .await
-        .with_context(|| format!("Failed to execute: {}", logged.command_line()))?;
-    if output.succeeded() {
-        logged.finish(tx, "Success".to_string(), output.child_output());
-        Ok(output.stdout)
-    } else {
-        let child_output = output.child_output();
-        let reason = logged.failure_reason(&child_output);
-        logged.finish(tx, format!("Failed: {reason}"), child_output);
-        anyhow::bail!("git command failed: {reason}")
-    }
+/// The ref GitHub keeps every PR's head commit under, forks included.
+fn pr_head_ref(pr_number: u64) -> String {
+    format!("pull/{pr_number}/head")
 }
 
 /// Diffs a PR with git in `checkout`, fetching its base and head commits from
-/// `origin` only when the clone lacks them. Fetching without a destination
-/// ref writes nothing but `FETCH_HEAD`, so the clone's branches, index and
-/// working tree are left as they were.
+/// `origin` only when the clone lacks them. Fetching with an empty `--refmap`
+/// and no destination ref writes nothing but `FETCH_HEAD` (without it, git
+/// maps fetched refs through the configured `remote.origin.fetch` refspecs),
+/// so the clone's branches, index and working tree are left as they were.
 async fn diff_pr_in_checkout(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
@@ -864,11 +787,18 @@ async fn diff_pr_in_checkout(
         }
     }
     if !(has_commit(checkout, &commits.base).await && has_commit(checkout, &commits.head).await) {
-        let pr_head = format!("pull/{pr_number}/head");
+        let pr_head = pr_head_ref(pr_number);
         run_git_command(
             tx,
             checkout,
-            &["fetch", "--no-tags", "origin", &commits.base, &pr_head],
+            &[
+                "fetch",
+                "--no-tags",
+                "--refmap=",
+                "origin",
+                &commits.base,
+                &pr_head,
+            ],
             "Fetching PR Commits",
             None,
         )
@@ -1030,6 +960,118 @@ fn parse_pr_stacks_response(
         }
     }
     map
+}
+
+/// Most PRs one review and merge state query asks for: 50 PRs times two
+/// review connections of 100 stays inside GitHub's node limit.
+const PR_STATE_QUERY_BATCH_SIZE: usize = 50;
+
+/// Build a GraphQL query to fetch the review and merge state of a batch of
+/// PR numbers, one `pr_<number>` alias per PR.
+fn pr_state_graphql_query(owner: &str, repo: &str, pr_numbers: &[u64]) -> String {
+    let owner = owner.replace('\\', "\\\\").replace('"', "\\\"");
+    let repo = repo.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut fields = String::new();
+    for &num in pr_numbers {
+        fields.push_str(&format!(
+            "pr_{num}: pullRequest(number: {num}) {{ \
+             number \
+             reviewDecision \
+             mergeable \
+             mergeStateStatus \
+             latestOpinionatedReviews(first: 100) {{ nodes {{ author {{ login }} state }} }} \
+             latestReviews(first: 100) {{ nodes {{ author {{ login }} }} }} \
+             }} "
+        ));
+    }
+    format!("{{ repository(owner:\"{owner}\",name:\"{repo}\") {{ {fields} }} }}")
+}
+
+/// One state query per batch of at most `PR_STATE_QUERY_BATCH_SIZE` PRs.
+fn pr_state_queries(owner: &str, repo: &str, pr_numbers: &[u64]) -> Vec<String> {
+    pr_numbers
+        .chunks(PR_STATE_QUERY_BATCH_SIZE)
+        .map(|batch| pr_state_graphql_query(owner, repo, batch))
+        .collect()
+}
+
+mod pr_state_types {
+    use super::*;
+
+    #[derive(Deserialize)]
+    pub(super) struct GhStateBatchResponse {
+        pub(super) data: Option<GhStateBatchData>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhStateBatchData {
+        pub(super) repository: Option<HashMap<String, Option<GhPrStateNode>>>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhPrStateNode {
+        pub(super) number: u64,
+        #[serde(rename = "reviewDecision")]
+        pub(super) review_decision: Option<String>,
+        pub(super) mergeable: Option<String>,
+        #[serde(rename = "mergeStateStatus")]
+        pub(super) merge_state_status: Option<String>,
+        #[serde(rename = "latestOpinionatedReviews")]
+        pub(super) latest_opinionated_reviews: Option<GhReviewConnection>,
+        #[serde(rename = "latestReviews")]
+        pub(super) latest_reviews: Option<GhReviewConnection>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhReviewConnection {
+        #[serde(default)]
+        pub(super) nodes: Vec<GhReviewNode>,
+    }
+
+    /// A review, its author `None` for a deleted account. `state` is selected
+    /// only from `latestOpinionatedReviews`.
+    #[derive(Deserialize)]
+    pub(super) struct GhReviewNode {
+        pub(super) author: Option<GhReviewAuthor>,
+        pub(super) state: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhReviewAuthor {
+        pub(super) login: String,
+    }
+}
+
+/// The review and merge state of each PR a state query reply resolved. A
+/// null alias (a PR GitHub could not resolve) is left out of the map.
+fn parse_pr_state_response(raw: &str, current_user: Option<&str>) -> Result<MrStateMap> {
+    let resp: pr_state_types::GhStateBatchResponse =
+        serde_json::from_str(raw).context("unreadable PR state reply")?;
+    let repository = resp
+        .data
+        .and_then(|data| data.repository)
+        .context("PR state reply holds no repository")?;
+    fn nodes(
+        connection: &Option<pr_state_types::GhReviewConnection>,
+    ) -> &[pr_state_types::GhReviewNode] {
+        connection.as_ref().map_or(&[], |c| &c.nodes)
+    }
+    let mut map = HashMap::new();
+    for node in repository.into_values().flatten() {
+        let reviews = split_review_authors(
+            nodes(&node.latest_opinionated_reviews),
+            nodes(&node.latest_reviews),
+        );
+        let (approval, mergeability) = gh_state_from_fields(
+            node.review_decision.as_deref(),
+            node.mergeable.as_deref(),
+            node.merge_state_status.as_deref(),
+            &reviews,
+            current_user,
+        );
+        map.insert(node.number, (approval, mergeability, None));
+    }
+    Ok(map)
 }
 
 /// Build a GraphQL query to fetch a PR's stack position and all its entries.
@@ -1406,7 +1448,7 @@ mod related_issues_types {
 
 /// The REST review-comments endpoint carries no resolution state; only the
 /// GraphQL `reviewThreads` connection exposes `isResolved`. A comment's REST
-/// `id` is its GraphQL `databaseId`, and every REST reply names its thread's
+/// `id` is its GraphQL `fullDatabaseId`, and every REST reply names its thread's
 /// first comment in `in_reply_to_id`, so that first comment is enough to
 /// resolve the whole thread. `gh api graphql --paginate` feeds `$endCursor`
 /// back in until `pageInfo.hasNextPage` is false.
@@ -1417,7 +1459,7 @@ fn review_thread_resolution_graphql_query(owner: &str, repo: &str, pr_number: u6
         "query($endCursor: String) {{ repository(owner:\"{owner}\",name:\"{repo}\") {{ \
          pullRequest(number:{pr_number}) {{ reviewThreads(first:100, after:$endCursor) {{ \
          pageInfo {{ hasNextPage endCursor }} \
-         nodes {{ isResolved comments(first:1) {{ nodes {{ databaseId }} }} }} }} }} }} }}"
+         nodes {{ isResolved comments(first:1) {{ nodes {{ fullDatabaseId }} }} }} }} }} }} }}"
     )
 }
 
@@ -1685,8 +1727,19 @@ mod review_threads_types {
     }
     #[derive(Deserialize)]
     pub(super) struct GhComment {
-        #[serde(rename = "databaseId")]
+        /// A `BigInt`, which GraphQL sends as a string.
+        #[serde(rename = "fullDatabaseId", deserialize_with = "u64_from_string")]
         pub(super) database_id: u64,
+    }
+
+    fn u64_from_string<'de, D>(deserializer: D) -> Result<u64, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(|_| {
+            serde::de::Error::invalid_value(serde::de::Unexpected::Str(&text), &"a decimal u64")
+        })
     }
 }
 
@@ -2258,7 +2311,7 @@ impl MrOps for GhBackend {
                     "pr",
                     "list",
                     "--json",
-                    "number,title,state,labels,author,body,createdAt,updatedAt,headRefName,baseRefName,isDraft,assignees,milestone,reviewDecision,reviews,latestReviews,mergeable,mergeStateStatus,reviewRequests,url,closingIssuesReferences",
+                    "number,title,state,labels,author,body,createdAt,updatedAt,headRefName,baseRefName,isDraft,assignees,milestone,reviewRequests,url,closingIssuesReferences",
                     "-R",
                     project,
                     "--state",
@@ -2292,16 +2345,6 @@ impl MrOps for GhBackend {
                     #[serde(default)]
                     assignees: Vec<GhLogin>,
                     milestone: Option<GhMs>,
-                    #[serde(rename = "reviewDecision", default)]
-                    review_decision: Option<String>,
-                    #[serde(default)]
-                    reviews: Vec<serde_json::Value>,
-                    #[serde(rename = "latestReviews", default)]
-                    latest_reviews: Vec<serde_json::Value>,
-                    #[serde(default)]
-                    mergeable: Option<String>,
-                    #[serde(rename = "mergeStateStatus", default)]
-                    merge_state_status: Option<String>,
                     #[serde(rename = "reviewRequests", default)]
                     review_requests: Vec<serde_json::Value>,
                     #[serde(default)]
@@ -2328,7 +2371,6 @@ impl MrOps for GhBackend {
                     title: String,
                 }
 
-                let me = self.current_user().await;
                 let gh_prs: Vec<GhPr> = serde_json::from_str(&raw)?;
                 Ok(gh_prs
                     .into_iter()
@@ -2350,25 +2392,11 @@ impl MrOps for GhBackend {
                             .into_iter()
                             .map(|a| crate::domain::mr::Assignee { username: a.login })
                             .collect();
-                        let raw_reviews = if !gp.reviews.is_empty() {
-                            &gp.reviews
-                        } else {
-                            &gp.latest_reviews
-                        };
-                        let reviews_summary = split_review_authors(raw_reviews);
-                        let (mut approval, mergeability) = gh_state_from_fields(
-                            gp.review_decision.as_deref(),
-                            gp.mergeable.as_deref(),
-                            gp.merge_state_status.as_deref(),
-                            &reviews_summary,
-                            me,
-                        );
                         let reviewers: Vec<crate::domain::mr::Reviewer> = gp
                             .review_requests
                             .iter()
                             .filter_map(requested_reviewer)
                             .collect();
-                        reopen_requested_review(approval.as_mut(), &reviewers, me);
                         let related_issues = gp.closing_issues_references.map(|refs| {
                             if refs.is_empty() {
                                 crate::domain::mr::RelatedIssuesState::Empty
@@ -2411,8 +2439,8 @@ impl MrOps for GhBackend {
                             description: gp.body,
                             head_pipeline: None,
                             blocking_discussions_resolved: None,
-                            approval,
-                            mergeability,
+                            approval: None,
+                            mergeability: None,
                             workflow: None,
                             project_path: project.to_string(),
                             web_url: gp.url,
@@ -2770,6 +2798,45 @@ impl MrOps for GhBackend {
         }
     }
 
+    async fn check_out_mr_worktree(
+        &self,
+        project: &str,
+        iid: u64,
+        checkout: &str,
+        worktree: &str,
+    ) -> Result<super::WorktreeCheckout> {
+        #[derive(Deserialize)]
+        struct GhPrHead {
+            head: GhCommitRef,
+        }
+        #[derive(Deserialize)]
+        struct GhCommitRef {
+            sha: String,
+        }
+        let raw = self
+            .cli
+            .raw_api(
+                &format!("/repos/{project}/pulls/{iid}"),
+                "GET",
+                None,
+                "Fetching PR Head Commit",
+            )
+            .await?;
+        let head = serde_json::from_str::<GhPrHead>(&raw)
+            .with_context(|| format!("parsing the head commit of PR #{iid}"))?
+            .head
+            .sha;
+        super::local_git::check_out_detached_worktree(
+            self.cli.tx(),
+            checkout,
+            project,
+            &pr_head_ref(iid),
+            &head,
+            worktree,
+        )
+        .await
+    }
+
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()> {
         self.cli
             .run(
@@ -2864,22 +2931,60 @@ impl MrOps for GhBackend {
         Ok(())
     }
 
-    async fn list_mr_state(
-        &self,
-        _project: &str,
-        _iids: &[u64],
-    ) -> Result<
-        HashMap<
-            u64,
-            (
-                Option<crate::domain::mr_state::ApprovalState>,
-                Option<crate::domain::mr_state::MergeabilityState>,
-            ),
-        >,
-    > {
-        // GitHub state rides on the existing `gh pr list --json` call instead
-        // (see list_mrs), so there is nothing extra to fetch here.
-        Ok(HashMap::new())
+    async fn list_mr_state(&self, project: &str, iids: &[u64]) -> Result<MrStateMap> {
+        if iids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let owner = project.split('/').next().unwrap_or(project);
+        let repo = project.split('/').nth(1).unwrap_or(project);
+        let me = self.current_user().await.map(str::to_string);
+
+        let queries = pr_state_queries(owner, repo, iids);
+        let mut slots: Vec<Option<Result<MrStateMap>>> = (0..queries.len()).map(|_| None).collect();
+        let mut batches = tokio::task::JoinSet::new();
+        for (index, query) in queries.into_iter().enumerate() {
+            let backend = self.clone();
+            let query = format!("query={query}");
+            let me = me.clone();
+            batches.spawn(async move {
+                let state = backend
+                    .cli
+                    .run_keeping_failed_stdout(
+                        &["api", "graphql", "-f", &query],
+                        "Fetching PR State",
+                        has_graphql_data,
+                    )
+                    .await
+                    .and_then(|raw| parse_pr_state_response(&raw, me.as_deref()));
+                (index, state)
+            });
+        }
+
+        let mut join_failure = None;
+        while let Some(joined) = batches.join_next().await {
+            match joined {
+                Ok((index, state)) => slots[index] = Some(state),
+                // A panicked task never reports its index: it leaves its slot
+                // empty.
+                Err(e) => join_failure = Some(e.to_string()),
+            }
+        }
+        let results = slots
+            .into_iter()
+            .enumerate()
+            .map(|(index, slot)| {
+                let state = slot.unwrap_or_else(|| {
+                    let cause = join_failure.as_deref().unwrap_or("task did not complete");
+                    Err(anyhow::anyhow!(
+                        "PR state batch {} failed: {cause}",
+                        index + 1
+                    ))
+                });
+                (index, state)
+            })
+            .collect();
+        // A failed batch only leaves its own PRs without state.
+        merge_tolerating_partial_failure(results)
     }
 
     async fn merge_mr(
@@ -3558,13 +3663,10 @@ impl CiOps for GhBackend {
         Ok(())
     }
 
-    async fn cancel_job(&self, project: &str, job_id: u64) -> Result<()> {
-        // GitHub cancels at the run level, but for individual jobs we use raw API
-        let endpoint = format!("/repos/{project}/actions/jobs/{job_id}/cancel");
-        self.cli
-            .raw_api(&endpoint, "POST", Some(""), "Cancelling Job")
-            .await?;
-        Ok(())
+    async fn cancel_job(&self, _project: &str, _job_id: u64) -> Result<()> {
+        Err(anyhow::anyhow!(
+            "Cancelling a single job is not supported on GitHub"
+        ))
     }
 
     async fn start_job(&self, _project: &str, _job_id: u64) -> Result<()> {
@@ -4550,17 +4652,20 @@ impl Backend for GhBackend {
                 id,
             } => {
                 return self
-                    .open_with_gh(&[view_subcommand(entity), "view", id], project, label)
+                    .cli
+                    .open_with_cli(&[view_subcommand(entity), "view", id], project, label)
                     .await;
             }
             WebTarget::Pipeline { project, id } => {
                 return self
-                    .open_with_gh(&["run", "view", id], project, label)
+                    .cli
+                    .open_with_cli(&["run", "view", id], project, label)
                     .await;
             }
             WebTarget::Workflow { project, workflow } => {
                 return self
-                    .open_with_gh(&["workflow", "view", workflow], project, label)
+                    .cli
+                    .open_with_cli(&["workflow", "view", workflow], project, label)
                     .await;
             }
             WebTarget::Milestone { project, milestone } => {
@@ -5245,15 +5350,6 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_ats() {
-        assert_eq!(strip_ats(""), "");
-        assert_eq!(strip_ats("@user1"), "user1");
-        assert_eq!(strip_ats("@user1, @user2"), "user1,user2");
-        assert_eq!(strip_ats("user1, @user2, @user3"), "user1,user2,user3");
-        assert_eq!(strip_ats("user1"), "user1");
-    }
-
-    #[test]
     fn head_ref_stays_bare_when_target_is_the_local_project() {
         assert_eq!(
             qualify_head_ref("seflue/glab-tui", "seflue/glab-tui", "my-branch"),
@@ -5287,14 +5383,6 @@ mod tests {
             qualify_head_ref("seflue/glab-tui", "rcieri/glab-tui", "seflue:my-branch"),
             "seflue:my-branch"
         );
-    }
-
-    #[test]
-    fn test_normalize_labels() {
-        assert_eq!(normalize_labels(""), "");
-        assert_eq!(normalize_labels("bug, feature"), "bug,feature");
-        assert_eq!(normalize_labels("bug,feature"), "bug,feature");
-        assert_eq!(normalize_labels("bug"), "bug");
     }
 
     #[test]
@@ -5416,18 +5504,26 @@ mod tests {
         assert_eq!(parse_gh_login("   \n"), None);
     }
 
+    fn review_nodes(reviews: serde_json::Value) -> Vec<pr_state_types::GhReviewNode> {
+        serde_json::from_value(reviews).expect("valid review nodes")
+    }
+
     #[test]
     fn split_review_authors_separates_approvals_from_all_reviews() {
         // One of each: an approval, a rejection, and a non-blocking comment.
         // `you_reviewed` must see all three; `approved_by` must see only the
         // approver.
-        let reviews = vec![
-            serde_json::json!({"author": {"login": "approver"}, "state": "APPROVED"}),
-            serde_json::json!({"author": {"login": "rejecter"}, "state": "CHANGES_REQUESTED"}),
-            serde_json::json!({"author": {"login": "commenter"}, "state": "COMMENTED"}),
-        ];
+        let opinionated = review_nodes(serde_json::json!([
+            {"author": {"login": "approver"}, "state": "APPROVED"},
+            {"author": {"login": "rejecter"}, "state": "CHANGES_REQUESTED"},
+        ]));
+        let latest = review_nodes(serde_json::json!([
+            {"author": {"login": "approver"}},
+            {"author": {"login": "rejecter"}},
+            {"author": {"login": "commenter"}},
+        ]));
 
-        let summary = split_review_authors(&reviews);
+        let summary = split_review_authors(&opinionated, &latest);
 
         assert_eq!(
             summary.authors,
@@ -5442,31 +5538,182 @@ mod tests {
     }
 
     #[test]
-    fn split_review_authors_tracks_latest_opinion_per_author() {
-        let reviews = vec![
-            // user1 requested changes, then later approved
-            serde_json::json!({"author": {"login": "user1"}, "state": "CHANGES_REQUESTED"}),
-            serde_json::json!({"author": {"login": "user1"}, "state": "APPROVED"}),
-            // user2 approved, then requested changes, then commented
-            serde_json::json!({"author": {"login": "user2"}, "state": "APPROVED"}),
-            serde_json::json!({"author": {"login": "user2"}, "state": "CHANGES_REQUESTED"}),
-            serde_json::json!({"author": {"login": "user2"}, "state": "COMMENTED"}),
-            // user3 approved, then dismissed
-            serde_json::json!({"author": {"login": "user3"}, "state": "APPROVED"}),
-            serde_json::json!({"author": {"login": "user3"}, "state": "DISMISSED"}),
-        ];
+    fn split_review_authors_keeps_the_latest_opinion_past_a_later_comment() {
+        // user1 approved, then commented: `latestReviews` shows the comment,
+        // `latestOpinionatedReviews` still the approval. user2 approved, then
+        // the approval was dismissed.
+        let opinionated = review_nodes(serde_json::json!([
+            {"author": {"login": "user1"}, "state": "APPROVED"},
+            {"author": {"login": "user2"}, "state": "DISMISSED"},
+        ]));
+        let latest = review_nodes(serde_json::json!([
+            {"author": {"login": "user1"}},
+            {"author": {"login": "user2"}},
+        ]));
 
-        let summary = split_review_authors(&reviews);
+        let summary = split_review_authors(&opinionated, &latest);
+
         assert_eq!(summary.approvers, vec!["user1".to_string()]);
-        assert!(summary.has_changes_requested);
+        assert!(!summary.has_changes_requested);
         assert_eq!(
             summary.authors,
-            vec![
-                "user1".to_string(),
-                "user2".to_string(),
-                "user3".to_string()
-            ]
+            vec!["user1".to_string(), "user2".to_string()]
         );
+    }
+
+    fn pr_state_node(number: u64, fields: serde_json::Value) -> serde_json::Value {
+        let mut node = serde_json::json!({
+            "number": number,
+            "reviewDecision": null,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "latestOpinionatedReviews": {"nodes": []},
+            "latestReviews": {"nodes": []},
+        });
+        for (key, value) in fields.as_object().unwrap() {
+            node[key] = value.clone();
+        }
+        node
+    }
+
+    #[test]
+    fn pr_state_reply_leaves_a_null_alias_out() {
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_1": pr_state_node(1, serde_json::json!({})),
+            "pr_2": null,
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), None).unwrap();
+
+        assert_eq!(state.keys().copied().collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn a_failed_state_batch_leaves_the_other_batches_prs_in_the_map() {
+        let numbers: Vec<u64> = (1..=120).collect();
+        let queries = pr_state_queries("owner", "repo", &numbers);
+        assert_eq!(queries.len(), 3, "batches of 50, 50 and 20 PRs");
+
+        // The second batch fails, the others answer every alias they sent.
+        let results = queries
+            .iter()
+            .enumerate()
+            .map(|(index, query)| {
+                if index == 1 {
+                    return (index, Err(anyhow::anyhow!("HTTP 502")));
+                }
+                let repository: serde_json::Map<String, serde_json::Value> = query
+                    .split("pr_")
+                    .skip(1)
+                    .filter_map(|alias| alias.split_once(':'))
+                    .map(|(number, _)| {
+                        let number: u64 = number.parse().unwrap();
+                        (
+                            format!("pr_{number}"),
+                            pr_state_node(number, serde_json::json!({})),
+                        )
+                    })
+                    .collect();
+                let reply = serde_json::json!({"data": {"repository": repository}});
+                (index, parse_pr_state_response(&reply.to_string(), None))
+            })
+            .collect();
+
+        let state = merge_tolerating_partial_failure(results)
+            .expect("the batches that answered still count");
+        let mut listed: Vec<u64> = state.keys().copied().collect();
+        listed.sort_unstable();
+
+        let expected: Vec<u64> = (1..=50).chain(101..=120).collect();
+        assert_eq!(listed, expected);
+    }
+
+    #[test]
+    fn pr_state_reply_without_repository_is_an_error() {
+        let reply = r#"{"data": {"repository": null}}"#;
+        assert!(parse_pr_state_response(reply, None).is_err());
+    }
+
+    #[test]
+    fn pr_state_reply_keeps_an_approval_past_a_later_comment() {
+        // octocat approved, then left a comment-only review: the latest
+        // opinionated review is still the approval.
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_5": pr_state_node(5, serde_json::json!({
+                "latestOpinionatedReviews": {"nodes": [
+                    {"author": {"login": "octocat"}, "state": "APPROVED"}]},
+                "latestReviews": {"nodes": [{"author": {"login": "octocat"}}]},
+            })),
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), Some("octocat")).unwrap();
+        let approval = state[&5].0.clone().unwrap();
+
+        assert!(approval.approved);
+        assert_eq!(approval.approved_by, vec!["octocat".to_string()]);
+        assert!(approval.you_approved);
+    }
+
+    #[test]
+    fn pr_state_reply_lets_a_change_request_outweigh_approvals_without_a_decision() {
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_6": pr_state_node(6, serde_json::json!({
+                "latestOpinionatedReviews": {"nodes": [
+                    {"author": {"login": "alice"}, "state": "APPROVED"},
+                    {"author": {"login": "carol"}, "state": "APPROVED"},
+                    {"author": {"login": "bob"}, "state": "CHANGES_REQUESTED"}]},
+            })),
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), None).unwrap();
+        let approval = state[&6].0.clone().unwrap();
+
+        assert!(approval.changes_requested);
+        assert!(!approval.approved);
+    }
+
+    #[test]
+    fn pr_state_reply_counts_a_comment_only_review_as_yours() {
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_7": pr_state_node(7, serde_json::json!({
+                "latestReviews": {"nodes": [{"author": {"login": "me"}}]},
+            })),
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), Some("me")).unwrap();
+        let approval = state[&7].0.clone().unwrap();
+
+        assert!(approval.you_reviewed);
+        assert!(!approval.you_approved);
+    }
+
+    #[test]
+    fn pr_state_reply_tells_a_conflict_from_a_protection_block() {
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_8": pr_state_node(8, serde_json::json!({
+                "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"})),
+            "pr_9": pr_state_node(9, serde_json::json!({
+                "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED"})),
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), None).unwrap();
+
+        assert!(state[&8].1.clone().unwrap().conflicts);
+        assert!(!state[&9].1.clone().unwrap().conflicts);
+    }
+
+    #[test]
+    fn pr_state_queries_ask_for_at_most_50_prs_each() {
+        let numbers: Vec<u64> = (1..=101).collect();
+
+        let queries = pr_state_queries("owner", "repo", &numbers);
+
+        let aliases: Vec<usize> = queries
+            .iter()
+            .map(|q| q.matches("pullRequest(").count())
+            .collect();
+        assert_eq!(aliases, vec![50, 50, 1]);
+        assert!(queries[2].contains("pr_101: pullRequest(number: 101)"));
     }
 
     #[tokio::test]
@@ -5714,7 +5961,7 @@ mod tests {
             username: "octocat".to_string(),
             is_team: false,
         }];
-        reopen_requested_review(approval.as_mut(), &reviewers, Some("octocat"));
+        reopen_requested_review(approval.as_mut(), &reviewers);
         assert!(!approval.expect("review state").you_reviewed);
     }
 
@@ -6036,16 +6283,39 @@ mod tests {
     fn review_thread_resolution_reads_every_page_gh_paginate_prints() {
         let raw = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{
             "pageInfo":{"hasNextPage":true,"endCursor":"c1"},"nodes":[
-            {"isResolved":true,"comments":{"nodes":[{"databaseId":11}]}},
-            {"isResolved":false,"comments":{"nodes":[{"databaseId":21}]}}
+            {"isResolved":true,"comments":{"nodes":[{"fullDatabaseId":"11"}]}},
+            {"isResolved":false,"comments":{"nodes":[{"fullDatabaseId":"21"}]}}
         ]}}}}}
         {"data":{"repository":{"pullRequest":{"reviewThreads":{
             "pageInfo":{"hasNextPage":false,"endCursor":"c2"},"nodes":[
-            {"isResolved":false,"comments":{"nodes":[{"databaseId":31}]}},
+            {"isResolved":false,"comments":{"nodes":[{"fullDatabaseId":"3000000000"}]}},
             {"isResolved":true,"comments":{"nodes":[]}}
         ]}}}}}"#;
         let map = parse_review_thread_resolution(raw).unwrap();
-        assert_eq!(map, HashMap::from([(11, true), (21, false), (31, false)]));
+        assert_eq!(
+            map,
+            HashMap::from([(11, true), (21, false), (3_000_000_000, false)])
+        );
+    }
+
+    #[test]
+    fn review_thread_resolution_error_names_the_unreadable_id() {
+        let raw = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{
+            "pageInfo":{"hasNextPage":false,"endCursor":"c1"},"nodes":[
+            {"isResolved":true,"comments":{"nodes":[{"fullDatabaseId":"12a"}]}}
+        ]}}}}}"#;
+        let err = parse_review_thread_resolution(raw).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(
+            message.contains(r#"string "12a", expected a decimal u64"#),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn review_thread_resolution_query_selects_the_full_database_id() {
+        let q = review_thread_resolution_graphql_query("o", "r", 7);
+        assert!(q.contains("comments(first:1) { nodes { fullDatabaseId } }"));
     }
 
     #[test]

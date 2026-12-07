@@ -157,6 +157,36 @@ if [[ "$*" == "api graphql"*"latestStatus"* ]]; then
     exit 0
 fi
 
+# Review and merge state of the PRs in tests/fixtures/gh_prs.json: #10 is
+# approved, #11 has a change request outweighing an approval, #12 conflicts,
+# #1 has no review, #13 (served by `pr view` only) is approved. Answers
+# exactly the `pr_<n>` aliases sent; any other number is a PR GitHub could
+# not resolve (null).
+if [[ "$*" == "api graphql"*"latestOpinionatedReviews"* ]]; then
+    entries=()
+    for alias in $(grep -oE 'pr_[0-9]+:' <<<"$*"); do
+        number=${alias#pr_}
+        number=${number%:}
+        case "$number" in
+            10) decision='"APPROVED"' mergeable=MERGEABLE status=CLEAN
+                opinionated='{"author":{"login":"alice"},"state":"APPROVED"}'
+                latest='{"author":{"login":"alice"}}' ;;
+            11) decision=null mergeable=MERGEABLE status=CLEAN
+                opinionated='{"author":{"login":"alice"},"state":"APPROVED"},{"author":{"login":"bob"},"state":"CHANGES_REQUESTED"}'
+                latest='{"author":{"login":"alice"}},{"author":{"login":"bob"}}' ;;
+            12) decision=null mergeable=CONFLICTING status=DIRTY opinionated='' latest='' ;;
+            1) decision=null mergeable=MERGEABLE status=CLEAN opinionated='' latest='' ;;
+            13) decision='"APPROVED"' mergeable=MERGEABLE status=CLEAN
+                opinionated='{"author":{"login":"alice"},"state":"APPROVED"}'
+                latest='{"author":{"login":"alice"}}' ;;
+            *) entries+=("\"pr_$number\":null"); continue ;;
+        esac
+        entries+=("\"pr_$number\":{\"number\":$number,\"reviewDecision\":$decision,\"mergeable\":\"$mergeable\",\"mergeStateStatus\":\"$status\",\"latestOpinionatedReviews\":{\"nodes\":[$opinionated]},\"latestReviews\":{\"nodes\":[$latest]}}")
+    done
+    (IFS=,; echo "{\"data\":{\"repository\":{${entries[*]}}}}")
+    exit 0
+fi
+
 # The reply check refuses keys the query does not select, so answer exactly
 # the `pr_<n>` aliases sent.
 if [[ "$*" == "api graphql"*"stackEntry"* ]]; then
@@ -195,7 +225,8 @@ fi
 
 # Pull requests. MOCK_GH_PR_DIFF_ERROR makes `pr diff` fail the way GitHub
 # does: `too_large` for a diff over 20,000 lines, `not_found` otherwise.
-# MOCK_GH_BASE_OID / MOCK_GH_HEAD_OID answer the commit-id lookup.
+# MOCK_GH_BASE_OID / MOCK_GH_HEAD_OID answer the commit-id lookups, and
+# MOCK_GH_HEAD_OID the PR's `head.sha` from the pulls API.
 if [[ "$1" == "pr" && "$2" == "diff" ]]; then
     case "$MOCK_GH_PR_DIFF_ERROR" in
         too_large)
@@ -216,6 +247,17 @@ if [[ "$1" == "pr" && "$2" == "view" && "$*" == *"baseRefOid,headRefOid"* ]]; th
     exit 0
 fi
 
+# A PR missing from `pr list`, fetched on its own by the jump selector.
+if [[ "$*" == "pr view 13 --json number,"* ]]; then
+    cat <<'EOF'
+{"number":13,"title":"Jumped change","state":"OPEN","labels":[],"author":{"login":"test-user"},
+ "body":"","createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z",
+ "headRefName":"jumped","baseRefName":"main","isDraft":false,"assignees":[],"milestone":null,
+ "url":"https://github.com/test-owner/test-repo/pull/13","closingIssuesReferences":[]}
+EOF
+    exit 0
+fi
+
 # The PR's conversation: two comments, a review summary and a review approved
 # without a body.
 if [[ "$1" == "pr" && "$2" == "view" && "$*" == *"comments,reviews"* ]]; then
@@ -233,10 +275,8 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == "api /repos/test-owner/test-repo" ]]; then
         # Repository info: the branch list reads the default branch from it.
         echo '{"default_branch": "main"}'
-    elif [[ "$*" == *"/actions/jobs/"*"/cancel"* ]]; then
-        # GitHub has no per-job cancel endpoint (#781).
-        echo 'gh: Not Found (HTTP 404)' >&2
-        exit 1
+    elif [[ "$*" =~ ^api\ /repos/test-owner/test-repo/pulls/[0-9]+$ ]]; then
+        printf '{"head": {"sha": "%s"}}\n' "$MOCK_GH_HEAD_OID"
     elif [[ "$*" == *"/git/refs/heads/"* && "$*" != *" -X "* ]]; then
         # Resolving the branch a new one is created from.
         echo '{"ref": "refs/heads/main", "object": {"sha": "a1b2c3d4e5f67890123456789012345678901234"}}'

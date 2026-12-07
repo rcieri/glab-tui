@@ -1,5 +1,6 @@
 mod bounded_output;
 mod capabilities;
+mod cli_args;
 mod cli_runner;
 pub mod gh;
 pub mod glab;
@@ -9,6 +10,7 @@ pub mod rate_limit;
 pub mod subprocess;
 
 pub use capabilities::Capabilities;
+pub(crate) use local_git::is_linked_worktree_of;
 
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
@@ -124,6 +126,15 @@ pub struct MergeOptions<'a> {
     pub auto_merge: bool,
     pub sha: Option<&'a str>,
     pub squashes_every_merge: bool,
+}
+
+/// What checking an MR/PR head out into its worktree did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeCheckout {
+    /// The worktree was added.
+    Added,
+    /// The worktree existed and was moved to the head.
+    Moved,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -446,6 +457,18 @@ pub trait MrOps: Send + Sync {
     async fn get_mr(&self, project: &str, iid: u64) -> Result<MergeRequest>;
 
     async fn get_mr_diff(&self, project: &str, iid: u64) -> Result<String>;
+    /// Checks the head commit of MR/PR `iid` out detached at `worktree`,
+    /// fetching that commit into `checkout` first when it lacks it. Adds the
+    /// worktree when the path is free, else moves the existing one, which
+    /// must be a worktree of `checkout`. Leaves the branch, index and working
+    /// tree of `checkout` alone.
+    async fn check_out_mr_worktree(
+        &self,
+        project: &str,
+        iid: u64,
+        checkout: &str,
+        worktree: &str,
+    ) -> Result<WorktreeCheckout>;
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn reopen_mr(&self, project: &str, iid: u64) -> Result<()>;
     async fn delete_mr(&self, project: &str, iid: u64) -> Result<()>;
@@ -605,23 +628,13 @@ pub trait MrOps: Send + Sync {
     }
 
     // ── MR review state (approval + mergeability) ──
-    /// Bulk-fetch both readiness axes for the given MR iids.
+    /// Bulk-fetch both readiness axes, and on GitLab the head pipeline, for
+    /// the given MR iids.
     ///
-    /// Returns a per-iid pair; either element may be `None`, meaning *unknown*.
-    /// An absent map entry likewise means unknown for that MR.
-    async fn list_mr_state(
-        &self,
-        project: &str,
-        iids: &[u64],
-    ) -> Result<
-        HashMap<
-            u64,
-            (
-                Option<crate::domain::mr_state::ApprovalState>,
-                Option<crate::domain::mr_state::MergeabilityState>,
-            ),
-        >,
-    >;
+    /// Returns a per-iid triple; any element may be `None`, meaning *unknown*
+    /// (for the head pipeline also: the MR has none). An absent map entry
+    /// likewise means unknown for that MR.
+    async fn list_mr_state(&self, project: &str, iids: &[u64]) -> Result<MrStateMap>;
 }
 
 #[async_trait]
@@ -894,6 +907,51 @@ pub trait RepoOps: Send + Sync {
     ) -> Result<Vec<String>>;
 }
 
+/// Approval, mergeability and head pipeline per MR/PR iid, each `None` when
+/// unknown. GitHub reports no head pipeline here.
+pub type MrStateMap = HashMap<
+    u64,
+    (
+        Option<crate::domain::mr_state::ApprovalState>,
+        Option<crate::domain::mr_state::MergeabilityState>,
+        Option<crate::domain::pipelines::Pipeline>,
+    ),
+>;
+
+/// Merge indexed batch results, tolerating partial failure.
+///
+/// A failed batch shouldn't poison the batches that did succeed — the caller
+/// (src/fetch.rs) already degrades a missing entry to "—" per row. But if every
+/// batch failed, surface the error rather than returning a suspiciously-empty
+/// `Ok(HashMap::new())`, which the caller cannot distinguish from "no MRs had
+/// state". Sorting first keeps both which error surfaces and which duplicate
+/// key wins tied to batch order rather than completion order.
+pub(crate) fn merge_tolerating_partial_failure(
+    mut results: Vec<(usize, Result<MrStateMap>)>,
+) -> Result<MrStateMap> {
+    results.sort_by_key(|(index, _)| *index);
+
+    let mut merged = HashMap::new();
+    let mut last_err = None;
+    let mut any_batch_succeeded = false;
+
+    for (_, result) in results {
+        match result {
+            Ok(state) => {
+                any_batch_succeeded = true;
+                merged.extend(state);
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+
+    if !any_batch_succeeded && let Some(e) = last_err {
+        return Err(e);
+    }
+
+    Ok(merged)
+}
+
 pub fn create_backend(project_url_contains_github: bool) -> Box<dyn Backend> {
     if project_url_contains_github {
         Box::new(gh::GhBackend::new())
@@ -921,7 +979,7 @@ pub(crate) fn encode_path_segment(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::encode_path_segment;
+    use super::*;
 
     #[test]
     fn path_segment_encoding_escapes_everything_but_unreserved_bytes() {
@@ -931,5 +989,58 @@ mod tests {
         assert_eq!(encode_path_segment("100%"), "100%25");
         assert_eq!(encode_path_segment("v1.2_x-y~z"), "v1.2_x-y~z");
         assert_eq!(encode_path_segment("é"), "%C3%A9");
+    }
+
+    // ── merging concurrently-fetched MR-state batches (tolerate partial) ──
+
+    fn mr_state_for(iid: u64) -> MrStateMap {
+        let mut state: MrStateMap = HashMap::new();
+        state.insert(iid, (None, None, None));
+        state
+    }
+
+    #[test]
+    fn merge_tolerating_partial_failure_keeps_the_batches_that_succeeded() {
+        // src/fetch.rs degrades a missing entry to "—" per row, so one bad
+        // batch must not discard the state the others returned.
+        let results: Vec<(usize, Result<MrStateMap>)> = vec![
+            (1, Err(anyhow::anyhow!("batch 2 was truncated"))),
+            (0, Ok(mr_state_for(7))),
+            (2, Ok(mr_state_for(9))),
+        ];
+
+        let merged =
+            merge_tolerating_partial_failure(results).expect("successful batches still count");
+
+        assert_eq!(merged.len(), 2);
+        assert!(merged.contains_key(&7));
+        assert!(merged.contains_key(&9));
+    }
+
+    #[test]
+    fn merge_tolerating_partial_failure_errors_when_every_batch_failed() {
+        // An empty map here is indistinguishable from "no MRs had state".
+        let results: Vec<(usize, Result<MrStateMap>)> = vec![
+            (1, Err(anyhow::anyhow!("batch 2 was truncated"))),
+            (0, Err(anyhow::anyhow!("batch 1 was truncated"))),
+        ];
+
+        let err = merge_tolerating_partial_failure(results)
+            .expect_err("a total failure must not look like an empty result");
+
+        // The last batch in batch order, not whichever finished last.
+        assert!(err.to_string().contains("batch 2 was truncated"));
+    }
+
+    #[test]
+    fn merge_tolerating_partial_failure_treats_an_empty_batch_as_a_success() {
+        // An empty response is a successful batch, not a failure, so it must
+        // not push the merge onto the "every batch failed" path.
+        let results: Vec<(usize, Result<MrStateMap>)> = vec![(0, Ok(HashMap::new()))];
+
+        let merged = merge_tolerating_partial_failure(results)
+            .expect("an empty batch is a success, not a failure");
+
+        assert!(merged.is_empty());
     }
 }

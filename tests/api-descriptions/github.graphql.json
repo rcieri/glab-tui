@@ -9,6 +9,17 @@
     "sha256": "d928ebbb2d08cba348c0c5713ab3c8756a39e838324089ff66fcddf1bab2c496"
   },
   "types": {
+    "Actor": {
+      "fields": {
+        "login": {
+          "type": "String!"
+        }
+      },
+      "kind": "interface"
+    },
+    "BigInt": {
+      "kind": "scalar"
+    },
     "Boolean": {
       "kind": "scalar"
     },
@@ -97,6 +108,12 @@
       },
       "kind": "object"
     },
+    "MergeStateStatus": {
+      "kind": "enum"
+    },
+    "MergeableState": {
+      "kind": "enum"
+    },
     "Mutation": {
       "fields": {
         "markFileAsViewed": {
@@ -154,8 +171,36 @@
         "isDraft": {
           "type": "Boolean!"
         },
+        "latestOpinionatedReviews": {
+          "args": [
+            "after",
+            "before",
+            "first",
+            "last",
+            "writersOnly"
+          ],
+          "type": "PullRequestReviewConnection"
+        },
+        "latestReviews": {
+          "args": [
+            "after",
+            "before",
+            "first",
+            "last"
+          ],
+          "type": "PullRequestReviewConnection"
+        },
+        "mergeStateStatus": {
+          "type": "MergeStateStatus!"
+        },
+        "mergeable": {
+          "type": "MergeableState!"
+        },
         "number": {
           "type": "Int!"
+        },
+        "reviewDecision": {
+          "type": "PullRequestReviewDecision"
         },
         "reviewThreads": {
           "args": [
@@ -211,11 +256,21 @@
       },
       "kind": "object"
     },
+    "PullRequestReview": {
+      "fields": {
+        "author": {
+          "type": "Actor"
+        },
+        "state": {
+          "type": "PullRequestReviewState!"
+        }
+      },
+      "kind": "object"
+    },
     "PullRequestReviewComment": {
       "fields": {
-        "databaseId": {
-          "deprecated": "`databaseId` will be removed because it does not support 64-bit signed integer identifiers. Use `fullDatabaseId` instead. Removal on 2024-07-01 UTC.",
-          "type": "Int"
+        "fullDatabaseId": {
+          "type": "BigInt"
         }
       },
       "kind": "object"
@@ -227,6 +282,20 @@
         }
       },
       "kind": "object"
+    },
+    "PullRequestReviewConnection": {
+      "fields": {
+        "nodes": {
+          "type": "[PullRequestReview]"
+        }
+      },
+      "kind": "object"
+    },
+    "PullRequestReviewDecision": {
+      "kind": "enum"
+    },
+    "PullRequestReviewState": {
+      "kind": "enum"
     },
     "PullRequestReviewThread": {
       "fields": {

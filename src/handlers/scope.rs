@@ -19,23 +19,7 @@ pub(crate) fn sync_after_scope_change(
         return;
     }
 
-    let cache = crate::utils::cache::load_cache(app.scope.as_str());
-    app.project_cache = cache.clone();
-    app.restore_cached_issues(cache.data.issues, cache.data.issues_state_query);
-    app.restore_cached_mrs(cache.data.mrs, cache.data.mrs_state_query);
-    crate::fetch::derive_workflow(&mut app.mrs.items);
-    app.pipelines.items = cache.data.pipelines;
-    app.runners.set_items(cache.data.runners);
-    app.releases.set_items(cache.data.releases);
-    app.todos.items = cache.data.todos;
-    app.milestones.items = cache.data.milestones;
-    app.pipeline_jobs = cache.data.pipeline_jobs;
-    app.branches.set_items(cache.data.branches);
-    app.environments.set_items(cache.data.environments);
-    app.milestone_issues_cache = cache.data.milestone_issues;
-    app.rebuild_milestone_progress_cache();
-    app.cached_labels = cache.data.labels;
-    app.cached_members = cache.data.members;
+    app.restore_cache(crate::utils::cache::load_cache(app.scope.as_str()));
 
     spawn_client_for_scope(app, tx, fx);
     app.start_loading_tab(app.active_tab);
@@ -76,11 +60,11 @@ pub(crate) fn apply_client_ready(
     // Without a client nothing could fetch the tabs the user left while it
     // was being built, so their loading marks would never clear.
     let active_tab = app.active_tab;
-    app.loading_tabs.retain(|tab| *tab == active_tab);
+    app.tab_fetches.keep_loading_only(active_tab);
     let mut client = match result {
         Ok(client) => client,
         Err(message) => {
-            app.loading_tabs.remove(&active_tab);
+            app.tab_fetches.stop_loading(active_tab);
             app.show_error(message);
             return;
         }
@@ -91,7 +75,7 @@ pub(crate) fn apply_client_ready(
     client.backend.set_tx(tx.clone());
     app.gitlab_client = Some(client.clone());
     if !active_tab.is_listable_with(client.capabilities(&app.scope)) {
-        app.loading_tabs.remove(&active_tab);
+        app.tab_fetches.stop_loading(active_tab);
     }
     // Remember the group implied by a repository scope so the Switch view
     // accumulates every group worked in (see startup).
@@ -101,17 +85,17 @@ pub(crate) fn apply_client_ready(
         crate::utils::cache::add_recent_group(group);
     }
 
-    let tx = app.scoped_sender(tx.clone());
     crate::fetch::spawn_refresh_shown_tab(
         fx,
         &client,
         app,
         crate::dashboard::DashboardRefresh::Full,
-        tx.clone(),
+        tx,
     );
     if app.config.prefetch_tabs {
-        spawn_refresh_all_tabs(fx, &client, app, tx.clone());
+        spawn_refresh_all_tabs(fx, &client, app, tx);
     }
+    let tx = app.scoped_sender(tx.clone());
     spawn_fetch_repo_attributes(fx, &client.muted(), &app.scope, tx);
 }
 
@@ -123,7 +107,7 @@ mod tests {
     fn failed_client_build_clears_loading_marks_of_tabs_left_while_it_ran() {
         let mut app = App::default();
         app.scope = Scope::Group("grp".to_string());
-        app.loading_tabs.insert(crate::app::Tab::Issues);
+        app.tab_fetches.start(crate::app::Tab::Issues);
         app.active_tab = crate::app::Tab::MergeRequests;
         let scope = app.scope.clone();
         let tx = app.tx.clone();
@@ -136,7 +120,7 @@ mod tests {
             &mut Effects::default(),
         );
 
-        assert!(app.loading_tabs.is_empty());
+        assert!(!app.tab_fetches.is_any_loading());
     }
 
     #[test]
@@ -144,7 +128,7 @@ mod tests {
         let mut app = App::default();
         app.scope = Scope::Group("grp".to_string());
         app.active_tab = crate::app::Tab::Branches;
-        app.loading_tabs.insert(crate::app::Tab::Branches);
+        app.tab_fetches.start(crate::app::Tab::Branches);
         let scope = app.scope.clone();
         let tx = app.tx.clone();
         let client = GitlabClient {
@@ -159,6 +143,6 @@ mod tests {
 
         apply_client_ready(&mut app, scope, Ok(client), &tx, &mut Effects::default());
 
-        assert!(app.loading_tabs.is_empty());
+        assert!(!app.tab_fetches.is_any_loading());
     }
 }

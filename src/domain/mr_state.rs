@@ -1,3 +1,30 @@
+//! Review state of merge requests and pull requests, behind the derived
+//! `Approval`, `Mergeable` and `Workflow` columns of the MR/PR table.
+//!
+//! The columns are derived, not fetched. [`ApprovalState`],
+//! [`MergeabilityState`], [`WorkflowStatus`] and the display, sort and filter
+//! helpers live here. Cell text uses ALL-CAPS display strings (`CONFLICT`,
+//! `REBASE`, `CLEAN`, `APPROVED`, `AWAITING`) that the column-filter picker
+//! also shows.
+//!
+//! Data sources: GitLab fills both axes with one bulk `glab api graphql` query
+//! over `mergeRequests(iids: [...])`, batched by `api_per_page`. GitHub, in
+//! repository scope, fills them with `gh api graphql` batches of 50 aliased
+//! `pullRequest(number:)` queries, plus the current login from
+//! `gh api user --jq .login`. A failed batch leaves only its own rows unknown.
+//! Either axis may be `None` (unknown), never a guessed value.
+//!
+//! `MergeRequest` carries `approval` and `mergeability` as `Option`s and a
+//! `#[serde(skip)]` derived `workflow`. After any load (live fetch or cache
+//! read), call `crate::fetch::derive_workflow` to recompute `workflow` from
+//! the approval state: cached rows deserialize with it unset, although the
+//! approval state it reads was persisted.
+//!
+//! Rebase gating: [`rebase_gate`] decides whether `R` may rebase
+//! ([`RebaseGate::Allowed`], `ResolveLocally` for conflicts, or `NotNeeded`),
+//! shown as a confirm popup or an error toast. Revoking approval (`A`) is
+//! GitLab-only: `gh pr review` has no revoke path.
+
 use crate::config::Icons;
 use serde::{Deserialize, Serialize};
 

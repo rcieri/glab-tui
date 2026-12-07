@@ -208,6 +208,20 @@ pub fn parse_gh_resolved(config_output: &str) -> Option<GhDefaultRepo> {
     })
 }
 
+/// Reads the first remote whose URL names `project` out of `git config
+/// --get-regexp` output, comparing case-insensitively like the hosts do.
+/// Remote names may themselves contain dots, so the name is whatever sits
+/// between the `remote.` prefix and the `.url` suffix.
+pub fn remote_for_project(config_output: &str, project: &str) -> Option<String> {
+    config_output.lines().find_map(|line| {
+        let (key, url) = line.trim().split_once(' ')?;
+        let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+        parse_project_path(url)
+            .is_some_and(|path| path.eq_ignore_ascii_case(project))
+            .then(|| name.to_string())
+    })
+}
+
 fn gh_resolved() -> Option<GhDefaultRepo> {
     let output = std::process::Command::new("git")
         .args(["config", "--get-regexp", r"^remote\..*\.gh-resolved$"])
@@ -571,7 +585,7 @@ pub fn get_workflow_files(is_github: bool) -> Vec<String> {
 mod tests {
     use super::{
         GhDefaultRepo, detect_backend, parse_gh_resolved, parse_project_path, parse_remote_host,
-        strip_remote_prefix,
+        remote_for_project, strip_remote_prefix,
     };
     use crate::backend::BackendKind;
 
@@ -766,6 +780,18 @@ mod tests {
             parse_gh_resolved("remote.origin.url git@github.com:o/r.git"),
             None
         );
+    }
+
+    #[test]
+    fn remote_of_the_project_is_the_first_whose_url_names_it_in_any_case() {
+        let config = "remote.origin.url git@github.com:me/app.git\n\
+                      remote.up.stream.url https://github.com/Acme/App.git\n\
+                      remote.mirror.url https://github.com/acme/app.git\n";
+        assert_eq!(
+            remote_for_project(config, "acme/app"),
+            Some("up.stream".to_string())
+        );
+        assert_eq!(remote_for_project(config, "other/app"), None);
     }
 
     #[test]

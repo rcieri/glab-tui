@@ -12,6 +12,7 @@ pub mod environments;
 pub mod jobs;
 pub mod releases;
 pub mod runners;
+pub mod todos;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -19,13 +20,13 @@ use std::hash::Hash;
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Row as TableRow, Table, TableState};
 
 use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};
-use crate::ui::helpers::sort_header_label;
+use crate::ui::helpers::{badge_style_for, render_fuzzy_cell, sort_header_label};
 
 /// A row with a natural key that survives refreshes, sorts and filters.
 pub trait Row {
@@ -47,12 +48,45 @@ pub enum SortKey {
 
 /// What a column cell needs from the frame being drawn.
 pub struct CellContext<'a> {
+    pub kind: BackendKind,
     pub theme: &'a Theme,
     pub icons: &'a Icons,
     pub query: &'a str,
     pub is_highlighted: bool,
     /// The style of the whole row: the highlight style on the cursor row.
     pub row_style: Style,
+}
+
+/// `value` as the pill `badge_style_for` gives `label`, or plain text for
+/// a value it has no pill for, on the row's style.
+pub(super) fn badge_cell(
+    label: &str,
+    value: &str,
+    alignment: Alignment,
+    ctx: &CellContext,
+) -> Cell<'static> {
+    let row_bg = ctx.row_style.bg.unwrap_or(Color::Reset);
+    let (fg, bg, is_bold, text) = badge_style_for(
+        label,
+        value,
+        ctx.is_highlighted,
+        row_bg,
+        ctx.theme,
+        ctx.icons,
+    );
+    let mut style = ctx.row_style.fg(fg).bg(bg.unwrap_or(row_bg));
+    if is_bold {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    render_fuzzy_cell(
+        &text.unwrap_or_else(|| value.to_string()),
+        ctx.query,
+        ctx.is_highlighted,
+        false,
+        style,
+        alignment,
+        ctx.theme,
+    )
 }
 
 /// Values a column filter offers and matches for a cell showing `text`; an
@@ -97,37 +131,53 @@ pub trait ColumnDef: Copy + Eq + 'static {
     }
 
     /// The value the column filter and the sort read, and the search unless
-    /// `search_text` says otherwise.
-    fn text(self, row: &Self::Row) -> Cow<'_, str>;
+    /// `search_text` says otherwise, for rows listed from `kind`'s host.
+    fn text(self, row: &Self::Row, kind: BackendKind) -> Cow<'_, str>;
 
     /// The value the search query matches.
-    fn search_text(self, row: &Self::Row) -> Cow<'_, str> {
-        self.text(row)
+    fn search_text(self, row: &Self::Row, kind: BackendKind) -> Cow<'_, str> {
+        self.text(row, kind)
     }
 
     fn cell(self, row: &Self::Row, ctx: &CellContext) -> Cell<'static>;
 
-    fn sort_key(self, row: &Self::Row) -> SortKey {
-        SortKey::Text(self.text(row).into_owned())
+    fn sort_key(self, row: &Self::Row, kind: BackendKind) -> SortKey {
+        SortKey::Text(self.text(row, kind).into_owned())
     }
 
     fn searchable(self) -> bool {
         true
     }
 
-    /// Values the column filter offers and matches; an empty cell offers none.
-    fn filter_values(self, row: &Self::Row) -> Vec<String> {
-        cell_filter_values(self.text(row))
+    /// The text is an age relative to the current time ("5 mins ago"), so
+    /// it changes while the rows stay the same.
+    fn shows_age(self) -> bool {
+        false
     }
 
-    fn matches_filter(self, row: &Self::Row, selected: &HashSet<String>) -> bool {
-        crate::app::column_filter_matches(self.label(), &self.filter_values(row), selected)
+    /// Values the column filter offers and matches; an empty cell offers none.
+    fn filter_values(self, row: &Self::Row, kind: BackendKind) -> Vec<String> {
+        cell_filter_values(self.text(row, kind))
+    }
+
+    fn matches_filter(
+        self,
+        row: &Self::Row,
+        selected: &HashSet<String>,
+        kind: BackendKind,
+    ) -> bool {
+        crate::app::column_filter_matches(self.label(), &self.filter_values(row, kind), selected)
     }
 
     /// Whether the column exclusion `excluded` hides `row`. A column that
     /// overrides `matches_filter` overrides this too.
-    fn matches_exclusion(self, row: &Self::Row, excluded: &HashSet<String>) -> bool {
-        crate::app::column_filter_excludes(self.label(), &self.filter_values(row), excluded)
+    fn matches_exclusion(
+        self,
+        row: &Self::Row,
+        excluded: &HashSet<String>,
+        kind: BackendKind,
+    ) -> bool {
+        crate::app::column_filter_excludes(self.label(), &self.filter_values(row, kind), excluded)
     }
 
     fn from_label(label: &str) -> Option<Self> {
@@ -160,10 +210,12 @@ struct ViewSpec {
     column_filters: HashMap<String, HashSet<String>>,
     column_exclusions: HashMap<String, HashSet<String>>,
     sort: Option<(String, bool)>,
+    /// What `age_texts` returned when the view was built.
+    ages: Vec<String>,
 }
 
 impl ViewSpec {
-    fn from_inputs(inputs: ViewInputs) -> Self {
+    fn from_inputs(inputs: ViewInputs, ages: Vec<String>) -> Self {
         Self {
             kind: inputs.kind,
             query: inputs.query.to_string(),
@@ -172,6 +224,7 @@ impl ViewSpec {
             column_filters: inputs.column_filters.cloned().unwrap_or_default(),
             column_exclusions: inputs.column_exclusions.cloned().unwrap_or_default(),
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
+            ages,
         }
     }
 
@@ -269,12 +322,18 @@ impl<C: ColumnDef> ListTab<C> {
         true
     }
 
-    /// Rebuild the view if the rows or `inputs` changed since the last build.
+    /// Rebuild the view if the rows, `inputs` or an age the view reads
+    /// changed since the last build.
     pub fn refresh(&mut self, inputs: ViewInputs) {
-        if self.spec.as_ref().is_some_and(|spec| spec.matches(inputs)) {
+        let ages = age_texts::<C>(&self.items, inputs);
+        if self
+            .spec
+            .as_ref()
+            .is_some_and(|spec| spec.matches(inputs) && spec.ages == ages)
+        {
             return;
         }
-        let spec = ViewSpec::from_inputs(inputs);
+        let spec = ViewSpec::from_inputs(inputs, ages);
         self.view = build_view::<C>(&self.items, &spec);
         self.spec = Some(spec);
         self.settle_cursor();
@@ -357,7 +416,7 @@ impl<C: ColumnDef> ListTab<C> {
         let values: BTreeSet<String> = self
             .items
             .iter()
-            .flat_map(|row| col.filter_values(row))
+            .flat_map(|row| col.filter_values(row, kind))
             .collect();
         values.into_iter().collect()
     }
@@ -373,6 +432,7 @@ impl<C: ColumnDef> ListTab<C> {
                 Style::default()
             };
             let ctx = CellContext {
+                kind: table.kind,
                 theme: table.theme,
                 icons: table.icons,
                 query: table.query,
@@ -430,6 +490,7 @@ impl<C: ColumnDef> ListTab<C> {
 
 /// Everything a list-tab table needs from the frame being drawn.
 pub struct TableContext<'a, R = ()> {
+    pub kind: BackendKind,
     pub block: Block<'a>,
     pub header_style: Style,
     pub highlight_style: Style,
@@ -437,6 +498,38 @@ pub struct TableContext<'a, R = ()> {
     pub icons: &'a Icons,
     pub query: &'a str,
     pub is_checked: Option<&'a dyn Fn(&R) -> bool>,
+}
+
+/// The text of every `shows_age` column of every row, when a search, a
+/// filter or a sort can read it; empty otherwise.
+fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> {
+    let reads_text = !inputs.query.trim().is_empty()
+        || inputs
+            .column_filters
+            .is_some_and(|filters| filters.values().any(|selected| !selected.is_empty()))
+        || inputs
+            .column_exclusions
+            .is_some_and(|exclusions| exclusions.values().any(|excluded| !excluded.is_empty()))
+        || inputs.sort.is_some();
+    if !reads_text {
+        return Vec::new();
+    }
+    let columns: Vec<C> = C::ALL
+        .iter()
+        .copied()
+        .filter(|col| col.shows_age() && col.is_available_on(inputs.kind))
+        .collect();
+    if columns.is_empty() {
+        return Vec::new();
+    }
+    items
+        .iter()
+        .flat_map(|row| {
+            columns
+                .iter()
+                .map(|col| col.text(row, inputs.kind).into_owned())
+        })
+        .collect()
 }
 
 fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
@@ -471,7 +564,7 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
                 for col in &searchable {
                     if let Some(score) = fuzzy_matcher::FuzzyMatcher::fuzzy_match(
                         matcher,
-                        &col.search_text(row),
+                        &col.search_text(row, spec.kind),
                         query,
                     ) {
                         best = Some(best.map_or(score, |b| b.max(score)));
@@ -484,10 +577,10 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
             let row = &items[*idx];
             filters
                 .iter()
-                .all(|(col, selected)| col.matches_filter(row, selected))
+                .all(|(col, selected)| col.matches_filter(row, selected, spec.kind))
                 && !exclusions
                     .iter()
-                    .any(|(col, excluded)| col.matches_exclusion(row, excluded))
+                    .any(|(col, excluded)| col.matches_exclusion(row, excluded, spec.kind))
         })
         .collect();
     if spec.sort.is_none() && !query.is_empty() {
@@ -501,7 +594,7 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
     if let Some((col, ascending)) = sort {
         let mut keyed: Vec<(SortKey, usize)> = view
             .into_iter()
-            .map(|idx| (col.sort_key(&items[idx]), idx))
+            .map(|idx| (col.sort_key(&items[idx], spec.kind), idx))
             .collect();
         keyed.sort_by(|(a, _), (b, _)| {
             let order = a.cmp(b);
@@ -626,6 +719,57 @@ mod tests {
     use super::releases::ReleaseColumn;
     use super::*;
     use crate::domain::branches::Branch;
+
+    #[test]
+    fn a_changed_age_rebuilds_a_view_that_reads_it() {
+        let mut list: ListTab<BranchColumn> = ListTab::default();
+        let rows: Vec<Branch> = serde_json::from_value(serde_json::json!([
+            {"name": "main", "default": true, "protected": true, "web_url": "",
+             "commit_date": "2020-01-01T00:00:00Z"}
+        ]))
+        .expect("branch fixture");
+        list.set_items(rows);
+        let inputs = ViewInputs {
+            kind: BackendKind::GitLab,
+            query: "main",
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            column_exclusions: None,
+            sort: None,
+        };
+        list.refresh(inputs);
+        assert_eq!(list.view, [0]);
+
+        list.view.clear();
+        list.refresh(inputs);
+        assert!(list.view.is_empty(), "unchanged ages keep the built view");
+
+        list.spec.as_mut().expect("built").ages = vec!["just now".to_string()];
+        list.refresh(inputs);
+        assert_eq!(list.view, [0], "a changed age rebuilds the view");
+    }
+
+    #[test]
+    fn a_view_reading_no_text_records_no_ages() {
+        let mut list: ListTab<BranchColumn> = ListTab::default();
+        let rows: Vec<Branch> = serde_json::from_value(serde_json::json!([
+            {"name": "main", "default": true, "protected": true, "web_url": "",
+             "commit_date": "2020-01-01T00:00:00Z"}
+        ]))
+        .expect("branch fixture");
+        list.set_items(rows);
+        list.refresh(ViewInputs {
+            kind: BackendKind::GitLab,
+            query: "",
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            column_exclusions: None,
+            sort: None,
+        });
+        assert!(list.spec.as_ref().expect("built").ages.is_empty());
+    }
 
     fn releases(json: serde_json::Value) -> ListTab<ReleaseColumn> {
         let mut list = ListTab::default();
@@ -808,7 +952,7 @@ mod tests {
             Constraint::Fill(1)
         }
 
-        fn text(self, row: &Numbered) -> Cow<'_, str> {
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
             TEXT_CALLS.with(|calls| calls.set(calls.get() + 1));
             Cow::Owned(row.0.to_string())
         }
@@ -873,7 +1017,7 @@ mod tests {
             Constraint::Fill(1)
         }
 
-        fn text(self, row: &Numbered) -> Cow<'_, str> {
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
             let prefix = match self {
                 Self::Both => "both",
                 Self::GitLabOnly => "lab",
@@ -883,7 +1027,7 @@ mod tests {
         }
 
         fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
-            Cell::from(self.text(row).into_owned()).style(ctx.row_style)
+            Cell::from(self.text(row, ctx.kind).into_owned()).style(ctx.row_style)
         }
     }
 

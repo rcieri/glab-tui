@@ -171,8 +171,10 @@ pub(crate) async fn diff_commits(
         DiffRange::Between => vec![commits.base, commits.head],
     };
     // Pinned flags keep user diff config (colour, external drivers, textconv,
-    // submodule format, prefixes, octal-quoted paths) out of the text the diff
-    // view parses.
+    // submodule format, prefixes, octal-quoted paths, context width) out of
+    // the text the diff view parses. The context is the hosts' (git's default
+    // of 3 lines, no inter-hunk context), so a line this diff shows is one
+    // GitLab and GitHub accept a comment on.
     let mut args = vec![
         "-c",
         "core.quotePath=false",
@@ -180,6 +182,8 @@ pub(crate) async fn diff_commits(
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
+        "--unified=3",
+        "--inter-hunk-context=0",
         "--ignore-submodules=none",
         "--submodule=short",
         "--src-prefix=a/",
@@ -910,6 +914,52 @@ mod tests {
             "{diff}"
         );
         assert!(!diff.contains("-base"), "{diff}");
+    }
+
+    #[tokio::test]
+    async fn diff_context_matches_the_hosts_whatever_the_clone_config() {
+        let root = tempfile::tempdir().unwrap();
+        let clone = root.path();
+        git(clone, &["init", "-q", "-b", "main"]);
+        let lines = |edited: &[usize]| -> String {
+            (1..=20)
+                .map(|n| {
+                    if edited.contains(&n) {
+                        format!("{n} edited\n")
+                    } else {
+                        format!("{n}\n")
+                    }
+                })
+                .collect()
+        };
+        std::fs::write(clone.join("lines.txt"), lines(&[])).unwrap();
+        git(clone, &["add", "."]);
+        git(clone, &["commit", "-q", "-m", "base"]);
+        let base = git(clone, &["rev-parse", "HEAD"]).trim().to_string();
+        std::fs::write(clone.join("lines.txt"), lines(&[5, 13])).unwrap();
+        git(clone, &["commit", "-q", "-am", "head"]);
+        let head = git(clone, &["rev-parse", "HEAD"]).trim().to_string();
+        git(clone, &["config", "diff.context", "10"]);
+        git(clone, &["config", "diff.interHunkContext", "10"]);
+
+        let diff = diff_commits(
+            None,
+            clone.to_str().unwrap(),
+            &CommitDiff {
+                base: &base,
+                head: &head,
+                range: DiffRange::Between,
+                head_ref: "pull/7/head",
+                subject: "PR #7",
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+        .unwrap();
+
+        let hunk_headers: Vec<&str> = diff.lines().filter(|line| line.starts_with("@@")).collect();
+        assert_eq!(hunk_headers, ["@@ -2,7 +2,7 @@", "@@ -10,7 +10,7 @@"]);
     }
 
     #[tokio::test]

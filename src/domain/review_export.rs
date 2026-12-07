@@ -40,7 +40,7 @@ pub fn review_markdown(
     if !open_threads.is_empty() {
         blocks.push(format!("## Open threads ({})", open_threads.len()));
         for thread in open_threads {
-            blocks.push(format!("### {}", thread_heading(&thread.anchor)));
+            blocks.push(format!("### {}", thread_heading(thread)));
             for note in &thread.notes {
                 blocks.push(quoted_note(&note.author.username, &note.body));
             }
@@ -77,18 +77,28 @@ fn draft_heading(draft: &DraftComment) -> String {
     format!("{}{suffix}", inline_code(&anchor))
 }
 
-fn thread_heading(anchor: &ThreadAnchor) -> String {
-    let (file_path, line, suffix) = match anchor {
+fn thread_heading(thread: &ReviewThread) -> String {
+    let (file_path, line, outdated_suffix) = match &thread.anchor {
         ThreadAnchor::General => return GENERAL_HEADING.to_string(),
         ThreadAnchor::InDiff { file_path, line } => (file_path, line, ""),
         ThreadAnchor::Outdated { file_path, line } => (file_path, line, OUTDATED_SUFFIX),
+    };
+    let on_old_side_only = thread
+        .root()
+        .position
+        .as_ref()
+        .is_some_and(|position| position.new_line.is_none() && position.old_line.is_some());
+    let side_suffix = if on_old_side_only {
+        OLD_SIDE_SUFFIX
+    } else {
+        ""
     };
     let file_path = sanitize_untrusted(file_path);
     let location = match line {
         Some(line) => format!("{file_path}:{line}"),
         None => file_path.into_owned(),
     };
-    format!("{}{suffix}", inline_code(&location))
+    format!("{}{side_suffix}{outdated_suffix}", inline_code(&location))
 }
 
 fn quoted_note(author: &str, body: &str) -> String {
@@ -295,6 +305,59 @@ mod tests {
              ### General\n\
              \n\
              > **@reviewer**: Overall remark."
+        );
+    }
+
+    #[test]
+    fn old_side_threads_are_marked_in_the_heading() {
+        let old_side = |line| NotePosition {
+            new_line: None,
+            old_line: Some(line),
+            ..position("src/lib.rs", line)
+        };
+        let notes = [
+            note(
+                1,
+                "old",
+                "reviewer",
+                "Why drop this?",
+                Some(old_side(2)),
+                Some(false),
+            ),
+            note(
+                2,
+                "new",
+                "reviewer",
+                "And this?",
+                Some(position("src/lib.rs", 2)),
+                Some(false),
+            ),
+            note(
+                3,
+                "gone",
+                "reviewer",
+                "Stale.",
+                Some(old_side(90)),
+                Some(false),
+            ),
+        ];
+        let threads = group_threads(&notes, |position| {
+            position.new_line.or(position.old_line) != Some(90)
+        });
+
+        let markdown = review_markdown("!12", &[], &threads);
+
+        let headings: Vec<&str> = markdown
+            .lines()
+            .filter(|line| line.starts_with("### "))
+            .collect();
+        assert_eq!(
+            headings,
+            [
+                "### `src/lib.rs:2` (old)",
+                "### `src/lib.rs:2`",
+                "### `src/lib.rs:90` (old) (outdated)"
+            ]
         );
     }
 

@@ -312,7 +312,7 @@ if [[ "$*" == *"api"* ]]; then
             fi
         fi
     elif [[ "$*" == *"/issues/comments/"* ]]; then
-        echo '{"body": "Comment from **octocat** on item one", "user": {"login": "octocat"}}'
+        echo '{"id": 901, "node_id": "IC_todo_comment", "created_at": "2026-07-06T09:00:00Z", "body": "Comment from **octocat** on item one", "user": {"login": "octocat"}}'
     elif [[ "$*" == *"/issues/"*"/comments"* ]]; then
         if [[ " $* " == *" -X POST "* ]]; then
             echo '{"id": 1}'

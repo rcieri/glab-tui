@@ -1414,7 +1414,6 @@ pub struct CustomKeybindingConfig {
 pub struct PaneConfig {
     pub columns: Option<Vec<String>>,
     pub column_filters: HashMap<String, Vec<String>>,
-    /// The values each column hides.
     pub column_exclusions: HashMap<String, Vec<String>>,
     pub group_by_column: Option<String>,
     pub group_ascending: bool,

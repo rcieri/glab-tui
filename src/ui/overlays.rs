@@ -2060,8 +2060,6 @@ command = "true"
         }
     }
 
-    /// A column row counts the values its filter keeps and, with a minus,
-    /// the ones it hides.
     #[test]
     fn a_configure_column_row_counts_included_and_excluded_values() {
         let mut app = App::default();

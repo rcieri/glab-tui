@@ -1198,20 +1198,13 @@ fn is_missing_newline_note(line: &DiffLine) -> bool {
 /// the hunk's raw lines. The `@@` line is left out of the digest: its line
 /// numbers move whenever an earlier hunk of the file grows or shrinks, which
 /// leaves the hunk itself as reviewed. Identical hunks of one file are told
-/// apart by their occurrence.
+/// apart by their occurrence and by how many there are, so once one of them
+/// changes the others' keys change too and no mark moves to a hunk the user
+/// never marked.
 fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String), String> {
-    let mut keys = HashMap::new();
-    let mut occurrences: HashMap<(String, String), usize> = HashMap::new();
-    let mut finish = |header: &DiffLine, fingerprint: Fingerprint| {
-        let digest = fingerprint.finish();
-        let occurrence = occurrences
-            .entry((header.file_path.clone(), digest.clone()))
-            .or_default();
-        *occurrence += 1;
-        keys.insert(
-            (header.file_path.clone(), header.content.clone()),
-            format!("{digest}-{occurrence}"),
-        );
+    let mut digests: Vec<(&DiffLine, String)> = Vec::new();
+    let mut finish = |header, fingerprint: Fingerprint| {
+        digests.push((header, fingerprint.finish()));
     };
     let mut open: Option<(&DiffLine, Fingerprint)> = None;
     for (line, raw) in lines.iter().zip(raw_lines) {
@@ -1237,7 +1230,25 @@ fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String)
     if let Some((header, fingerprint)) = open {
         finish(header, fingerprint);
     }
-    keys
+    let mut group_sizes: HashMap<(&str, &str), usize> = HashMap::new();
+    for (header, digest) in &digests {
+        *group_sizes
+            .entry((header.file_path.as_str(), digest.as_str()))
+            .or_default() += 1;
+    }
+    let mut occurrences: HashMap<(&str, &str), usize> = HashMap::new();
+    digests
+        .iter()
+        .map(|(header, digest)| {
+            let group = (header.file_path.as_str(), digest.as_str());
+            let occurrence = occurrences.entry(group).or_default();
+            *occurrence += 1;
+            (
+                (header.file_path.clone(), header.content.clone()),
+                format!("{digest}-{occurrence}of{}", group_sizes[&group]),
+            )
+        })
+        .collect()
 }
 
 /// The row standing in for the hunks of a folded file.
@@ -18543,6 +18554,23 @@ index 123456..789012 100644
         view.toggle_hunk_reviewed();
 
         assert_eq!(reviewed_hunk_headers(&view), ["@@ -20,1 +20,1 @@"]);
+    }
+
+    #[test]
+    fn editing_a_marked_twin_leaves_the_other_twin_unmarked() {
+        let twin = "@@ -1,1 +1,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let mut reviewed = lib_diff(twin, other_twin);
+        put_cursor_on(&mut reviewed, "+y");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let edited_twin = "@@ -1,1 +1,1 @@\n-x\n+z\n";
+        let other_twin_shifted = "@@ -20,1 +21,1 @@\n-x\n+y\n";
+        let mut pushed = lib_diff(edited_twin, other_twin_shifted);
+        pushed.restore_hunk_marks(&saved);
+
+        assert!(reviewed_hunk_headers(&pushed).is_empty());
     }
 
     fn lockfile_diff() -> DiffView {

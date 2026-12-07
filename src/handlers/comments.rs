@@ -63,7 +63,6 @@ fn open(app: &mut App, target: CommentTarget, tx: &UnboundedSender<Event>, fx: &
     app.open_comments_panel(CommentsPanel::new(target));
 }
 
-/// Reads the notes of `target` in the background.
 pub fn spawn_fetch(
     fx: &mut Effects,
     client: GitlabClient,
@@ -78,7 +77,6 @@ pub fn spawn_fetch(
     });
 }
 
-/// Reads the open panel's notes again, if a panel is open.
 pub fn refetch_open_panel(app: &App, fx: &mut Effects, tx: &UnboundedSender<Event>) {
     let (Some(panel), Some(client)) = (app.comments_panel(), app.gitlab_client.clone()) else {
         return;

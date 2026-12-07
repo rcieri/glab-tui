@@ -1039,6 +1039,25 @@ mod tests {
     }
 
     #[test]
+    fn a_type_picked_with_space_wins_over_the_highlighted_one() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.config.review.comment_types = vec!["nit".to_string(), "question".to_string()];
+        app.in_review_mode = true;
+        diff_with_cursor_on(&mut app, "+new");
+
+        send(&mut app, KeyCode::Char('c'));
+        send(&mut app, KeyCode::Char(' '));
+        send(&mut app, KeyCode::Down);
+        send(&mut app, KeyCode::Enter);
+
+        assert_eq!(
+            app.text_input().map(|input| input.title.as_str()),
+            Some(" Add [nit] Comment to b ")
+        );
+    }
+
+    #[test]
     fn without_comment_types_the_comment_box_opens_at_once() {
         let mut app = App::default();
         diff_with_cursor_on(&mut app, "+new");

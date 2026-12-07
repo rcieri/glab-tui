@@ -60,7 +60,7 @@ pub fn draft_comments_phrase(count: usize) -> String {
 }
 
 /// The head commit the viewer last submitted a review on, and the MR/PR's current head commit.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ReviewedRange {
     pub reviewed_sha: String,
     pub head_sha: String,

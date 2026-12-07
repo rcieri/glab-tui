@@ -725,12 +725,16 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     ));
                 }
             } else {
-                let (file_marks, hunk_marks) = match app.diff_view() {
-                    Some(open) if !reopened => (open.review_marks(), open.hunk_marks()),
-                    _ => Default::default(),
+                let marks = match app.diff_view() {
+                    Some(open) if !reopened => crate::app::SinceReviewMarks {
+                        files: open.review_marks(),
+                        hunks: open.hunk_marks(),
+                    },
+                    _ => app.since_review_marks_for(&diff_view),
                 };
-                diff_view.restore_review_state(&file_marks, None, app.hide_reviewed_files);
-                diff_view.restore_hunk_marks(&hunk_marks);
+                diff_view.restore_review_state(&marks.files, None, app.hide_reviewed_files);
+                diff_view.restore_hunk_marks(&marks.hunks);
+                app.store_since_review_marks(&diff_view);
                 if reopened && let Some(range) = &diff_view.since_review {
                     app.show_notice(format!(
                         "Showing the changes since your last review ({}). Review marks made \

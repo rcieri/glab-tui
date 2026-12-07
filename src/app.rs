@@ -17,7 +17,8 @@
 //!   and `contains_draft_anchor`), since the host refuses any other.
 //! - Review marks made on such a diff describe the range, not the MR/PR's
 //!   files, so `DiffView::persists_review_marks` is false and none is saved or
-//!   synced.
+//!   synced. `App::since_review_marks` keeps them for the session, by project,
+//!   MR/PR and range, so reopening the same range brings them back.
 //! - `DiffView::reviewed_hunks` (`H`) holds the keys `hunk_keys` gives: a
 //!   digest of the hunk's lines without its `@@` line, plus its old-side start
 //!   when the file has identical hunks. `App::store_hunk_marks` saves them in
@@ -1697,6 +1698,14 @@ impl DiffLayout {
             Self::Unified => false,
         }
     }
+}
+
+/// The marks of one since-review range: reviewed files (path → fingerprint)
+/// and reviewed hunks (path → hunk keys), as `DiffView` hands them out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SinceReviewMarks {
+    pub files: HashMap<String, String>,
+    pub hunks: HashMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -5143,6 +5152,10 @@ pub struct App {
     /// and MR/PR iid, overriding `review.collapsed_files` when the diff is
     /// opened again.
     pub diff_fold_overrides: HashMap<(String, u64), HashMap<String, bool>>,
+    /// File and hunk marks made on since-review diffs this session, by
+    /// project path, MR/PR iid and range. Never saved or synced.
+    pub since_review_marks:
+        HashMap<(String, u64, crate::domain::review::ReviewedRange), SinceReviewMarks>,
     /// Session-wide diff layout, `Auto` until a layout key pins one.
     pub diff_layout: DiffLayout,
     /// GitHub "Viewed" sync of each pull request opened this session, by
@@ -5332,6 +5345,7 @@ impl App {
             in_review_mode: false,
             hide_reviewed_files: false,
             diff_fold_overrides: HashMap::new(),
+            since_review_marks: HashMap::new(),
             diff_layout: DiffLayout::Auto,
             viewed_syncs: HashMap::new(),
             viewed_settles: SettleCount::default(),
@@ -8084,6 +8098,39 @@ impl App {
             .get(&(diff_view.project_path.clone(), diff_view.mr_iid))
             .unwrap_or(&empty);
         diff_view.fold_matching(&self.config.review.collapsed_files, overrides);
+    }
+
+    /// The session's marks for the range of a since-review diff.
+    pub fn since_review_marks_for(&self, diff_view: &DiffView) -> SinceReviewMarks {
+        diff_view
+            .since_review
+            .clone()
+            .and_then(|range| {
+                self.since_review_marks.get(&(
+                    diff_view.project_path.clone(),
+                    diff_view.mr_iid,
+                    range,
+                ))
+            })
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Keeps the marks of a since-review diff for the session, under its range.
+    pub fn store_since_review_marks(&mut self, diff_view: &DiffView) {
+        let Some(range) = diff_view.since_review.clone() else {
+            return;
+        };
+        let key = (diff_view.project_path.clone(), diff_view.mr_iid, range);
+        let marks = SinceReviewMarks {
+            files: diff_view.review_marks(),
+            hunks: diff_view.hunk_marks(),
+        };
+        if marks.files.is_empty() && marks.hunks.is_empty() {
+            self.since_review_marks.remove(&key);
+        } else {
+            self.since_review_marks.insert(key, marks);
+        }
     }
 
     /// Writes the reviewed-file marks of an MR/PR into the project cache and

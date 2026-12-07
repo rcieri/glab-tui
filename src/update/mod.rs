@@ -589,6 +589,46 @@ mod tests {
     }
 
     #[test]
+    fn since_review_marks_come_back_when_the_same_range_is_reopened() {
+        let mut app = App::default();
+        let since_review_fetched = || {
+            let mut diff_view = readme_diff();
+            diff_view.since_review = Some(crate::domain::review::ReviewedRange {
+                reviewed_sha: "a".repeat(40),
+                head_sha: "b".repeat(40),
+            });
+            Event::DiffFetched {
+                diff_view: Box::new(diff_view),
+                comments: Ok(vec![]),
+                viewed_files: None,
+                fetched_at: crate::domain::viewed_files::SettleCount::default(),
+            }
+        };
+        update(&mut app, since_review_fetched());
+        update(&mut app, press(KeyCode::Char('m'), KeyModifiers::NONE));
+        let diff_view = app.diff_view_mut().expect("diff opens");
+        diff_view.focus_on_files = false;
+        diff_view.cursor_idx = diff_view
+            .lines
+            .iter()
+            .position(|line| line.content == "+new")
+            .expect("added line");
+        update(&mut app, press(KeyCode::Char('H'), KeyModifiers::SHIFT));
+        app.close_diff_view();
+
+        update(&mut app, since_review_fetched());
+
+        let diff_view = app.diff_view().expect("diff reopens");
+        assert_eq!(
+            diff_view.reviewed_files,
+            std::collections::HashSet::from(["README.md".to_string()])
+        );
+        assert_eq!(diff_view.hunk_marks().len(), 1);
+        assert!(app.project_cache.prefs.review_marks.is_empty());
+        assert!(app.project_cache.prefs.hunk_marks.is_empty());
+    }
+
+    #[test]
     fn diff_fetched_updates_diff_in_place_without_lifting_it_above_review_threads() {
         let mut app = with_open_diff(app_with_client());
         let overview = crate::app::ReviewThreadsOverview::new(&[], app.diff_view().unwrap());

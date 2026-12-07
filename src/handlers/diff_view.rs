@@ -358,6 +358,8 @@ pub fn handle_key(
                         diff_view.mr_iid,
                         diff_view.review_marks(),
                     );
+                } else {
+                    app.store_since_review_marks(&diff_view);
                 }
                 if let Some(pull_request_id) = diff_view.pull_request_id.clone()
                     && app.queue_viewed_sync(&pull_request_id, &paths, marked)
@@ -896,6 +898,8 @@ fn toggle_hunk_reviewed(app: &mut App, diff_view: &mut app::DiffView) {
             diff_view.mr_iid,
             diff_view.hunk_marks(),
         );
+    } else {
+        app.store_since_review_marks(diff_view);
     }
     let verb = if toggle.is_reviewed {
         "Reviewed"

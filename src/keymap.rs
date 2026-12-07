@@ -350,7 +350,7 @@ registry! {
     CacheSelectCache => ActionSpec::new(CACHE, "select_cache", &["Space"], "Toggle cache selection").only(Support::GitHub);
     CacheSelectionToggle => ActionSpec::new(CACHE, "selection_toggle", &["v"], "Toggle select mode (paint selection while navigating)").only(Support::GitHub);
     CacheSelectAll => ActionSpec::new(CACHE, "select_all", &["Ctrl+a"], "Select all filtered caches (in select mode)").only(Support::GitHub);
-    CacheSelectUnused => ActionSpec::new(CACHE, "select_unused", &["D"], "Select the caches unused for more than 7 days").only(Support::GitHub);
+    CacheSelectUnused => ActionSpec::new(CACHE, "select_unused", &["D"], "Select the caches in view unused for more than 7 days").only(Support::GitHub);
     CacheDeleteCaches => ActionSpec::new(CACHE, "delete_caches", &["d"], "Delete the selected caches, or the highlighted one").destructive().only(Support::GitHub);
     CacheCycleSort => ActionSpec::new(CACHE, "cycle_sort", &["s"], "Cycle the sort: Size, Used, Key").only(Support::GitHub);
     CacheClearRunnerCaches => ActionSpec::new(CACHE, "clear_runner_caches", &["C"], "Clear every runner cache of the project").destructive().only(Support::GitLab);

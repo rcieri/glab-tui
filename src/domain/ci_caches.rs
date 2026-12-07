@@ -166,9 +166,13 @@ pub struct CacheListing {
 
 /// The ids of the caches idle for more than `threshold`. A cache with no
 /// readable last-use time is never preselected.
-pub fn unused_cache_ids(caches: &[CiCache], now: DateTime<Utc>, threshold: Duration) -> Vec<u64> {
+pub fn unused_cache_ids<'a>(
+    caches: impl IntoIterator<Item = &'a CiCache>,
+    now: DateTime<Utc>,
+    threshold: Duration,
+) -> Vec<u64> {
     caches
-        .iter()
+        .into_iter()
         .filter(|cache| cache.idle_for(now).is_some_and(|idle| idle > threshold))
         .map(|cache| cache.id)
         .collect()

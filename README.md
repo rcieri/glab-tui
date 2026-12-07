@@ -949,7 +949,7 @@ Select items with `Space`, or with `v` and the cursor (yazi-style), then press `
 
 Lists the repository's GitHub Actions caches with the usage header `Actions caches 38 · 8.4 GB of 10 GB ████████░░ 84%`: the bar turns yellow above 80% of the limit and red above 95%. The limit is the repository's cache storage limit when your token may read it (`admin:repository`), else GitHub's default 10 GB. The table is sorted by size, biggest first, and `s` steps through Size, Used (longest idle first) and Key. A repository with more caches than `page_size` lists its largest ones. A `Used` age of five days or more is yellow, since GitHub evicts a cache a week after its last use. Rows select with `Space` (or `v` to paint a range, `Ctrl+a` for all), and the status row totals the selection. There is no preview pane, so the table takes the width. The tab is repository scope only.
 
-`d` asks before deleting the selected caches, or the highlighted one when nothing is selected, listing them with their sizes and what the delete frees. The confirmation starts on Cancel. `D` selects every cache unused for more than 7 days, replacing the selection. The caches are deleted one by one with `gh cache delete <id>`.
+`d` asks before deleting the selected caches, or the highlighted one when nothing is selected, listing them with their sizes and what the delete frees. The confirmation starts on Cancel. `D` selects every cache in view (after the search and column filters) unused for more than 7 days, replacing the selection. The caches are deleted one by one with `gh cache delete <id>`.
 
 GitLab has no API to list or delete a single cache, so the tab shows one action instead of a table: `C` asks before clearing every runner cache of the project (the `runnerCacheClear` GraphQL mutation, the same as the CI/CD settings button).
 
@@ -960,7 +960,7 @@ GitLab has no API to list or delete a single cache, so the tab shows one action 
 | `Space` | Select / unselect the highlighted cache (GitHub) | `select_cache` |
 | `v` | Toggle select mode: moving paints the selection (GitHub) | `selection_toggle` |
 | `Ctrl+a` | Select every cache in view (GitHub) | `select_all` |
-| `D` | Select the caches unused for more than 7 days (GitHub) | `select_unused` |
+| `D` | Select the caches in view unused for more than 7 days (GitHub) | `select_unused` |
 | `d` | Delete the selected caches, or the highlighted one, with confirmation (GitHub) | `delete_caches` |
 | `s` | Cycle the sort: Size, Used, Key (GitHub) | `cycle_sort` |
 | `C` | Clear every runner cache of the project, with confirmation (GitLab) | `clear_runner_caches` |

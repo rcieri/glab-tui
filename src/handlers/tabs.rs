@@ -478,7 +478,7 @@ fn handle_cache_key(app: &mut App, key_event: &KeyPress) -> bool {
         let count = app.select_unused_caches();
         let days = crate::domain::ci_caches::UNUSED_DAYS;
         app.show_notice(match count {
-            0 => format!("No cache has been unused for more than {days} days"),
+            0 => format!("No cache in view has been unused for more than {days} days"),
             1 => format!("Selected 1 cache unused for more than {days} days"),
             _ => format!("Selected {count} caches unused for more than {days} days"),
         });

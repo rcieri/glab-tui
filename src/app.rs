@@ -5995,12 +5995,13 @@ impl App {
         self.update_filter_selection();
     }
 
-    /// Selects the caches idle for more than `UNUSED_DAYS`, replacing the
-    /// selection. Returns how many that is.
+    /// Selects the caches in view idle for more than `UNUSED_DAYS`, replacing
+    /// the selection, so a search or filter keeps hidden caches out of a
+    /// delete. Returns how many that is.
     pub fn select_unused_caches(&mut self) -> usize {
         let threshold = chrono::Duration::days(crate::domain::ci_caches::UNUSED_DAYS);
         self.selected_caches = crate::domain::ci_caches::unused_cache_ids(
-            self.ci_caches.items(),
+            self.ci_caches.view_rows(),
             chrono::Utc::now(),
             threshold,
         )
@@ -11789,6 +11790,27 @@ mod tests {
         assert_eq!(added, 1);
         assert_eq!(app.selected_jobs.len(), 1);
         assert!(app.selected_jobs.contains(&99));
+    }
+
+    #[test]
+    fn select_unused_caches_leaves_out_the_caches_the_search_hides() {
+        let mut app = App::default();
+        let caches: Vec<crate::domain::ci_caches::CiCache> = serde_json::from_str(
+            r#"[
+                {"id":105,"key":"pip-old","ref":"refs/heads/old","sizeInBytes":1,
+                 "createdAt":"2020-01-01T00:00:00Z","lastAccessedAt":"2020-01-02T00:00:00Z"},
+                {"id":106,"key":"gradle-old","ref":"refs/heads/old","sizeInBytes":1,
+                 "createdAt":"2020-01-01T00:00:00Z","lastAccessedAt":"2020-01-02T00:00:00Z"}
+            ]"#,
+        )
+        .expect("a literal cache list");
+        app.ci_caches.set_items(caches);
+        app.active_tab = Tab::Cache;
+        app.search_query = "pip".to_string();
+        app.update_filter_selection();
+
+        assert_eq!(app.select_unused_caches(), 1);
+        assert_eq!(app.selected_caches, HashSet::from([105]));
     }
 
     #[test]

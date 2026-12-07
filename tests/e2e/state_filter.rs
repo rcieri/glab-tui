@@ -17,8 +17,8 @@ fn state_filter_config(pane: &str, states: &[&str]) -> String {
 }
 
 /// The `--state` value of every logged `gh <subcommand>` call, in call order.
-/// The searches that find locked conversations ask for every state and are
-/// left out.
+/// The `--search is:locked` lookups repeat each list's `--state` and are
+/// left out, so every list fetch counts once.
 fn state_flags(session: &TestSession, subcommand: &str) -> Vec<String> {
     let prefix = format!("gh {subcommand} ");
     session

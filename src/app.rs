@@ -19,8 +19,8 @@
 //!   files, so `DiffView::persists_review_marks` is false and none is saved or
 //!   synced.
 //! - `DiffView::reviewed_hunks` (`H`) holds the keys `hunk_keys` gives: a
-//!   digest of the hunk's lines without its `@@` line, plus its rank and count
-//!   among identical hunks of the file. `App::store_hunk_marks` saves them in
+//!   digest of the hunk's lines without its `@@` line, plus its old-side start
+//!   when the file has identical hunks. `App::store_hunk_marks` saves them in
 //!   `CachePrefs::hunk_marks`, `DiffView::restore_hunk_marks` reads them back.
 //! - `DiffView::folded_files` (`F`) lists the files whose hunks `fold_lines`
 //!   replaces with one placeholder row. `App::apply_diff_folds` sets them on
@@ -1232,10 +1232,11 @@ fn is_missing_newline_note(line: &DiffLine) -> bool {
 /// Keys each hunk header, by its file path and header text, with a digest of
 /// the hunk's raw lines. The `@@` line is left out of the digest: its line
 /// numbers move whenever an earlier hunk of the file grows or shrinks, which
-/// leaves the hunk itself as reviewed. Identical hunks of one file are told
-/// apart by their occurrence and by how many there are, so once one of them
-/// changes the others' keys change too and no mark moves to a hunk the user
-/// never marked.
+/// leaves the hunk itself as reviewed. Identical hunks of one file also carry
+/// their old-side start, which no two hunks of a file share, so a mark never
+/// moves to a twin the user did not mark, even when a push replaces one twin
+/// with another. A hunk that gains or loses a twin changes key and drops its
+/// mark.
 fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String), String> {
     let mut digests: Vec<(&DiffLine, String)> = Vec::new();
     let mut finish = |header, fingerprint: Fingerprint| {
@@ -1271,17 +1272,16 @@ fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String)
             .entry((header.file_path.as_str(), digest.as_str()))
             .or_default() += 1;
     }
-    let mut occurrences: HashMap<(&str, &str), usize> = HashMap::new();
     digests
         .iter()
         .map(|(header, digest)| {
-            let group = (header.file_path.as_str(), digest.as_str());
-            let occurrence = occurrences.entry(group).or_default();
-            *occurrence += 1;
-            (
-                (header.file_path.clone(), header.content.clone()),
-                format!("{digest}-{occurrence}of{}", group_sizes[&group]),
-            )
+            let key = if group_sizes[&(header.file_path.as_str(), digest.as_str())] == 1 {
+                digest.clone()
+            } else {
+                let old_start = parse_hunk_header(&header.content).map_or(0, |r| r.old_start);
+                format!("{digest}@{old_start}")
+            };
+            ((header.file_path.clone(), header.content.clone()), key)
         })
         .collect()
 }
@@ -18559,6 +18559,23 @@ index 123456..789012 100644
         let edited_twin = "@@ -1,1 +1,1 @@\n-x\n+z\n";
         let other_twin_shifted = "@@ -20,1 +21,1 @@\n-x\n+y\n";
         let mut pushed = lib_diff(edited_twin, other_twin_shifted);
+        pushed.restore_hunk_marks(&saved);
+
+        assert!(reviewed_hunk_headers(&pushed).is_empty());
+    }
+
+    #[test]
+    fn replacing_a_marked_twin_does_not_move_its_mark_to_another_twin() {
+        let twin = "@@ -1,1 +1,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let mut reviewed = lib_diff(twin, other_twin);
+        put_cursor_on(&mut reviewed, "+y");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let edited_twin = "@@ -1,1 +1,1 @@\n-x\n+z\n";
+        let added_twin = "@@ -30,1 +30,1 @@\n-x\n+y\n";
+        let mut pushed = lib_diff(edited_twin, &format!("{other_twin}{added_twin}"));
         pushed.restore_hunk_marks(&saved);
 
         assert!(reviewed_hunk_headers(&pushed).is_empty());

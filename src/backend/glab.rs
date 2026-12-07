@@ -2251,7 +2251,8 @@ const MR_VERSIONS_PER_PAGE: usize = 100;
 /// GitLab has no review object, so the viewer's latest note or approval stands
 /// for one: the reviewed commit is the head the MR had when it was written.
 /// `versions` are the newest `MR_VERSIONS_PER_PAGE` versions, so a review
-/// older than all of them is an error rather than "never reviewed".
+/// older than all of them, or a version list without one readable date, is an
+/// error rather than "never reviewed".
 fn viewer_reviewed_range(
     viewer: &str,
     notes: &[DiscussionNote],
@@ -2274,7 +2275,9 @@ fn viewer_reviewed_range(
         .filter_map(|version| Some((parse_rfc3339(&version.created_at)?, version)))
         .collect();
     let Some((_, newest)) = dated.iter().max_by_key(|(created_at, _)| *created_at) else {
-        return Ok(None);
+        anyhow::bail!(
+            "the MR has no version with a readable date to compare your last note or approval against"
+        );
     };
     let Some((_, reviewed)) = dated
         .iter()
@@ -5200,6 +5203,22 @@ mod tests {
             error.to_string(),
             "your last note or approval predates the 100 newest versions of the MR, the most glab-tui reads"
         );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_no_version_has_a_readable_date() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        for versions in [
+            "[]",
+            r#"[{"head_commit_sha": "aaaa", "created_at": "not a date"}]"#,
+        ] {
+            let error =
+                viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "the MR has no version with a readable date to compare your last note or approval against"
+            );
+        }
     }
 
     #[test]

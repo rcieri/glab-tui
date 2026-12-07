@@ -7647,6 +7647,7 @@ impl App {
             self.show_error(format!("No filter preset named \"{name}\""));
             return;
         };
+        let job = self.selected_job().map(|job| job.id);
         self.search_query = preset.search;
         self.column_filters.remove(&tab);
         for (column, values) in preset.column_filters {
@@ -7657,6 +7658,7 @@ impl App {
         self.group_by_column.insert(tab, preset.group_by_column);
         self.group_ascending.insert(tab, preset.group_ascending);
         self.update_filter_selection();
+        self.close_job_trace_if_highlight_moved(job);
         self.show_notice(format!("Showing filter preset \"{name}\""));
     }
 

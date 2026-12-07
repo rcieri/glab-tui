@@ -1043,6 +1043,26 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_preset_that_hides_the_selected_job_closes_its_log() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.config.filter_presets.upsert(
+            Tab::Jobs,
+            crate::config::filter_presets::FilterPreset {
+                name: "first".to_string(),
+                search: "job-70".to_string(),
+                ..Default::default()
+            },
+        );
+
+        app.switch_to_filter_preset(Tab::Jobs, "first");
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
     fn a_retried_job_stays_selected_under_its_new_id_and_its_old_log_closes() {
         let mut app = jobs_tab_showing_pipeline_7();
         let mut retry = job(72);

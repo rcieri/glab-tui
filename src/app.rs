@@ -10104,7 +10104,10 @@ impl App {
                         <ProjectItemColumn as crate::ui::list_tab::ColumnDef>::from_label(label)
                             .is_none_or(|column| {
                                 crate::ui::list_tab::ColumnDef::matches_filter(
-                                    column, item, selected,
+                                    column,
+                                    item,
+                                    selected,
+                                    self.kind(),
                                 )
                             })
                     })

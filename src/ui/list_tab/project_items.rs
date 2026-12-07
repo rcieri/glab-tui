@@ -5,6 +5,7 @@ use ratatui::style::Style;
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey};
+use crate::backend::BackendKind;
 use crate::domain::projects::ProjectItem;
 use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::sanitize_untrusted;
@@ -80,7 +81,7 @@ impl ColumnDef for ProjectItemColumn {
         }
     }
 
-    fn text(self, row: &ProjectItem) -> Cow<'_, str> {
+    fn text(self, row: &ProjectItem, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Id => Cow::Owned(row.reference()),
             Self::Type => Cow::Borrowed(row.kind.label()),
@@ -104,7 +105,7 @@ impl ColumnDef for ProjectItemColumn {
             Self::Assignees => Style::default().fg(theme.green),
         };
         render_fuzzy_cell(
-            &sanitize_untrusted(&self.text(row)),
+            &sanitize_untrusted(&self.text(row, ctx.kind)),
             ctx.query,
             ctx.is_highlighted,
             false,
@@ -114,7 +115,7 @@ impl ColumnDef for ProjectItemColumn {
         )
     }
 
-    fn sort_key(self, row: &ProjectItem) -> SortKey {
+    fn sort_key(self, row: &ProjectItem, kind: BackendKind) -> SortKey {
         match self {
             Self::Id => SortKey::Number(row.number.unwrap_or(u64::MAX)),
             Self::Estimate => SortKey::Number(
@@ -124,7 +125,7 @@ impl ColumnDef for ProjectItemColumn {
                     .and_then(|number| number.parse::<f64>().ok())
                     .map_or(u64::MAX, |number| (number * ESTIMATE_SORT_SCALE) as u64),
             ),
-            _ => SortKey::Text(self.text(row).into_owned()),
+            _ => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
 }

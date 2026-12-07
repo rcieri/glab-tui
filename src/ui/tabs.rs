@@ -2467,6 +2467,7 @@ pub(crate) fn render_tab_projects(
                 f,
                 content_area,
                 TableContext {
+                    kind: ctx.kind,
                     block: main_block,
                     header_style: ctx.header_style(),
                     highlight_style: ctx.highlight_style(),
@@ -3092,6 +3093,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.active_tab = Tab::MergeRequests;
         app.enabled_columns.insert(
@@ -3189,6 +3191,7 @@ mod tests {
                 api_per_page: 30,
                 show_read_notifications: false,
                 opened_pipeline: None,
+                project_pick: None,
             });
             app.enabled_columns.insert(
                 Tab::MergeRequests,

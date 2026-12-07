@@ -6844,8 +6844,8 @@ impl App {
     }
 
     /// Whether `action` can act in the current scope: a tab action needs its
-    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits need
-    /// `MANAGE_RUNNERS`.
+    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and the actions this match
+    /// gates need the capability each one names.
     pub fn offers(&self, action: crate::keymap::Action) -> bool {
         use crate::keymap::{Action, KeyContext, UNLISTED_TAB_ACTIONS};
         let capabilities = self.capabilities();

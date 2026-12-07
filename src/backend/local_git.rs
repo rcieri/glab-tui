@@ -934,6 +934,7 @@ mod tests {
         let after = gitlink(&"2".repeat(40));
         git(clone, &["config", "diff.ignoreSubmodules", "all"]);
         git(clone, &["config", "diff.submodule", "log"]);
+        git(clone, &["config", "core.abbrev", "7"]);
 
         let diff = diff_commits(
             None,

@@ -792,6 +792,19 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::CommentsFetched { target, result } => {
             handlers::comments::apply_fetched(app, &target, result);
         }
+        Event::CommentPosted { target, result } => {
+            handlers::comments::settle_post(app, &target, &result);
+            match result {
+                Ok(()) => {
+                    if let Some(row) = app.latest_running_cli_command() {
+                        app.terminal_commands.set_status(row, "Success".to_string());
+                    }
+                    let tab = handlers::comments::tab_of(target.entity);
+                    refetch_after_mutation(app, tab, tx, fx);
+                }
+                Err(err) => app.show_cli_error(err),
+            }
+        }
         Event::ViewedSyncFlush(pull_request_id) => {
             let Some(entry) = app.viewed_syncs.get_mut(&pull_request_id) else {
                 return;

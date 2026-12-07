@@ -86,6 +86,12 @@ pub enum Event {
         target: crate::domain::comments::CommentTarget,
         result: Result<Vec<crate::domain::mr::DiscussionNote>, String>,
     },
+    /// A comment the comments panel posted on `target` was accepted or
+    /// refused.
+    CommentPosted {
+        target: crate::domain::comments::CommentTarget,
+        result: Result<(), String>,
+    },
     /// The debounce window of the GitHub "Viewed" sync of this pull request,
     /// named by its GraphQL node id, closed.
     ViewedSyncFlush(String),

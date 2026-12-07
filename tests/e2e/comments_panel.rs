@@ -159,6 +159,27 @@ fn test_gitlab_mr_reply_posts_into_the_thread_and_refetches_the_panel() {
 }
 
 #[test]
+fn test_gitlab_mr_refused_reply_stays_in_the_input_row() {
+    let mut session = gitlab_mr_panel(&[GITLAB_NOTES, ("TEST_GLAB_FAIL_MATCH", "mr note create")]);
+    session
+        .wait_for_screen_contains("Comments 5 · 2 unresolved", 15000)
+        .expect("the panel should list the threads");
+
+    session.send_input(b"r");
+    session
+        .wait_for_screen_contains("reply to @reviewer-user …", 5000)
+        .expect("r opens the input row for the selected thread");
+    type_and_send(&mut session, "Done");
+
+    session
+        .wait_for_screen_contains("404 Not Found", 10000)
+        .expect("the refused post is reported");
+    session
+        .wait_for_screen_contains("› Done", 5000)
+        .expect("the reply stays in the input row to retry");
+}
+
+#[test]
 fn test_gitlab_mr_new_comment_is_a_general_note() {
     let mut session = gitlab_mr_panel(&[GITLAB_NOTES]);
     session

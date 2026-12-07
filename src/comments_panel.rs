@@ -33,6 +33,8 @@ pub enum LoadState {
     Failed(String),
 }
 
+const NEW_COMMENT_PROMPT: &str = "new comment";
+
 /// An answer being typed in the panel's input row.
 #[derive(Debug)]
 pub struct Compose {
@@ -40,6 +42,20 @@ pub struct Compose {
     /// What the row asks for while empty, such as `reply to @li`.
     pub prompt: String,
     pub buffer: TextBuffer,
+    /// The text is being posted: the row keeps it, and takes no keys, until
+    /// the forge answers.
+    pub sending: bool,
+}
+
+impl Compose {
+    fn new(posting: Posting, prompt: String) -> Self {
+        Self {
+            posting,
+            prompt,
+            buffer: TextBuffer::default(),
+            sending: false,
+        }
+    }
 }
 
 /// The diff line a thread was opened at, waiting for the diff to load.
@@ -190,20 +206,32 @@ impl CommentsPanel {
     /// when no thread is selected.
     pub fn begin_reply(&mut self) -> Option<()> {
         let thread = self.selected_thread()?;
-        self.compose = Some(Compose {
-            posting: Posting::for_reply(thread),
-            prompt: format!("reply to @{}", thread.root().author.username),
-            buffer: TextBuffer::default(),
-        });
+        self.compose = Some(Compose::new(
+            Posting::for_reply(thread),
+            reply_prompt(thread),
+        ));
         Some(())
     }
 
     pub fn begin_new_comment(&mut self) {
-        self.compose = Some(Compose {
-            posting: Posting::NewComment,
-            prompt: "new comment".to_string(),
-            buffer: TextBuffer::default(),
-        });
+        self.compose = Some(Compose::new(
+            Posting::NewComment,
+            NEW_COMMENT_PROMPT.to_string(),
+        ));
+    }
+
+    /// Puts `body`, written in the editor, into the input row, so it stays
+    /// there to retry when its post fails.
+    pub fn hold_post(&mut self, posting: Posting, body: String) {
+        let prompt = match self.compose.take() {
+            Some(compose) => compose.prompt,
+            None => self
+                .selected_thread()
+                .map_or_else(|| NEW_COMMENT_PROMPT.to_string(), reply_prompt),
+        };
+        let mut compose = Compose::new(posting, prompt);
+        compose.buffer.set_value(body);
+        self.compose = Some(compose);
     }
 
     /// The file position of the selected thread when it is attached to one.
@@ -230,6 +258,10 @@ impl CommentsPanel {
         self.selected = position.unwrap_or_else(|| self.selected.min(count.saturating_sub(1)));
         self.follows_selection = true;
     }
+}
+
+fn reply_prompt(thread: &ReviewThread) -> String {
+    format!("reply to @{}", thread.root().author.username)
 }
 
 #[cfg(test)]

@@ -3,10 +3,13 @@
 //!
 //! The panel never awaits: opening and every refresh queue a fetch whose
 //! `Event::CommentsFetched` goes through the scoped sender, so a reply that
-//! outlives a scope switch is dropped. A post or a resolve runs as one task
-//! that reports `Event::CommandCompleted`, and `update::events` refetches the
-//! open panel after every successful mutation, so what the forge accepted is
-//! what the panel then lists.
+//! outlives a scope switch is dropped. A resolve runs as one task that
+//! reports `Event::CommandCompleted`. A post reports `Event::CommentPosted`
+//! for its conversation instead, and the input row keeps the text, taking
+//! no keys, until then: an accepted post clears it, a failed one leaves it
+//! to retry. `update::events` refetches the open panel after every
+//! successful mutation, so what the forge accepted is what the panel then
+//! lists.
 
 use crate::app::{App, Modal, Tab};
 use crate::comments_panel::{CommentsPanel, DiffHandoff};
@@ -26,6 +29,7 @@ enum Outcome {
 }
 
 const NO_THREAD_SELECTED: &str = "No thread selected. Press n to start a new comment.";
+const NO_CLIENT_TO_POST: &str = "No backend client available to post the comment";
 
 pub fn open_for_selected_issue(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     let Some(index) = app.issues.state.selected() else {
@@ -202,6 +206,9 @@ fn handle_compose_key(
     let Some(compose) = panel.compose.as_mut() else {
         return;
     };
+    if compose.sending {
+        return;
+    }
     if key_event.modifiers.contains(KeyModifiers::CONTROL) && key_event.code == KeyCode::Char('e') {
         fx.suspend(ForegroundJob::Edit {
             text: compose.buffer.value().to_string(),
@@ -219,9 +226,13 @@ fn handle_compose_key(
             if body.is_empty() {
                 return;
             }
+            let Some(client) = app.gitlab_client.clone() else {
+                app.show_error(NO_CLIENT_TO_POST.to_string());
+                return;
+            };
+            compose.sending = true;
             let posting = compose.posting.clone();
-            panel.compose = None;
-            spawn_post(app, panel.target.clone(), posting, body, tx, fx);
+            spawn_post(app, client, panel.target.clone(), posting, body, tx, fx);
         }
         KeyCode::Char(_) if is_shortcut(key_event.code, key_event.modifiers) => {}
         KeyCode::Char(_)
@@ -233,8 +244,9 @@ fn handle_compose_key(
     }
 }
 
-/// Posts what the editor saved for the open panel. Saving nothing leaves the
-/// panel, and any text still in its input row, as it was.
+/// Posts what the editor saved for the open panel, holding it in the input
+/// row until the forge answers. Saving nothing leaves the panel, and any text
+/// still in its input row, as it was.
 pub fn post_from_editor(
     app: &mut App,
     posting: Posting,
@@ -242,36 +254,70 @@ pub fn post_from_editor(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
-    let Some(panel) = app.comments_panel_mut() else {
-        return;
-    };
     if text.trim().is_empty() {
         return;
     }
-    panel.compose = None;
+    let client = app.gitlab_client.clone();
+    let Some(panel) = app.comments_panel_mut() else {
+        return;
+    };
+    panel.hold_post(posting.clone(), text.clone());
+    let Some(client) = client else {
+        app.show_error(NO_CLIENT_TO_POST.to_string());
+        return;
+    };
+    if let Some(compose) = panel.compose.as_mut() {
+        compose.sending = true;
+    }
     let target = panel.target.clone();
-    spawn_post(app, target, posting, text, tx, fx);
+    spawn_post(app, client, target, posting, text, tx, fx);
 }
 
+/// Posts `body` in the background. Its outcome comes back as
+/// `Event::CommentPosted` for `target`, since `CommandCompleted` names only a
+/// tab and could not tell this post from the panel's other mutations.
 fn spawn_post(
     app: &App,
+    client: GitlabClient,
     target: CommentTarget,
     posting: Posting,
     body: String,
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
-    let Some(client) = app.gitlab_client.clone() else {
-        return;
-    };
     let label = entity_label(app, &target);
     let description = match posting {
         Posting::Reply { .. } => format!("Replying to a thread on {label}"),
         Posting::NewComment => format!("Commenting on {label}"),
     };
-    spawn_mutation(target.entity, description, tx, fx, async move {
-        comments::post(&client, &target, &posting, &body).await
+    let tx = tx.clone();
+    let _ = tx.send(Event::CommandStarted(description));
+    fx.spawn(async move {
+        let result = comments::post(&client, &target, &posting, &body)
+            .await
+            .map_err(|error| format!("{error:#}"));
+        let _ = tx.send(Event::CommentPosted { target, result });
     });
+}
+
+/// Ends the post in flight in the panel it was sent from: an accepted post
+/// clears the input row, a failed one leaves the text there to retry. A reply
+/// for a panel that has since closed or moved to another conversation changes
+/// nothing.
+pub fn settle_post(app: &mut App, target: &CommentTarget, result: &Result<(), String>) {
+    let Some(panel) = app.comments_panel_mut().filter(|panel| {
+        panel.target == *target && panel.compose.as_ref().is_some_and(|c| c.sending)
+    }) else {
+        return;
+    };
+    match result {
+        Ok(()) => panel.compose = None,
+        Err(_) => {
+            if let Some(compose) = panel.compose.as_mut() {
+                compose.sending = false;
+            }
+        }
+    }
 }
 
 fn toggle_resolved(
@@ -353,7 +399,7 @@ fn spawn_mutation(
     });
 }
 
-fn tab_of(entity: CommentEntity) -> Tab {
+pub fn tab_of(entity: CommentEntity) -> Tab {
     match entity {
         CommentEntity::Issue => Tab::Issues,
         CommentEntity::MergeRequest => Tab::MergeRequests,
@@ -525,5 +571,93 @@ mod tests {
             app.comments_panel().map(|p| p.load.clone()),
             Some(crate::comments_panel::LoadState::Loaded)
         );
+    }
+
+    fn typed_text(app: &App) -> Option<String> {
+        app.comments_panel()
+            .and_then(|panel| panel.compose.as_ref())
+            .map(|compose| compose.buffer.value().to_string())
+    }
+
+    fn start_sending(app: &mut App, text: &str) {
+        press(app, KeyCode::Char('r'));
+        if let Some(compose) = app.comments_panel_mut().and_then(|p| p.compose.as_mut()) {
+            compose.buffer.set_value(text.to_string());
+            compose.sending = true;
+        }
+    }
+
+    fn target(app: &App) -> CommentTarget {
+        app.comments_panel()
+            .map(|panel| panel.target.clone())
+            .expect("a panel is open")
+    }
+
+    #[tokio::test]
+    async fn enter_without_a_client_keeps_the_reply_and_says_why() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        press(&mut app, KeyCode::Char('r'));
+        press(&mut app, KeyCode::Char('o'));
+        press(&mut app, KeyCode::Char('k'));
+
+        let fx = press(&mut app, KeyCode::Enter);
+
+        assert!(fx.into_vec().is_empty());
+        assert_eq!(typed_text(&app).as_deref(), Some("ok"));
+        assert_eq!(toast(&app), Some(NO_CLIENT_TO_POST));
+    }
+
+    #[tokio::test]
+    async fn a_refused_post_leaves_its_text_in_the_input_row_to_retry() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        start_sending(&mut app, "Done");
+        let target = target(&app);
+
+        settle_post(&mut app, &target, &Err("403 Forbidden".to_string()));
+
+        let compose = app.comments_panel().and_then(|p| p.compose.as_ref());
+        assert_eq!(compose.map(|c| c.buffer.value()), Some("Done"));
+        assert_eq!(compose.map(|c| c.sending), Some(false));
+    }
+
+    #[tokio::test]
+    async fn an_accepted_post_clears_the_input_row() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        start_sending(&mut app, "Done");
+        let target = target(&app);
+
+        settle_post(&mut app, &target, &Ok(()));
+
+        assert!(app.comments_panel().is_some_and(|p| p.compose.is_none()));
+    }
+
+    #[tokio::test]
+    async fn a_post_result_for_another_conversation_leaves_the_row_sending() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        start_sending(&mut app, "Done");
+        let other = CommentTarget {
+            entity: CommentEntity::MergeRequest,
+            project: "group/repo".to_string(),
+            iid: 7,
+        };
+
+        settle_post(&mut app, &other, &Ok(()));
+
+        let compose = app.comments_panel().and_then(|p| p.compose.as_ref());
+        assert_eq!(compose.map(|c| c.sending), Some(true));
+    }
+
+    #[tokio::test]
+    async fn keys_typed_while_a_post_is_sending_change_nothing() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        start_sending(&mut app, "Done");
+
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Backspace);
+        let fx = press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+
+        assert!(fx.into_vec().is_empty());
+        assert_eq!(typed_text(&app).as_deref(), Some("Done"));
     }
 }

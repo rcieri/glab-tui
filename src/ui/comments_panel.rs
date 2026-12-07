@@ -337,7 +337,9 @@ fn input_line(
                 ctx,
                 width.saturating_sub(PROMPT.chars().count() + 1),
             ));
-            if compose.buffer.value().is_empty() {
+            if compose.sending {
+                spans.push(Span::styled(" sending …", muted));
+            } else if compose.buffer.value().is_empty() {
                 spans.push(Span::styled(format!(" {} …", compose.prompt), muted));
             }
             Line::from(spans)

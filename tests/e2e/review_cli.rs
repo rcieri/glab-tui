@@ -594,10 +594,10 @@ fn test_review_export_on_gitlab_prints_cached_drafts_and_open_threads_as_markdow
     assert_eq!(stdout_text(&output), GITLAB_EXPORT);
 }
 
-#[test]
-fn test_review_export_on_gitlab_reads_drafts_from_the_cache_of_a_group_above_the_project() {
-    let sandbox = Sandbox::new(false).unwrap();
-    seed_drafts(&sandbox, "test-owner", &two_drafts());
+/// Saves `drafts` for `test-owner/test-repo` !2 in the cache of the group
+/// `test-owner`, as the TUI does when opened on the group.
+fn seed_group_drafts(sandbox: &Sandbox, drafts: &Value) {
+    seed_drafts(sandbox, "test-owner", drafts);
     let cache_path = sandbox
         .home_dir
         .join(".cache")
@@ -607,6 +607,30 @@ fn test_review_export_on_gitlab_reads_drafts_from_the_cache_of_a_group_above_the
         .unwrap()
         .replace("\"test-owner\":{\"2\"", "\"test-owner/test-repo\":{\"2\"");
     std::fs::write(&cache_path, cache).unwrap();
+}
+
+#[test]
+fn test_review_export_on_gitlab_reads_drafts_from_the_cache_of_a_group_above_the_project() {
+    let sandbox = Sandbox::new(false).unwrap();
+    seed_group_drafts(&sandbox, &two_drafts());
+
+    let markdown = stdout_text(&run_review(&sandbox, &["export", "2"], "", &[]));
+
+    assert_eq!(markdown, GITLAB_EXPORT);
+}
+
+#[test]
+fn test_review_export_skips_a_project_cache_whose_drafts_all_left_the_diff() {
+    let sandbox = Sandbox::new(false).unwrap();
+    seed_drafts(
+        &sandbox,
+        "test-owner/test-repo",
+        &serde_json::json!([
+            { "file_path": "src/lib.rs", "line_num": 90, "old_line_num": null,
+              "end_line_num": null, "end_old_line_num": null, "body": "On a line rebased away." }
+        ]),
+    );
+    seed_group_drafts(&sandbox, &two_drafts());
 
     let markdown = stdout_text(&run_review(&sandbox, &["export", "2"], "", &[]));
 

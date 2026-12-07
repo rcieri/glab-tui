@@ -360,10 +360,7 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<ReviewO
             )?;
             let diff = DiffView::without_highlighting(iid, project.clone(), raw_diff);
             let threads = group_threads(&notes, |p| diff.contains_anchor(p));
-            let drafts: Vec<DraftComment> = load_saved_drafts(&project, iid)
-                .into_iter()
-                .filter(|draft| diff.contains_draft_anchor(draft))
-                .collect();
+            let drafts = load_saved_drafts(&project, iid, &diff);
             let reference = format!("{}{iid}", client.kind().mr_reference_prefix());
             Ok(ReviewOutput::Markdown(review_markdown(
                 &reference, &drafts, &threads,
@@ -372,17 +369,21 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<ReviewO
     }
 }
 
-/// The drafts the TUI saved for the MR/PR. It keeps them in the cache of the
-/// scope it was opened on: the repository, or any group above it.
-fn load_saved_drafts(project: &str, iid: u64) -> Vec<DraftComment> {
+/// The drafts the TUI saved for the MR/PR that still anchor in `diff`. It keeps
+/// them in the cache of the scope it was opened on: the repository, or any group
+/// above it. A cache whose drafts all left the diff does not hide the next one.
+fn load_saved_drafts(project: &str, iid: u64, diff: &DiffView) -> Vec<DraftComment> {
     cache_scopes(project)
         .find_map(|scope| {
-            crate::utils::cache::load_cache(scope)
+            let drafts: Vec<DraftComment> = crate::utils::cache::load_cache(scope)
                 .prefs
                 .draft_comments
                 .remove(project)
-                .and_then(|mut by_iid| by_iid.remove(&iid))
-                .filter(|drafts| !drafts.is_empty())
+                .and_then(|mut by_iid| by_iid.remove(&iid))?
+                .into_iter()
+                .filter(|draft| diff.contains_draft_anchor(draft))
+                .collect();
+            (!drafts.is_empty()).then_some(drafts)
         })
         .unwrap_or_default()
 }

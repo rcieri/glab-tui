@@ -26,7 +26,7 @@
 //!   MR/PR and range, so reopening the same range brings them back.
 //! - `DiffView::reviewed_hunks` (`H`) holds the keys `hunk_keys` gives: a
 //!   digest of the hunk's lines without its `@@` line, plus, when the file has
-//!   identical hunks, its old-side start and those of its twins.
+//!   identical hunks, its old-side start and a digest of its twins' starts.
 //!   `App::store_hunk_marks` saves them in
 //!   `CachePrefs::hunk_marks`, `DiffView::restore_hunk_marks` reads them back.
 //! - `DiffView::folded_files` (`F`) lists the files whose hunks `fold_lines`
@@ -1240,11 +1240,12 @@ fn is_missing_newline_note(line: &DiffLine) -> bool {
 /// the hunk's raw lines. The `@@` line is left out of the digest: its line
 /// numbers move whenever an earlier hunk of the file grows or shrinks, which
 /// leaves the hunk itself as reviewed. Identical hunks of one file also carry
-/// their own old-side start and those of every identical hunk, so a mark never
-/// moves to a twin the user did not mark: neither when a push replaces one
-/// twin with another, nor when a new base shifts the twins onto each other's
-/// old-side starts. A hunk that gains or loses a twin, or whose twins move on
-/// the old side, changes key and drops its mark.
+/// their own old-side start and a digest of the old-side starts of every
+/// identical hunk, so a mark never moves to a twin the user did not mark:
+/// neither when a push replaces one twin with another, nor when a new base
+/// shifts the twins onto each other's old-side starts. A hunk that gains or
+/// loses a twin, or whose twins move on the old side, changes key and drops its
+/// mark. The digest keeps every key a fixed size however many twins there are.
 fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String), String> {
     let mut digests: Vec<(&DiffLine, String)> = Vec::new();
     let mut finish = |header, fingerprint: Fingerprint| {
@@ -1278,23 +1279,23 @@ fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String)
         .iter()
         .map(|(header, _)| parse_hunk_header(&header.content).map_or(0, |r| r.old_start))
         .collect();
-    let mut twin_starts: HashMap<(&str, &str), Vec<u32>> = HashMap::new();
+    let mut twins: HashMap<(&str, &str), (usize, Fingerprint)> = HashMap::new();
     for ((header, digest), old_start) in digests.iter().zip(&old_starts) {
-        twin_starts
+        let (count, starts) = twins
             .entry((header.file_path.as_str(), digest.as_str()))
-            .or_default()
-            .push(*old_start);
+            .or_default();
+        *count += 1;
+        starts.update(&old_start.to_string());
     }
     digests
         .iter()
         .zip(&old_starts)
         .map(|((header, digest), old_start)| {
-            let twins = &twin_starts[&(header.file_path.as_str(), digest.as_str())];
-            let key = if twins.len() == 1 {
+            let (count, starts) = twins[&(header.file_path.as_str(), digest.as_str())];
+            let key = if count == 1 {
                 digest.clone()
             } else {
-                let twins: Vec<String> = twins.iter().map(u32::to_string).collect();
-                format!("{digest}@{old_start}of{}", twins.join(","))
+                format!("{digest}@{old_start}of{}", starts.finish())
             };
             ((header.file_path.clone(), header.content.clone()), key)
         })

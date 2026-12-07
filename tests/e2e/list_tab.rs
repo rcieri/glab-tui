@@ -1,8 +1,8 @@
-//! End-to-end coverage for the generic list-tab model on the Jobs, Runners,
-//! Releases, Branches and Environments tabs: exact rendered cells, search
-//! running through the cached view, search reaching the Release Notes
-//! column under the label the table shows, and the Jobs columns only one
-//! host has.
+//! End-to-end coverage for the generic list-tab model on the Jobs, Todos,
+//! Runners, Releases, Branches and Environments tabs: exact rendered cells,
+//! search running through the cached view, search reaching the Release Notes
+//! column under the label the table shows, the Jobs columns only one host
+//! has, and the Todos cells that read the host.
 
 use crate::{Sandbox, TestSession};
 
@@ -125,4 +125,69 @@ fn github_jobs_tab_leaves_out_the_gitlab_only_stage_column_and_searches_through_
     session
         .wait_for_screen_without("#54321", 5000)
         .expect("search must filter the jobs view");
+}
+
+fn todos_session(is_github: bool) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(
+        conf_dir.join("config.toml"),
+        "active_tab = \"todos\"\n[layout]\nnav_visible = false\n",
+    )
+    .unwrap();
+    TestSession::launch(sandbox, 24, 140, &[])
+}
+
+#[test]
+fn gitlab_todos_tab_marks_merge_requests_with_a_bang_and_searches_through_the_view() {
+    // The mock lists issue #8 (Ship worktree eight), issue #7 (Foreign seven)
+    // and MR !2 (Review pagination).
+    let mut session = todos_session(false);
+    session
+        .wait_for_screen_contains("Review pagination", 15000)
+        .expect("the todos fixture loads");
+    let screen = session.emulator.get_text();
+    for row in [
+        ["NEW", "MR", "!2", "Review pagination"],
+        ["NEW", "Issue", "#8", "Ship worktree eight"],
+        ["Issue", "#7", "other-group/other-repo", "Foreign seven"],
+    ] {
+        assert!(
+            screen
+                .lines()
+                .any(|line| row.iter().all(|cell| line.contains(cell))),
+            "no row shows {row:?}: {screen}"
+        );
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"pagination");
+    session
+        .wait_for_screen_without("Ship worktree eight", 5000)
+        .expect("search must filter the todos view");
+    assert!(session.emulator.get_text().contains("Review pagination"));
+}
+
+#[test]
+fn github_todos_tab_marks_an_issue_with_a_hash_and_searches_through_the_view() {
+    // The mock lists one unread notification for issue #1.
+    let mut session = todos_session(true);
+    session
+        .wait_for_screen_contains("Todo Item 1", 15000)
+        .expect("the notifications fixture loads");
+    let screen = session.emulator.get_text();
+    let row = ["NEW", "Issue", "#1", "test-owner/test-repo", "Todo Item 1"];
+    assert!(
+        screen
+            .lines()
+            .any(|line| row.iter().all(|cell| line.contains(cell))),
+        "no row shows {row:?}: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"no such notification");
+    session
+        .wait_for_screen_without("Todo Item 1", 5000)
+        .expect("search must filter the notifications view");
 }

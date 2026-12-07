@@ -121,8 +121,13 @@ if [[ "$*" == *"api"* ]]; then
         exit 0
     fi
     if [[ "$2" == "graphql" && "$*" == *"mergeRequests(iids:"* ]]; then
-        # Approval and mergeability stay unknown.
-        echo '{"data": {"currentUser": {"username": "test-user"}, "project": {"mergeRequests": {"nodes": []}}}}'
+        if [[ -n "$TEST_GLAB_MR_STATE" ]]; then
+            # TEST_GLAB_MR_STATE names a fixture holding the MRs' state.
+            cat "$FIXTURES_DIR/$TEST_GLAB_MR_STATE"
+        else
+            # Approval, mergeability and head pipeline stay unknown.
+            echo '{"data": {"currentUser": {"username": "test-user"}, "project": {"mergeRequests": {"nodes": []}}}}'
+        fi
         exit 0
     fi
     if [[ "$2" == runners/* ]]; then
@@ -165,9 +170,13 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/pulls"* ]] || [[ "$*" == *"/merge_requests"* ]]; then
         cat "$FIXTURES_DIR/mrs.json"
     elif [[ "$*" == *"/repository/branches?branch="* && " $* " == *" -X POST "* ]]; then
-        # The new branch's name is the `branch` query parameter.
-        sed -n 's/.*[?&]branch=\([^& ]*\)&ref=.*/\1/p' <<< "$*" > "$LOG_FILE.created_branch"
+        # The new branch's name is the percent-encoded `branch` query parameter.
+        created=$(sed -n 's/.*[?&]branch=\([^& ]*\)&ref=.*/\1/p' <<< "$*")
+        printf '%b\n' "${created//%/\\x}" > "$LOG_FILE.created_branch"
         echo '{}'
+    elif [[ "$*" == *"/repository/branches/"* && " $* " == *" -X DELETE "* ]]; then
+        # GitLab answers a branch deletion with 204 and no body.
+        echo ""
     elif [[ "$*" == *"/branches"* ]]; then
         branches_json
     elif [[ "$*" == *"/environments"* ]]; then
@@ -284,7 +293,8 @@ elif [[ "$*" == *"mr view"* && -n "$TEST_GLAB_MR_SQUASH" ]]; then
     # The MR's own squash flag, which GitLab follows on merge.
     sed 's/"squash": false/"squash": true/' "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr view"* ]]; then
-    cat "$FIXTURES_DIR/mr_view.json"
+    # TEST_GLAB_MR_HEAD_SHA replaces the MR's head commit in its diff refs.
+    sed "s/\"head0000\"/\"${TEST_GLAB_MR_HEAD_SHA:-head0000}\"/" "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr note list"* ]]; then
     cat "$FIXTURES_DIR/mr_notes.json"
 elif [[ "$*" == *"runner list"* ]]; then
@@ -302,6 +312,7 @@ elif [[ "$*" == "auth status"* ]]; then
 elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* \
         || "$*" == "issue unsubscribe "* || "$*" == "mr unsubscribe "* \
         || "$*" == "issue close "* || "$*" == "mr close "* \
+        || "$*" == "mr note resolve "* || "$*" == "mr note reopen "* \
         || "$*" == "ci cancel pipeline "* || "$*" == "release delete "* \
         || "$*" == "runner update "* || "$*" == "mr merge "* \
         || "$*" == "issue update "* || "$*" == "mr update "* \

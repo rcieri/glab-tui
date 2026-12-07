@@ -44,10 +44,10 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Unsubscribe from a todo's issue/MR | `glab issue\|mr unsubscribe <iid> -R <project>` |
 | Revoke MR approval | `glab mr revoke <iid> -R <repo>` |
 | Rebase MR | `glab mr rebase <iid> -R <repo>` |
-| MR diff refs (review anchors) | `glab mr view <iid> --output json -R <repo>` (`diff_refs`) |
+| MR diff refs (review anchors, MR worktree head) | `glab mr view <iid> --output json -R <repo>` (`diff_refs`) |
 | Review summary note | `glab mr note create <iid> -R <repo> -m <body>` |
 | Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
-| Resolve/reopen review thread | `glab mr note resolve\|reopen <discussion-id> <iid> -R <repo>` |
+| Resolve/reopen review thread | `glab mr note resolve\|reopen <iid> <discussion-id> -R <repo>` |
 
 ### Data Fetching — Raw API
 
@@ -72,7 +72,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Retry pipeline | `POST /projects/{}/pipelines/{}/retry` | `glab ci retry` is job-only; no pipeline retry subcommand |
 | Start manual job | `POST /projects/{}/jobs/{}/play` | None recorded: `glab ci trigger <job-id>` plays that job directly |
 | Pipeline duration and user (repository scope) | `glab api graphql` over `project(fullPath:) { p0: pipelines(ids: [...]) { nodes { id duration user { username name } } } … }`, after the pipeline list pages: up to 5 aliases of at most 20 global ids each, so one query covers 100 pipelines, batched past that | `GET /projects/{}/pipelines` returns `PipelineBasicWithMetadata`, which has neither field, and `glab ci list` prints the same list. GitLab refuses more than 20 ids per `pipelines(ids:)`. A failed query leaves its pipelines' Duration and Actor unknown |
-| MR approval/mergeability state | `glab api graphql` over `mergeRequests(iids: [...])` | `glab mr list` exposes neither axis; one bulk query fills the Approval/Mergeable columns (batches of `MR_STATE_QUERY_BATCH_SIZE`, 100 iids) |
+| MR approval/mergeability state and head pipeline | `glab api graphql` over `mergeRequests(iids: [...])`, reading `headPipeline { id status ref updatedAt }` beside the approval and merge fields | `glab mr list` exposes neither axis, and the MR list (`MergeRequestBasic`, in both scopes) has no `head_pipeline`; one bulk query fills the Approval/Mergeable/Pipeline columns (batches of `MR_STATE_QUERY_BATCH_SIZE`, 100 iids) |
 | List group issues | `GET /groups/{}/issues?state=...&per_page=<N>&page=<P>` | `glab issue list -g` spans each project via separate requests; a single group endpoint aggregates across the whole group. Group path is `%2F` URL-encoded. |
 | List group MRs | `GET /groups/{}/merge_requests?state=...&per_page=<N>&page=<P>` | Same rationale as group issues |
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
@@ -90,7 +90,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List PRs | `gh pr list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call. `<s>` is `open` / `merged` / `closed` when the State filter selects exactly that state, otherwise `all`. `closed` also returns merged PRs, which the State filter hides. No review or merge fields: see PR review and merge state |
 | Get single PR | `gh pr view <iid> --json ... -R <repo>` | N/A |
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
-| Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
+| Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags --refmap= origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
+| Check out MR/PR worktree | `gh api /repos/<repo>/pulls/<iid>` (`head.sha`; GitLab: `diff_refs`), then `git fetch --no-tags --refmap= <remote> pull/<iid>/head` (`refs/merge-requests/<iid>/head`) when missing, where `<remote>` is the checkout's remote whose URL names `<repo>`, else `origin`, and `git worktree add --detach`, or for an existing path `git worktree list --porcelain` (it must be a worktree of the checkout) and `git -C <worktree> switch --detach --no-overwrite-ignore` | N/A |
 | PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
 | Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId,status,conclusion,headBranch,headSha,event,name,displayTitle,createdAt,startedAt,updatedAt,url` | Single call. PR runs carry the head branch |
 | List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |
@@ -107,6 +108,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Retry run | `gh run rerun <id> -R <repo>` |
 | Retry failed jobs (`R`) | `gh run rerun <id> --failed -R <repo>` |
 | Cancel run | `gh run cancel <id> -R <repo>` |
+| Cancel job | not supported — GitHub cancels only whole runs, so the Jobs tab's `cancel` key is GitLab only |
 | Retry job | `gh run rerun --job <id> -R <repo>` |
 | Create release | `gh release create <tag> -R <repo> -t <name> -n <notes>` |
 | Update release | `gh release edit <tag> -R <repo> -t <name> -n <desc>` |
@@ -128,7 +130,6 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Merge a stacked PR (`Backend::merge_pr_stack`) | `PUT /repos/{}/pulls/{}/merge-async` with `merge_method`, then `GET .../merge-async/{uuid}` every 2 s while `pending` | `gh pr merge` calls the GraphQL `mergePullRequest` mutation, which refuses stacked PRs. Merges the PR with every open PR below it, all or nothing (a merge-queue base enqueues them). Single merges of a stacked PR open `ConfirmAction::MergeStack`. Bulk merges look the selection up with `list_pr_stack_summaries` and route stacked PRs here |
 | List actions/runs | `GET repos/{}/actions/runs?per_page=<min(N, 100)>&page=<P>`, until N runs or a short page | `gh run list --json` has no actor, repository or head commit (Actor column, project path, triggering commit) |
 | List releases | `GET repos/{}/releases?per_page=<N>` | `gh release list --json` has no body or author (the release preview's description and author) |
-| Cancel job | `POST /repos/{}/actions/jobs/{}/cancel` | No per-job cancel in `gh` |
 | List runners | `GET /repos/{}/actions/runners?per_page=<N>` (labels become the runner's tags) | No native command |
 | List milestones | `GET /repos/{}/milestones?state=all&per_page=<N>` | No `gh milestone` command |
 | List notifications | `GET notifications[?all=true]` | No `gh notification` command |

@@ -1,3 +1,37 @@
+//! `App`, the whole application state, and the models the overlays and the
+//! diff view are drawn from (`DiffView`, `Selector`, `EditMenu`, `DatePicker`).
+//!
+//! # Since-review diffs, hunk marks, folds, comment types and export
+//!
+//! - `DiffView::since_review` is set on a diff of only the commits since the
+//!   viewer's last review: `Alt+d` (`mrs.view_diff_since_review`) fetches with
+//!   `fetch::DiffScope::SinceLastReview`, which takes the range from
+//!   `ReviewOps::find_reviewed_range` and the diff from
+//!   `MrOps::get_mr_diff_between`. A refetch passes the resolved range back as
+//!   `DiffScope::Range`, so a review submitted meanwhile does not empty it.
+//! - Such a diff numbers its old side against the reviewed commit, while notes
+//!   and drafts number theirs against the MR/PR base: `DiffView::anchors_note`
+//!   ignores the old side there, and removed lines take no comment. A comment
+//!   or a saved draft is also only accepted on a new-side line of the whole
+//!   MR/PR diff (`DiffView::whole_diff_new_lines`, read by `is_in_whole_diff`
+//!   and `contains_draft_anchor`), since the host refuses any other.
+//! - Review marks made on such a diff describe the range, not the MR/PR's
+//!   files, so `DiffView::persists_review_marks` is false and none is saved or
+//!   synced.
+//! - `DiffView::reviewed_hunks` (`H`) holds the keys `hunk_keys` gives: a
+//!   digest of the hunk's lines without its `@@` line, plus its rank and count
+//!   among identical hunks of the file. `App::store_hunk_marks` saves them in
+//!   `CachePrefs::hunk_marks`, `DiffView::restore_hunk_marks` reads them back.
+//! - `DiffView::folded_files` (`F`) lists the files whose hunks `fold_lines`
+//!   replaces with one placeholder row. `App::apply_diff_folds` sets them on
+//!   every `DiffFetched` from `[review] collapsed_files`, and the session's
+//!   choices in `App::diff_fold_overrides` win over the globs.
+//! - `[review] comment_types` makes `c`/`C`/`e` open a
+//!   `SelectorPurpose::CommentType` first, and
+//!   `handlers::diff_view::typed_comment_body` adds the `[type]` tag. `X`
+//!   copies `domain::review_export::review_markdown` through
+//!   `App::copy_review_markdown`.
+
 use crate::backend::{BackendKind, Capabilities};
 use crate::command_log::{CommandLog, Invocation, LogRow, StatusFilter, TerminalCommand};
 use crate::config::{Config, Icons, Theme};

@@ -701,7 +701,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let mut diff_view = *diff_view;
             let mr_iid = diff_view.mr_iid;
             let held_back = app.restore_draft_comments(&diff_view);
-            let reopened = app.diff_view().is_none_or(|v| v.mr_iid != mr_iid);
+            let reopened = app
+                .diff_view()
+                .is_none_or(|v| v.mr_iid != mr_iid || v.project_path != diff_view.project_path);
             let (server_state, viewed_error) = match viewed_files {
                 Some(Ok(server_state)) => (Some(*server_state), None),
                 Some(Err(err)) => (None, Some(err)),

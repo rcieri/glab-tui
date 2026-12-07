@@ -495,7 +495,7 @@ pub fn handle_key(
                         .filter(|c| {
                             !c.system
                                 && c.position.as_ref().is_some_and(|pos| {
-                                    crate::app::note_position_anchors(
+                                    diff_view.anchors_note(
                                         pos,
                                         sline.left.as_ref(),
                                         sline.right.as_ref(),

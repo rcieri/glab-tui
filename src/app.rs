@@ -1626,7 +1626,9 @@ pub struct SideBySideLine {
 
 /// Whether a note's position points at this diff row. `left` carries the old
 /// side and `right` the new side; unified rows pass the same line for both.
-pub fn note_position_anchors(
+/// Callers holding a `DiffView` go through `DiffView::anchors_note`, which
+/// knows when the old side cannot be compared.
+fn note_position_anchors(
     position: &NotePosition,
     left: Option<&DiffLine>,
     right: Option<&DiffLine>,
@@ -2496,12 +2498,26 @@ impl DiffView {
         (reviewed, paths.len())
     }
 
+    /// Whether a note's position points at this row of the diff. A since-review
+    /// diff numbers its old side against the reviewed commit while notes number
+    /// theirs against the MR/PR base, so there only the new side can anchor and
+    /// a note on a removed line counts as outdated.
+    pub fn anchors_note(
+        &self,
+        position: &NotePosition,
+        left: Option<&DiffLine>,
+        right: Option<&DiffLine>,
+    ) -> bool {
+        let left = left.filter(|_| self.since_review.is_none());
+        note_position_anchors(position, left, right)
+    }
+
     /// Whether the note's anchor line exists anywhere in the diff, regardless
     /// of which file the tree currently shows.
     pub fn contains_anchor(&self, position: &NotePosition) -> bool {
         self.all_lines
             .iter()
-            .any(|line| note_position_anchors(position, Some(line), Some(line)))
+            .any(|line| self.anchors_note(position, Some(line), Some(line)))
     }
 
     /// Whether every line the draft is anchored to is still in the diff.
@@ -2530,7 +2546,7 @@ impl DiffView {
         let row = if self.side_by_side {
             self.side_by_side_lines
                 .iter()
-                .position(|s| note_position_anchors(position, s.left.as_ref(), s.right.as_ref()))
+                .position(|s| self.anchors_note(position, s.left.as_ref(), s.right.as_ref()))
                 .or_else(|| {
                     self.side_by_side_lines.iter().position(|s| {
                         s.right
@@ -2542,7 +2558,7 @@ impl DiffView {
         } else {
             self.lines
                 .iter()
-                .position(|l| note_position_anchors(position, Some(l), Some(l)))
+                .position(|l| self.anchors_note(position, Some(l), Some(l)))
                 .or_else(|| self.lines.iter().position(|l| l.file_path == file_path))
         };
 
@@ -13291,6 +13307,32 @@ index abcdef..ffffff 100644
         assert!(diff_view.jump_to_anchor(&added).is_some());
         let row = &diff_view.side_by_side_lines[diff_view.cursor_idx];
         assert_eq!(row.right.as_ref().and_then(|r| r.new_line_num), Some(21));
+    }
+
+    #[test]
+    fn a_since_review_diff_anchors_notes_by_their_new_side_only() {
+        let at = note_position;
+        let removed = at("src/app.rs", None, Some(11));
+        let added = at("src/main.rs", Some(21), None);
+        let mut diff_view = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+        assert!(diff_view.contains_anchor(&removed));
+
+        diff_view.since_review = Some(crate::domain::review::ReviewedRange {
+            reviewed_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+        });
+
+        assert!(!diff_view.contains_anchor(&removed));
+        assert!(diff_view.contains_anchor(&added));
+        assert_eq!(
+            diff_view.jump_to_anchor(&removed).as_deref(),
+            Some("src/app.rs")
+        );
+        assert_eq!(
+            diff_view.lines[diff_view.cursor_idx].file_path,
+            "src/app.rs"
+        );
+        assert_ne!(diff_view.lines[diff_view.cursor_idx].old_line_num, Some(11));
     }
 
     #[test]

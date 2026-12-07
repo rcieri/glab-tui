@@ -25,8 +25,9 @@
 //!   synced. `App::since_review_marks` keeps them for the session, by project,
 //!   MR/PR and range, so reopening the same range brings them back.
 //! - `DiffView::reviewed_hunks` (`H`) holds the keys `hunk_keys` gives: a
-//!   digest of the hunk's lines without its `@@` line, plus its old-side start
-//!   when the file has identical hunks. `App::store_hunk_marks` saves them in
+//!   digest of the hunk's lines without its `@@` line, plus, when the file has
+//!   identical hunks, its old-side start and those of its twins.
+//!   `App::store_hunk_marks` saves them in
 //!   `CachePrefs::hunk_marks`, `DiffView::restore_hunk_marks` reads them back.
 //! - `DiffView::folded_files` (`F`) lists the files whose hunks `fold_lines`
 //!   replaces with one placeholder row. `App::apply_diff_folds` sets them on
@@ -1239,10 +1240,11 @@ fn is_missing_newline_note(line: &DiffLine) -> bool {
 /// the hunk's raw lines. The `@@` line is left out of the digest: its line
 /// numbers move whenever an earlier hunk of the file grows or shrinks, which
 /// leaves the hunk itself as reviewed. Identical hunks of one file also carry
-/// their old-side start, which no two hunks of a file share, so a mark never
-/// moves to a twin the user did not mark, even when a push replaces one twin
-/// with another. A hunk that gains or loses a twin changes key and drops its
-/// mark.
+/// their own old-side start and those of every identical hunk, so a mark never
+/// moves to a twin the user did not mark: neither when a push replaces one
+/// twin with another, nor when a new base shifts the twins onto each other's
+/// old-side starts. A hunk that gains or loses a twin, or whose twins move on
+/// the old side, changes key and drops its mark.
 fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String), String> {
     let mut digests: Vec<(&DiffLine, String)> = Vec::new();
     let mut finish = |header, fingerprint: Fingerprint| {
@@ -1272,20 +1274,27 @@ fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String)
     if let Some((header, fingerprint)) = open {
         finish(header, fingerprint);
     }
-    let mut group_sizes: HashMap<(&str, &str), usize> = HashMap::new();
-    for (header, digest) in &digests {
-        *group_sizes
+    let old_starts: Vec<u32> = digests
+        .iter()
+        .map(|(header, _)| parse_hunk_header(&header.content).map_or(0, |r| r.old_start))
+        .collect();
+    let mut twin_starts: HashMap<(&str, &str), Vec<u32>> = HashMap::new();
+    for ((header, digest), old_start) in digests.iter().zip(&old_starts) {
+        twin_starts
             .entry((header.file_path.as_str(), digest.as_str()))
-            .or_default() += 1;
+            .or_default()
+            .push(*old_start);
     }
     digests
         .iter()
-        .map(|(header, digest)| {
-            let key = if group_sizes[&(header.file_path.as_str(), digest.as_str())] == 1 {
+        .zip(&old_starts)
+        .map(|((header, digest), old_start)| {
+            let twins = &twin_starts[&(header.file_path.as_str(), digest.as_str())];
+            let key = if twins.len() == 1 {
                 digest.clone()
             } else {
-                let old_start = parse_hunk_header(&header.content).map_or(0, |r| r.old_start);
-                format!("{digest}@{old_start}")
+                let twins: Vec<String> = twins.iter().map(u32::to_string).collect();
+                format!("{digest}@{old_start}of{}", twins.join(","))
             };
             ((header.file_path.clone(), header.content.clone()), key)
         })
@@ -18633,6 +18642,47 @@ index 123456..789012 100644
         pushed.restore_hunk_marks(&saved);
 
         assert!(reviewed_hunk_headers(&pushed).is_empty());
+    }
+
+    #[test]
+    fn a_base_shift_does_not_move_a_twin_mark_onto_the_other_twin() {
+        let twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -40,1 +40,1 @@\n-x\n+y\n";
+        let mut reviewed = lib_diff(twin, other_twin);
+        reviewed.cursor_idx = reviewed
+            .lines
+            .iter()
+            .rposition(|line| line.content == "+y")
+            .expect("second twin");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let twin_rebased = "@@ -40,1 +40,1 @@\n-x\n+y\n";
+        let other_twin_rebased = "@@ -60,1 +60,1 @@\n-x\n+y\n";
+        let mut rebased = lib_diff(twin_rebased, other_twin_rebased);
+        rebased.restore_hunk_marks(&saved);
+
+        assert!(reviewed_hunk_headers(&rebased).is_empty());
+    }
+
+    #[test]
+    fn a_twin_mark_survives_a_push_that_leaves_the_old_side_alone() {
+        let twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -40,1 +40,1 @@\n-x\n+y\n";
+        let mut reviewed = lib_diff(twin, other_twin);
+        reviewed.cursor_idx = reviewed
+            .lines
+            .iter()
+            .rposition(|line| line.content == "+y")
+            .expect("second twin");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let other_twin_moved = "@@ -40,1 +45,1 @@\n-x\n+y\n";
+        let mut pushed = lib_diff(twin, other_twin_moved);
+        pushed.restore_hunk_marks(&saved);
+
+        assert_eq!(reviewed_hunk_headers(&pushed), ["@@ -40,1 +45,1 @@"]);
     }
 
     fn lockfile_diff() -> DiffView {

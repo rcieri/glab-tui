@@ -169,6 +169,24 @@ pub trait ColumnDef: Copy + Eq + 'static {
         crate::app::column_filter_matches(self.label(), &self.filter_values(row, kind), selected)
     }
 
+    /// Whether the column exclusion `excluded` hides `row`.
+    fn matches_exclusion(
+        self,
+        row: &Self::Row,
+        excluded: &HashSet<String>,
+        kind: BackendKind,
+    ) -> bool {
+        if crate::app::is_text_column(self.label()) {
+            crate::app::column_filter_excludes(
+                self.label(),
+                &self.filter_values(row, kind),
+                excluded,
+            )
+        } else {
+            self.matches_filter(row, excluded, kind)
+        }
+    }
+
     fn from_label(label: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|c| c.label() == label)
     }
@@ -184,6 +202,7 @@ pub struct ViewInputs<'a> {
     /// The user's column order; `None` keeps `ColumnDef::ALL` order.
     pub column_order: Option<&'a [String]>,
     pub column_filters: Option<&'a HashMap<String, HashSet<String>>>,
+    pub column_exclusions: Option<&'a HashMap<String, HashSet<String>>>,
     /// Column label to sort by, and whether ascending.
     pub sort: Option<(&'a str, bool)>,
 }
@@ -196,6 +215,7 @@ struct ViewSpec {
     enabled_columns: Option<HashSet<String>>,
     column_order: Option<Vec<String>>,
     column_filters: HashMap<String, HashSet<String>>,
+    column_exclusions: HashMap<String, HashSet<String>>,
     sort: Option<(String, bool)>,
     /// What `age_texts` returned when the view was built.
     ages: Vec<String>,
@@ -209,6 +229,7 @@ impl ViewSpec {
             enabled_columns: inputs.enabled_columns.cloned(),
             column_order: inputs.column_order.map(<[String]>::to_vec),
             column_filters: inputs.column_filters.cloned().unwrap_or_default(),
+            column_exclusions: inputs.column_exclusions.cloned().unwrap_or_default(),
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
             ages,
         }
@@ -222,6 +243,10 @@ impl ViewSpec {
             && match inputs.column_filters {
                 Some(filters) => self.column_filters == *filters,
                 None => self.column_filters.is_empty(),
+            }
+            && match inputs.column_exclusions {
+                Some(exclusions) => self.column_exclusions == *exclusions,
+                None => self.column_exclusions.is_empty(),
             }
             && self.sort.as_ref().map(|(col, asc)| (col.as_str(), *asc)) == inputs.sort
     }
@@ -489,6 +514,9 @@ fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> 
         || inputs
             .column_filters
             .is_some_and(|filters| filters.values().any(|selected| !selected.is_empty()))
+        || inputs
+            .column_exclusions
+            .is_some_and(|exclusions| exclusions.values().any(|excluded| !excluded.is_empty()))
         || inputs.sort.is_some();
     if !reads_text {
         return Vec::new();
@@ -525,6 +553,12 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
         .filter_map(|(label, selected)| C::from_label(label).map(|col| (col, selected)))
         .filter(|(col, _)| col.is_available_on(spec.kind))
         .collect();
+    let exclusions: Vec<(C, &HashSet<String>)> = spec
+        .column_exclusions
+        .iter()
+        .filter_map(|(label, excluded)| C::from_label(label).map(|col| (col, excluded)))
+        .filter(|(col, _)| col.is_available_on(spec.kind))
+        .collect();
     let matcher = &*crate::app::FUZZY_MATCHER;
     let mut scored: Vec<(usize, Option<i64>)> = items
         .iter()
@@ -551,6 +585,9 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
             filters
                 .iter()
                 .all(|(col, selected)| col.matches_filter(row, selected, spec.kind))
+                && !exclusions
+                    .iter()
+                    .any(|(col, excluded)| col.matches_exclusion(row, excluded, spec.kind))
         })
         .collect();
     if spec.sort.is_none() && !query.is_empty() {
@@ -705,6 +742,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         };
         list.refresh(inputs);
@@ -734,6 +772,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         });
         assert!(list.spec.as_ref().expect("built").ages.is_empty());
@@ -767,6 +806,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: filters,
+            column_exclusions: None,
             sort,
         }
     }

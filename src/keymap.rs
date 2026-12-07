@@ -392,6 +392,7 @@ registry! {
     SelectorNext => ActionSpec::new(Selector, "next", &["j", "Down"], "Next option");
     SelectorPrevious => ActionSpec::new(Selector, "previous", &["k", "Up"], "Previous option");
     SelectorToggle => ActionSpec::new(Selector, "toggle", &["Space"], "Toggle item (multi-select)");
+    SelectorExclude => ActionSpec::new(Selector, "exclude", &["x"], "Exclude a value (column filter)");
     SelectorConfirm => ActionSpec::new(Selector, "confirm", &["Enter"], "Confirm selection");
     SelectorFilter => ActionSpec::new(Selector, "filter", &["f", "/", "i"], "Type to fuzzy filter the options");
     SelectorClose => ActionSpec::new(Selector, "close", &["Esc"], "Clear the filter, then close the selector");

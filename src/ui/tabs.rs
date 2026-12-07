@@ -161,6 +161,7 @@ pub(crate) fn render_tab_issues(
         App::apply_column_filters(
             &mut filtered_issues,
             &app.column_filters,
+            &app.column_exclusions,
             Tab::Issues,
             App::issue_filter_values,
         );
@@ -549,6 +550,7 @@ pub(crate) fn render_tab_merge_requests(
         App::apply_column_filters(
             &mut filtered_mrs,
             &app.column_filters,
+            &app.column_exclusions,
             Tab::MergeRequests,
             App::mr_filter_values,
         );
@@ -1302,6 +1304,7 @@ pub(crate) fn render_tab_pipelines(
         App::apply_column_filters(
             &mut filtered_pipelines,
             &app.column_filters,
+            &app.column_exclusions,
             Tab::Pipelines,
             App::pipeline_filter_values,
         );
@@ -2120,6 +2123,7 @@ pub(crate) fn render_tab_milestones(
         App::apply_column_filters(
             &mut filtered_milestones,
             &app.column_filters,
+            &app.column_exclusions,
             Tab::Milestones,
             App::milestone_filter_values,
         );

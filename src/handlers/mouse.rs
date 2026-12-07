@@ -318,17 +318,13 @@ fn handle_selector_mouse(app: &mut App, row: u16, col: u16) {
 
     // Toggle or select
     if sel.multi_select {
-        let item = items[item_idx].to_string();
-        if sel.selected_items.contains(&item) {
-            sel.selected_items.remove(&item);
-        } else {
-            sel.selected_items.insert(item);
+        if let Some(value) = sel.value_of(&items[item_idx]) {
+            sel.toggle_item(value);
         }
-    } else {
+    } else if let Some(value) = sel.value_of(&items[item_idx]) {
         // For single-select: select + confirm
-        let item = items[item_idx].to_string();
         sel.selected_items.clear();
-        sel.selected_items.insert(item);
+        sel.selected_items.insert(value);
     }
 }
 
@@ -535,5 +531,76 @@ mod tests {
         click_sidebar_tab(&mut app, Tab::Issues);
 
         assert!(app.detail_visible);
+    }
+
+    /// Clicks the `+ Create` row a search for `nightly` appends, and returns
+    /// what the selector then holds.
+    fn click_create_row(
+        purpose: crate::app::SelectorPurpose,
+        multi_select: bool,
+    ) -> std::collections::HashSet<String> {
+        let mut app = App::default();
+        app.push_modal(crate::app::Modal::Selector(Box::new(
+            crate::app::Selector {
+                title: "Values".to_string(),
+                all_items: vec!["v1.0".to_string()],
+                selected_items: Default::default(),
+                cursor_idx: 0,
+                search_query: "nightly".to_string(),
+                is_filtering: false,
+                is_loading: false,
+                entity_iid: 0,
+                entity_type: String::new(),
+                purpose,
+                multi_select,
+                state: ratatui::widgets::ListState::default(),
+                request: None,
+            },
+        )));
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| crate::ui::render(f, &mut app)).unwrap();
+
+        let layout = app.selector_layout.as_ref().expect("selector drawn");
+        let list = *layout.groups.last().expect("item list drawn");
+        let items = app.selector_mut().expect("open").get_filtered_items();
+        let create = items
+            .iter()
+            .position(|item| item == "+ Create \"nightly\"")
+            .expect("Create row listed");
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: list.x,
+            row: list.y + create as u16,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse_event(&mut app, &click, &tx, &mut Effects::default());
+
+        app.selector_mut()
+            .expect("still open")
+            .selected_items
+            .clone()
+    }
+
+    #[test]
+    fn clicking_the_create_row_selects_the_typed_text() {
+        let purpose = crate::app::SelectorPurpose::ColumnFilter {
+            tab: Tab::Issues,
+            column: "Labels".to_string(),
+            excluded: Default::default(),
+        };
+
+        let selected = click_create_row(purpose, true);
+
+        assert_eq!(selected, ["nightly".to_string()].into());
+    }
+
+    #[test]
+    fn clicking_the_create_row_of_a_single_choice_picks_the_typed_text() {
+        let purpose = crate::app::SelectorPurpose::Field(crate::app::SelectorField::Tag);
+
+        let selected = click_create_row(purpose, false);
+
+        assert_eq!(selected, ["nightly".to_string()].into());
     }
 }

@@ -639,6 +639,9 @@ pub enum SelectorPurpose {
     ColumnFilter {
         tab: Tab,
         column: String,
+        /// The values marked to be hidden. `Selector::selected_items` holds
+        /// the ones to keep, and a value is never in both.
+        excluded: HashSet<String>,
     },
     SwitchRepo,
     Theme,
@@ -825,6 +828,50 @@ impl Selector {
             .into_iter()
             .map(|(item, _)| item)
             .collect()
+    }
+
+    /// The value the row `item` stands for: the typed text for the
+    /// `+ Create` row, `None` when that text is blank.
+    pub fn value_of(&self, item: &str) -> Option<String> {
+        if !item.starts_with("+ Create \"") {
+            return Some(item.to_string());
+        }
+        let typed = self.search_query.trim();
+        (!typed.is_empty()).then(|| typed.to_string())
+    }
+
+    /// Selects or unselects `value`, replacing the choice of a single-select
+    /// selector. Selecting it lifts its exclusion.
+    pub fn toggle_item(&mut self, value: String) {
+        if self.selected_items.remove(&value) {
+            return;
+        }
+        if !self.multi_select {
+            self.selected_items.clear();
+        }
+        if let SelectorPurpose::ColumnFilter { excluded, .. } = &mut self.purpose {
+            excluded.remove(&value);
+        }
+        self.selected_items.insert(value);
+    }
+
+    /// Excludes `value` from a column filter, or lifts its exclusion. Other
+    /// selectors have nothing to exclude.
+    pub fn toggle_exclusion(&mut self, value: String) {
+        let SelectorPurpose::ColumnFilter { excluded, .. } = &mut self.purpose else {
+            return;
+        };
+        if !excluded.remove(&value) {
+            self.selected_items.remove(&value);
+            excluded.insert(value);
+        }
+    }
+
+    pub fn is_excluded(&self, value: &str) -> bool {
+        matches!(
+            &self.purpose,
+            SelectorPurpose::ColumnFilter { excluded, .. } if excluded.contains(value)
+        )
     }
 
     pub fn move_by(&mut self, down: bool, rows: usize) {
@@ -4794,6 +4841,13 @@ pub struct App {
         Tab,
         std::collections::HashMap<String, std::collections::HashSet<String>>,
     >,
+    /// The values each column hides, beside the ones `column_filters` keeps.
+    /// The column filter picker's `x` fills it, `PaneConfig::column_exclusions`
+    /// saves it, and a path that applies or clears filters handles both.
+    pub column_exclusions: std::collections::HashMap<
+        Tab,
+        std::collections::HashMap<String, std::collections::HashSet<String>>,
+    >,
     pub layout: Option<crate::ui::layout::LayoutPlan>,
     pub content_rect: Option<Rect>,
     pub detail_rect: Option<Rect>,
@@ -4963,6 +5017,7 @@ impl App {
             group_list_state: ratatui::widgets::ListState::default(),
             group_items: Vec::new(),
             column_filters: std::collections::HashMap::new(),
+            column_exclusions: std::collections::HashMap::new(),
             layout: None,
             content_rect: None,
             detail_rect: None,
@@ -5014,6 +5069,32 @@ const PIPELINE_STATUS_COLUMN: &str = "Status";
 /// The Status cell texts the pipeline status filter key steps through.
 const PIPELINE_STATUS_FILTER_CYCLE: [&str; 3] = ["RUNNING", "FAILED", "SUCCESS"];
 
+pub(crate) fn is_text_column(col: &str) -> bool {
+    matches!(
+        col,
+        "Project" | "Title" | "Name" | "Ref" | "Tag" | "Release Name"
+    )
+}
+
+/// Whether a row whose `col` cell has `values` is hidden by the column
+/// exclusion `excluded`. Text columns compare whole values ignoring case,
+/// since the substring match of `column_filter_matches` would hide rows the
+/// user never picked. The rest match like the filter does.
+pub(crate) fn column_filter_excludes(
+    col: &str,
+    values: &[String],
+    excluded: &HashSet<String>,
+) -> bool {
+    if is_text_column(col) {
+        values.iter().any(|v| {
+            let v = v.to_lowercase();
+            excluded.iter().any(|s| s.to_lowercase() == v)
+        })
+    } else {
+        column_filter_matches(col, values, excluded)
+    }
+}
+
 /// Whether a row whose `col` cell has `values` passes the column filter
 /// `selected`. Text columns match case-insensitive substrings; the rest
 /// match exactly, also accepting the raw API values older configs saved.
@@ -5022,11 +5103,7 @@ pub(crate) fn column_filter_matches(
     values: &[String],
     selected: &HashSet<String>,
 ) -> bool {
-    let is_text = matches!(
-        col,
-        "Project" | "Title" | "Name" | "Ref" | "Tag" | "Release Name"
-    );
-    if is_text {
+    if is_text_column(col) {
         values.iter().any(|v| {
             selected.contains(v)
                 || selected.iter().any(|s| {
@@ -5417,6 +5494,7 @@ impl App {
         self.clear_info_notices();
         self.search_query.clear();
         self.column_filters.clear();
+        self.column_exclusions.clear();
         self.selected_issues.clear();
         self.selected_mrs.clear();
         self.selected_branches.clear();
@@ -5481,6 +5559,7 @@ impl App {
     fn clear_tab_filters(&mut self, tab: Tab) {
         self.search_query.clear();
         self.column_filters.remove(&tab);
+        self.column_exclusions.remove(&tab);
     }
 
     /// Switch to the Issues tab, drop filters that would hide the target, and
@@ -6245,6 +6324,7 @@ impl App {
             Some(index) => PIPELINE_STATUS_FILTER_CYCLE.get(index + 1),
         }
         .copied();
+        self.set_column_exclusion(Tab::Pipelines, PIPELINE_STATUS_COLUMN, Default::default());
         match next {
             Some(status) => self.set_column_filter(
                 Tab::Pipelines,
@@ -6409,6 +6489,7 @@ impl App {
             None => cycle.first(),
             Some(index) => cycle.get(index + 1),
         };
+        self.set_column_exclusion(Tab::Runners, column, Default::default());
         match next {
             Some(status) => {
                 self.set_column_filter(Tab::Runners, column, [status.label().to_string()].into());
@@ -6933,6 +7014,7 @@ impl App {
             ref enabled_columns,
             ref column_order,
             ref column_filters,
+            ref column_exclusions,
             ref group_by_column,
             ref group_ascending,
             ..
@@ -6945,6 +7027,7 @@ impl App {
                 .or_else(|| enabled_columns.get(&tab)),
             column_order: column_order.get(&tab).map(Vec::as_slice),
             column_filters: column_filters.get(&tab),
+            column_exclusions: column_exclusions.get(&tab),
             sort: group_by_column
                 .get(&tab)
                 .and_then(Option::as_deref)
@@ -7208,8 +7291,37 @@ impl App {
             .insert(col.to_string(), values);
     }
 
+    pub fn get_column_exclusion(
+        &self,
+        tab: Tab,
+        col: &str,
+    ) -> Option<&std::collections::HashSet<String>> {
+        self.column_exclusions.get(&tab)?.get(col)
+    }
+
+    /// Replaces the values `col` hides. An empty set removes the exclusion.
+    pub fn set_column_exclusion(
+        &mut self,
+        tab: Tab,
+        col: &str,
+        values: std::collections::HashSet<String>,
+    ) {
+        if !values.is_empty() {
+            self.column_exclusions
+                .entry(tab)
+                .or_default()
+                .insert(col.to_string(), values);
+        } else if let Some(exclusions) = self.column_exclusions.get_mut(&tab) {
+            exclusions.remove(col);
+            if exclusions.is_empty() {
+                self.column_exclusions.remove(&tab);
+            }
+        }
+    }
+
     /// Apply the value-filter picker result. Empty selection clears the
-    /// filter for `col`; any non-empty selection replaces it.
+    /// filter for `col`; any non-empty selection replaces it. `excluded`
+    /// replaces the values the column hides.
     ///
     /// Extracted from the `main.rs` keypress handler so the reset-on-empty
     /// semantics are unit-testable in isolation. See issue #510: before this
@@ -7220,12 +7332,14 @@ impl App {
         tab: Tab,
         col: String,
         selected: std::collections::HashSet<String>,
+        excluded: std::collections::HashSet<String>,
     ) {
         if selected.is_empty() {
             self.remove_column_filter(tab, &col);
         } else {
             self.set_column_filter(tab, &col, selected);
         }
+        self.set_column_exclusion(tab, &col, excluded);
         self.update_filter_selection();
     }
 
@@ -7236,6 +7350,7 @@ impl App {
                 self.column_filters.remove(&tab);
             }
         }
+        self.set_column_exclusion(tab, col, Default::default());
     }
 
     /// The narrowest state query whose rows contain everything `tab`'s State
@@ -7527,6 +7642,10 @@ impl App {
             self.group_ascending.insert(tab, pane.group_ascending);
             for (col, vals) in &pane.column_filters {
                 let entry = self.column_filters.entry(tab).or_default();
+                entry.insert(col.clone(), vals.iter().cloned().collect());
+            }
+            for (col, vals) in &pane.column_exclusions {
+                let entry = self.column_exclusions.entry(tab).or_default();
                 entry.insert(col.clone(), vals.iter().cloned().collect());
             }
         }
@@ -8152,6 +8271,7 @@ impl App {
         Self::apply_column_filters(
             &mut list,
             &self.column_filters,
+            &self.column_exclusions,
             Tab::Issues,
             Self::issue_filter_values,
         );
@@ -8457,6 +8577,7 @@ impl App {
         Self::apply_column_filters(
             &mut list,
             &self.column_filters,
+            &self.column_exclusions,
             Tab::MergeRequests,
             Self::mr_filter_values,
         );
@@ -8629,6 +8750,7 @@ impl App {
         Self::apply_column_filters(
             &mut list,
             &self.column_filters,
+            &self.column_exclusions,
             Tab::Pipelines,
             Self::pipeline_filter_values,
         );
@@ -9110,6 +9232,7 @@ impl App {
         Self::apply_column_filters(
             &mut list,
             &self.column_filters,
+            &self.column_exclusions,
             Tab::Milestones,
             Self::milestone_filter_values,
         );
@@ -9380,17 +9503,21 @@ impl App {
             Tab,
             std::collections::HashMap<String, std::collections::HashSet<String>>,
         >,
+        column_exclusions: &std::collections::HashMap<
+            Tab,
+            std::collections::HashMap<String, std::collections::HashSet<String>>,
+        >,
         tab: Tab,
         get_values: impl Fn(&T, &str) -> Vec<String>,
     ) {
-        let Some(filters) = column_filters.get(&tab) else {
-            return;
-        };
-        for (col, selected) in filters {
+        for (col, selected) in column_filters.get(&tab).into_iter().flatten() {
             if selected.is_empty() {
                 continue;
             }
             list.retain(|item| column_filter_matches(col, &get_values(item, col), selected));
+        }
+        for (col, excluded) in column_exclusions.get(&tab).into_iter().flatten() {
+            list.retain(|item| !column_filter_excludes(col, &get_values(item, col), excluded));
         }
     }
 
@@ -9820,6 +9947,16 @@ impl App {
                         .collect()
                 })
                 .unwrap_or_default();
+            pane.column_exclusions = self
+                .column_exclusions
+                .get(&tab)
+                .map(|exclusions| {
+                    exclusions
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.iter().cloned().collect::<Vec<_>>()))
+                        .collect()
+                })
+                .unwrap_or_default();
             pane.group_by_column = self.group_by_column.get(&tab).cloned().flatten();
             pane.group_ascending = self.group_ascending.get(&tab).copied().unwrap_or(true);
         }
@@ -10050,6 +10187,7 @@ mod tests {
             enabled_columns: Some(&enabled),
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         });
 
@@ -10075,6 +10213,7 @@ mod tests {
             enabled_columns: Some(&enabled),
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         });
         assert_eq!(runner_ids(list1.view_rows()), vec![1]);
@@ -10087,6 +10226,7 @@ mod tests {
             enabled_columns: Some(&enabled),
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         });
         assert_eq!(runner_ids(list2.view_rows()), vec![2]);
@@ -10256,6 +10396,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: Some(("Status", true)),
         });
 
@@ -10267,6 +10408,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: Some(("Status", false)),
         });
 
@@ -10292,6 +10434,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: Some(("ID", true)),
         });
 
@@ -10476,6 +10619,221 @@ mod tests {
         ]);
         app.column_filters = column_filter(Tab::Branches, "Protected", "false");
         assert_eq!(branch_names(&mut app), vec!["feature"]);
+    }
+
+    fn value_set(values: &[&str]) -> std::collections::HashSet<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn values(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn labelled_issue(iid: u64, labels: &[&str]) -> Issue {
+        serde_json::from_value(serde_json::json!({
+            "iid": iid,
+            "title": format!("Issue {iid}"),
+            "state": "opened",
+            "labels": labels,
+            "updated_at": "2026-01-01T00:00:00Z",
+            "author": {"username": "alice"},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn exclusion_matches_a_text_column_on_the_whole_value_ignoring_case() {
+        let excluded = value_set(&["Fix bug"]);
+
+        assert!(column_filter_excludes(
+            "Title",
+            &values(&["fix BUG"]),
+            &excluded
+        ));
+        assert!(!column_filter_excludes(
+            "Title",
+            &values(&["Fix bug in parser"]),
+            &excluded
+        ));
+        assert!(!column_filter_excludes(
+            "Title",
+            &values(&["Fix"]),
+            &excluded
+        ));
+    }
+
+    #[test]
+    fn exclusion_matches_any_value_of_a_row_and_never_an_empty_cell() {
+        let excluded = value_set(&["wontfix"]);
+
+        assert!(column_filter_excludes(
+            "Labels",
+            &values(&["bug", "wontfix"]),
+            &excluded
+        ));
+        assert!(!column_filter_excludes(
+            "Labels",
+            &values(&["bug"]),
+            &excluded
+        ));
+        assert!(!column_filter_excludes("Labels", &[], &excluded));
+    }
+
+    #[test]
+    fn exclusion_reads_saved_raw_values_like_inclusion_does() {
+        assert!(column_filter_excludes(
+            "State",
+            &values(&["OPEN"]),
+            &value_set(&["opened"])
+        ));
+    }
+
+    #[test]
+    fn a_row_stays_when_it_is_included_and_not_excluded() {
+        let mut app = App::default();
+        app.issues.items = vec![
+            labelled_issue(1, &["bug"]),
+            labelled_issue(2, &["bug", "wontfix"]),
+            labelled_issue(3, &["docs"]),
+        ];
+        app.set_column_filter(Tab::Issues, "Labels", value_set(&["bug"]));
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&["wontfix"]));
+
+        let shown: Vec<u64> = app.filtered_issues().iter().map(|i| i.iid).collect();
+
+        assert_eq!(shown, vec![1]);
+    }
+
+    #[test]
+    fn a_tab_with_only_exclusions_is_filtered() {
+        let mut app = App::default();
+        app.issues.items = vec![labelled_issue(1, &["wontfix"]), labelled_issue(2, &[])];
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&["wontfix"]));
+
+        let shown: Vec<u64> = app.filtered_issues().iter().map(|i| i.iid).collect();
+
+        assert_eq!(shown, vec![2]);
+    }
+
+    #[test]
+    fn a_list_view_is_rebuilt_when_its_exclusions_change() {
+        let mut app = App {
+            active_tab: Tab::Branches,
+            ..App::default()
+        };
+        app.branches.set_items(vec![
+            branch_fixture("main", true, true),
+            branch_fixture("main-backup", false, false),
+        ]);
+        assert_eq!(branch_names(&mut app), vec!["main", "main-backup"]);
+
+        app.set_column_exclusion(Tab::Branches, "Name", value_set(&["MAIN"]));
+        assert_eq!(branch_names(&mut app), vec!["main-backup"]);
+
+        app.set_column_exclusion(Tab::Branches, "Name", value_set(&[]));
+        assert_eq!(branch_names(&mut app), vec!["main", "main-backup"]);
+    }
+
+    #[test]
+    fn list_columns_with_their_own_matching_exclude_with_it() {
+        let mut app = App {
+            active_tab: Tab::Branches,
+            ..App::default()
+        };
+        app.branches.set_items(vec![
+            branch_fixture("main", true, true),
+            branch_fixture("feature", false, false),
+        ]);
+        // "false" is how filters saved before the YES/NO cells hold it.
+        app.set_column_exclusion(Tab::Branches, "Protected", value_set(&["false"]));
+        assert_eq!(branch_names(&mut app), vec!["main"]);
+
+        app.active_tab = Tab::Runners;
+        app.runners.set_items(vec![
+            crate::domain::runners::Runner {
+                tags: values(&["docker", "gpu"]),
+                ..runner(1, "a", "online", true)
+            },
+            crate::domain::runners::Runner {
+                tags: values(&["docker-gpu"]),
+                ..runner(2, "b", "online", true)
+            },
+        ]);
+        app.set_column_exclusion(Tab::Runners, "Tags", value_set(&["gpu"]));
+        app.sync_list_views();
+
+        assert_eq!(runner_ids(app.runners.view_rows()), vec![2]);
+    }
+
+    #[test]
+    fn jumping_to_an_item_drops_the_exclusions_that_could_hide_it() {
+        let mut app = App::default();
+        app.issues.items = vec![labelled_issue(1, &["wontfix"])];
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&["wontfix"]));
+
+        assert!(app.focus_issue(None, 1));
+
+        assert!(app.get_column_exclusion(Tab::Issues, "Labels").is_none());
+    }
+
+    #[test]
+    fn a_scope_change_drops_the_exclusions() {
+        let mut app = App::default();
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&["wontfix"]));
+
+        app.reset_on_scope_change();
+
+        assert!(app.column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn removing_a_column_filter_removes_its_exclusion_too() {
+        let mut app = App::default();
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&["wontfix"]));
+
+        app.remove_column_filter(Tab::Issues, "Labels");
+
+        assert!(app.column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn the_status_cycle_keys_drop_a_status_exclusion() {
+        let mut app = App::default();
+        app.set_column_exclusion(Tab::Pipelines, "Status", value_set(&["RUNNING"]));
+        app.set_column_exclusion(Tab::Runners, "Status", value_set(&["online"]));
+
+        app.cycle_pipeline_status_filter();
+        app.cycle_runner_status_filter();
+
+        assert!(app.column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn saved_exclusions_come_back_and_removed_ones_leave_the_file() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::new();
+        app.set_column_exclusion(Tab::MergeRequests, "Author", value_set(&["renovate-bot"]));
+        app.save_layout(SaveMenu::Global);
+
+        let mut reloaded = App::new();
+        assert_eq!(
+            reloaded.get_column_exclusion(Tab::MergeRequests, "Author"),
+            Some(&value_set(&["renovate-bot"]))
+        );
+
+        reloaded.set_column_exclusion(Tab::MergeRequests, "Author", value_set(&[]));
+        reloaded.save_layout(SaveMenu::Global);
+
+        let written = std::fs::read_to_string(crate::config::Config::config_path()).unwrap();
+        assert!(!written.contains("renovate-bot"), "{written}");
+    }
+
+    #[test]
+    fn excluding_a_state_still_lists_every_state() {
+        let mut app = App::default();
+        app.set_column_exclusion(Tab::Issues, "State", value_set(&["CLOSED"]));
+
+        assert_eq!(app.state_filter_query(Tab::Issues), StateQuery::All);
     }
 
     #[test]
@@ -15731,6 +16089,7 @@ index 123456..789012 100644
             Tab::MergeRequests,
             "Project".to_string(),
             std::collections::HashSet::new(),
+            Default::default(),
         );
 
         assert!(
@@ -15766,7 +16125,12 @@ index 123456..789012 100644
         // Reopen the picker for `Project`, keep `repo-a` selected, confirm.
         let mut selected = std::collections::HashSet::new();
         selected.insert("group/repo-a".to_string());
-        app.apply_column_filter_picker(Tab::MergeRequests, "Project".to_string(), selected);
+        app.apply_column_filter_picker(
+            Tab::MergeRequests,
+            "Project".to_string(),
+            selected,
+            Default::default(),
+        );
 
         assert!(app.has_column_filter(Tab::MergeRequests, "Project"));
         let filtered = app.filtered_mrs();
@@ -15806,7 +16170,12 @@ index 123456..789012 100644
         // the table to the success row.
         let mut selected = std::collections::HashSet::new();
         selected.insert("SUCCESS".to_string());
-        app.apply_column_filter_picker(Tab::Pipelines, "Status".to_string(), selected);
+        app.apply_column_filter_picker(
+            Tab::Pipelines,
+            "Status".to_string(),
+            selected,
+            Default::default(),
+        );
         assert_eq!(app.filtered_pipelines().len(), 1);
 
         // Empty-selection reset — `apply_column_filters` short-circuits on
@@ -15816,6 +16185,7 @@ index 123456..789012 100644
             Tab::Pipelines,
             "Status".to_string(),
             std::collections::HashSet::new(),
+            Default::default(),
         );
 
         assert!(!app.has_column_filter(Tab::Pipelines, "Status"));

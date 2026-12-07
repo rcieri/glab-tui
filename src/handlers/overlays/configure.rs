@@ -294,7 +294,19 @@ fn refresh_active_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effec
 }
 
 fn open_column_filter(app: &mut App, column: &str) {
-    let all_values = app.collect_unique_column_values(app.active_tab, column);
+    let mut all_values = app.collect_unique_column_values(app.active_tab, column);
+    let excluded = app
+        .get_column_exclusion(app.active_tab, column)
+        .cloned()
+        .unwrap_or_default();
+    // An excluded value no listed row has must stay offered, to lift it.
+    let mut unlisted: Vec<String> = excluded
+        .iter()
+        .filter(|value| !all_values.contains(value))
+        .cloned()
+        .collect();
+    unlisted.sort();
+    all_values.extend(unlisted);
     let selected = app
         .column_filters
         .get(&app.active_tab)
@@ -314,6 +326,7 @@ fn open_column_filter(app: &mut App, column: &str) {
         purpose: crate::app::SelectorPurpose::ColumnFilter {
             tab: app.active_tab,
             column: column.to_string(),
+            excluded,
         },
         multi_select: true,
         state: {
@@ -354,6 +367,100 @@ mod tests {
 
     fn focused(app: &App) -> ConfigureRow {
         configure_rows(app)[app.configure().unwrap().focused_row]
+    }
+
+    fn selector_press(app: &mut App, code: KeyCode) {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let key = KeyPress::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        crate::handlers::overlays::selector::handle_key(app, &key, &tx, &mut Effects::default());
+    }
+
+    /// The Issues tab with one issue labelled `bug` and one `wontfix`, and
+    /// the Labels value picker open on `bug`.
+    fn labels_picker() -> App {
+        let mut app = configure_open_on(Tab::Issues);
+        app.issues.items = ["bug", "wontfix"]
+            .iter()
+            .map(|label| {
+                serde_json::from_value(serde_json::json!({
+                    "iid": 1,
+                    "title": "Issue",
+                    "state": "opened",
+                    "labels": [label],
+                    "updated_at": "2026-01-01T00:00:00Z",
+                    "author": {"username": "alice"},
+                }))
+                .unwrap()
+            })
+            .collect();
+        focus_row(&mut app, ConfigureRow::Column("Labels"));
+        press(&mut app, KeyCode::Enter);
+        app
+    }
+
+    fn only(value: &str) -> std::collections::HashSet<String> {
+        std::collections::HashSet::from([value.to_string()])
+    }
+
+    #[test]
+    fn x_excludes_the_value_under_the_cursor() {
+        let mut app = labels_picker();
+
+        selector_press(&mut app, KeyCode::Char('x'));
+        selector_press(&mut app, KeyCode::Enter);
+
+        assert_eq!(
+            app.get_column_exclusion(Tab::Issues, "Labels"),
+            Some(&only("bug"))
+        );
+        assert!(!app.has_column_filter(Tab::Issues, "Labels"));
+    }
+
+    #[test]
+    fn a_value_is_either_included_or_excluded() {
+        let mut app = labels_picker();
+
+        selector_press(&mut app, KeyCode::Char('x'));
+        selector_press(&mut app, KeyCode::Char(' '));
+        selector_press(&mut app, KeyCode::Enter);
+
+        assert_eq!(
+            app.get_column_filter(Tab::Issues, "Labels"),
+            Some(&only("bug"))
+        );
+        assert!(app.get_column_exclusion(Tab::Issues, "Labels").is_none());
+
+        press(&mut app, KeyCode::Enter);
+        selector_press(&mut app, KeyCode::Char('x'));
+        selector_press(&mut app, KeyCode::Enter);
+
+        assert!(!app.has_column_filter(Tab::Issues, "Labels"));
+        assert_eq!(
+            app.get_column_exclusion(Tab::Issues, "Labels"),
+            Some(&only("bug"))
+        );
+    }
+
+    #[test]
+    fn x_again_lifts_the_exclusion() {
+        let mut app = labels_picker();
+
+        selector_press(&mut app, KeyCode::Char('x'));
+        selector_press(&mut app, KeyCode::Char('x'));
+        selector_press(&mut app, KeyCode::Enter);
+
+        assert!(app.column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn an_excluded_value_no_row_has_is_still_offered() {
+        let mut app = configure_open_on(Tab::Issues);
+        app.set_column_exclusion(Tab::Issues, "Labels", only("gone"));
+        focus_row(&mut app, ConfigureRow::Column("Labels"));
+
+        press(&mut app, KeyCode::Enter);
+
+        assert_eq!(app.selector().unwrap().all_items, ["gone"]);
     }
 
     #[test]

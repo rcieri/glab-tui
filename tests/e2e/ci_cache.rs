@@ -12,7 +12,7 @@
 //! GitLab lists no caches. Its tab offers the one clear action, which the mock
 //! `glab` serves as the project id lookup and the `runnerCacheClear` mutation.
 
-use crate::TestSession;
+use crate::{Sandbox, TestSession};
 
 const CACHE_TAB: &str = "active_tab = \"cache\"\n";
 const FIRST_KEY: &str = "cargo-linux-x86_64-7f3a9c0d1e2f";
@@ -180,6 +180,49 @@ fn deleting_the_selection_asks_first_and_then_deletes_each_cache() {
     assert!(
         screen.contains("cargo-darwin-aarch64-7f3a9c0d1e2f"),
         "the other caches stay:\n{screen}"
+    );
+}
+
+#[test]
+fn deleting_keeps_going_past_a_refused_cache_and_names_it() {
+    let sandbox = Sandbox::new(true).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), CACHE_TAB).unwrap();
+    let mut session = TestSession::launch(
+        sandbox,
+        40,
+        160,
+        &[("TEST_GH_FAIL_MATCH", "cache delete 101")],
+    );
+    session
+        .wait_for_screen_contains("node-modules-9e8d7c6b5a4f", 30_000)
+        .expect("the Cache tab lists the fixture caches");
+    session.press_keys(b" ");
+    session.press_keys(b"j");
+    session.press_keys(b" ");
+    session.press_keys(b"d");
+    session
+        .wait_for_screen_contains("Delete 2 caches", 5_000)
+        .expect("d asks before deleting the selection");
+    session.press_keys(b"h\r");
+
+    session
+        .wait_for_cli_call("gh cache delete 102 -R test-owner/test-repo", 15_000)
+        .expect("the cache after the refused one is still deleted");
+    session
+        .wait_for_screen_contains(&format!("Failed to delete caches: {FIRST_KEY}"), 15_000)
+        .expect("the error names the cache that was not deleted");
+    session
+        .wait_for_cli_call_count("gh cache list", 2, 15_000)
+        .expect("the list is fetched again after the deletes");
+    session
+        .wait_for_screen_contains("1.9 GB", 15_000)
+        .expect("the refused cache is listed again after the refetch");
+    let screen = session.emulator.get_text();
+    assert!(
+        !screen.contains(SECOND_KEY),
+        "the deleted cache is still listed:\n{screen}"
     );
 }
 

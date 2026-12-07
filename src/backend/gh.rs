@@ -1,13 +1,12 @@
-use super::bounded_output::{CapturedStdout, output_bounded};
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
-use super::logged_command::LoggedCommand;
+use super::local_git::{has_commit, is_object_id, run_git_command};
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
     NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
-use crate::command_log::{Invocation, Program};
+use crate::command_log::Program;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
@@ -31,7 +30,6 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::HashMap;
-use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 
 #[derive(Deserialize)]
@@ -767,61 +765,16 @@ struct PrDiffCommits {
     head: String,
 }
 
-/// A full SHA-1 or SHA-256 object name. Anything else is refused before it
-/// reaches a git command line, where it could be read as an option.
-fn is_object_id(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// `git -C <checkout>` that can never prompt: the TUI owns the terminal.
-fn git_in(checkout: &str) -> Command {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(checkout)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null());
-    command
-}
-
-async fn has_commit(checkout: &str, oid: &str) -> bool {
-    git_in(checkout)
-        .args(["cat-file", "-e", &format!("{oid}^{{commit}}")])
-        .output()
-        .await
-        .is_ok_and(|output| output.status.success())
-}
-
-async fn run_git_command(
-    tx: Option<&UnboundedSender<Event>>,
-    checkout: &str,
-    args: &[&str],
-    desc: &str,
-    max_stdout_bytes: Option<usize>,
-) -> Result<CapturedStdout> {
-    let git_args: Vec<&str> = ["-C", checkout]
-        .into_iter()
-        .chain(args.iter().copied())
-        .collect();
-    let logged = LoggedCommand::start(desc, Invocation::new(Program::Git, &git_args));
-    let output = output_bounded(git_in(checkout).args(args), max_stdout_bytes)
-        .await
-        .with_context(|| format!("Failed to execute: {}", logged.command_line()))?;
-    if output.succeeded() {
-        logged.finish(tx, "Success".to_string(), output.child_output());
-        Ok(output.stdout)
-    } else {
-        let child_output = output.child_output();
-        let reason = logged.failure_reason(&child_output);
-        logged.finish(tx, format!("Failed: {reason}"), child_output);
-        anyhow::bail!("git command failed: {reason}")
-    }
+/// The ref GitHub keeps every PR's head commit under, forks included.
+fn pr_head_ref(pr_number: u64) -> String {
+    format!("pull/{pr_number}/head")
 }
 
 /// Diffs a PR with git in `checkout`, fetching its base and head commits from
-/// `origin` only when the clone lacks them. Fetching without a destination
-/// ref writes nothing but `FETCH_HEAD`, so the clone's branches, index and
-/// working tree are left as they were.
+/// `origin` only when the clone lacks them. Fetching with an empty `--refmap`
+/// and no destination ref writes nothing but `FETCH_HEAD` (without it, git
+/// maps fetched refs through the configured `remote.origin.fetch` refspecs),
+/// so the clone's branches, index and working tree are left as they were.
 async fn diff_pr_in_checkout(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
@@ -834,11 +787,18 @@ async fn diff_pr_in_checkout(
         }
     }
     if !(has_commit(checkout, &commits.base).await && has_commit(checkout, &commits.head).await) {
-        let pr_head = format!("pull/{pr_number}/head");
+        let pr_head = pr_head_ref(pr_number);
         run_git_command(
             tx,
             checkout,
-            &["fetch", "--no-tags", "origin", &commits.base, &pr_head],
+            &[
+                "fetch",
+                "--no-tags",
+                "--refmap=",
+                "origin",
+                &commits.base,
+                &pr_head,
+            ],
             "Fetching PR Commits",
             None,
         )
@@ -1102,14 +1062,14 @@ fn parse_pr_state_response(raw: &str, current_user: Option<&str>) -> Result<MrSt
             nodes(&node.latest_opinionated_reviews),
             nodes(&node.latest_reviews),
         );
-        let state = gh_state_from_fields(
+        let (approval, mergeability) = gh_state_from_fields(
             node.review_decision.as_deref(),
             node.mergeable.as_deref(),
             node.merge_state_status.as_deref(),
             &reviews,
             current_user,
         );
-        map.insert(node.number, state);
+        map.insert(node.number, (approval, mergeability, None));
     }
     Ok(map)
 }
@@ -2838,6 +2798,45 @@ impl MrOps for GhBackend {
         }
     }
 
+    async fn check_out_mr_worktree(
+        &self,
+        project: &str,
+        iid: u64,
+        checkout: &str,
+        worktree: &str,
+    ) -> Result<super::WorktreeCheckout> {
+        #[derive(Deserialize)]
+        struct GhPrHead {
+            head: GhCommitRef,
+        }
+        #[derive(Deserialize)]
+        struct GhCommitRef {
+            sha: String,
+        }
+        let raw = self
+            .cli
+            .raw_api(
+                &format!("/repos/{project}/pulls/{iid}"),
+                "GET",
+                None,
+                "Fetching PR Head Commit",
+            )
+            .await?;
+        let head = serde_json::from_str::<GhPrHead>(&raw)
+            .with_context(|| format!("parsing the head commit of PR #{iid}"))?
+            .head
+            .sha;
+        super::local_git::check_out_detached_worktree(
+            self.cli.tx(),
+            checkout,
+            project,
+            &pr_head_ref(iid),
+            &head,
+            worktree,
+        )
+        .await
+    }
+
     async fn close_mr(&self, project: &str, iid: u64) -> Result<()> {
         self.cli
             .run(
@@ -3664,13 +3663,10 @@ impl CiOps for GhBackend {
         Ok(())
     }
 
-    async fn cancel_job(&self, project: &str, job_id: u64) -> Result<()> {
-        // GitHub cancels at the run level, but for individual jobs we use raw API
-        let endpoint = format!("/repos/{project}/actions/jobs/{job_id}/cancel");
-        self.cli
-            .raw_api(&endpoint, "POST", Some(""), "Cancelling Job")
-            .await?;
-        Ok(())
+    async fn cancel_job(&self, _project: &str, _job_id: u64) -> Result<()> {
+        Err(anyhow::anyhow!(
+            "Cancelling a single job is not supported on GitHub"
+        ))
     }
 
     async fn start_job(&self, _project: &str, _job_id: u64) -> Result<()> {

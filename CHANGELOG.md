@@ -6,9 +6,15 @@ All notable changes to this project will be documented in this file.
 
 ### Breaking Changes
 - **`F` opens the filter presets**: `F` is now the global `filter_presets` key in every list view, so a `[[custom_keybindings.<pane>]]` entry bound to `F` (`universal` or a tab's own table) no longer runs there and is reported as never running. `[[custom_keybindings.diff]]` entries keep it. Remap `keybindings.global.filter_presets` to keep the custom command (#604).
+- **Diff view takes `o`**: `o` now opens the file under the cursor in `$EDITOR` (`open_in_editor`), so a `[[custom_keybindings.diff]]` entry bound to `o` no longer runs and is reported as never running. Remap `keybindings.diff.open_in_editor` to keep it (#602).
 
 ### Features
 - **Named filter presets per tab**: `F` (`filter_presets`) opens a picker of the tab's saved views, modelled on gh-dash's `prSections` / `issuesSections`. Picking one replaces the tab's column filters and grouping (column and order), and the search text every tab shares, with the saved ones. `+ Save current view as…`, or a new name typed into the picker's filter, saves the current ones under that name, replacing a preset of the same name. In the picker, `r` (`selector.rename`) renames the highlighted preset and `d` (`selector.delete`) deletes it after a confirmation. A name cannot start with `+`, which the picker keeps for its own rows. Presets live in `[[filter_presets.<tab>]]` tables of `config.toml` (`name`, `search`, `column_filters`, `group_by_column`, `group_ascending`) and survive restarts: a save writes the tab's list back to the file it was read from, the global file when no file sets it, and leaves the rest of that file, comments included, as written. Tables naming no list tab, and presets with a blank, `+`-prefixed or repeated name, are reported in the Terminal tab (#604).
+- **Open the diff line in `$EDITOR`**: `o` in the diff view opens the file under the cursor at the cursor's line, in the syntax the editor reads (`+line file`, `file:line` for Helix, Sublime Text and Zed, `--goto file:line` for VS Code and its forks), from the local checkout (#602).
+- **MR/PR worktrees**: `add_worktree` under `[keybindings.diff]` or `[keybindings.mrs]`, unbound by default, checks the MR/PR head out into a detached git worktree beside the checkout (`<checkout>-pr-<n>` / `<checkout>-mr-<n>`), fetching the commit only when the checkout lacks it, from the remote whose URL names the project (`origin` unless a fork clone points another remote at it), and leaving your branch, index and working tree alone. Pressed again after a push, it moves the worktree to the new head, carrying uncommitted edits over (git refuses the move when the new head would overwrite one or an ignored file). `o` then opens files from that worktree. The README documents a difftastic (`difft`) custom binding for structural diffs (#602).
+
+### Bug Fixes
+- **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
 
 ## [0.10.0] - 2026-12-05
 
@@ -33,6 +39,10 @@ All notable changes to this project will be documented in this file.
 - **CI, build, and dependencies**: Removed the redundant `homepage` field from `Cargo.toml` (#875), separated the dev toolchain from the MSRV in CI (#799), installed audit tools with stable Rust (#796), fixed `cargo-deny` advisories checks (#804, #809), and updated dependencies including `toml` (#784), `clap` 4.6.9 (#806), `rust-toolchain` 1.100.1 (#839), `taiki-e/install-action` 2.90.11 (#783, #805, #807, #837), and patch updates (#838).
 
 ---
+
+### Bug Fixes
+- **Todos ID filter reads the shown reference**: The Todos tab's ID column filter offers and matches the reference the column shows (`#7`, `!3`) instead of the notification id, and the search finds a todo by it. Filters saved with a notification id still match. An older glab-tui matches the ID filter against notification ids only, so a layout saved with a reference shows no todos there until that filter is cleared (#814).
+- **No job cancel on GitHub**: Cancelling a job on the Jobs tab (`c`) always failed on GitHub with `Not Found` and the job's status flipped back, because GitHub has no endpoint to cancel one job, only whole runs. Like `start_job`, the `cancel` key is now GitLab only: the help leaves it out on GitHub, and pressing it there does nothing (#781).
 
 ## [0.9.5] - 2026-11-15
 

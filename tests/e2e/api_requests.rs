@@ -1078,18 +1078,18 @@ mod tests {
 
     #[test]
     fn an_operation_the_description_lacks_is_excused_by_its_list_entry_only() {
-        let call = ["gh", "api", "-X", "POST", "repos/o/r/actions/jobs/9/cancel"];
+        let call = ["gh", "api", "repos/o/r/git/refs/heads/main"];
         assert_eq!(
             problems(&call),
             [
-                "github: POST /repos/{owner}/{repo}/actions/jobs/{job_id}/cancel is not in the description \
-              (list it as `github POST /repos/{owner}/{repo}/actions/jobs/{job_id}/cancel`)"
+                "github: GET /repos/{owner}/{repo}/git/refs/{ref} is not in the description \
+              (list it as `github GET /repos/{owner}/{repo}/git/refs/{ref}`)"
             ]
         );
         let listed = Ledger::with_lists(
-            r#"{"exceptions": [], "findings": [
-                {"key": "github POST /repos/{owner}/{repo}/actions/jobs/{job_id}/cancel",
-                 "reason": "r", "issue": "https://github.com/rcieri/glab-tui/issues/781"}]}"#,
+            r#"{"exceptions": [
+                {"key": "github GET /repos/{owner}/{repo}/git/refs/{ref}", "reason": "r"}],
+                "findings": []}"#,
         );
         assert_eq!(problems_with(&call, &listed), Vec::<String>::new());
     }

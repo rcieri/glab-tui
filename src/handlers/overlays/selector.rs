@@ -362,7 +362,7 @@ pub fn handle_key(
                                     app.pipelines.items.clear();
                                     app.runners.set_items(Vec::new());
                                     app.releases.set_items(Vec::new());
-                                    app.todos.items.clear();
+                                    app.todos.set_items(Vec::new());
                                     app.milestones.items.clear();
                                     app.pipeline_jobs.clear();
                                     app.fetching_pipelines.clear();

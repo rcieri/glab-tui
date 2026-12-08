@@ -78,6 +78,12 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
 | List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
 | Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
+| List snippets (Snippets tab) | `GET /snippets?per_page=<api_per_page>&page=<P>` (yours) or `GET /projects/{}/snippets?per_page=<api_per_page>&page=<P>` (the repository's, `P`), up to `page_size/api_per_page` pages | `glab snippet` has no list subcommand |
+| Read a snippet file | `GET /snippets/{}/files/HEAD/{file}/raw` / `GET /projects/{}/snippets/{}/files/HEAD/{file}/raw` (read up to `MAX_SNIPPET_FILE_BYTES`) | `glab snippet` has no view subcommand |
+| Update a snippet file (`e`) | `PUT /snippets/{}` / `PUT /projects/{}/snippets/{}` with `files: [{action: update, file_path, content}]` | `glab snippet` has no edit subcommand |
+| Change snippet visibility (`v`) | `PUT /snippets/{}` / `PUT /projects/{}/snippets/{}` with `visibility` | `glab snippet` has no edit subcommand |
+| Create snippet (`n`) | `POST /snippets` / `POST /projects/{}/snippets` with `title`, `visibility: private` and `files: [{file_path, content}]` | The API is the default: `glab snippet create` does nothing the POST does not |
+| Delete snippet (`d`) | `DELETE /snippets/{}` / `DELETE /projects/{}/snippets/{}` | `glab snippet` has no delete subcommand |
 
 ## GhBackend (`src/backend/gh.rs`)
 
@@ -153,6 +159,11 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete milestone | `DELETE repos/{}/milestones/{}` | No `gh milestone` command |
 | Submit review | `POST /repos/{}/pulls/{}/reviews` (`body`, `event`, `comments[]` with `side`/`start_line`) | `gh pr review` has no inline comments; one call carries the whole review |
 | Reply to review thread | `POST /repos/{}/pulls/{}/comments` with `in_reply_to` | `gh pr comment` cannot reply to a review comment |
+| List gists (Snippets tab) | `GET /gists?per_page=<min(N, 100)>&page=<P>`, until N gists or a short page | `gh gist list` prints a table without the file names and has no JSON output |
+| Read a gist file | `GET /gists/{}` (read up to `MAX_GIST_REPLY_BYTES`), the file picked from its `files` map, cut at `MAX_SNIPPET_FILE_BYTES` | `gh gist view --raw --filename` makes the same call for each file, and another without `--filename` to list the names. One reply carries every file |
+| Update a gist file (`e`) | `PATCH /gists/{}` with `files: {<name>: {content}}` | `gh gist edit` reads the gist and the user first, then sends every file back. GitHub leaves the files a `PATCH` omits unchanged |
+| Create gist (`n`) | `POST /gists` with `description`, `public: false` and `files: {<name>: {content}}` | The API is the default: `gh gist create` does nothing the POST does not |
+| Delete gist (`d`) | `DELETE /gists/{}` | `gh gist delete` reads the gist first |
 
 ## User-Triggered Mutations
 

@@ -45,7 +45,11 @@ pub(crate) fn render_tab_keys(
         return;
     }
 
-    let table_height = |rows: usize| (rows.max(1) + 1) as u16;
+    let (ssh_height, gpg_height) = section_heights(
+        app.ssh_keys.view_rows().count(),
+        app.gpg_keys.view_rows().count(),
+        inner.height,
+    );
     let [
         ssh_title,
         ssh_area,
@@ -56,9 +60,9 @@ pub(crate) fn render_tab_keys(
         hint_area,
     ] = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(table_height(app.ssh_keys.view_rows().count())),
+        Constraint::Length(ssh_height),
         Constraint::Length(1),
-        Constraint::Length(table_height(app.gpg_keys.view_rows().count())),
+        Constraint::Length(gpg_height),
         Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(1),
@@ -125,6 +129,25 @@ pub(crate) fn render_tab_keys(
             .map(crate::entity_editor::build_gpg_key_document),
     };
     super::tabs::render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_details);
+}
+
+/// Rows the SSH and GPG tables take: all they want when both fit. Otherwise
+/// each keeps at least half of what the titles, Local line and hints leave,
+/// and a table that needs less gives the rest to the other, which scrolls.
+fn section_heights(ssh_rows: usize, gpg_rows: usize, pane_height: u16) -> (u16, u16) {
+    const FIXED_ROWS: u16 = 4;
+    const HEADER_ROWS: u16 = 1;
+    const MIN_TABLE_HEIGHT: u16 = HEADER_ROWS + 1;
+    let wanted = |rows: usize| {
+        u16::try_from(rows.max(1))
+            .unwrap_or(u16::MAX)
+            .saturating_add(HEADER_ROWS)
+    };
+    let available = pane_height.saturating_sub(FIXED_ROWS);
+    let (ssh_wanted, gpg_wanted) = (wanted(ssh_rows), wanted(gpg_rows));
+    let ssh = ssh_wanted.min(available - gpg_wanted.min(available / 2));
+    let gpg = gpg_wanted.min(available - ssh);
+    (ssh.max(MIN_TABLE_HEIGHT), gpg.max(MIN_TABLE_HEIGHT))
 }
 
 /// A table without a frame, highlighting its cursor row only when `active`.
@@ -385,5 +408,53 @@ mod tests {
                 .any(|row| row.trim_end() == " Could not list: HTTP 404"),
             "{rows:#?}"
         );
+    }
+
+    #[tokio::test]
+    async fn two_long_lists_each_show_their_first_rows_with_the_titles_and_hints() {
+        let mut app = app_with_keys();
+        let ssh: Vec<_> = (1..=12)
+            .map(|id| serde_json::json!({"id": id, "title": format!("key-{id}"), "key": KEY}))
+            .collect();
+        app.ssh_keys
+            .set_items(parse_gitlab_ssh_keys(&serde_json::Value::from(ssh).to_string()).unwrap());
+        let gpg: Vec<_> = (1..=12)
+            .map(|id| {
+                serde_json::json!({"id": id, "key_id": format!("{id:016X}"), "emails": [], "revoked": false})
+            })
+            .collect();
+        app.gpg_keys.set_items(
+            parse_github_gpg_keys(
+                &serde_json::Value::from(gpg).to_string(),
+                chrono::Utc::now(),
+            )
+            .unwrap(),
+        );
+        app.sync_list_views();
+
+        let rows = rendered_rows(&mut app);
+
+        for needle in [
+            "SSH keys 12",
+            "key-4",
+            "GPG keys 12",
+            "0000000000000004",
+            "Local:",
+            "add from file",
+        ] {
+            assert!(
+                rows.iter().any(|row| row.contains(needle)),
+                "{needle:?} missing: {rows:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_table_gets_its_rows_until_both_no_longer_fit_and_then_they_share_the_pane() {
+        assert_eq!(section_heights(3, 1, 14), (4, 2));
+        assert_eq!(section_heights(12, 1, 14), (8, 2));
+        assert_eq!(section_heights(12, 12, 14), (5, 5));
+        assert_eq!(section_heights(12, 12, 15), (6, 5));
+        assert_eq!(section_heights(1, 12, 14), (2, 8));
     }
 }

@@ -30,7 +30,7 @@ pub struct PipelineCells<'a> {
 
 impl PipelineCells<'_> {
     /// What the search reads of the jobs of `pipelines`, the key for
-    /// `ListTab::refresh_searching`.
+    /// `ListTab::refresh_with_extra`.
     pub fn search_key(&self, pipelines: &[Pipeline]) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for pipeline in pipelines {
@@ -352,7 +352,7 @@ mod tests {
                 pipeline_jobs: jobs,
             };
             let key = cells.search_key(list.items());
-            list.refresh_searching(
+            list.refresh_with_extra(
                 ViewInputs {
                     kind: BackendKind::GitLab,
                     is_group: false,

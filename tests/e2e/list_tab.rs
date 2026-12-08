@@ -1,9 +1,9 @@
 //! End-to-end coverage for the generic list-tab model on the Issues, MRs/PRs,
-//! Pipelines, Jobs, Todos, Runners, Releases, Branches and Environments tabs:
-//! exact rendered cells, search running through the cached view, search
-//! reaching the Release Notes column under the label the table shows, the
-//! Issues, MRs/PRs, Pipelines and Jobs columns only one host or the group
-//! scope has, and the Todos cells that read the host.
+//! Pipelines, Jobs, Todos, Milestones, Runners, Releases, Branches and
+//! Environments tabs: exact rendered cells, search running through the cached
+//! view, search reaching the Release Notes column under the label the table
+//! shows, the Issues, MRs/PRs, Pipelines and Jobs columns only one host or the
+//! group scope has, and the Todos cells that read the host.
 
 use crate::{Sandbox, TestSession};
 
@@ -441,4 +441,38 @@ fn github_org_actions_tab_shows_each_runs_repository() {
     session
         .wait_for_screen_without("#12345", 5000)
         .expect("search must filter the org's runs view");
+}
+
+fn milestones_session(is_github: bool) -> TestSession {
+    let config = "active_tab = \"milestones\"\n";
+    TestSession::with_config(is_github, 24, 140, Some(config))
+}
+
+/// The fixture of both hosts lists two active milestones, `v1.0 Milestone`
+/// (%1, due 2026-07-31) and `v2.0 Roadmap` (%2, due 2026-08-31). The search
+/// is checked by the due date, since the Terminal pane logs the titles.
+fn assert_milestones_cells_and_search(mut session: TestSession) {
+    session
+        .wait_for_screen_contains("v2.0 Roadmap", 15000)
+        .expect("the milestones fixture loads");
+    let screen = session.emulator.get_text();
+    for cell in ["%1", "%2", "ACTIVE", "2026-07-31", "2026-08-31", "Progress"] {
+        assert!(screen.contains(cell), "{cell} missing: {screen}");
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"Roadmap");
+    session
+        .wait_for_screen_without("2026-07-31", 5000)
+        .expect("search must filter the milestones view");
+}
+
+#[test]
+fn gitlab_milestones_tab_renders_its_cells_and_searches_through_the_view() {
+    assert_milestones_cells_and_search(milestones_session(false));
+}
+
+#[test]
+fn github_milestones_tab_renders_its_cells_and_searches_through_the_view() {
+    assert_milestones_cells_and_search(milestones_session(true));
 }

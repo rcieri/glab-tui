@@ -129,14 +129,9 @@ fn delete_release(app: &mut App) {
 }
 
 fn selected_milestone(app: &mut App, build: fn(Milestone) -> ConfirmAction) {
-    let Some(selected_idx) = app.milestones.state.selected() else {
+    let Some(milestone) = app.milestones.cursor_row().cloned() else {
         return;
     };
-    let filtered = app.filtered_milestones();
-    let Some(milestone) = filtered.get(selected_idx) else {
-        return;
-    };
-    let milestone = (*milestone).clone();
     let project_path = app.scope.project_of(&milestone.project_path).to_string();
     app.open_submit_dialog(SubmitDialog::build_with_project(
         build(milestone),

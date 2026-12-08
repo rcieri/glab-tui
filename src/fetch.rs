@@ -1264,12 +1264,11 @@ fn select_milestone_issues(
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
-    if let Some(client) = &app.gitlab_client
-        && let Some(idx) = app.milestones.state.selected()
-    {
+    app.refresh_list_view(app::Tab::Milestones);
+    if let Some(client) = &app.gitlab_client {
         let milestone = app
-            .filtered_milestones()
-            .get(idx)
+            .milestones
+            .cursor_row()
             .map(|m| (m.iid, m.title.clone(), m.project_path.clone()));
         if let Some((milestone_iid, milestone_title, m_proj)) = milestone
             && app.selected_milestone_iid != Some(milestone_iid)

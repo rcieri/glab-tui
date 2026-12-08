@@ -1816,7 +1816,7 @@ pub fn handle_key(
                     if all_items.is_empty() {
                         all_items = app
                             .milestones
-                            .items
+                            .items()
                             .iter()
                             .filter(|m| {
                                 target_project.is_empty()
@@ -1934,7 +1934,7 @@ pub fn handle_key(
                             known.push(p.project_path.clone());
                         }
                     }
-                    for ms in &app.milestones.items {
+                    for ms in app.milestones.items() {
                         if !ms.project_path.is_empty() {
                             known.push(ms.project_path.clone());
                         }
@@ -2163,7 +2163,7 @@ pub fn handle_key(
                         .and_then(|i| i.due_date.clone())
                         .unwrap_or_default()
                 } else if entity_type == "milestone" {
-                    let m = app.milestones.items.iter().find(|m| m.iid == entity_iid);
+                    let m = app.milestones.items().iter().find(|m| m.iid == entity_iid);
                     if field_name == "Start Date" {
                         m.and_then(|m| m.start_date.clone()).unwrap_or_default()
                     } else {
@@ -2223,7 +2223,7 @@ pub fn handle_key(
                                     .unwrap_or_default()
                             } else if entity_type == "milestone" {
                                 app.milestones
-                                    .items
+                                    .items()
                                     .iter()
                                     .find(|m| m.iid == entity_iid)
                                     .map(|m| m.title.clone())

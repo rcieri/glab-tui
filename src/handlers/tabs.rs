@@ -772,22 +772,13 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
     if let Some(list) = app.list_navigation_mut(app.active_tab) {
         list.move_by(down, rows);
         close_log_left_behind(app);
-    } else {
-        match app.active_tab {
-            crate::app::Tab::Milestones => {
-                app.milestones
-                    .move_by(app.filtered_milestones().len(), down, rows)
-            }
-            // The terminal log counts its scroll up from the newest line.
-            crate::app::Tab::Terminal => {
-                app.terminal_scroll = if down {
-                    app.terminal_scroll.saturating_sub(rows)
-                } else {
-                    app.terminal_scroll.saturating_add(rows)
-                };
-            }
-            _ => {}
-        }
+    } else if app.active_tab == crate::app::Tab::Terminal {
+        // The terminal log counts its scroll up from the newest line.
+        app.terminal_scroll = if down {
+            app.terminal_scroll.saturating_sub(rows)
+        } else {
+            app.terminal_scroll.saturating_add(rows)
+        };
     }
     app.detail_scroll = 0;
     if app.select_mode {
@@ -2440,11 +2431,8 @@ pub fn handle_active_tab_key(
             {
                 let is_github = app.is_github();
                 let project = if app.scope.is_group() {
-                    let milestones = app.filtered_milestones();
                     app.milestones
-                        .state
-                        .selected()
-                        .and_then(|idx| milestones.get(idx))
+                        .cursor_row()
                         .map(|m| m.project_path.clone())
                         .filter(|p| !p.is_empty())
                         .unwrap_or_default()
@@ -2488,42 +2476,37 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::MilestonesEditMilestone, key_event) =>
             {
-                if let Some(selected_idx) = app.milestones.state.selected() {
-                    let is_github = app.is_github();
-                    let milestone_opt: Option<crate::domain::milestones::Milestone> = app
-                        .filtered_milestones()
-                        .get(selected_idx)
-                        .map(|m| (*m).clone());
-                    if let Some(m) = milestone_opt {
-                        let issues_ref = app.milestone_issues(m.iid);
-                        let progress = app.milestone_progress_cache.get(&m.iid).copied();
-                        let mut doc = crate::entity_editor::build_milestone_document(
-                            &m, issues_ref, progress, is_github,
-                        );
-                        doc.fields.push(crate::app::Field::text(
-                            "Description",
-                            m.description.clone().unwrap_or_default(),
-                        ));
-                        app.open_edit_menu(crate::app::EditMenu {
-                            title: format!("Edit Milestone %{}", m.iid),
-                            entity_project: m.project_path.clone(),
-                            fields: doc.fields,
-                            initial_fields: std::collections::HashMap::new(),
-                            selected_idx: 0,
-                            entity_iid: m.iid,
-                            entity_kind: crate::app::EditEntityKind::EditMilestone,
-                            state: {
-                                let mut s = ratatui::widgets::ListState::default();
-                                s.select(Some(0));
-                                s
-                            },
-                            workflow_inputs: vec![],
-                            cursor_pos: 0,
-                            editing: false,
-                            desc_scroll: 0,
-                            source_on_forge: false,
-                        });
-                    }
+                let is_github = app.is_github();
+                let milestone_opt = app.milestones.cursor_row().cloned();
+                if let Some(m) = milestone_opt {
+                    let issues_ref = app.milestone_issues(m.iid);
+                    let progress = app.milestone_progress_cache.get(&m.iid).copied();
+                    let mut doc = crate::entity_editor::build_milestone_document(
+                        &m, issues_ref, progress, is_github,
+                    );
+                    doc.fields.push(crate::app::Field::text(
+                        "Description",
+                        m.description.clone().unwrap_or_default(),
+                    ));
+                    app.open_edit_menu(crate::app::EditMenu {
+                        title: format!("Edit Milestone %{}", m.iid),
+                        entity_project: m.project_path.clone(),
+                        fields: doc.fields,
+                        initial_fields: std::collections::HashMap::new(),
+                        selected_idx: 0,
+                        entity_iid: m.iid,
+                        entity_kind: crate::app::EditEntityKind::EditMilestone,
+                        state: {
+                            let mut s = ratatui::widgets::ListState::default();
+                            s.select(Some(0));
+                            s
+                        },
+                        workflow_inputs: vec![],
+                        cursor_pos: 0,
+                        editing: false,
+                        desc_scroll: 0,
+                        source_on_forge: false,
+                    });
                 }
             }
             _ if app
@@ -2531,30 +2514,25 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::MilestonesOpenInBrowser, key_event) =>
             {
-                if let Some(selected_idx) = app.milestones.state.selected() {
-                    let filtered = app.filtered_milestones();
-                    if let Some(milestone) = filtered.get(selected_idx) {
-                        let Some(client) = app.gitlab_client.clone() else {
-                            return false;
-                        };
-                        let project_path =
-                            app.scope.project_of(&milestone.project_path).to_string();
-                        let milestone = (*milestone).clone();
-                        let tx2 = tx.clone();
+                if let Some(milestone) = app.milestones.cursor_row().cloned() {
+                    let Some(client) = app.gitlab_client.clone() else {
+                        return false;
+                    };
+                    let project_path = app.scope.project_of(&milestone.project_path).to_string();
+                    let tx2 = tx.clone();
 
-                        fx.spawn(async move {
-                            let result = client
-                                .open_in_browser(crate::backend::WebTarget::Milestone {
-                                    project: &project_path,
-                                    milestone: &milestone,
-                                })
-                                .await;
-                            let _ = tx2.send(Event::CommandCompleted(
-                                crate::app::Tab::Milestones,
-                                CommandOutcome::read_only(result),
-                            ));
-                        });
-                    }
+                    fx.spawn(async move {
+                        let result = client
+                            .open_in_browser(crate::backend::WebTarget::Milestone {
+                                project: &project_path,
+                                milestone: &milestone,
+                            })
+                            .await;
+                        let _ = tx2.send(Event::CommandCompleted(
+                            crate::app::Tab::Milestones,
+                            CommandOutcome::read_only(result),
+                        ));
+                    });
                 }
             }
             _ => handled = false,
@@ -2961,42 +2939,38 @@ pub fn handle_active_tab_key(
                                     }
                                 }
                                 crate::app::Tab::Milestones => {
-                                    if let Some(selected_idx) = app.milestones.state.selected() {
-                                        let filtered = app.filtered_milestones();
-                                        if let Some(m) = filtered.get(selected_idx) {
-                                            let is_github = app.is_github();
-                                            let issues = app.milestone_issues(m.iid);
-                                            let progress =
-                                                app.milestone_progress_cache.get(&m.iid).copied();
-                                            let mut doc =
-                                                crate::entity_editor::build_milestone_document(
-                                                    m, issues, progress, is_github,
-                                                );
-                                            doc.fields.push(crate::app::Field::text(
-                                                "Description",
-                                                m.description.clone().unwrap_or_default(),
-                                            ));
-                                            app.open_edit_menu(crate::app::EditMenu {
-                                                title: format!("Edit Milestone %{}", m.iid),
-                                                entity_project: m.project_path.clone(),
-                                                fields: doc.fields,
-                                                initial_fields: std::collections::HashMap::new(),
-                                                selected_idx: 0,
-                                                entity_iid: m.iid,
-                                                entity_kind:
-                                                    crate::app::EditEntityKind::EditMilestone,
-                                                state: {
-                                                    let mut s = ListState::default();
-                                                    s.select(Some(0));
-                                                    s
-                                                },
-                                                workflow_inputs: vec![],
-                                                cursor_pos: 0,
-                                                editing: false,
-                                                desc_scroll: 0,
-                                                source_on_forge: false,
-                                            });
-                                        }
+                                    if let Some(m) = app.milestones.cursor_row() {
+                                        let is_github = app.is_github();
+                                        let issues = app.milestone_issues(m.iid);
+                                        let progress =
+                                            app.milestone_progress_cache.get(&m.iid).copied();
+                                        let mut doc =
+                                            crate::entity_editor::build_milestone_document(
+                                                m, issues, progress, is_github,
+                                            );
+                                        doc.fields.push(crate::app::Field::text(
+                                            "Description",
+                                            m.description.clone().unwrap_or_default(),
+                                        ));
+                                        app.open_edit_menu(crate::app::EditMenu {
+                                            title: format!("Edit Milestone %{}", m.iid),
+                                            entity_project: m.project_path.clone(),
+                                            fields: doc.fields,
+                                            initial_fields: std::collections::HashMap::new(),
+                                            selected_idx: 0,
+                                            entity_iid: m.iid,
+                                            entity_kind: crate::app::EditEntityKind::EditMilestone,
+                                            state: {
+                                                let mut s = ListState::default();
+                                                s.select(Some(0));
+                                                s
+                                            },
+                                            workflow_inputs: vec![],
+                                            cursor_pos: 0,
+                                            editing: false,
+                                            desc_scroll: 0,
+                                            source_on_forge: false,
+                                        });
                                     }
                                 }
                                 crate::app::Tab::Releases => {
@@ -3047,6 +3021,7 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Pipelines
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
+                        | crate::app::Tab::Milestones
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3055,9 +3030,6 @@ pub fn handle_active_tab_key(
                                 list.next();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Milestones => {
-                            app.milestones.next(app.filtered_milestones().len());
                         }
                         crate::app::Tab::Dashboard => app.step_dashboard(true),
                         crate::app::Tab::Terminal => {
@@ -3090,6 +3062,7 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Pipelines
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
+                        | crate::app::Tab::Milestones
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3098,9 +3071,6 @@ pub fn handle_active_tab_key(
                                 list.previous();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Milestones => {
-                            app.milestones.previous(app.filtered_milestones().len());
                         }
                         crate::app::Tab::Dashboard => app.step_dashboard(false),
                         crate::app::Tab::Terminal => {
@@ -3133,6 +3103,7 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Pipelines
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
+                        | crate::app::Tab::Milestones
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3141,9 +3112,6 @@ pub fn handle_active_tab_key(
                                 list.first();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Milestones => {
-                            app.milestones.first(app.filtered_milestones().len());
                         }
                         crate::app::Tab::Dashboard => app.select_first_on_dashboard(),
                         crate::app::Tab::Terminal => {
@@ -3179,6 +3147,7 @@ pub fn handle_active_tab_key(
                         | crate::app::Tab::Pipelines
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
+                        | crate::app::Tab::Milestones
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3187,9 +3156,6 @@ pub fn handle_active_tab_key(
                                 list.last();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Milestones => {
-                            app.milestones.last(app.filtered_milestones().len());
                         }
                         crate::app::Tab::Dashboard => app.select_last_on_dashboard(),
                         crate::app::Tab::Terminal => {
@@ -4662,8 +4628,12 @@ pub(crate) mod tests {
             project_path: project.to_string(),
             ..Milestone::default()
         };
-        app.milestones.items = vec![milestone(10, "acme/alpha"), milestone(20, "acme/beta")];
-        app.milestones.state.select(Some(1));
+        app.milestones.set_items(vec![
+            milestone(10, "acme/alpha"),
+            milestone(20, "acme/beta"),
+        ]);
+        app.milestones
+            .select(&crate::ui::list_tab::Row::key(&app.milestones.items()[1]));
 
         dispatch(
             &mut app,
@@ -4746,16 +4716,18 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("grp".to_string());
         app.active_tab = crate::app::Tab::Milestones;
-        app.milestones.items = serde_json::from_value(serde_json::json!([
-            { "iid": 1, "title": "Alpha", "description": null, "start_date": null,
-              "due_date": null, "project_path": "grp/a" },
-            { "iid": 2, "title": "Beta", "description": null, "start_date": null,
-              "due_date": null, "project_path": "grp/b" },
-        ]))
-        .expect("milestone fixtures");
+        app.milestones.set_items(
+            serde_json::from_value(serde_json::json!([
+                { "iid": 1, "title": "Alpha", "description": null, "start_date": null,
+                  "due_date": null, "project_path": "grp/a" },
+                { "iid": 2, "title": "Beta", "description": null, "start_date": null,
+                  "due_date": null, "project_path": "grp/b" },
+            ]))
+            .expect("milestone fixtures"),
+        );
         app.column_filters
             .insert(crate::app::Tab::Milestones, column_filter("Title", "Beta"));
-        app.milestones.state.select(Some(0));
+        app.refresh_list_view(crate::app::Tab::Milestones);
 
         dispatch(
             &mut app,
@@ -5327,12 +5299,13 @@ pub(crate) mod tests {
             | Action::MilestonesDeleteMilestone => {
                 let mut app = App::default();
                 app.active_tab = Tab::Milestones;
-                app.milestones.items = vec![crate::domain::milestones::Milestone {
-                    iid: 1,
-                    project_path: "acme/a".to_string(),
-                    ..Default::default()
-                }];
-                app.milestones.state.select(Some(0));
+                app.milestones
+                    .set_items(vec![crate::domain::milestones::Milestone {
+                        iid: 1,
+                        project_path: "acme/a".to_string(),
+                        ..Default::default()
+                    }]);
+                app.refresh_list_view(crate::app::Tab::Milestones);
                 app
             }
             Action::BranchesDeleteBranch => app_with_branches(1),

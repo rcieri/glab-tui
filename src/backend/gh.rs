@@ -25,7 +25,8 @@ use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
 use crate::domain::variables::{
-    Variable, VariableKind, VariableWrite, parse_github_variables, parse_variable_value,
+    Variable, VariableKind, VariableListing, VariableWrite, parse_github_variables,
+    parse_variable_value,
 };
 use crate::event::Event;
 use crate::scope::Scope;
@@ -3823,6 +3824,19 @@ fn variable_target<'a>(scope: &'a Scope, environment: Option<&'a str>) -> Vec<&'
     }
 }
 
+/// How an error names the place a `kind` list was read from.
+fn variable_place(scope: &Scope, kind: VariableKind, environment: Option<&str>) -> String {
+    let kinds = match kind {
+        VariableKind::Variable => "variables",
+        VariableKind::Secret => "secrets",
+    };
+    match (scope, environment) {
+        (_, Some(environment)) => format!("{kinds} of environment {environment}"),
+        (Scope::Repository(_), None) => format!("repository {kinds}"),
+        (Scope::Group(_), None) => format!("organization {kinds}"),
+    }
+}
+
 /// The arguments of `gh variable set` or `gh secret set` for `write`,
 /// without its value, which goes on stdin. Setting an existing name updates
 /// it, so creating and updating are the same call.
@@ -3840,14 +3854,19 @@ fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a
 
 #[async_trait]
 impl VariableOps for GhBackend {
-    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<Vec<Variable>> {
+    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<VariableListing> {
+        let mut places: Vec<(String, Result<Vec<Variable>>)> = Vec::new();
         let environments: Vec<String> = match scope {
-            Scope::Repository(_) => self
-                .list_environments(scope, page_size)
-                .await?
-                .into_iter()
-                .map(|environment| environment.name)
-                .collect(),
+            Scope::Repository(_) => match self.list_environments(scope, page_size).await {
+                Ok(environments) => environments
+                    .into_iter()
+                    .map(|environment| environment.name)
+                    .collect(),
+                Err(error) => {
+                    places.push(("environments".to_string(), Err(error)));
+                    Vec::new()
+                }
+            },
             Scope::Group(_) => Vec::new(),
         };
         let fields = if scope.is_group() {
@@ -3855,11 +3874,11 @@ impl VariableOps for GhBackend {
         } else {
             VARIABLE_LIST_FIELDS
         };
-        let places =
+        let environment_places =
             std::iter::once(None).chain(environments.iter().map(|name| Some(name.as_str())));
         let mut listed: Vec<(VariableKind, Option<&str>)> = Vec::new();
         let mut requests: Vec<Vec<String>> = Vec::new();
-        for environment in places {
+        for environment in environment_places {
             for kind in [VariableKind::Variable, VariableKind::Secret] {
                 let mut args = vec![variable_family(kind), "list", "--json", fields];
                 args.extend(variable_target(scope, environment));
@@ -3871,11 +3890,11 @@ impl VariableOps for GhBackend {
             .cli
             .run_concurrent(requests, "Fetching Variables")
             .await;
-        let mut variables = Vec::new();
         for ((_, reply), (kind, environment)) in replies.into_iter().zip(listed) {
-            variables.extend(parse_github_variables(&reply?, kind, environment)?);
+            let rows = reply.and_then(|raw| parse_github_variables(&raw, kind, environment));
+            places.push((variable_place(scope, kind, environment), rows));
         }
-        Ok(variables)
+        VariableListing::from_places(places)
     }
 
     async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText> {

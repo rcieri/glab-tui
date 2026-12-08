@@ -24,7 +24,15 @@ const TAB: &[u8] = b"\t";
 const ENTER: &[u8] = b"\r";
 
 fn session(is_github: bool) -> TestSession {
-    let mut session = TestSession::with_config(is_github, 40, 160, Some(CONFIG));
+    session_with_env(is_github, &[])
+}
+
+fn session_with_env(is_github: bool, env: &[(&str, &str)]) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), CONFIG).unwrap();
+    let mut session = TestSession::launch(sandbox, 40, 160, env);
     session
         .wait_for_screen_contains("Variables", 30000)
         .expect("the Variables tab opens");
@@ -583,6 +591,24 @@ fn github_lists_variables_and_secrets_of_the_repository_and_each_environment() {
             session.get_cli_calls()
         );
     }
+}
+
+#[test]
+fn github_lists_the_variables_it_can_read_when_secrets_cannot_be_listed() {
+    let mut session = session_with_env(true, &[("TEST_GH_FAIL_MATCH", "secret")]);
+
+    session
+        .wait_for_screen_contains("Failed to list repository secrets", 15000)
+        .expect("the error names the places that could not be listed");
+    session
+        .wait_for_screen_contains("DEPLOY_URL", 15000)
+        .expect("the environment variables are listed");
+    session.settle(REDRAW_WINDOW_MS);
+
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("DEPLOY_REGION"), "{screen}");
+    assert!(!screen.contains("NPM_TOKEN"), "{screen}");
+    assert!(!screen.contains("DEPLOY_KEY"), "{screen}");
 }
 
 #[test]

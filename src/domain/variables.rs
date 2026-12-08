@@ -387,7 +387,52 @@ pub fn masking_warning(value: &str, expands_references: bool) -> Option<String> 
     Some(format!("Masked needs: {}", requirements.join(", ")))
 }
 
-pub async fn list_variables(client: &GitlabClient, scope: &Scope) -> Result<Vec<Variable>> {
+/// What one refresh of the Variables tab read: the rows, and the places the
+/// host could not list, which the tab names in an error while it shows the
+/// rows of the others.
+#[derive(Debug, Default, Clone)]
+pub struct VariableListing {
+    pub variables: Vec<Variable>,
+    pub unread_places: Vec<String>,
+}
+
+impl VariableListing {
+    pub fn complete(variables: Vec<Variable>) -> Self {
+        Self {
+            variables,
+            unread_places: Vec::new(),
+        }
+    }
+
+    /// Keeps the rows of every place that was listed and names the others,
+    /// so one place the user may not read (secrets, often) or one failing
+    /// request does not hide the rest. Fails with the last place's error
+    /// only when no place was listed, which an empty tab could not tell
+    /// apart from a host holding no variables.
+    pub fn from_places(places: Vec<(String, Result<Vec<Variable>>)>) -> Result<Self> {
+        let mut listing = Self::default();
+        let mut is_any_place_listed = false;
+        let mut last_error = None;
+        for (place, rows) in places {
+            match rows {
+                Ok(rows) => {
+                    is_any_place_listed = true;
+                    listing.variables.extend(rows);
+                }
+                Err(error) => {
+                    listing.unread_places.push(place);
+                    last_error = Some(error);
+                }
+            }
+        }
+        match last_error {
+            Some(error) if !is_any_place_listed => Err(error),
+            _ => Ok(listing),
+        }
+    }
+}
+
+pub async fn list_variables(client: &GitlabClient, scope: &Scope) -> Result<VariableListing> {
     client.backend.list_variables(scope, client.page_size).await
 }
 
@@ -418,6 +463,50 @@ pub async fn delete_variable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listed_place(place: &str, keys: &[&str]) -> (String, Result<Vec<Variable>>) {
+        let rows = keys
+            .iter()
+            .map(|key| Variable::new(*key, VariableKind::Variable))
+            .collect();
+        (place.to_string(), Ok(rows))
+    }
+
+    fn failed_place(place: &str) -> (String, Result<Vec<Variable>>) {
+        (
+            place.to_string(),
+            Err(anyhow::anyhow!("{place}: HTTP 403: Forbidden")),
+        )
+    }
+
+    #[test]
+    fn listing_keeps_the_places_that_were_read_and_names_the_others() {
+        let listing = VariableListing::from_places(vec![
+            failed_place("environments"),
+            listed_place("repository variables", &["DEPLOY_REGION"]),
+            failed_place("repository secrets"),
+            listed_place("variables of environment production", &[]),
+        ])
+        .unwrap();
+
+        let keys: Vec<&str> = listing.variables.iter().map(|v| v.key.as_str()).collect();
+        assert_eq!(keys, ["DEPLOY_REGION"]);
+        assert_eq!(
+            listing.unread_places,
+            ["environments", "repository secrets"]
+        );
+    }
+
+    #[test]
+    fn listing_fails_with_the_last_error_when_no_place_was_read() {
+        let error = VariableListing::from_places(vec![
+            failed_place("repository variables"),
+            failed_place("repository secrets"),
+        ])
+        .unwrap_err();
+
+        assert_eq!(error.to_string(), "repository secrets: HTTP 403: Forbidden");
+    }
 
     #[test]
     fn gitlab_variables_keep_their_scope_flags_and_never_their_value() {

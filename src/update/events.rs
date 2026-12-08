@@ -478,12 +478,18 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .set_environments(app.environments.items());
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
-        Event::VariablesFetched(variables) => {
+        Event::VariablesFetched(listing) => {
             app.tab_fetches.succeed(app::Tab::Variables);
-            app.variables.set_items(variables);
+            app.variables.set_items(listing.variables);
             app.update_filter_selection();
             app.project_cache.data.variables = app.variables.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            if !listing.unread_places.is_empty() {
+                app.show_cli_error(format!(
+                    "Failed to list {}",
+                    listing.unread_places.join(", ")
+                ));
+            }
         }
         Event::VariableValueFetched { variable, result }
             if app.take_pending_variable_edit(&variable) =>

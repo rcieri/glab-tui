@@ -25,7 +25,8 @@ use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::{Runner, RunnerType};
 use crate::domain::state_query::StateQuery;
 use crate::domain::variables::{
-    Variable, VariableWrite, WriteMode, parse_gitlab_variables, parse_variable_value,
+    Variable, VariableListing, VariableWrite, WriteMode, parse_gitlab_variables,
+    parse_variable_value,
 };
 use crate::event::Event;
 use crate::scope::Scope;
@@ -2902,7 +2903,7 @@ fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a
 
 #[async_trait]
 impl VariableOps for GlabBackend {
-    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<Vec<Variable>> {
+    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<VariableListing> {
         let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
         let per_page_arg = per_page.to_string();
         let mut variables = Vec::new();
@@ -2926,7 +2927,7 @@ impl VariableOps for GlabBackend {
                 break;
             }
         }
-        Ok(variables)
+        Ok(VariableListing::complete(variables))
     }
 
     async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText> {

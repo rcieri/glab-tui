@@ -155,7 +155,8 @@ pub enum Event {
     MrDeleted,
     BranchesFetched(Vec<crate::domain::branches::Branch>),
     EnvironmentsFetched(Vec<crate::domain::deployments::Environment>),
-    VariablesFetched(Vec<crate::domain::variables::Variable>),
+    /// The Variables tab's rows, and the places that could not be listed.
+    VariablesFetched(crate::domain::variables::VariableListing),
     /// The current value of `variable`, read for the overlay that edits it.
     VariableValueFetched {
         variable: Box<crate::domain::variables::Variable>,

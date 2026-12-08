@@ -761,8 +761,8 @@ async fn refresh_list(
             }
         }
         app::Tab::Variables => match domain::variables::list_variables(&client, &scope).await {
-            Ok(variables) => {
-                let _ = tx.send(Event::VariablesFetched(variables));
+            Ok(listing) => {
+                let _ = tx.send(Event::VariablesFetched(listing));
             }
             Err(e) => {
                 let _ = tx.send(Event::FetchFailed(

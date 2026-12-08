@@ -159,7 +159,7 @@ pub(super) fn handle_key(
         && !app.is_typing_search
     {
         let mut items = Vec::new();
-        for issue in &app.issues.items {
+        for issue in app.issues.items() {
             items.push(format!("#{}: {}", issue.iid, issue.title));
         }
         for mr in &app.mrs.items {

@@ -38,6 +38,7 @@ pub enum VariableColumn {
 
 impl ColumnDef for VariableColumn {
     type Row = Variable;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Key,
@@ -69,7 +70,7 @@ impl ColumnDef for VariableColumn {
         }
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Key => Constraint::Length(32),
             Self::Kind => Constraint::Length(10),
@@ -176,6 +177,7 @@ mod tests {
     ) -> Vec<String> {
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query,
             enabled_columns: None,
             column_order: None,
@@ -191,6 +193,7 @@ mod tests {
         let refresh = |list: &mut ListTab<VariableColumn>, kind| {
             list.refresh(ViewInputs {
                 kind,
+                is_group: false,
                 query: "",
                 enabled_columns: None,
                 column_order: None,

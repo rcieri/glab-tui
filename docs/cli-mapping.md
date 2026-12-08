@@ -48,6 +48,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Review summary note | `glab mr note create <iid> -R <repo> -m <body>` |
 | Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
 | Resolve/reopen review thread | `glab mr note resolve\|reopen <discussion-id> <iid> -R <repo>` |
+| Download a generic package file (`D`) | `glab packages download -R <repo> --name <package> --version <version> --filename <file>`, one file after the other. The subcommand streams the file into the working directory, while `raw_api` collects the reply as text |
 
 ### Data Fetching — Raw API
 
@@ -78,6 +79,11 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
 | List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
 | Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
+| List packages | `GET /projects/{}/packages?per_page=100&page=<P>`, up to 5 pages, until a short page. GitLab lists one entry per version, which `group_gitlab_packages` folds into one row per package | `glab packages list` wraps the same paged call |
+| List container repositories (Packages tab) | `GET /projects/{}/registry/repositories?tags=true&tags_count=true&per_page=<N>`, after the package list. A 403 (registry turned off, or images the user may not read) lists no containers, any other failure fails the tab | `glab container-registry repository list --include-tags` wraps the same call |
+| List a generic version's files | `GET /projects/{}/packages/{}/package_files?per_page=100`, one call per version drawn under an open generic package (at most 20 at a time), paced with `pace_bulk_operation()` | No glab subcommand lists package files |
+| Delete package version | `DELETE /projects/{}/packages/{}` | `glab packages delete` wraps the same call |
+| Delete container tag | `DELETE /projects/{}/registry/repositories/{}/tags/{}` (tag name URL-encoded) | `glab container-registry tag delete` wraps the same call |
 
 ## GhBackend (`src/backend/gh.rs`)
 
@@ -113,6 +119,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete release | `gh release delete <tag> -R <repo> -y` |
 | Rebase PR | `gh pr update-branch <iid> -R <repo> --rebase` |
 | Resolve review thread | not supported — `Backend::set_thread_resolved` errors on GitHub |
+| Package files and download | not supported: `PackageOps::list_package_files` and `download_package_file` error on GitHub, whose package API lists no files |
 
 ### Data Fetching — Raw API
 
@@ -152,6 +159,9 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete milestone | `DELETE repos/{}/milestones/{}` | No `gh milestone` command |
 | Submit review | `POST /repos/{}/pulls/{}/reviews` (`body`, `event`, `comments[]` with `side`/`start_line`) | `gh pr review` has no inline comments; one call carries the whole review |
 | Reply to review thread | `POST /repos/{}/pulls/{}/comments` with `in_reply_to` | `gh pr comment` cannot reply to a review comment |
+| List packages | `GET /orgs/{}/packages?package_type=<t>&per_page=100&page=<P>` for each of `npm`, `maven`, `rubygems`, `docker`, `nuget` and `container`, up to 5 pages each, switching to `GET /users/{}/packages?…` once the organization endpoint answers 404. Packages of other repositories are left out | No `gh package` command |
+| List package versions | `GET /{orgs\|users}/{}/packages/{type}/{name}/versions?per_page=100`, one call per listed package, run concurrently | No native command |
+| Delete package version | `DELETE /{orgs\|users}/{}/packages/{type}/{name}/versions/{}` | No native command |
 
 ## User-Triggered Mutations
 

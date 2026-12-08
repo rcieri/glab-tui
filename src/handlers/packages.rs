@@ -222,7 +222,14 @@ async fn run_download(
         }));
         packages::download_package_file(client, project, &plan.package, &plan.version, file)
             .await
-            .map_err(|error| format!("Failed to download {}: {error}", file.name))?;
+            .map_err(|error| {
+                let failure = format!("Failed to download {}: {error}", file.name);
+                if saved.is_empty() {
+                    failure
+                } else {
+                    format!("{failure} (already saved: {})", saved.join(", "))
+                }
+            })?;
         saved.push(file.name.clone());
     }
     Ok(saved)

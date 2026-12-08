@@ -269,6 +269,28 @@ fn gitlab_download_saves_every_file_of_the_version_in_the_working_directory() {
 }
 
 #[test]
+fn gitlab_download_failure_names_the_files_already_saved() {
+    let mut session = packages_session_with_envs(
+        false,
+        &[("TEST_GLAB_FAIL_MATCH", "--filename glab-tui-aarch64-darwin")],
+    );
+
+    session.press_keys(b"D");
+
+    session
+        .wait_for_screen_contains("already saved: glab-tui-x86_64-linux.tar.gz", 15000)
+        .expect("the error names the file saved before the failure");
+    assert!(
+        session
+            .sandbox
+            .repo_dir
+            .join("glab-tui-x86_64-linux.tar.gz")
+            .is_file(),
+        "the first file is in the working directory"
+    );
+}
+
+#[test]
 fn gitlab_download_shows_which_file_it_is_on_while_it_runs() {
     let mut session = packages_session_with_envs(false, &[("TEST_GLAB_HANG_MATCH", "aarch64")]);
 

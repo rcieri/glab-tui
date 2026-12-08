@@ -915,17 +915,28 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::JobStatusRevert { job_id, status } => {
             app.jobs.update(&job_id, |job| job.status = status);
         }
-        Event::ThreadResolutionFailed {
+        Event::ThreadResolutionFinished {
             thread_id,
             was_resolved,
-            error,
+            result,
         } => {
-            crate::domain::diff_threads::set_resolved(
-                &mut app.current_comments,
-                &thread_id,
-                was_resolved,
-            );
-            app.show_cli_error(error);
+            app.resolving_threads.remove(&thread_id);
+            match result {
+                Ok(()) => apply(
+                    app,
+                    Event::CommandCompleted(app::Tab::MergeRequests, Ok(CommandOutcome::Mutated)),
+                    tx,
+                    fx,
+                ),
+                Err(error) => {
+                    crate::domain::diff_threads::set_resolved(
+                        &mut app.current_comments,
+                        &thread_id,
+                        was_resolved,
+                    );
+                    app.show_cli_error(error);
+                }
+            }
         }
         Event::Mouse(mouse_event) => {
             handlers::mouse::handle_mouse_event(app, &mouse_event, tx, fx);

@@ -151,6 +151,26 @@ fn test_the_thread_resolves_at_once_while_glab_is_still_answering() {
 }
 
 #[test]
+fn test_a_reopen_while_the_resolve_is_in_flight_is_refused() {
+    let mut session = gitlab_diff(&[("TEST_GLAB_HANG_MATCH", "mr note resolve")]);
+    step_to_gitlab_thread(&mut session);
+    session.press_keys(b"x");
+    session
+        .wait_for_screen_contains("· resolved · 2 notes · X reopen", 5000)
+        .expect("the thread flips before glab answered");
+
+    session.press_keys(b"X");
+
+    session
+        .wait_for_screen_contains("Thread is still being updated.", 5000)
+        .expect("a second key on a thread in flight is refused");
+    assert!(
+        !session.get_cli_calls().contains("mr note reopen"),
+        "no reopen races the resolve still in flight"
+    );
+}
+
+#[test]
 fn test_a_failed_resolve_puts_the_thread_back_and_raises_one_error() {
     let mut session = gitlab_diff(&[("TEST_GLAB_FAIL_MATCH", "mr note resolve")]);
     step_to_gitlab_thread(&mut session);

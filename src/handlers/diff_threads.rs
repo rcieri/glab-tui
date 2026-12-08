@@ -2,13 +2,14 @@
 //! jumps between threads. Each acts on the thread anchored on the cursor's
 //! row (`DiffView::focused_thread`). Resolving is optimistic: the thread
 //! flips in `App::current_comments` at once, and a failed call puts it back
-//! through `Event::ThreadResolutionFailed`.
+//! through `Event::ThreadResolutionFinished`. A thread takes one resolve or
+//! reopen at a time (`App::resolving_threads`).
 
 use crate::app::{App, DiffView, TextInput, TextInputAction};
 use crate::domain::diff_threads::{Direction, set_resolved};
 use crate::domain::review_threads::{ResolutionState, ReviewThread};
 use crate::effect::Effects;
-use crate::event::{CommandOutcome, Event};
+use crate::event::Event;
 use crate::handlers::diff_view::{keep_reviewed_files_shown, show_focus_hint};
 use crate::keymap::Action;
 use tokio::sync::mpsc::UnboundedSender;
@@ -81,8 +82,9 @@ pub(crate) struct ResolutionRequest {
 }
 
 /// Flips the thread in `App::current_comments` right away, then asks the
-/// forge. A refused call puts the thread back; an accepted one refetches
-/// the diff and its comments.
+/// forge. A failed call puts the thread back; an accepted one refetches the
+/// diff and its comments. Refused with a notice while the thread's previous
+/// request is in flight.
 pub(crate) fn request_resolution(
     app: &mut App,
     request: ResolutionRequest,
@@ -99,6 +101,10 @@ pub(crate) fn request_resolution(
         resolution_id,
         resolved,
     } = request;
+    if !app.resolving_threads.insert(discussion_id.clone()) {
+        app.show_notice("Thread is still being updated.");
+        return;
+    }
     set_resolved(&mut app.current_comments, &discussion_id, resolved);
     let verb = if resolved { "Resolving" } else { "Reopening" };
     let _ = tx.send(Event::CommandStarted(format!("{verb} thread MR #{mr_iid}")));
@@ -107,17 +113,11 @@ pub(crate) fn request_resolution(
         let outcome = client
             .set_thread_resolved(&project, mr_iid, &resolution_id, resolved)
             .await;
-        let event = match outcome {
-            Ok(()) => {
-                Event::CommandCompleted(crate::app::Tab::MergeRequests, Ok(CommandOutcome::Mutated))
-            }
-            Err(error) => Event::ThreadResolutionFailed {
-                thread_id: discussion_id,
-                was_resolved: !resolved,
-                error: format!("{error:#}"),
-            },
-        };
-        let _ = tx.send(event);
+        let _ = tx.send(Event::ThreadResolutionFinished {
+            thread_id: discussion_id,
+            was_resolved: !resolved,
+            result: outcome.map_err(|error| format!("{error:#}")),
+        });
     });
 }
 

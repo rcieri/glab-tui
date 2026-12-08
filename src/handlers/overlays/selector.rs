@@ -325,7 +325,7 @@ pub fn handle_key(
                                     }
                                     app.reset_on_scope_change();
 
-                                    app.issues.items.clear();
+                                    app.issues.set_items(Vec::new());
                                     app.milestone_progress_cache.clear();
                                     app.mrs.items.clear();
                                     app.pipelines.items.clear();
@@ -343,11 +343,7 @@ pub fn handle_key(
                                         app.scope.as_str(),
                                     ));
 
-                                    app.issues.state.select(if app.issues.items.is_empty() {
-                                        None
-                                    } else {
-                                        Some(0)
-                                    });
+                                    app.issues.reset_cursor();
                                     app.mrs.state.select(if app.mrs.items.is_empty() {
                                         None
                                     } else {
@@ -814,39 +810,43 @@ pub fn handle_key(
                                     .and_then(|s| s.split(|c: char| !c.is_numeric()).next())
                                     .and_then(|s| s.parse::<u64>().ok());
                                 let issue_details = parsed_iid.and_then(|iid| {
-                                    app.issues.items.iter().find(|i| i.iid == iid).map(|issue| {
-                                        let title = issue.title.clone();
-                                        let source_branch =
-                                            format!("{}-{}", issue.iid, slugify(&issue.title));
-                                        let labels = if issue.labels.is_empty() {
-                                            String::new()
-                                        } else {
-                                            issue.labels.join(", ")
-                                        };
-                                        let assignees = if issue.assignees.is_empty() {
-                                            String::new()
-                                        } else {
-                                            issue
-                                                .assignees
-                                                .iter()
-                                                .map(|a| format!("@{}", a.username))
-                                                .collect::<Vec<_>>()
-                                                .join(", ")
-                                        };
-                                        let milestone = issue
-                                            .milestone
-                                            .as_ref()
-                                            .map(|m| m.title.clone())
-                                            .unwrap_or_default();
-                                        (
-                                            issue.iid,
-                                            title,
-                                            source_branch,
-                                            labels,
-                                            assignees,
-                                            milestone,
-                                        )
-                                    })
+                                    app.issues
+                                        .items()
+                                        .iter()
+                                        .find(|i| i.iid == iid)
+                                        .map(|issue| {
+                                            let title = issue.title.clone();
+                                            let source_branch =
+                                                format!("{}-{}", issue.iid, slugify(&issue.title));
+                                            let labels = if issue.labels.is_empty() {
+                                                String::new()
+                                            } else {
+                                                issue.labels.join(", ")
+                                            };
+                                            let assignees = if issue.assignees.is_empty() {
+                                                String::new()
+                                            } else {
+                                                issue
+                                                    .assignees
+                                                    .iter()
+                                                    .map(|a| format!("@{}", a.username))
+                                                    .collect::<Vec<_>>()
+                                                    .join(", ")
+                                            };
+                                            let milestone = issue
+                                                .milestone
+                                                .as_ref()
+                                                .map(|m| m.title.clone())
+                                                .unwrap_or_default();
+                                            (
+                                                issue.iid,
+                                                title,
+                                                source_branch,
+                                                labels,
+                                                assignees,
+                                                milestone,
+                                            )
+                                        })
                                 });
                                 if let Some((
                                     issue_iid,

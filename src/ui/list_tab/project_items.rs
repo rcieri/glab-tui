@@ -39,6 +39,7 @@ pub enum ProjectItemColumn {
 
 impl ColumnDef for ProjectItemColumn {
     type Row = ProjectItem;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Id,
@@ -68,7 +69,7 @@ impl ColumnDef for ProjectItemColumn {
         !matches!(self, Self::Type | Self::Repository)
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Id => Constraint::Length(8),
             Self::Type => Constraint::Length(7),

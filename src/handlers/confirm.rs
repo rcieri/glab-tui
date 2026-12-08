@@ -37,11 +37,7 @@ pub fn confirmation(app: &mut App, action: Action) {
 }
 
 fn selected_issue(app: &mut App, build: fn(u64) -> ConfirmAction) {
-    let Some(selected_idx) = app.issues.state.selected() else {
-        return;
-    };
-    let filtered = app.filtered_issues();
-    let Some(issue) = filtered.get(selected_idx) else {
+    let Some(issue) = app.issues.cursor_row() else {
         return;
     };
     let issue_iid = issue.iid;

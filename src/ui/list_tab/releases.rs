@@ -39,6 +39,7 @@ pub enum ReleaseColumn {
 
 impl ColumnDef for ReleaseColumn {
     type Row = Release;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Tag,
@@ -64,7 +65,7 @@ impl ColumnDef for ReleaseColumn {
         matches!(self, Self::Tag | Self::Name | Self::Date)
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Tag => Constraint::Length(16),
             Self::Name => Constraint::Length(30),

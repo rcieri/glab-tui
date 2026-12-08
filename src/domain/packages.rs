@@ -230,23 +230,42 @@ pub struct InstallTarget<'a> {
 }
 
 /// The command that installs the version of a package, or `None` for a type
-/// without a one-line install.
+/// without a one-line install. Every value is quoted as one shell word, since
+/// names and versions come from whoever published the package and the
+/// command is copied to be pasted into a shell.
 pub fn install_command(target: &InstallTarget) -> Option<String> {
     let name = &target.package.name;
     let version = &target.version.name;
+    let word = |text: String| shell_quote(&text).into_owned();
     Some(match &target.package.kind {
-        PackageKind::Npm => format!("npm install {name}@{version}"),
+        PackageKind::Npm => format!("npm install {}", word(format!("{name}@{version}"))),
         PackageKind::Maven => {
             let (group, artifact) = maven_coordinates(name);
-            format!("mvn dependency:get -Dartifact={group}:{artifact}:{version}")
+            format!(
+                "mvn dependency:get {}",
+                word(format!("-Dartifact={group}:{artifact}:{version}"))
+            )
         }
-        PackageKind::Pypi => format!("pip install {name}=={version}"),
-        PackageKind::Nuget => format!("dotnet add package {name} --version {version}"),
-        PackageKind::Rubygems => format!("gem install {name} -v {version}"),
-        PackageKind::Composer => format!("composer require {name}:{version}"),
-        PackageKind::Conan => format!("conan install --requires={name}/{version}"),
-        PackageKind::Debian => format!("apt-get install {name}={version}"),
-        PackageKind::Golang => format!("go get {name}@{version}"),
+        PackageKind::Pypi => format!("pip install {}", word(format!("{name}=={version}"))),
+        PackageKind::Nuget => format!(
+            "dotnet add package {} --version {}",
+            shell_quote(name),
+            shell_quote(version)
+        ),
+        PackageKind::Rubygems => {
+            format!(
+                "gem install {} -v {}",
+                shell_quote(name),
+                shell_quote(version)
+            )
+        }
+        PackageKind::Composer => format!("composer require {}", word(format!("{name}:{version}"))),
+        PackageKind::Conan => format!(
+            "conan install {}",
+            word(format!("--requires={name}/{version}"))
+        ),
+        PackageKind::Debian => format!("apt-get install {}", word(format!("{name}={version}"))),
+        PackageKind::Golang => format!("go get {}", word(format!("{name}@{version}"))),
         PackageKind::Generic => generic_download_command(target),
         PackageKind::Container | PackageKind::Docker => container_pull_command(target)?,
         PackageKind::Helm | PackageKind::TerraformModule | PackageKind::Other(_) => return None,
@@ -286,7 +305,10 @@ fn container_pull_command(target: &InstallTarget) -> Option<String> {
     } else {
         ':'
     };
-    Some(format!("docker pull {location}{separator}{version}"))
+    Some(format!(
+        "docker pull {}",
+        shell_quote(&format!("{location}{separator}{version}"))
+    ))
 }
 
 #[derive(Deserialize)]
@@ -950,6 +972,44 @@ mod tests {
                 "glab packages download --name 'my pkg; rm -rf ~' --version 1.0 \
                  --filename <filename> -R acme/widgets"
             )
+        );
+    }
+
+    #[test]
+    fn install_commands_quote_names_and_versions_a_shell_would_run() {
+        let cases = [
+            (PackageKind::Npm, "npm install 'x;id@1 $(id)'"),
+            (
+                PackageKind::Maven,
+                "mvn dependency:get '-Dartifact=x;id:x;id:1 $(id)'",
+            ),
+            (PackageKind::Pypi, "pip install 'x;id==1 $(id)'"),
+            (
+                PackageKind::Nuget,
+                "dotnet add package 'x;id' --version '1 $(id)'",
+            ),
+            (PackageKind::Rubygems, "gem install 'x;id' -v '1 $(id)'"),
+            (PackageKind::Composer, "composer require 'x;id:1 $(id)'"),
+            (
+                PackageKind::Conan,
+                "conan install '--requires=x;id/1 $(id)'",
+            ),
+            (PackageKind::Debian, "apt-get install 'x;id=1 $(id)'"),
+            (PackageKind::Golang, "go get 'x;id@1 $(id)'"),
+        ];
+        for (kind, expected) in cases {
+            let package = package(kind.clone(), "x;id");
+            assert_eq!(
+                install(&package, "1 $(id)", None).as_deref(),
+                Some(expected),
+                "{kind:?}"
+            );
+        }
+        let mut image = package(PackageKind::Container, "runner");
+        image.location = Some("registry.example.com/runner".to_string());
+        assert_eq!(
+            install(&image, "1`id`", None).as_deref(),
+            Some("docker pull 'registry.example.com/runner:1`id`'")
         );
     }
 

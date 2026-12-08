@@ -1824,7 +1824,8 @@ fn jobs_header_line(
             ref_name,
             Some(sha),
             pipeline.trigger(),
-            (!pipeline.actor_login().is_empty()).then(|| format!("@{}", pipeline.actor_login())),
+            (!pipeline.actor_login().is_empty())
+                .then(|| format!("@{}", sanitize_untrusted(pipeline.actor_login()))),
             pipeline
                 .duration_seconds()
                 .map(super::list_tab::jobs::duration_text),

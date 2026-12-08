@@ -162,13 +162,21 @@ impl IssueType {
 pub const SEVERITY_LABEL_PREFIX: &str = "severity::";
 pub const TYPE_LABEL_PREFIX: &str = "type::";
 
-/// The value of the first label starting with `prefix`, in any case.
-pub fn scoped_label_value<'a>(labels: &'a [String], prefix: &str) -> Option<&'a str> {
-    labels.iter().find_map(|label| {
+/// The values of the labels starting with `prefix`, in any case, in order.
+pub fn scoped_label_values<'a>(
+    labels: &'a [String],
+    prefix: &str,
+) -> impl Iterator<Item = &'a str> {
+    labels.iter().filter_map(move |label| {
         let head = label.get(..prefix.len())?;
         head.eq_ignore_ascii_case(prefix)
             .then(|| label[prefix.len()..].trim())
     })
+}
+
+/// The value of the first label starting with `prefix`, in any case.
+pub fn scoped_label_value<'a>(labels: &'a [String], prefix: &str) -> Option<&'a str> {
+    scoped_label_values(labels, prefix).next()
 }
 
 impl From<String> for IssueType {

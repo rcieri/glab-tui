@@ -12,7 +12,7 @@ use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{
     EpicRef, Issue, IssueType, RelatedMrRef, SEVERITY_LABEL_PREFIX, Severity, TYPE_LABEL_PREFIX,
-    scoped_label_value,
+    scoped_label_value, scoped_label_values,
 };
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
@@ -206,8 +206,14 @@ fn classify_gh_issue_type(issue_type_name: Option<String>, labels: &[String]) ->
         .map(IssueType::from)
 }
 
+/// Only `severity::S1` to `severity::S4` are read: an update takes off the
+/// label `Severity::label_name` writes, so any other spelling would stay.
 fn classify_gh_severity(labels: &[String]) -> Option<Severity> {
-    scoped_label_value(labels, SEVERITY_LABEL_PREFIX).and_then(Severity::parse)
+    scoped_label_values(labels, SEVERITY_LABEL_PREFIX).find_map(|value| {
+        Severity::ALL
+            .into_iter()
+            .find(|severity| value.eq_ignore_ascii_case(severity.label()))
+    })
 }
 
 /// Issue Types listed for the Type selector. GitHub allows 50 per repository.
@@ -6998,6 +7004,28 @@ mod tests {
                 title: "Reliability".into(),
                 url: "https://github.com/acme/app/issues/3".into(),
             })
+        );
+    }
+
+    #[test]
+    fn only_s1_to_s4_severity_labels_give_a_github_issue_its_severity() {
+        let issue_with = |labels: &str| {
+            let raw = format!(
+                r#"[{{"number": 7, "title": "Outage", "state": "OPEN", "url": "u",
+                     "labels": {labels}, "author": null, "body": null,
+                     "createdAt": "2026-07-01T00:00:00Z", "updatedAt": "2026-07-02T00:00:00Z",
+                     "issueType": null, "parent": null}}]"#
+            );
+            parse_gh_issues(&raw).unwrap().remove(0)
+        };
+
+        assert_eq!(
+            issue_with(r#"[{"name": "severity::critical"}]"#).severity,
+            None
+        );
+        assert_eq!(
+            issue_with(r#"[{"name": "severity::later"}, {"name": "severity::S2"}]"#).severity,
+            Some(Severity::S2)
         );
     }
 

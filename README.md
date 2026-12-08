@@ -845,7 +845,7 @@ The preview beside the jobs shows the last 200 lines of the highlighted job's lo
 | `s` | Select all jobs in the current stage | `select_stage` |
 | `w` | Toggle trace word wrap | `toggle_trace_wrap` |
 | `z` | Fold or unfold the stage of the selected job into its first job (GitLab; not while a search or sort reorders the rows) | `toggle_stage` |
-| `Z` | Fold every stage, or unfold them all when any is folded (GitLab) | `toggle_all_stages` |
+| `Z` | Fold every stage, or unfold them all when any is folded (GitLab; not while a search or sort reorders the rows) | `toggle_all_stages` |
 | `f` / `F` | Follow the trace of a running job: every 5 seconds, append what the log gained (GitLab asks only for the new bytes) | `toggle_trace_follow` |
 | `Space` | Check/uncheck job for bulk retry/cancel | `select_job` |
 | `Esc` | Clear the job trace search (before going back) | `clear_trace_search` |

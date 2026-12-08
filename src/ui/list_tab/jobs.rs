@@ -558,6 +558,25 @@ mod tests {
     }
 
     #[test]
+    fn toggling_every_stage_while_a_search_reorders_the_rows_folds_nothing() {
+        let mut list = staged_view("job", None);
+        list.select(&4);
+        refresh_staged(&mut list, "job", None);
+
+        list.toggle_all_groups();
+        refresh_staged(&mut list, "job", None);
+        assert_eq!(cursor_job(&list), Some(4), "the cursor stays on its job");
+
+        refresh_staged(&mut list, "", None);
+        list.last();
+        assert_eq!(
+            cursor_job(&list),
+            Some(4),
+            "no stage is folded once the search is cleared"
+        );
+    }
+
+    #[test]
     fn a_job_without_a_stage_has_nothing_to_fold() {
         let mut stageless = ListTab::<JobColumn>::default();
         stageless.set_items(vec![job(

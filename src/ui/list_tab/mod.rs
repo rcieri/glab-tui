@@ -451,8 +451,12 @@ impl<C: ColumnDef> ListTab<C> {
         true
     }
 
-    /// Folds every group, or unfolds them all when any is folded.
+    /// Folds every group, or unfolds them all when any is folded. Does
+    /// nothing unless the rows are in their natural order.
     pub fn toggle_all_groups(&mut self) {
+        if !self.is_grouped {
+            return;
+        }
         if self.folded_groups.is_empty() {
             let cursor_group = self.cursor_row().and_then(C::group_of).map(str::to_owned);
             self.folded_groups = self

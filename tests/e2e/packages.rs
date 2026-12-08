@@ -134,9 +134,10 @@ fn gitlab_enter_opens_versions_with_the_files_of_a_generic_package() {
         .expect("Enter lists the files of the newest versions");
 
     let screen = session.emulator.get_text();
+    let newest_file = row_of(&screen, "glab-tui-x86_64-linux.tar.gz");
     assert!(
-        screen.contains("glab-tui-x86_64-linux.tar.gz") && screen.contains("4.1 MB"),
-        "a file shows its name and size:\n{screen}"
+        newest_file.contains("4.1 MB"),
+        "the newest version's file shows its size:\n{screen}"
     );
     assert!(
         screen.contains("0.9.2"),

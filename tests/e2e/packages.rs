@@ -17,8 +17,9 @@ use crate::{Sandbox, TestSession};
 
 const REDRAW_WINDOW_MS: u64 = 500;
 
-const GITLAB_LIST_CALL: &str = "glab packages list -R test-owner/test-repo --per-page 100 --page 1";
-const GITLAB_CONTAINER_CALL: &str = "glab container-registry repository list -R test-owner/test-repo --output json --include-tags --per-page 100";
+const GITLAB_LIST_CALL: &str =
+    "glab api /projects/test-owner%2Ftest-repo/packages?per_page=100&page=1";
+const GITLAB_CONTAINER_CALL: &str = "glab api /projects/test-owner%2Ftest-repo/registry/repositories?tags=true&tags_count=true&per_page=100";
 
 /// The Packages tab opened first, with the mocks steered by `envs`.
 fn packages_session_with_envs(is_github: bool, envs: &[(&str, &str)]) -> TestSession {
@@ -161,7 +162,7 @@ fn gitlab_delete_removes_the_selected_version_after_confirmation() {
 
     session
         .wait_for_cli_call(
-            "glab packages delete 11 -R test-owner/test-repo --yes",
+            "glab api -X DELETE /projects/test-owner%2Ftest-repo/packages/11",
             5000,
         )
         .expect("confirming deletes the selected version's package");
@@ -180,7 +181,7 @@ fn gitlab_delete_needs_a_version_selected() {
         .wait_for_screen_contains("select the version to delete", 5000)
         .expect("d on a package row asks for a version");
     assert!(
-        !session.get_cli_calls().contains("packages delete"),
+        !session.get_cli_calls().contains("-X DELETE"),
         "nothing was deleted"
     );
 }
@@ -195,7 +196,7 @@ fn gitlab_delete_removes_a_container_tag_by_name() {
 
     session
         .wait_for_cli_call(
-            "glab container-registry tag delete -R test-owner/test-repo --yes -- 7 latest",
+            "glab api -X DELETE /projects/test-owner%2Ftest-repo/registry/repositories/7/tags/latest",
             5000,
         )
         .expect("confirming deletes the tag through its repository");

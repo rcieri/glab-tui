@@ -3661,24 +3661,15 @@ impl PackageOps for GlabBackend {
             Scope::Repository(p) => p,
             Scope::Group(_) => return Err(anyhow::anyhow!("Group-level packages not supported")),
         };
-        let per_page = GITLAB_MAX_PER_PAGE.to_string();
+        let encoded_project = Self::encode_path(project);
         let mut entries = Vec::new();
         for page in 1..=PACKAGE_PAGE_LIMIT {
+            let endpoint = format!(
+                "/projects/{encoded_project}/packages?per_page={GITLAB_MAX_PER_PAGE}&page={page}"
+            );
             let raw = self
                 .cli
-                .run(
-                    &[
-                        "packages",
-                        "list",
-                        "-R",
-                        project,
-                        "--per-page",
-                        &per_page,
-                        "--page",
-                        &page.to_string(),
-                    ],
-                    "Fetching Packages",
-                )
+                .raw_api(&endpoint, "GET", None, "Fetching Packages")
                 .await?;
             let batch = parse_gitlab_package_entries(&raw)?;
             let is_last_page = batch.len() < GITLAB_MAX_PER_PAGE;
@@ -3691,24 +3682,14 @@ impl PackageOps for GlabBackend {
             .await
             .unwrap_or_else(|_| DEFAULT_GITLAB_HOST.to_string());
         let mut packages = group_gitlab_packages(entries, Some(&format!("https://{host}")));
+        let repositories = format!(
+            "/projects/{encoded_project}/registry/repositories?tags=true&tags_count=true&per_page={}",
+            page_size.clamp(1, GITLAB_MAX_PER_PAGE)
+        );
         // A project with the container registry turned off still lists its packages.
         if let Ok(raw) = self
             .cli
-            .run(
-                &[
-                    "container-registry",
-                    "repository",
-                    "list",
-                    "-R",
-                    project,
-                    "--output",
-                    "json",
-                    "--include-tags",
-                    "--per-page",
-                    &page_size.clamp(1, GITLAB_MAX_PER_PAGE).to_string(),
-                ],
-                "Fetching Container Repositories",
-            )
+            .raw_api(&repositories, "GET", None, "Fetching Container Repositories")
             .await
         {
             packages.extend(parse_gitlab_container_repositories(&raw)?);
@@ -3735,42 +3716,22 @@ impl PackageOps for GlabBackend {
         package: &Package,
         version: &PackageVersion,
     ) -> Result<()> {
-        match (&package.source, version.id) {
-            (PackageSource::GitLabContainer { repository_id }, _) => {
-                self.cli
-                    .run(
-                        &[
-                            "container-registry",
-                            "tag",
-                            "delete",
-                            "-R",
-                            project,
-                            "--yes",
-                            "--",
-                            &repository_id.to_string(),
-                            &version.name,
-                        ],
-                        "DELETING CONTAINER TAG",
-                    )
-                    .await?;
-            }
-            (PackageSource::GitLabRegistry, Some(id)) => {
-                self.cli
-                    .run(
-                        &[
-                            "packages",
-                            "delete",
-                            &id.to_string(),
-                            "-R",
-                            project,
-                            "--yes",
-                        ],
-                        "DELETING PACKAGE VERSION",
-                    )
-                    .await?;
-            }
+        let project = Self::encode_path(project);
+        let (endpoint, label) = match (&package.source, version.id) {
+            (PackageSource::GitLabContainer { repository_id }, _) => (
+                format!(
+                    "/projects/{project}/registry/repositories/{repository_id}/tags/{}",
+                    super::encode_path_segment(&version.name)
+                ),
+                "DELETING CONTAINER TAG",
+            ),
+            (PackageSource::GitLabRegistry, Some(id)) => (
+                format!("/projects/{project}/packages/{id}"),
+                "DELETING PACKAGE VERSION",
+            ),
             _ => anyhow::bail!("{} {} has no GitLab package id", package.name, version.name),
-        }
+        };
+        self.cli.raw_api(&endpoint, "DELETE", None, label).await?;
         Ok(())
     }
 
@@ -3790,6 +3751,8 @@ impl PackageOps for GlabBackend {
                 file.name
             );
         }
+        // The subcommand streams the file to disk, while `raw_api` collects
+        // the reply as text in memory.
         self.cli
             .run(
                 &[

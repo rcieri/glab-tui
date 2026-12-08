@@ -329,7 +329,7 @@ struct GitLabPackageLinks {
     web_path: Option<String>,
 }
 
-/// One page of `glab packages list`, which holds a package per version.
+/// One page of GitLab's package list, which holds a package per version.
 pub fn parse_gitlab_package_entries(raw: &str) -> Result<Vec<GitLabPackageVersionEntry>> {
     let entries: Vec<GitLabPackageEntry> =
         serde_json::from_str(raw).context("parsing the package list")?;
@@ -422,7 +422,8 @@ struct GitLabContainerTag {
     name: String,
 }
 
-/// `glab container-registry repository list --include-tags` as packages.
+/// GitLab's container registry repositories, listed with their tags, as
+/// packages.
 pub fn parse_gitlab_container_repositories(raw: &str) -> Result<Vec<Package>> {
     let repositories: Vec<GitLabContainerRepository> =
         serde_json::from_str(raw).context("parsing the container repository list")?;

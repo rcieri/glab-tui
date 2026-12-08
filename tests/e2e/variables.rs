@@ -4,12 +4,12 @@
 //!
 //! The mock `glab` serves `tests/fixtures/variables.json` (project) and
 //! `group_variables.json` (`--group`), shaped as `glab variable list` prints
-//! them with `--jq 'map(del(.value))'`: no values. Its `variable get` answers
-//! `value-of-<key>`. The mock `gh` serves one fixture per kind and place,
-//! `gh_{variables,secrets}_{repo,production,org}.json`, and answers
-//! `variable get` with `value-of-<name>` too. Both record what `variable
-//! set`, `variable update` and `secret set` read on stdin, which is where a
-//! value has to arrive.
+//! them with `--jq 'map(del(.value))'`: no values. Reading one variable
+//! through `glab api` answers `value-of-<key>`. The mock `gh` serves one
+//! fixture per kind and place, `gh_{variables,secrets}_{repo,production,org}.json`,
+//! shaped as `gh api --jq` prints the rows, and answers a variable read with
+//! `value-of-<name>` too. Both record what `variable set`, `variable update`
+//! and `secret set` read on stdin, which is where a value has to arrive.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -22,6 +22,9 @@ const PROJECT: &str = "test-owner/test-repo";
 const REDRAW_WINDOW_MS: u64 = 500;
 const TAB: &[u8] = b"\t";
 const ENTER: &[u8] = b"\r";
+/// The API path of the project's `DEPLOY_TOKEN` scoped to production.
+const DEPLOY_TOKEN_IN_PRODUCTION: &str =
+    "projects/test-owner%2Ftest-repo/variables/DEPLOY_TOKEN?filter[environment_scope]=production";
 
 fn session(is_github: bool) -> TestSession {
     session_with_env(is_github, &[])
@@ -297,18 +300,7 @@ fn gitlab_edits_a_variable_reading_its_value_masked_until_v_reveals_it() {
 
     wait_for_call(
         &mut session,
-        &[
-            "glab",
-            "variable",
-            "get",
-            "DEPLOY_TOKEN",
-            "-R",
-            PROJECT,
-            "--output",
-            "json",
-            "--scope",
-            "production",
-        ],
+        &["glab", "api", DEPLOY_TOKEN_IN_PRODUCTION],
         false,
     );
     session.settle(REDRAW_WINDOW_MS);
@@ -411,39 +403,15 @@ fn gitlab_deletes_a_variable_only_after_the_confirmation() {
         .wait_for_screen_contains("Delete secret 'DEPLOY_TOKEN'", 5000)
         .expect("d asks for confirmation");
     session.settle(REDRAW_WINDOW_MS);
+    let delete = ["glab", "api", "-X", "DELETE", DEPLOY_TOKEN_IN_PRODUCTION];
     assert!(
-        !has_call(
-            &session,
-            &[
-                "glab",
-                "variable",
-                "delete",
-                "DEPLOY_TOKEN",
-                "-R",
-                PROJECT,
-                "--scope",
-                "production"
-            ]
-        ),
+        !has_call(&session, &delete),
         "the call ran before the confirmation"
     );
 
     press(&mut session, b"h\r");
 
-    wait_for_call(
-        &mut session,
-        &[
-            "glab",
-            "variable",
-            "delete",
-            "DEPLOY_TOKEN",
-            "-R",
-            PROJECT,
-            "--scope",
-            "production",
-        ],
-        false,
-    );
+    wait_for_call(&mut session, &delete, false);
 }
 
 #[test]
@@ -546,43 +514,35 @@ fn github_lists_variables_and_secrets_of_the_repository_and_each_environment() {
     for list in [
         &[
             "gh",
-            "variable",
-            "list",
-            "--json",
-            "name,updatedAt",
-            "-R",
-            PROJECT,
+            "api",
+            "--paginate",
+            "--jq",
+            ".variables[] | {name, updated_at}",
+            "repos/test-owner/test-repo/actions/variables?per_page=100",
         ][..],
         &[
             "gh",
-            "secret",
-            "list",
-            "--json",
-            "name,updatedAt",
-            "-R",
-            PROJECT,
+            "api",
+            "--paginate",
+            "--jq",
+            ".secrets[] | {name, updated_at}",
+            "repos/test-owner/test-repo/actions/secrets?per_page=100",
         ],
         &[
             "gh",
-            "variable",
-            "list",
-            "--json",
-            "name,updatedAt",
-            "-R",
-            PROJECT,
-            "--env",
-            "production",
+            "api",
+            "--paginate",
+            "--jq",
+            ".variables[] | {name, updated_at}",
+            "repos/test-owner/test-repo/environments/production/variables?per_page=100",
         ],
         &[
             "gh",
-            "secret",
-            "list",
-            "--json",
-            "name,updatedAt",
-            "-R",
-            PROJECT,
-            "--env",
-            "staging",
+            "api",
+            "--paginate",
+            "--jq",
+            ".secrets[] | {name, updated_at}",
+            "repos/test-owner/test-repo/environments/staging/secrets?per_page=100",
         ],
     ] {
         assert!(
@@ -654,13 +614,8 @@ fn github_edits_a_variable_after_reading_its_current_value() {
         &mut session,
         &[
             "gh",
-            "variable",
-            "get",
-            "DEPLOY_REGION",
-            "--json",
-            "value",
-            "-R",
-            PROJECT,
+            "api",
+            "repos/test-owner/test-repo/actions/variables/DEPLOY_REGION",
         ],
         false,
     );
@@ -737,13 +692,10 @@ fn github_deletes_an_environment_secret_after_the_confirmation() {
         &mut session,
         &[
             "gh",
-            "secret",
-            "delete",
-            "DEPLOY_KEY",
-            "-R",
-            PROJECT,
-            "--env",
-            "production",
+            "api",
+            "-X",
+            "DELETE",
+            "repos/test-owner/test-repo/environments/production/secrets/DEPLOY_KEY",
         ],
         false,
     );
@@ -759,12 +711,11 @@ fn github_organization_lists_variables_and_secrets_and_keeps_a_variables_visibil
         &mut session,
         &[
             "gh",
-            "variable",
-            "list",
-            "--json",
-            "name,updatedAt,visibility",
-            "--org",
-            "test-org",
+            "api",
+            "--paginate",
+            "--jq",
+            ".variables[] | {name, updated_at, visibility}",
+            "orgs/test-org/actions/variables?per_page=100",
         ],
         false,
     );

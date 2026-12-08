@@ -256,33 +256,36 @@ pub fn parse_gitlab_variables(json: &str) -> Result<Vec<Variable>> {
 #[derive(Deserialize)]
 struct GithubVariable {
     name: String,
-    #[serde(default, rename = "updatedAt")]
+    #[serde(default)]
     updated_at: Option<String>,
     #[serde(default)]
     visibility: Option<String>,
 }
 
-/// The rows of `gh variable list` or `gh secret list --json name,updatedAt,..`
-/// for `kind`, all in `environment`.
+/// The rows `gh api --paginate --jq '.variables[] | {name, ..}'` (or
+/// `.secrets[]`) prints, one JSON object per row and nothing for an empty
+/// list, for `kind`, all in `environment`.
 pub fn parse_github_variables(
-    json: &str,
+    rows: &str,
     kind: VariableKind,
     environment: Option<&str>,
 ) -> Result<Vec<Variable>> {
-    let listed: Vec<GithubVariable> = serde_json::from_str(json)?;
-    Ok(listed
-        .into_iter()
-        .map(|listed| Variable {
-            environment: environment.map(str::to_string),
-            visibility: listed.visibility.as_deref().and_then(Visibility::from_api),
-            updated_at: listed.updated_at.filter(|at| !at.is_empty()),
-            ..Variable::new(listed.name, kind)
+    serde_json::Deserializer::from_str(rows)
+        .into_iter::<GithubVariable>()
+        .map(|listed| {
+            let listed = listed?;
+            Ok(Variable {
+                environment: environment.map(str::to_string),
+                visibility: listed.visibility.as_deref().and_then(Visibility::from_api),
+                updated_at: listed.updated_at,
+                ..Variable::new(listed.name, kind)
+            })
         })
-        .collect())
+        .collect()
 }
 
-/// The value of `gh variable get --json value` or `glab variable get
-/// --output json`.
+/// The value in the API's reply for one variable, which `gh api` and `glab
+/// api` print whole.
 pub fn parse_variable_value(json: &str) -> Result<SecretText> {
     #[derive(Deserialize)]
     struct Reply {
@@ -541,8 +544,8 @@ mod tests {
     #[test]
     fn github_rows_take_the_kind_and_environment_of_the_call_that_listed_them() {
         let variables = parse_github_variables(
-            r#"[{"name": "REGION", "updatedAt": "2026-11-02T10:00:00Z"},
-                {"name": "ORG_LEVEL", "updatedAt": "", "visibility": "selected"}]"#,
+            "{\"name\":\"REGION\",\"updated_at\":\"2026-11-02T10:00:00Z\",\"visibility\":null}\n\
+             {\"name\":\"ORG_LEVEL\",\"updated_at\":null,\"visibility\":\"selected\"}\n",
             VariableKind::Variable,
             Some("production"),
         )
@@ -560,10 +563,16 @@ mod tests {
     #[test]
     fn github_secrets_are_write_only() {
         let secrets =
-            parse_github_variables(r#"[{"name": "NPM_TOKEN"}]"#, VariableKind::Secret, None)
-                .unwrap();
+            parse_github_variables(r#"{"name":"NPM_TOKEN"}"#, VariableKind::Secret, None).unwrap();
 
         assert!(secrets[0].is_write_only);
+    }
+
+    #[test]
+    fn github_list_printing_nothing_holds_no_rows() {
+        let variables = parse_github_variables("", VariableKind::Variable, None).unwrap();
+
+        assert!(variables.is_empty());
     }
 
     #[test]

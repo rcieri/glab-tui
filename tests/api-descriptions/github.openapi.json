@@ -1,6 +1,48 @@
 {
   "components": {
     "schemas": {
+      "actions-secret": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "actions-variable": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "updated_at",
+          "value"
+        ],
+        "type": "object"
+      },
       "actor": {
         "additionalProperties": false,
         "properties": {
@@ -1859,6 +1901,62 @@
         ],
         "type": "object"
       },
+      "organization-actions-secret": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "selected_repositories_url": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "updated_at",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "organization-actions-variable": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "selected_repositories_url": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "updated_at",
+          "value",
+          "visibility"
+        ],
+        "type": "object"
+      },
       "private-user": {
         "additionalProperties": false,
         "properties": {
@@ -3500,6 +3598,224 @@
         ]
       }
     },
+    "/orgs/{org}/actions/secrets": {
+      "get": {
+        "operationId": "ActionsListOrgSecrets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "secrets": {
+                      "items": {
+                        "$ref": "#/components/schemas/organization-actions-secret"
+                      },
+                      "type": "array"
+                    },
+                    "total_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "secrets"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_variables, domain::variables::parse_github_variables"
+        ]
+      }
+    },
+    "/orgs/{org}/actions/secrets/{secret_name}": {
+      "delete": {
+        "operationId": "ActionsDeleteOrgSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "secret_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_variable"
+        ]
+      }
+    },
+    "/orgs/{org}/actions/variables": {
+      "get": {
+        "operationId": "ActionsListOrgVariables",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "total_count": {
+                      "type": "integer"
+                    },
+                    "variables": {
+                      "items": {
+                        "$ref": "#/components/schemas/organization-actions-variable"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "variables"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_variables, domain::variables::parse_github_variables"
+        ]
+      }
+    },
+    "/orgs/{org}/actions/variables/{name}": {
+      "delete": {
+        "operationId": "ActionsDeleteOrgVariable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_variable"
+        ]
+      },
+      "get": {
+        "operationId": "ActionsGetOrgVariable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "org",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/organization-actions-variable"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::fetch_variable_value, domain::variables::parse_variable_value"
+        ]
+      }
+    },
     "/orgs/{org}/members": {
       "get": {
         "operationId": "OrgsListMembers",
@@ -3906,6 +4222,264 @@
         },
         "x-read-at": [
           "GhBackend::list_pipelines, parse_github_actions_runs"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/actions/secrets": {
+      "get": {
+        "operationId": "ActionsListRepoSecrets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "secrets": {
+                      "items": {
+                        "$ref": "#/components/schemas/actions-secret"
+                      },
+                      "type": "array"
+                    },
+                    "total_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "secrets"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_variables, domain::variables::parse_github_variables"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/actions/secrets/{secret_name}": {
+      "delete": {
+        "operationId": "ActionsDeleteRepoSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "secret_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_variable"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/actions/variables": {
+      "get": {
+        "operationId": "ActionsListRepoVariables",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "total_count": {
+                      "type": "integer"
+                    },
+                    "variables": {
+                      "items": {
+                        "$ref": "#/components/schemas/actions-variable"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "variables"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_variables, domain::variables::parse_github_variables"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/actions/variables/{name}": {
+      "delete": {
+        "operationId": "ActionsDeleteRepoVariable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_variable"
+        ]
+      },
+      "get": {
+        "operationId": "ActionsGetRepoVariable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/actions-variable"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::fetch_variable_value, domain::variables::parse_variable_value"
         ]
       }
     },
@@ -4555,6 +5129,304 @@
         },
         "x-read-at": [
           "GhBackend::list_environments, GhEnvResp/GhEnv"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/environments/{environment_name}/secrets": {
+      "get": {
+        "operationId": "ActionsListEnvironmentSecrets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "secrets": {
+                      "items": {
+                        "$ref": "#/components/schemas/actions-secret"
+                      },
+                      "type": "array"
+                    },
+                    "total_count": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "secrets"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_variables, domain::variables::parse_github_variables"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/environments/{environment_name}/secrets/{secret_name}": {
+      "delete": {
+        "operationId": "ActionsDeleteEnvironmentSecret",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "secret_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_variable"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/environments/{environment_name}/variables": {
+      "get": {
+        "operationId": "ActionsListEnvironmentVariables",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "total_count": {
+                      "type": "integer"
+                    },
+                    "variables": {
+                      "items": {
+                        "$ref": "#/components/schemas/actions-variable"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "variables"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_variables, domain::variables::parse_github_variables"
+        ]
+      }
+    },
+    "/repos/{owner}/{repo}/environments/{environment_name}/variables/{name}": {
+      "delete": {
+        "operationId": "ActionsDeleteEnvironmentVariable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_variable"
+        ]
+      },
+      "get": {
+        "operationId": "ActionsGetEnvironmentVariable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "owner",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/actions-variable"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::fetch_variable_value, domain::variables::parse_variable_value"
         ]
       }
     },

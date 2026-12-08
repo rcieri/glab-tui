@@ -165,6 +165,24 @@
       }
     },
     {
+      "method": "delete",
+      "path": "/api/v4/groups/{id}/variables/{key}",
+      "code": [
+        "GlabBackend::delete_variable"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/groups/{id}/variables/{key}",
+      "code": [
+        "GlabBackend::fetch_variable_value, domain::variables::parse_variable_value"
+      ],
+      "read": {
+        "value": {}
+      }
+    },
+    {
       "method": "get",
       "path": "/api/v4/projects/{id}",
       "code": [
@@ -496,6 +514,24 @@
           "authored_date": {},
           "committed_date": {}
         }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/api/v4/projects/{id}/variables/{key}",
+      "code": [
+        "GlabBackend::delete_variable"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/variables/{key}",
+      "code": [
+        "GlabBackend::fetch_variable_value, domain::variables::parse_variable_value"
+      ],
+      "read": {
+        "value": {}
       }
     },
     {

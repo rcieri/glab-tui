@@ -3794,12 +3794,12 @@ impl RunnerOps for GhBackend {
     }
 }
 
-/// The `--json` fields of a repository or environment variable or secret
-/// list. Never `value`: it would reach the Terminal tab.
-const VARIABLE_LIST_FIELDS: &str = "name,updatedAt";
+/// The fields of each listed variable or secret `--jq` keeps. Never `value`:
+/// the Terminal tab logs what the call prints.
+const VARIABLE_LIST_FIELDS: &str = "{name, updated_at}";
 
 /// The same for an organization's, which also tells who can read them.
-const ORG_VARIABLE_LIST_FIELDS: &str = "name,updatedAt,visibility";
+const ORG_VARIABLE_LIST_FIELDS: &str = "{name, updated_at, visibility}";
 
 /// The `gh` subcommand family that stores `kind`.
 fn variable_family(kind: VariableKind) -> &'static str {
@@ -3809,8 +3809,17 @@ fn variable_family(kind: VariableKind) -> &'static str {
     }
 }
 
-/// Selects the repository, environment or organization a `gh variable` or
-/// `gh secret` command acts on.
+/// The API's name for the collection of `kind`, which is also the key its
+/// list reply holds the rows under.
+fn variable_collection_name(kind: VariableKind) -> &'static str {
+    match kind {
+        VariableKind::Variable => "variables",
+        VariableKind::Secret => "secrets",
+    }
+}
+
+/// Selects the repository, environment or organization a `gh variable set`
+/// or `gh secret set` acts on.
 fn variable_target<'a>(scope: &'a Scope, environment: Option<&'a str>) -> Vec<&'a str> {
     match scope {
         Scope::Repository(project) => {
@@ -3824,16 +3833,36 @@ fn variable_target<'a>(scope: &'a Scope, environment: Option<&'a str>) -> Vec<&'
     }
 }
 
+/// The API path of the `kind` collection of the repository, one of its
+/// environments, or the organization.
+fn variable_collection(scope: &Scope, kind: VariableKind, environment: Option<&str>) -> String {
+    let collection = variable_collection_name(kind);
+    match (scope, environment) {
+        (Scope::Repository(project), Some(environment)) => format!(
+            "repos/{project}/environments/{}/{collection}",
+            super::encode_path_segment(environment)
+        ),
+        (Scope::Repository(project), None) => format!("repos/{project}/actions/{collection}"),
+        (Scope::Group(organization), _) => format!("orgs/{organization}/actions/{collection}"),
+    }
+}
+
+/// The API path of `variable`.
+fn variable_item(scope: &Scope, variable: &Variable) -> String {
+    format!(
+        "{}/{}",
+        variable_collection(scope, variable.kind, variable.environment.as_deref()),
+        super::encode_path_segment(&variable.key)
+    )
+}
+
 /// How an error names the place a `kind` list was read from.
 fn variable_place(scope: &Scope, kind: VariableKind, environment: Option<&str>) -> String {
-    let kinds = match kind {
-        VariableKind::Variable => "variables",
-        VariableKind::Secret => "secrets",
-    };
+    let collection = variable_collection_name(kind);
     match (scope, environment) {
-        (_, Some(environment)) => format!("{kinds} of environment {environment}"),
-        (Scope::Repository(_), None) => format!("repository {kinds}"),
-        (Scope::Group(_), None) => format!("organization {kinds}"),
+        (_, Some(environment)) => format!("{collection} of environment {environment}"),
+        (Scope::Repository(_), None) => format!("repository {collection}"),
+        (Scope::Group(_), None) => format!("organization {collection}"),
     }
 }
 
@@ -3880,9 +3909,18 @@ impl VariableOps for GhBackend {
         let mut requests: Vec<Vec<String>> = Vec::new();
         for environment in environment_places {
             for kind in [VariableKind::Variable, VariableKind::Secret] {
-                let mut args = vec![variable_family(kind), "list", "--json", fields];
-                args.extend(variable_target(scope, environment));
-                requests.push(args.into_iter().map(str::to_string).collect());
+                let rows = format!(".{}[] | {fields}", variable_collection_name(kind));
+                let endpoint = format!(
+                    "{}?per_page=100",
+                    variable_collection(scope, kind, environment)
+                );
+                requests.push(vec![
+                    "api".to_string(),
+                    "--paginate".to_string(),
+                    "--jq".to_string(),
+                    rows,
+                    endpoint,
+                ]);
                 listed.push((kind, environment));
             }
         }
@@ -3901,16 +3939,22 @@ impl VariableOps for GhBackend {
         if variable.is_write_only {
             anyhow::bail!("GitHub never returns the value of secret {}", variable.key);
         }
-        let mut args = vec!["variable", "get", variable.key.as_str(), "--json", "value"];
-        args.extend(variable_target(scope, variable.environment.as_deref()));
         let printed = self
             .cli
-            .run_secret(&args, None, &format!("Reading Variable {}", variable.key))
+            .run_secret(
+                &["api", &variable_item(scope, variable)],
+                None,
+                &format!("Reading Variable {}", variable.key),
+            )
             .await?;
         parse_variable_value(printed.expose())
     }
 
     async fn save_variable(&self, scope: &Scope, write: &VariableWrite) -> Result<()> {
+        // `gh secret set` encrypts the value with the public key of the
+        // repository, environment or organization. `gh variable set` creates
+        // or updates in one call and resolves the repository id an
+        // environment variable's endpoint needs.
         let args = variable_save_args(scope, write);
         self.cli
             .run_secret(
@@ -3927,15 +3971,11 @@ impl VariableOps for GhBackend {
     }
 
     async fn delete_variable(&self, scope: &Scope, variable: &Variable) -> Result<()> {
-        let mut args = vec![
-            variable_family(variable.kind),
-            "delete",
-            variable.key.as_str(),
-        ];
-        args.extend(variable_target(scope, variable.environment.as_deref()));
         self.cli
-            .run(
-                &args,
+            .raw_api(
+                &variable_item(scope, variable),
+                "DELETE",
+                None,
                 &format!("Deleting {} {}", variable.kind.label(), variable.key),
             )
             .await

@@ -61,30 +61,35 @@ if [[ -n "$TEST_GH_HANG_MATCH" && "$*" == *"$TEST_GH_HANG_MATCH"* ]]; then
     exec sleep 300
 fi
 
-# Variables and secrets. A list is one fixture per kind and place: repository,
-# `-e <environment>` or `--org`; a place without a fixture holds nothing.
-# `variable get` answers with a value derived from the name.
-if [[ "$1" == "variable" || "$1" == "secret" ]]; then
-    case "$2" in
-        list)
-            if [[ " $* " == *" --org "* ]]; then
-                place=org
-            elif [[ " $* " == *" --env "* ]]; then
-                place="$*"
-                place=${place##*--env }
-                place=${place%% *}
-            else
-                place=repo
-            fi
-            fixture="$FIXTURES_DIR/gh_${1}s_$place.json"
-            if [[ -f "$fixture" ]]; then cat "$fixture"; else echo '[]'; fi
-            ;;
-        get)
-            echo "{\"value\": \"value-of-$3\"}"
-            ;;
-        set | delete) ;;
-        *) unhandled "$@" ;;
-    esac
+# Variables and secrets, through the API: `repos/<repo>/actions/<kind>`,
+# `repos/<repo>/environments/<name>/<kind>` or `orgs/<org>/actions/<kind>`,
+# the endpoint last. A list prints one fixture per kind and place, shaped as
+# its `--jq` leaves it (one row per line); a place without a fixture holds
+# nothing. Reading a variable answers with a value derived from its name,
+# deleting with nothing. `variable set` and `secret set` print nothing.
+endpoint="${!#}"
+variables_api='^(repos/[^/]+/[^/]+|orgs/[^/]+)/(actions|environments/([^/]+))/(variables|secrets)(/([^/?]+))?(\?.*)?$'
+if [[ "$1" == "api" && "$endpoint" =~ $variables_api ]]; then
+    owner=${BASH_REMATCH[1]}
+    environment=${BASH_REMATCH[3]}
+    kind=${BASH_REMATCH[4]}
+    name=${BASH_REMATCH[6]}
+    if [[ -z "$name" ]]; then
+        if [[ "$owner" == orgs/* ]]; then
+            place=org
+        else
+            place=${environment:-repo}
+        fi
+        fixture="$FIXTURES_DIR/gh_${kind}_$place.json"
+        if [[ -f "$fixture" ]]; then cat "$fixture"; fi
+    elif [[ " $* " != *" -X DELETE "* ]]; then
+        visibility=""
+        if [[ "$owner" == orgs/* ]]; then visibility=', "visibility": "all"'; fi
+        echo "{\"name\": \"$name\", \"value\": \"value-of-$name\", \"created_at\": \"2026-01-01T00:00:00Z\", \"updated_at\": \"2026-01-01T00:00:00Z\"$visibility}"
+    fi
+    exit 0
+fi
+if [[ ( "$1" == "variable" || "$1" == "secret" ) && "$2" == "set" ]]; then
     exit 0
 fi
 

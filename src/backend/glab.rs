@@ -2867,6 +2867,24 @@ fn variable_target(scope: &Scope) -> [&str; 2] {
     }
 }
 
+/// The API path of `key` in the scope. A project can hold the same key once
+/// per environment scope, which `filter[environment_scope]` picks. The group
+/// endpoints take no filter.
+fn variable_endpoint(scope: &Scope, key: &str, environment: Option<&str>) -> String {
+    let endpoint = format!(
+        "{}/variables/{}",
+        scope.api_path_prefix(),
+        super::encode_path_segment(key)
+    );
+    match environment.filter(|_| scope.is_repository()) {
+        Some(environment) => format!(
+            "{endpoint}?filter[environment_scope]={}",
+            super::encode_path_segment(environment)
+        ),
+        None => endpoint,
+    }
+}
+
 /// The arguments of `glab variable set` or `update` for `write`, without its
 /// value, which goes on stdin. `glab variable update` takes no `--scope` for
 /// a group variable and keeps the scope it finds, so only a project update
@@ -2919,6 +2937,8 @@ impl VariableOps for GlabBackend {
             ];
             args.extend(variable_target(scope));
             args.extend(["--per-page", &per_page_arg, "--page", &page_arg]);
+            // `glab api` has no --jq to drop the values, and the Terminal tab
+            // logs the reply it would print.
             let raw = self.cli.run(&args, "Fetching Variables").await?;
             let listed = parse_gitlab_variables(&raw)?;
             let is_last_page = listed.len() < per_page;
@@ -2931,20 +2951,22 @@ impl VariableOps for GlabBackend {
     }
 
     async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText> {
-        let mut args = vec!["variable", "get", variable.key.as_str()];
-        args.extend(variable_target(scope));
-        args.extend(["--output", "json"]);
-        if let Some(environment) = variable.environment.as_deref() {
-            args.extend(["--scope", environment]);
-        }
+        let endpoint = variable_endpoint(scope, &variable.key, variable.environment.as_deref());
         let printed = self
             .cli
-            .run_secret(&args, None, &format!("Reading Variable {}", variable.key))
+            .run_secret(
+                &["api", &endpoint],
+                None,
+                &format!("Reading Variable {}", variable.key),
+            )
             .await?;
         parse_variable_value(printed.expose())
     }
 
     async fn save_variable(&self, scope: &Scope, write: &VariableWrite) -> Result<()> {
+        // The subcommand takes the bare value on stdin, which `run_secret`
+        // redacts from stderr. A JSON request body would put the value
+        // inside text the redaction cannot match.
         let args = variable_save_args(scope, write);
         self.cli
             .run_secret(
@@ -2957,17 +2979,14 @@ impl VariableOps for GlabBackend {
     }
 
     async fn delete_variable(&self, scope: &Scope, variable: &Variable) -> Result<()> {
-        let mut args = vec!["variable", "delete", variable.key.as_str()];
-        args.extend(variable_target(scope));
-        if let Some(environment) = variable
-            .environment
-            .as_deref()
-            .filter(|_| scope.is_repository())
-        {
-            args.extend(["--scope", environment]);
-        }
+        let endpoint = variable_endpoint(scope, &variable.key, variable.environment.as_deref());
         self.cli
-            .run(&args, &format!("Deleting Variable {}", variable.key))
+            .raw_api(
+                &endpoint,
+                "DELETE",
+                None,
+                &format!("Deleting Variable {}", variable.key),
+            )
             .await
             .map(drop)
     }

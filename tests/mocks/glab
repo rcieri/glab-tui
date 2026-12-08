@@ -178,6 +178,13 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/repository/branches/"* && " $* " == *" -X DELETE "* ]]; then
         # GitLab answers a branch deletion with 204 and no body.
         echo ""
+    elif [[ "$*" == *"/variables/"* && " $* " == *" -X DELETE "* ]]; then
+        # GitLab answers a variable deletion with 204 and no body.
+        :
+    elif [[ "$*" =~ /variables/([^/?]+) ]]; then
+        # The value glab-tui reads for the edit overlay, derived from the key.
+        key=${BASH_REMATCH[1]}
+        echo "{\"key\": \"$key\", \"value\": \"value-of-$key\", \"variable_type\": \"env_var\"}"
     elif [[ "$*" == *"/branches"* ]]; then
         branches_json
     elif [[ "$*" == *"/environments"* ]]; then
@@ -308,10 +315,7 @@ elif [[ "$*" == "variable list "* ]]; then
     else
         cat "$FIXTURES_DIR/variables.json"
     fi
-elif [[ "$*" == "variable get "* ]]; then
-    # The value glab-tui reads for the edit overlay, derived from the key.
-    echo "{\"key\": \"$3\", \"value\": \"value-of-$3\", \"variable_type\": \"env_var\"}"
-elif [[ "$*" == "variable set "* || "$*" == "variable update "* || "$*" == "variable delete "* ]]; then
+elif [[ "$*" == "variable set "* || "$*" == "variable update "* ]]; then
     # Mutations whose output glab-tui does not read.
     :
 elif [[ "$*" == "auth status"* ]]; then

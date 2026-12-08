@@ -59,6 +59,60 @@
     },
     {
       "method": "get",
+      "path": "/orgs/{org}/actions/secrets",
+      "code": [
+        "GhBackend::list_variables, domain::variables::parse_github_variables"
+      ],
+      "read": {
+        "secrets": {
+          "name": {},
+          "updated_at": {},
+          "visibility": {}
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/orgs/{org}/actions/secrets/{secret_name}",
+      "code": [
+        "GhBackend::delete_variable"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/orgs/{org}/actions/variables",
+      "code": [
+        "GhBackend::list_variables, domain::variables::parse_github_variables"
+      ],
+      "read": {
+        "variables": {
+          "name": {},
+          "updated_at": {},
+          "visibility": {}
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/orgs/{org}/actions/variables/{name}",
+      "code": [
+        "GhBackend::delete_variable"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/orgs/{org}/actions/variables/{name}",
+      "code": [
+        "GhBackend::fetch_variable_value, domain::variables::parse_variable_value"
+      ],
+      "read": {
+        "value": {}
+      }
+    },
+    {
+      "method": "get",
       "path": "/orgs/{org}/members",
       "code": [
         "GhBackend::fetch_members, GhAsn"
@@ -141,6 +195,58 @@
             }
           }
         }
+      }
+    },
+    {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/actions/secrets",
+      "code": [
+        "GhBackend::list_variables, domain::variables::parse_github_variables"
+      ],
+      "read": {
+        "secrets": {
+          "name": {},
+          "updated_at": {}
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/repos/{owner}/{repo}/actions/secrets/{secret_name}",
+      "code": [
+        "GhBackend::delete_variable"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/actions/variables",
+      "code": [
+        "GhBackend::list_variables, domain::variables::parse_github_variables"
+      ],
+      "read": {
+        "variables": {
+          "name": {},
+          "updated_at": {}
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/repos/{owner}/{repo}/actions/variables/{name}",
+      "code": [
+        "GhBackend::delete_variable"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/actions/variables/{name}",
+      "code": [
+        "GhBackend::fetch_variable_value, domain::variables::parse_variable_value"
+      ],
+      "read": {
+        "value": {}
       }
     },
     {
@@ -277,6 +383,58 @@
           "name": {},
           "html_url": {}
         }
+      }
+    },
+    {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/environments/{environment_name}/secrets",
+      "code": [
+        "GhBackend::list_variables, domain::variables::parse_github_variables"
+      ],
+      "read": {
+        "secrets": {
+          "name": {},
+          "updated_at": {}
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/repos/{owner}/{repo}/environments/{environment_name}/secrets/{secret_name}",
+      "code": [
+        "GhBackend::delete_variable"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/environments/{environment_name}/variables",
+      "code": [
+        "GhBackend::list_variables, domain::variables::parse_github_variables"
+      ],
+      "read": {
+        "variables": {
+          "name": {},
+          "updated_at": {}
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/repos/{owner}/{repo}/environments/{environment_name}/variables/{name}",
+      "code": [
+        "GhBackend::delete_variable"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/repos/{owner}/{repo}/environments/{environment_name}/variables/{name}",
+      "code": [
+        "GhBackend::fetch_variable_value, domain::variables::parse_variable_value"
+      ],
+      "read": {
+        "value": {}
       }
     },
     {

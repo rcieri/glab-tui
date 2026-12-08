@@ -150,11 +150,11 @@ pub enum Event {
     BranchesFetched(Vec<crate::domain::branches::Branch>),
     EnvironmentsFetched(Vec<crate::domain::deployments::Environment>),
     PackagesFetched(Vec<crate::domain::packages::Package>),
-    /// The files GitLab lists for versions of a generic package, by version
-    /// name.
+    /// The files GitLab lists for versions of a generic package, by GitLab
+    /// package id.
     PackageFilesFetched {
         package: crate::domain::packages::PackageKey,
-        files: Vec<(String, Vec<crate::domain::packages::PackageFile>)>,
+        files: Vec<(u64, Vec<crate::domain::packages::PackageFile>)>,
     },
     /// How a package download is going.
     PackageDownload(PackageDownloadEvent),

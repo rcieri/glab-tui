@@ -5508,6 +5508,7 @@ impl App {
         self.branches.reset_cursor();
         self.environments.reset_cursor();
         self.packages.rows.reset_cursor();
+        self.packages.forget_files_in_flight();
     }
 
     pub fn drill_into(&mut self, repo: String) {

@@ -253,8 +253,8 @@ pub struct PackageList {
 #[derive(Debug, PartialEq, Eq)]
 pub struct FilesRequest {
     pub package: PackageKey,
-    /// GitLab's package id and the name of each version.
-    pub versions: Vec<(u64, String)>,
+    /// GitLab's package id of each version.
+    pub package_ids: Vec<u64>,
 }
 
 impl PackageList {
@@ -381,25 +381,24 @@ impl PackageList {
             if !package.is_generic() || !self.is_expanded(package) || budget == 0 {
                 continue;
             }
-            let versions: Vec<(u64, String)> = self
+            let package_ids: Vec<u64> = self
                 .drawn_versions(package)
                 .into_iter()
                 .filter(|version| !version.files_loaded)
-                .filter_map(|version| Some((version.id?, version.name.clone())))
-                .filter(|(id, _)| !self.files_in_flight.contains(id))
+                .filter_map(|version| version.id)
+                .filter(|id| !self.files_in_flight.contains(id))
                 .take(budget)
                 .collect();
-            budget -= versions.len();
-            if !versions.is_empty() {
+            budget -= package_ids.len();
+            if !package_ids.is_empty() {
                 requests.push(FilesRequest {
                     package: package.key(),
-                    versions,
+                    package_ids,
                 });
             }
         }
         for request in &requests {
-            self.files_in_flight
-                .extend(request.versions.iter().map(|(id, _)| id));
+            self.files_in_flight.extend(&request.package_ids);
         }
         requests
     }
@@ -409,20 +408,26 @@ impl PackageList {
         !self.files_in_flight.is_empty()
     }
 
-    /// Records the files listed for versions of `package`, by version name.
-    pub fn apply_files(&mut self, package: &PackageKey, listed: Vec<(String, Vec<PackageFile>)>) {
-        let mut settled = Vec::new();
+    /// Forgets the listings still running, whose replies a scope change drops.
+    pub fn forget_files_in_flight(&mut self) {
+        self.files_in_flight.clear();
+    }
+
+    /// Records the files listed for versions of `package`, by GitLab package
+    /// id. Every listed id is settled, also one whose version or package left
+    /// the list while it was being listed.
+    pub fn apply_files(&mut self, package: &PackageKey, listed: Vec<(u64, Vec<PackageFile>)>) {
+        for (id, _) in &listed {
+            self.files_in_flight.remove(id);
+        }
         self.rows.update(package, |package| {
-            for (name, files) in listed {
-                let Some(version) = package.versions.iter_mut().find(|v| v.name == name) else {
-                    continue;
-                };
-                settled.extend(version.id);
-                version.files = files;
-                version.files_loaded = true;
+            for (id, files) in listed {
+                if let Some(version) = package.versions.iter_mut().find(|v| v.id == Some(id)) {
+                    version.files = files;
+                    version.files_loaded = true;
+                }
             }
         });
-        self.files_in_flight.retain(|id| !settled.contains(id));
     }
 
     pub fn render(&mut self, f: &mut Frame, area: Rect, table: TableContext<'_, Package>) {
@@ -765,6 +770,35 @@ mod tests {
 
         list.set_items(vec![package("beta", vec![version("2.0", &[])])]);
         assert!(!list.is_open(&(PackageKind::Generic, "alpha".to_string())));
+    }
+
+    #[test]
+    fn a_listing_settles_even_when_its_version_was_deleted_meanwhile() {
+        let deleted = PackageVersion {
+            id: Some(7),
+            ..version("1.1", &[])
+        };
+        let kept = PackageVersion {
+            id: Some(8),
+            ..version("1.0", &[])
+        };
+        let mut list = list(vec![package("alpha", vec![deleted, kept.clone()])]);
+        list.toggle_expanded();
+        let requests = list.take_files_requests();
+        assert_eq!(
+            requests.iter().map(|r| &r.package_ids).collect::<Vec<_>>(),
+            [&vec![7, 8]]
+        );
+
+        list.set_items(vec![package("alpha", vec![kept])]);
+        let key = (PackageKind::Generic, "alpha".to_string());
+        list.apply_files(&key, vec![(7, Vec::new())]);
+        list.apply_files(&key, vec![(8, version("1.0", &[("a.tgz", 1)]).files)]);
+
+        assert!(!list.is_listing_files());
+        let alpha = list.rows.get(&key).expect("alpha is listed");
+        assert_eq!(alpha.versions[0].files.len(), 1);
+        assert!(alpha.versions[0].files_loaded);
     }
 
     #[test]

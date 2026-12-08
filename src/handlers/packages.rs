@@ -80,7 +80,7 @@ pub fn request_missing_files(app: &mut App, tx: &UnboundedSender<Event>, fx: &mu
         let tx = app.scoped_sender(tx.clone());
         fx.spawn(async move {
             let mut failure = None;
-            for (package_id, version) in request.versions {
+            for package_id in request.package_ids {
                 let files = match packages::list_package_files(&client, &project, package_id).await
                 {
                     Ok(files) => files,
@@ -91,7 +91,7 @@ pub fn request_missing_files(app: &mut App, tx: &UnboundedSender<Event>, fx: &mu
                 };
                 let _ = tx.send(Event::PackageFilesFetched {
                     package: request.package.clone(),
-                    files: vec![(version, files)],
+                    files: vec![(package_id, files)],
                 });
             }
             if let Some(error) = failure {

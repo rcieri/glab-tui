@@ -21,8 +21,9 @@ const GITLAB_LIST_CALL: &str =
     "glab api /projects/test-owner%2Ftest-repo/packages?per_page=100&page=1";
 const GITLAB_CONTAINER_CALL: &str = "glab api /projects/test-owner%2Ftest-repo/registry/repositories?tags=true&tags_count=true&per_page=100";
 
-/// The Packages tab opened first, with the mocks steered by `envs`.
-fn packages_session_with_envs(is_github: bool, envs: &[(&str, &str)]) -> TestSession {
+/// The Packages tab opened first, with the mocks steered by `envs`, before
+/// anything is listed.
+fn launch_packages_tab(is_github: bool, envs: &[(&str, &str)]) -> TestSession {
     let sandbox = Sandbox::new(is_github).expect("sandbox");
     let config_dir = sandbox.config_dir.join("glab-tui");
     std::fs::create_dir_all(&config_dir).expect("config dir");
@@ -31,7 +32,12 @@ fn packages_session_with_envs(is_github: bool, envs: &[(&str, &str)]) -> TestSes
         "active_tab = \"packages\"\n",
     )
     .expect("config");
-    let mut session = TestSession::launch(sandbox, 40, 160, envs);
+    TestSession::launch(sandbox, 40, 160, envs)
+}
+
+/// The Packages tab opened first, with the mocks steered by `envs`.
+fn packages_session_with_envs(is_github: bool, envs: &[(&str, &str)]) -> TestSession {
+    let mut session = launch_packages_tab(is_github, envs);
     let first_package = if is_github { "tool" } else { "glab-tui" };
     session
         .wait_for_screen_contains(first_package, 30000)
@@ -85,6 +91,37 @@ fn gitlab_lists_a_row_per_package_with_its_latest_version() {
     let calls = session.get_cli_calls();
     assert!(calls.contains(GITLAB_LIST_CALL), "calls:\n{calls}");
     assert!(calls.contains(GITLAB_CONTAINER_CALL), "calls:\n{calls}");
+}
+
+#[test]
+fn gitlab_lists_the_packages_of_a_project_whose_container_registry_is_off() {
+    let session = packages_session_with_envs(false, &[("TEST_GLAB_REGISTRY_DISABLED", "1")]);
+
+    let screen = session.emulator.get_text();
+    assert!(
+        screen.contains("app-frontend") && !screen.contains("app/runner"),
+        "the packages list without containers:\n{screen}"
+    );
+    assert!(
+        !screen.contains("Failed to fetch packages"),
+        "a turned-off registry is no error:\n{screen}"
+    );
+}
+
+#[test]
+fn gitlab_container_registry_failure_fails_the_packages_fetch() {
+    let mut session = launch_packages_tab(
+        false,
+        &[("TEST_GLAB_FAIL_MATCH", "/registry/repositories?")],
+    );
+
+    session
+        .wait_for_screen_contains("Failed to fetch packages", 30000)
+        .expect("a registry failure other than a turned-off registry is reported");
+    assert!(
+        !session.emulator.get_text().contains("app-frontend"),
+        "no partial list is shown as complete"
+    );
 }
 
 #[test]

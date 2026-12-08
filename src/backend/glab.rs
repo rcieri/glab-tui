@@ -3654,6 +3654,13 @@ impl RepoOps for GlabBackend {
 /// a package per version, so a repository with long histories is cut here.
 const PACKAGE_PAGE_LIMIT: usize = 5;
 
+/// GitLab answers a project's registry repository list with 403 Forbidden
+/// when the project's container registry is turned off, and when the user
+/// may not read its images: the project then has no containers to list.
+fn is_container_registry_unavailable(error: &anyhow::Error) -> bool {
+    error.to_string().contains("403")
+}
+
 #[async_trait]
 impl PackageOps for GlabBackend {
     async fn list_packages(&self, scope: &Scope, page_size: usize) -> Result<Vec<Package>> {
@@ -3686,13 +3693,19 @@ impl PackageOps for GlabBackend {
             "/projects/{encoded_project}/registry/repositories?tags=true&tags_count=true&per_page={}",
             page_size.clamp(1, GITLAB_MAX_PER_PAGE)
         );
-        // A project with the container registry turned off still lists its packages.
-        if let Ok(raw) = self
+        match self
             .cli
-            .raw_api(&repositories, "GET", None, "Fetching Container Repositories")
+            .raw_api(
+                &repositories,
+                "GET",
+                None,
+                "Fetching Container Repositories",
+            )
             .await
         {
-            packages.extend(parse_gitlab_container_repositories(&raw)?);
+            Ok(raw) => packages.extend(parse_gitlab_container_repositories(&raw)?),
+            Err(error) if is_container_registry_unavailable(&error) => {}
+            Err(error) => return Err(error),
         }
         packages.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         Ok(packages)
@@ -5098,5 +5111,24 @@ mod tests {
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
         );
+    }
+
+    #[test]
+    fn only_a_forbidden_registry_list_counts_as_no_containers() {
+        let error = |reason: &str| anyhow::anyhow!("glab api failed: {reason}");
+        assert!(is_container_registry_unavailable(&error(
+            "glab: 403 Forbidden (HTTP 403)"
+        )));
+        for reason in [
+            "glab: 404 Not Found (HTTP 404)",
+            "glab: 429 Too Many Requests (HTTP 429)",
+            "glab: 401 Unauthorized (HTTP 401)",
+            "timed out after 120s",
+        ] {
+            assert!(
+                !is_container_registry_unavailable(&error(reason)),
+                "{reason}"
+            );
+        }
     }
 }

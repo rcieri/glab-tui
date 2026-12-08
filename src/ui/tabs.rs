@@ -1652,25 +1652,8 @@ pub(crate) fn render_tab_jobs(
         let (table_area, detail_rect) = if content_area.height >= JOBS_HEADER_MIN_HEIGHT {
             let [header_area, table_area] =
                 Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(content_area);
-            // Beside the table the header spans the preview too, which gives
-            // up its top row.
-            let is_beside_table = detail_rect.width > 0
-                && detail_rect.y == content_area.y
-                && detail_rect.x > content_area.x;
-            let (header_area, detail_rect) = if is_beside_table {
-                let spanning = Rect {
-                    width: detail_rect.right().saturating_sub(content_area.x),
-                    ..header_area
-                };
-                let below_header = Rect {
-                    y: detail_rect.y + 1,
-                    height: detail_rect.height.saturating_sub(1),
-                    ..detail_rect
-                };
-                (spanning, below_header)
-            } else {
-                (header_area, detail_rect)
-            };
+            let (header_area, detail_rect) =
+                header_over_preview(content_area, header_area, detail_rect);
             let header = jobs_header_line(
                 ctx,
                 app.active_pipeline(),
@@ -1788,6 +1771,25 @@ pub(crate) fn render_tab_jobs(
 /// Rows the Jobs table needs before it makes room for the pipeline header
 /// line above it.
 const JOBS_HEADER_MIN_HEIGHT: u16 = 8;
+
+/// The header row widened over a preview beside the table, and that
+/// preview without its top row.
+fn header_over_preview(content: Rect, header: Rect, preview: Rect) -> (Rect, Rect) {
+    let is_beside_table = preview.width > 0 && preview.y == content.y && preview.x > content.x;
+    if !is_beside_table {
+        return (header, preview);
+    }
+    let spanning = Rect {
+        width: preview.right().saturating_sub(content.x),
+        ..header
+    };
+    let below_header = Rect {
+        y: preview.y + 1,
+        height: preview.height.saturating_sub(1),
+        ..preview
+    };
+    (spanning, below_header)
+}
 
 /// The Jobs tab's one-line summary of the pipeline its jobs belong to:
 /// `#8812 x failed · main · a1b2c3d · push · @ana · 4m 12s · 1 of 6 failed`.

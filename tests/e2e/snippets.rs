@@ -12,11 +12,12 @@
 //!
 //! The clipboard is the one thing the mocks cannot stand in for: `n` reads it
 //! through `arboard`. The tests hide the display from the app, so reading it
-//! fails, and the create calls themselves are checked against the CLI
-//! reference without the app. The path from a clipboard text to the title
-//! prompt and the create task is covered by unit tests. On macOS `arboard`
-//! reads the system pasteboard whatever the display variables say, so the
-//! tests of an unreadable clipboard only run on the other Unix systems.
+//! fails, and the create calls themselves are checked without the app,
+//! against the pinned API description on GitLab and the CLI reference on
+//! GitHub. The path from a clipboard text to the title prompt and the create
+//! task is covered by unit tests. On macOS `arboard` reads the system
+//! pasteboard whatever the display variables say, so the tests of an
+//! unreadable clipboard only run on the other Unix systems.
 
 use crate::TestSession;
 
@@ -339,39 +340,41 @@ fn gitlab_n_without_a_readable_clipboard_creates_nothing() {
     session
         .wait_for_screen_contains("Failed to read the clipboard", 5_000)
         .expect("a clipboard that cannot be read is reported");
-    assert!(!session.get_cli_calls().contains("snippet create"));
+    assert!(!session.get_cli_calls().contains("-X POST"));
+}
+
+/// The body `GlabBackend::create_snippet` sends for a file `snippet.txt`
+/// titled `Notes`.
+const GITLAB_CREATE_BODY: &str = r#"{"files":[{"content":"line\n","file_path":"snippet.txt"}],"title":"Notes","visibility":"private"}"#;
+
+#[test]
+fn creating_a_snippet_sends_only_what_the_pinned_api_descriptions_accept() {
+    let ledger = crate::api_lists::Ledger::shipped();
+    for endpoint in ["/snippets", "/projects/test-owner%2Ftest-repo/snippets"] {
+        let argv = ["glab", "api", "-X", "POST", "--input", "-", endpoint];
+        assert_eq!(
+            crate::api_requests::check(&argv, Some(GITLAB_CREATE_BODY), None, &ledger),
+            Vec::<String>::new(),
+            "{argv:?}"
+        );
+    }
 }
 
 #[test]
-fn creating_a_snippet_calls_only_what_the_pinned_clis_accept() {
+fn creating_a_gist_calls_only_what_the_pinned_clis_accept() {
     use crate::cli_contract::violation;
 
     for argv in [
         &[
-            "glab",
-            "snippet",
+            "gh",
+            "gist",
             "create",
-            "--title",
-            "Notes",
             "--filename",
             "snippet.txt",
-            "--visibility",
-            "private",
-            "--personal",
+            "--desc",
+            "Notes",
+            "-",
         ][..],
-        &[
-            "glab",
-            "snippet",
-            "create",
-            "--title",
-            "Notes",
-            "--filename",
-            "snippet.txt",
-            "--visibility",
-            "private",
-            "-R",
-            "test-owner/test-repo",
-        ],
         &[
             "gh",
             "gist",

@@ -520,6 +520,14 @@
       }
     },
     {
+      "method": "post",
+      "path": "/api/v4/projects/{id}/snippets",
+      "code": [
+        "GlabBackend::create_snippet (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
       "method": "delete",
       "path": "/api/v4/projects/{id}/snippets/{snippet_id}",
       "code": [
@@ -572,6 +580,14 @@
       "absent_ok": {
         "files.path": "APIEntitiesSnippet.files is a bare array of {type: object}: the spec cannot describe a file's fields, which carry the path and raw_url"
       }
+    },
+    {
+      "method": "post",
+      "path": "/api/v4/snippets",
+      "code": [
+        "GlabBackend::create_snippet (response not parsed)"
+      ],
+      "read": {}
     },
     {
       "method": "delete",

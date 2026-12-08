@@ -3506,27 +3506,23 @@ impl SnippetOps for GlabBackend {
         source: SnippetSource,
         new: &NewSnippet,
     ) -> Result<()> {
-        let mut args = vec![
-            "snippet",
-            "create",
-            "--title",
-            &new.title,
-            "--filename",
-            &new.file_name,
-            "--visibility",
-            "private",
-        ];
-        match (source, scope) {
-            (SnippetSource::Personal, _) => args.push("--personal"),
+        let endpoint = match (source, scope) {
+            (SnippetSource::Personal, _) => "/snippets".to_string(),
             (SnippetSource::Project, Scope::Repository(project)) => {
-                args.extend(["-R", project.as_str()]);
+                format!("/projects/{}/snippets", Self::encode_path(project))
             }
             (SnippetSource::Project, Scope::Group(_)) => {
                 anyhow::bail!("project snippets need a repository scope")
             }
-        }
+        };
+        let payload = serde_json::json!({
+            "title": new.title,
+            "visibility": "private",
+            "files": [{ "file_path": new.file_name, "content": new.content }]
+        })
+        .to_string();
         self.cli
-            .run_with_stdin(&args, &new.content, "Creating Snippet")
+            .raw_api(&endpoint, "POST", Some(&payload), "Creating Snippet")
             .await
             .map(|_| ())
     }

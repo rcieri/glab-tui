@@ -712,7 +712,12 @@ pub fn excused(ledger: &Ledger, key: &str) -> bool {
 
 /// What is wrong with the call `argv`, which read `stdin` as its body and
 /// printed `stdout`, one message each.
-fn check(argv: &[&str], stdin: Option<&str>, stdout: Option<&str>, ledger: &Ledger) -> Vec<String> {
+pub fn check(
+    argv: &[&str],
+    stdin: Option<&str>,
+    stdout: Option<&str>,
+    ledger: &Ledger,
+) -> Vec<String> {
     match ApiRequest::read(argv) {
         Some(ApiRequest::Rest(call)) => rest_problems(&call, stdin, stdout, ledger),
         Some(ApiRequest::Graphql {

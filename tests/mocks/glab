@@ -30,7 +30,7 @@ if [[ -n "$TEST_LOG_PATH" ]]; then
     mkdir -p "$TEST_LOG_PATH.argv.d"
     argv_record=$(mktemp "$TEST_LOG_PATH.argv.d/.XXXXXXXX")
     record="${argv_record%/.*}/${argv_record##*/.}"
-    if [[ " $* " == *" --input - "* || "$1 $2" == "snippet create" ]]; then
+    if [[ " $* " == *" --input - "* ]]; then
         cat > "$argv_record.stdin"
         mv "$argv_record.stdin" "$record.stdin"
     fi
@@ -113,12 +113,7 @@ branches_json() {
 # Snippets: the user's three (the first with two files) and the repository's
 # one. A file's text is the fixture of the same name under snippet_files/.
 # Pages are requested concurrently; only the first carries the fixture. An
-# update or a delete prints nothing glab-tui reads, and `snippet create` reads
-# the file's text from stdin (recorded above).
-if [[ "$1 $2" == "snippet create" ]]; then
-    echo "https://gitlab.com/-/snippets/9999"
-    exit 0
-fi
+# update or a delete prints nothing glab-tui reads.
 if [[ "$1" == "api" && "$*" == *"snippets"* ]]; then
     if [[ "$*" == *"/files/HEAD/"*"/raw" ]]; then
         snippet_args="$*"

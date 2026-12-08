@@ -4587,11 +4587,7 @@ impl RepoOps for GhBackend {
             };
             let raw = match self.cli.raw_api(&endpoint, "GET", None, desc).await {
                 Ok(raw) => raw,
-                Err(e)
-                    if !is_user
-                        && (e.to_string().contains("404")
-                            || e.to_string().to_lowercase().contains("not found")) =>
-                {
+                Err(e) if !is_user && is_not_found_error(&e) => {
                     is_user = true;
                     let user_endpoint = format!("/users/{group}/repos?per_page={per}&page={page}");
                     self.cli

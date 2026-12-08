@@ -78,6 +78,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
 | List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
 | Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
+| List epics (Epic selector) | `GET /groups/{}/epics?state=opened&include_ancestor_groups=true&per_page=100`, the group being the project path without its last segment | No `glab epic` command. One page. A project with no group errors before the call |
+| Set issue type, severity, epic, remove weight | `PUT /projects/{}/issues/{}` with a JSON body of what changed: `issue_type` (`issue` when cleared), `severity` (`unknown` when cleared), `epic_id` (`0` when cleared), `weight: null` when the Weight row is emptied. Sent after `glab issue update`, only when one of them changed | `glab issue update` has no flag for these fields and cannot remove a weight. GitLab issue types are a fixed list, so the Type selector makes no call |
 
 ## GhBackend (`src/backend/gh.rs`)
 
@@ -85,8 +87,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 
 | Operation | Command | Pagination |
 |---|---|---|
-| List issues | `gh issue list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call (N = page_size × 10). `<s>` is `open` / `closed` when the State filter selects exactly that state, otherwise `all` |
-| Get single issue | `gh issue view <iid> --json ... -R <repo>` | N/A |
+| List issues | `gh issue list --json number,title,state,...,issueType,parent -R <repo> --state <s> --limit <N>` | Single `--limit` call (N = page_size × 10). `<s>` is `open` / `closed` when the State filter selects exactly that state, otherwise `all` |
+| Get single issue | `gh issue view <iid> --json ...,issueType,parent -R <repo>` | N/A |
 | List PRs | `gh pr list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call. `<s>` is `open` / `merged` / `closed` when the State filter selects exactly that state, otherwise `all`. `closed` also returns merged PRs, which the State filter hides. No review or merge fields: see PR review and merge state |
 | Get single PR | `gh pr view <iid> --json ... -R <repo>` | N/A |
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
@@ -100,6 +102,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List labels | `gh label list --json name,color -R <repo> --limit 100` | Single call (label colors feed the Labels column) |
 | Merge settings (merge dialog) | `gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod -- <repo>` | Single call per repository, once per session |
 | Notification body of an issue or PR without comments (Todos preview) | `gh issue view <n> -R <repo> --json body,author` / `gh pr view <n> -R <repo> --json body,author` | N/A (on demand, for the notification resting in the preview) |
+| Parent issue choices (Epic selector) | `gh issue list --json number,title,url -R <repo> --state open --limit 100` | Single call |
+| Check a scoped label exists (before adding a `type::` or `severity::` label) | `gh label list --json name -R <repo> --search <name> --limit 100`, matched case-insensitively | One call per label added |
 
 ### Mutations — Native Subcommands
 
@@ -114,6 +118,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Update release | `gh release edit <tag> -R <repo> -t <name> -n <desc>` |
 | Delete release | `gh release delete <tag> -R <repo> -y` |
 | Rebase PR | `gh pr update-branch <iid> -R <repo> --rebase` |
+| Create a missing scoped label | `gh label create <name> -R <repo> --color ededed --description <what it holds>`, only when the check above finds none |
 | Resolve review thread | not supported — `Backend::set_thread_resolved` errors on GitHub |
 
 ### Data Fetching — Raw API
@@ -153,6 +158,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete milestone | `DELETE repos/{}/milestones/{}` | No `gh milestone` command |
 | Submit review | `POST /repos/{}/pulls/{}/reviews` (`body`, `event`, `comments[]` with `side`/`start_line`) | `gh pr review` has no inline comments; one call carries the whole review |
 | Reply to review thread | `POST /repos/{}/pulls/{}/comments` with `in_reply_to` | `gh pr comment` cannot reply to a review comment |
+| Repository issue types (Type selector, type changes) | `gh api graphql` over `repository(owner:,name:) { issueTypes(first:50) { nodes { name } } }` | No native command. Run for the Type selector and before each type change: an empty list means the repository has no Issue Types, so the type is kept in a `type::` label |
 
 ## User-Triggered Mutations
 
@@ -161,7 +167,7 @@ Key handlers in [src/handlers/](../src/handlers/) (`tabs.rs`, `overlays/`, `diff
 | Action | Command |
 |---|---|
 | Create issue | `gh issue create -R <repo> --title <t>` (plus `--body`, `--label`, `--assignee`, `--milestone` when set; the GitHub create form has no due date or weight) / `glab issue create -y --title <t>` |
-| Edit issue/MR | `gh issue edit` / `gh pr edit` / `glab issue update` / `glab mr update` (with field flags; people as `--add-assignee` / `--remove-assignee`, `--add-reviewer` / `--remove-reviewer` on GitHub, `--assignee=+user` / `--assignee=!user`, `--reviewer=+user` / `--reviewer=!user` on GitLab) |
+| Edit issue/MR | `gh issue edit` / `gh pr edit` / `glab issue update` / `glab mr update` (with field flags; people as `--add-assignee` / `--remove-assignee`, `--add-reviewer` / `--remove-reviewer` on GitHub, `--assignee=+user` / `--assignee=!user`, `--reviewer=+user` / `--reviewer=!user` on GitLab). On GitHub the issue type is `--type <name>` / `--remove-type` when the repository has Issue Types, else a `type::` label swapped with `--remove-label` / `--add-label` like the `severity::S1`–`S4` label, and the epic is `--parent <n>` / `--remove-parent`. On GitLab the type, severity, epic and a removed weight go through the `PUT` above |
 | Close issue/MR | `gh issue\|pr close <iid>` / `glab issue\|mr close <iid>` |
 | Reopen issue/MR | `gh issue\|pr reopen <iid>` / `glab issue\|mr reopen <iid>` |
 | Delete issue (Glab) | `glab issue delete <iid> -R <repo>` |

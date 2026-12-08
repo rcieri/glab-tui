@@ -712,7 +712,7 @@ pub trait CiOps: Send + Sync {
     /// The newest pipeline built for `branch`, counting GitLab's
     /// merge-request pipelines (`refs/merge-requests/<iid>/head`) of the open
     /// MR whose source branch it is, as far as its listing reports it (no
-    /// actor, no duration). `Ok(None)` when no pipeline exists.
+    /// actor, and no duration on GitLab). `Ok(None)` when no pipeline exists.
     async fn find_branch_pipeline(&self, project: &str, branch: &str) -> Result<Option<Pipeline>>;
 
     async fn list_pipeline_jobs(

@@ -1189,6 +1189,36 @@ mod tests {
     }
 
     #[test]
+    fn what_a_running_jobs_log_gained_is_appended_to_its_tail() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        let log = crate::domain::job_trace::JobTrace::from_read(b"a\nb\n", false);
+        update(
+            &mut app,
+            Event::JobTailFetched {
+                job_id: 71,
+                status: "running".to_string(),
+                result: Ok(Box::new(log.tail(crate::fetch::JOB_TAIL_LINES))),
+            },
+        );
+        app.fetching_job_tail = Some(71);
+
+        update(
+            &mut app,
+            Event::JobTailFollowed {
+                job_id: 71,
+                result: Ok(log.cursor().append_update(b"c\n".to_vec(), false)),
+            },
+        );
+
+        let shown = app.job_tail.as_ref().expect("the highlighted job's tail");
+        let shown = shown.outcome.as_ref().expect("the tail read on");
+        assert_eq!(shown.view.trace().text(), "a\nb\nc\n");
+        assert_eq!(shown.total_lines, 3);
+        assert_eq!(app.fetching_job_tail, None);
+    }
+
+    #[test]
     fn a_pipeline_picked_on_the_jobs_tab_replaces_the_opened_one() {
         let mut app = jobs_tab_showing_pipeline_7();
         if let Some(client) = app.gitlab_client.as_mut() {

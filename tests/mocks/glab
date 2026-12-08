@@ -239,6 +239,9 @@ if [[ "$*" == *"api"* ]]; then
  {"id": 54322, "status": "failed", "stage": "test", "name": "rubocop",
   "failure_reason": "script_failure", $commit}]
 EOF
+        elif [[ -n "$TEST_GLAB_RUNNING_JOB" ]]; then
+            # The fixture job still running, so its log tail is read again.
+            sed 's/"status": "success"/"status": "running"/' "$FIXTURES_DIR/pipeline_jobs.json"
         else
             cat "$FIXTURES_DIR/pipeline_jobs.json"
         fi

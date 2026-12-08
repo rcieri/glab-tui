@@ -155,6 +155,12 @@ pub enum Event {
         status: String,
         result: Result<Box<crate::domain::job_trace::LogTail>, String>,
     },
+    /// What the log of the job with that id gained since the cursor of the
+    /// tail the Jobs pane shows for it.
+    JobTailFollowed {
+        job_id: u64,
+        result: Result<crate::domain::job_trace::TraceUpdate, String>,
+    },
     MilestoneUpdated,
     MilestoneClosed,
     MilestoneReopened,

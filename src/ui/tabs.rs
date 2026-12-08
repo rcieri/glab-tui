@@ -1909,7 +1909,7 @@ fn render_job_tail(f: &mut Frame, app: &mut App, area: Rect, theme: &crate::conf
             .view
             .visible_lines(theme, None, rows.saturating_sub(height), height);
     let mut footer = format!(" {} lines", shown.total_lines);
-    if shown.is_truncated {
+    if shown.is_truncated() {
         footer.push_str(" · log cut at its first 16 MiB");
     }
     if let Some(key) = follow_key.filter(|_| can_follow) {

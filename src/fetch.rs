@@ -1124,15 +1124,16 @@ fn inspected_todo_without_detail(app: &app::App) -> Option<(String, String)> {
 
 /// Lines of a job's log the Jobs pane previews. More than a pane shows, so a
 /// tall terminal fills it.
-const JOB_TAIL_LINES: usize = 200;
+pub(crate) const JOB_TAIL_LINES: usize = 200;
 
 /// How long a running job's tail is trusted before it is read again.
 const JOB_TAIL_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Read the log tail of the job highlighted on the Jobs tab once it has
 /// stayed highlighted for `RELATED_MRS_DEBOUNCE`, so scrolling through the
-/// jobs only reads where the user stops. Called from `Event::Tick`; returns
-/// whether a read was started.
+/// jobs only reads where the user stops. A running job's tail already shown
+/// reads on from its cursor instead of reading the log again from its first
+/// byte. Called from `Event::Tick`; returns whether a read was started.
 pub fn dispatch_highlighted_job_tail_fetch(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
@@ -1156,18 +1157,33 @@ pub fn dispatch_highlighted_job_tail_fetch(
     }
     app.job_tail_candidate = None;
     app.fetching_job_tail = Some(job_id);
+    let cursor = app
+        .job_tail
+        .as_ref()
+        .filter(|tail| tail.job_id == job_id && tail.status == status)
+        .and_then(|tail| tail.outcome.as_ref().ok())
+        .map(|shown| shown.view.trace().cursor().clone());
     let client = client.clone().muted();
     let project = app.project_path_for_jobs();
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        let result = domain::pipelines::get_job_trace(&client, &project, job_id).await;
-        let _ = tx.send(Event::JobTailFetched {
-            job_id,
-            status,
-            result: result
-                .map(|trace| Box::new(trace.tail(JOB_TAIL_LINES)))
-                .map_err(|e| format!("{e:#}")),
-        });
+        let event = match cursor {
+            Some(cursor) => Event::JobTailFollowed {
+                job_id,
+                result: domain::pipelines::get_job_trace_since(&client, &project, job_id, &cursor)
+                    .await
+                    .map_err(|e| format!("{e:#}")),
+            },
+            None => Event::JobTailFetched {
+                job_id,
+                status,
+                result: domain::pipelines::get_job_trace(&client, &project, job_id)
+                    .await
+                    .map(|trace| Box::new(trace.tail(JOB_TAIL_LINES)))
+                    .map_err(|e| format!("{e:#}")),
+            },
+        };
+        let _ = tx.send(event);
     });
     true
 }
@@ -1177,7 +1193,8 @@ pub fn dispatch_highlighted_job_tail_fetch(
 /// open or loading, the job has a log, and the tail held is another job's,
 /// from before a status change or, for a running job, older than
 /// `JOB_TAIL_REFRESH`. A read that failed is not repeated until the status
-/// changes or the list is fetched again.
+/// changes or the list is fetched again, and a tail cut at the byte limit is
+/// not read on, since its cursor has nothing left to read.
 fn highlighted_job_without_tail(app: &app::App) -> Option<(u64, String)> {
     if app.active_tab != app::Tab::Jobs
         || !(app.detail_visible || app.details_zoomed)
@@ -1194,7 +1211,10 @@ fn highlighted_job_without_tail(app: &app::App) -> Option<(u64, String)> {
         tail.job_id == job.id
             && tail.status == job.status
             && (job.status != "running"
-                || tail.outcome.is_err()
+                || tail
+                    .outcome
+                    .as_ref()
+                    .map_or(true, crate::ui::job_trace::TailView::is_truncated)
                 || tail.fetched_at.elapsed() < JOB_TAIL_REFRESH)
     });
     (!is_current).then(|| (job.id, job.status.clone()))
@@ -1996,6 +2016,20 @@ mod tests {
         let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
         let mut app = app_previewing_job_7("running");
         app.job_tail = Some(job_7_tail("running", JOB_TAIL_REFRESH * 4, false));
+        app.job_tail_candidate = Some((7, rested));
+
+        assert!(!dispatch_job_tail(&mut app));
+    }
+
+    #[test]
+    fn a_running_jobs_tail_cut_at_the_byte_limit_is_not_read_again() {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_previewing_job_7("running");
+        let mut tail = job_7_tail("running", JOB_TAIL_REFRESH * 4, true);
+        tail.outcome = Ok(crate::ui::job_trace::TailView::new(
+            crate::domain::job_trace::JobTrace::from_read(b"ok\n", true).tail(10),
+        ));
+        app.job_tail = Some(tail);
         app.job_tail_candidate = Some((7, rested));
 
         assert!(!dispatch_job_tail(&mut app));

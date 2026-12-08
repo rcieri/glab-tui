@@ -42,7 +42,6 @@ pub struct JobTail {
 pub struct TailView {
     pub view: JobTraceView,
     pub total_lines: usize,
-    pub is_truncated: bool,
 }
 
 impl TailView {
@@ -50,8 +49,26 @@ impl TailView {
         Self {
             view: JobTraceView::new(tail.trace),
             total_lines: tail.total_lines,
-            is_truncated: tail.is_truncated,
         }
+    }
+
+    /// The read the log came from stopped at `JOB_TRACE_MAX_BYTES`, so these
+    /// are the last lines of what was read, not of the log.
+    pub fn is_truncated(&self) -> bool {
+        self.view.trace().is_truncated()
+    }
+
+    /// Applies an update read from the cursor of the log the tail was cut
+    /// from and keeps its last `max_lines` lines, parsed again. `false`, and
+    /// the lines unchanged, when the update was stale.
+    pub fn apply(&mut self, update: TraceUpdate, max_lines: usize) -> bool {
+        let mut tail = LogTail {
+            trace: std::mem::take(&mut self.view).into_trace(),
+            total_lines: self.total_lines,
+        };
+        let is_applied = tail.apply(update, max_lines);
+        *self = Self::new(tail);
+        is_applied
     }
 }
 
@@ -114,6 +131,10 @@ impl JobTraceView {
 
     pub fn trace(&self) -> &JobTrace {
         &self.trace
+    }
+
+    pub fn into_trace(self) -> JobTrace {
+        self.trace
     }
 
     /// Applies a follow-mode update to the log, dropping the parsed lines

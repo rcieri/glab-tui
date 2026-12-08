@@ -1,11 +1,13 @@
-//! End-to-end coverage for following a running job's log: a poll asks GitLab
-//! only for what follows the part already shown.
+//! End-to-end coverage for reading on in a running job's log: a follow poll,
+//! and a refresh of the log tail beside the job, ask GitLab only for what
+//! follows the part already shown.
 //!
 //! With `TEST_GLAB_TRACE_FILE` set, the mock `glab` serves that file as the
 //! job log, honouring `byte_offset`/`byte_limit`, and appends `follow line N`
 //! after every read, like a job still writing output.
 //! `TEST_GLAB_TRACE_IGNORES_RANGES` makes it ignore the range parameters and
 //! send the whole log, like a GitLab that predates them.
+//! `TEST_GLAB_RUNNING_JOB` lists the job as running.
 
 use crate::{Sandbox, TestSession};
 
@@ -110,6 +112,25 @@ fn follow_mode_appends_what_the_log_gained_from_a_ranged_read() {
         let label = format!("build output line {line:03}");
         assert_eq!(screen.matches(&label).count(), 1, "{label} once:\n{screen}");
     }
+}
+
+#[test]
+fn a_running_jobs_log_tail_reads_on_from_what_it_shows() {
+    let log: String = (0..100)
+        .map(|line| format!("build output line {line:03}\n"))
+        .collect();
+    let mut session = list_job(&log, &[("TEST_GLAB_RUNNING_JOB", "1")]);
+
+    session
+        .wait_for_screen_contains("follow line 1", 20000)
+        .expect("the tail refresh appends the line the job wrote");
+
+    let calls = trace_calls(&session);
+    assert_eq!(
+        calls[..2],
+        [TRACE_ENDPOINT.to_string(), ranged_read_after(&log)],
+        "{calls:?}"
+    );
 }
 
 #[test]

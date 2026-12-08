@@ -163,6 +163,33 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 });
             }
         }
+        Event::JobTailFollowed { job_id, result } => {
+            if app.fetching_job_tail == Some(job_id) {
+                app.fetching_job_tail = None;
+            }
+            let is_highlighted = app.trace_job_id() == Some(job_id);
+            if let Some(tail) = app
+                .job_tail
+                .as_mut()
+                .filter(|tail| is_highlighted && tail.job_id == job_id)
+            {
+                match result {
+                    Ok(update) => {
+                        let is_applied = tail
+                            .outcome
+                            .as_mut()
+                            .is_ok_and(|shown| shown.apply(update, crate::fetch::JOB_TAIL_LINES));
+                        if is_applied {
+                            tail.fetched_at = std::time::Instant::now();
+                        }
+                    }
+                    Err(e) => {
+                        tail.outcome = Err(e);
+                        tail.fetched_at = std::time::Instant::now();
+                    }
+                }
+            }
+        }
         Event::JobTraceFollowed(job_id, result) => {
             app.job_trace_poll_in_flight = false;
             app.job_trace_last_refresh = std::time::Instant::now();

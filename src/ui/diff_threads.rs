@@ -109,15 +109,7 @@ pub(crate) fn thread_rows(
 
     let root = view.thread.root();
     let mut header = vec![
-        Span::styled(
-            if view.expanded {
-                FRAME_TOP
-            } else {
-                // The collapsed line has no frame, only its glyph.
-                ""
-            },
-            frame,
-        ),
+        Span::styled(if view.expanded { FRAME_TOP } else { "" }, frame),
         Span::styled(format!("@{}", author_of(root)), author_style),
         Span::styled(format!("{SEPARATOR}{}", time_ago(&root.created_at)), muted),
     ];

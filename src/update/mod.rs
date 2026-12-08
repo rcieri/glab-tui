@@ -724,20 +724,20 @@ mod tests {
         let _env = crate::config::EnvGuard::isolate_home(home.path());
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 7, "status": "failed", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         let effects = update(&mut app, Event::Tick(std::time::Instant::now()));
 
         assert_eq!(spawned(&effects), 0);
         assert!(app.fetching_pipelines.is_empty());
 
-        let pipelines = app.pipelines.items.clone();
+        let pipelines = app.pipelines.items().to_vec();
         update(&mut app, Event::PipelinesFetched(pipelines));
 
         assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
@@ -754,8 +754,8 @@ mod tests {
         };
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(1002, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.descend_into(
             1002,
             level(vec![pipeline(2001, "running"), pipeline(2002, "success")]),
@@ -774,7 +774,7 @@ mod tests {
 
         let cached: Vec<u64> = app.pipeline_jobs.keys().copied().collect();
         assert_eq!(cached, vec![2002]);
-        assert_eq!(app.pipelines.state.selected(), Some(0));
+        assert_eq!(app.pipelines.cursor_pos(), Some(0));
         assert_eq!(
             app.fetching_pipelines,
             std::collections::HashSet::from([2001])
@@ -798,8 +798,8 @@ mod tests {
         };
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(1002, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         update(&mut app, opened("running"));
         update(&mut app, Event::PipelineJobs(2001, Vec::new()));
         assert!(app.ascend());
@@ -1156,12 +1156,12 @@ mod tests {
     fn opening_a_pipeline_without_jobs_of_its_own_leaves_the_jobs_tab_alone() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
+        ]);
 
         update(
             &mut app,
@@ -1310,7 +1310,7 @@ mod tests {
     #[test]
     fn the_jobs_tab_title_names_the_opened_pipeline_and_its_descent() {
         let mut app = app_with_client();
-        app.pipelines.items = vec![pipeline(1002, "running")];
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
         assert_eq!(
             app.jobs_breadcrumb(),
             "",
@@ -1335,13 +1335,13 @@ mod tests {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         update(&mut app, Event::PipelineJobs(9, jobs(&[90])));
 
@@ -1458,13 +1458,13 @@ mod tests {
     fn opening_a_pipeline_ends_follow_mode_of_the_replaced_log() {
         let mut app = jobs_tab_following_job_71();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         update(
             &mut app,
@@ -1900,8 +1900,8 @@ mod tests {
     fn pipelines_tab_while_a_branch_jobs_fetch_runs() -> (App, crate::tab_fetches::RequestId) {
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(7, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(7, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.start_loading_tab(Tab::Jobs);
         let branch = app.tab_sender(Tab::Jobs, app.tx.clone()).request();
         (app, branch)
@@ -2040,8 +2040,8 @@ mod tests {
             .current_request(Tab::Jobs)
             .expect("the mutation refetches Jobs");
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(9, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(9, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         assert!(
             app.opening_pipeline

@@ -1618,12 +1618,12 @@ mod tests {
         use crate::domain::pipelines::Pipeline;
         let mut app = App::default();
         app.config.dashboard.enabled = true;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_value::<Pipeline>(serde_json::json!({
                 "id": 41, "status": "failed", "ref": "main", "updated_at": "2026-10-28T00:00:00Z"
             }))
             .expect("valid pipeline"),
-        ];
+        ]);
         let now = app.dashboard_now();
         let pipelines = DashboardRow::Card(DashboardCard::Pipelines);
         app.dashboard.select_row(Some(&pipelines));
@@ -2128,7 +2128,7 @@ mod tests {
             }))
             .expect("a valid pipeline")
         };
-        app.pipelines.items = vec![pipeline(41)];
+        app.pipelines.set_items(vec![pipeline(41)]);
         app.descend_into(
             41,
             crate::domain::pipelines::ChildLevel {

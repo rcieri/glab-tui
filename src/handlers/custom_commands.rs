@@ -466,15 +466,13 @@ fn targets(app: &App, pane: CommandPane) -> Result<Selection, String> {
                 if app.selected_pipelines.is_empty() {
                     let pipeline = app
                         .pipelines
-                        .state
-                        .selected()
-                        .and_then(|index| app.filtered_pipelines().get(index).copied())
+                        .cursor_row()
                         .ok_or_else(|| "no pipeline is selected".to_string())?;
                     vec![pipeline]
                 } else {
                     let loaded: Vec<_> = app
                         .pipelines
-                        .items
+                        .items()
                         .iter()
                         .filter(|p| app.selected_pipelines.contains(&p.id))
                         .collect();
@@ -1001,8 +999,9 @@ mod tests {
     fn pipeline_command_gets_the_highlighted_pipeline_id_ref_and_sha() {
         let mut app = App::default();
         app.scope = Scope::Group("acme".to_string());
-        app.pipelines.items = vec![pipeline(7, "acme/api"), pipeline(9, "acme/web")];
-        app.pipelines.state.select(Some(1));
+        app.pipelines
+            .set_items(vec![pipeline(7, "acme/api"), pipeline(9, "acme/web")]);
+        app.pipelines.select(&app.pipelines.items()[1].id());
 
         let values = single_values(&app, CommandPane::Pipelines).unwrap();
 
@@ -1016,8 +1015,9 @@ mod tests {
     fn selected_pipelines_each_get_a_run_and_unloaded_ones_are_reported() {
         let mut app = App::default();
         app.scope = Scope::Repository("acme/api".to_string());
-        app.pipelines.items = vec![pipeline(30, ""), pipeline(10, ""), pipeline(20, "")];
-        app.pipelines.state.select(Some(2));
+        app.pipelines
+            .set_items(vec![pipeline(30, ""), pipeline(10, ""), pipeline(20, "")]);
+        app.pipelines.select(&app.pipelines.items()[2].id());
         app.selected_pipelines = [30, 10, 99].into_iter().collect();
 
         let selection = targets(&app, CommandPane::Pipelines).unwrap();

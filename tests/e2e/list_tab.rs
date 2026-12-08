@@ -1,9 +1,9 @@
 //! End-to-end coverage for the generic list-tab model on the Issues, MRs/PRs,
-//! Jobs, Todos, Runners, Releases, Branches and Environments tabs: exact
-//! rendered cells, search running through the cached view, search reaching
-//! the Release Notes column under the label the table shows, the Issues,
-//! MRs/PRs and Jobs columns only one host or the group scope has, and the
-//! Todos cells that read the host.
+//! Pipelines, Jobs, Todos, Runners, Releases, Branches and Environments tabs:
+//! exact rendered cells, search running through the cached view, search
+//! reaching the Release Notes column under the label the table shows, the
+//! Issues, MRs/PRs, Pipelines and Jobs columns only one host or the group
+//! scope has, and the Todos cells that read the host.
 
 use crate::{Sandbox, TestSession};
 
@@ -359,4 +359,86 @@ fn group_scope_mrs_tab_shows_each_mrs_project() {
     session
         .wait_for_screen_without("Beta feature", 5000)
         .expect("search must filter the group MRs view");
+}
+
+/// Every Pipelines column of both hosts and both scopes.
+const PIPELINES_WITH_EVERY_COLUMN: &str = "active_tab = \"pipelines\"\n[pipelines]\ncolumns = \
+    [\"Project\", \"ID\", \"Status\", \"Stages\", \"Source\", \"Name\", \"Event\", \"SHA\", \
+    \"Actor\", \"Created\", \"Duration\", \"Ref\"]\n";
+
+fn pipelines_session(is_github: bool, args: &[&str]) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), PIPELINES_WITH_EVERY_COLUMN).unwrap();
+    TestSession::launch_with_args(sandbox, 24, 160, args, &[])
+}
+
+#[test]
+fn gitlab_pipelines_tab_leaves_out_the_github_only_columns_and_searches_through_the_view() {
+    // The mock lists pipeline #12345 on main.
+    let mut session = pipelines_session(false, &[]);
+    session
+        .wait_for_screen_contains("#12345", 15000)
+        .expect("the pipelines fixture loads");
+    let screen = session.emulator.get_text();
+    for header in ["Stages", "Source"] {
+        assert!(screen.contains(header), "{header} header missing: {screen}");
+    }
+    for absent in ["Project", "Event", "SHA"] {
+        assert!(
+            !screen.contains(absent),
+            "the {absent} column drawn in a GitLab repository: {screen}"
+        );
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"no such pipeline");
+    session
+        .wait_for_screen_without("#12345", 5000)
+        .expect("search must filter the pipelines view");
+}
+
+#[test]
+fn github_actions_tab_leaves_out_the_gitlab_only_columns_and_searches_through_the_view() {
+    // The mock lists run #12345 (Bump parser), pushed to main.
+    let mut session = pipelines_session(true, &[]);
+    session
+        .wait_for_screen_contains("#12345", 15000)
+        .expect("the workflow runs fixture loads");
+    let screen = session.emulator.get_text();
+    for cell in ["Event", "SHA", "push", "a1b2c3d4"] {
+        assert!(screen.contains(cell), "{cell} missing: {screen}");
+    }
+    for absent in ["Project", "Stages", "Source"] {
+        assert!(
+            !screen.contains(absent),
+            "the {absent} column drawn in a GitHub repository: {screen}"
+        );
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"no such run");
+    session
+        .wait_for_screen_without("#12345", 5000)
+        .expect("search must filter the runs view");
+}
+
+#[test]
+fn github_org_actions_tab_shows_each_runs_repository() {
+    // The org mock lists one repository, acme/project-b, with run #12345.
+    let mut session = pipelines_session(true, &["-g", "acme"]);
+    session
+        .wait_for_screen_contains("#12345", 15000)
+        .expect("the org's run is listed");
+    let screen = session.emulator.get_text();
+    for cell in ["Project", "acme/project-b"] {
+        assert!(screen.contains(cell), "{cell} missing: {screen}");
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"no such run");
+    session
+        .wait_for_screen_without("#12345", 5000)
+        .expect("search must filter the org's runs view");
 }

@@ -29,16 +29,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             // Drop a reply that arrives after the user has already
             // moved to another level.
             if app.current_parent_id() == Some(parent_id) {
-                let cursor = app.pipelines.state.selected();
                 app.drop_jobs_of_changed_children(&level.children);
-                app.pipelines.items = level.children;
+                app.pipelines.set_items(level.children);
                 app.pending_triggers = level.pending;
-                let selected = if app.pipelines.items.is_empty() {
-                    None
-                } else {
-                    Some(cursor.unwrap_or(0).min(app.pipelines.items.len() - 1))
-                };
-                app.pipelines.state.select(selected);
             }
         }
         Event::PipelineJobs(id, jobs) => {
@@ -283,19 +276,17 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 // when the user ascends back out.
                 app.replace_root_level(pipelines);
             } else {
-                app.pipelines.items = pipelines;
-                if let Some(pipe_id) = app.pending_pipeline_select.take()
-                    && let Some(idx) = app.pipelines.items.iter().position(|p| p.id() == pipe_id)
-                {
-                    app.pipelines.state.select(Some(idx));
+                app.pipelines.set_items(pipelines);
+                if let Some(pipe_id) = app.pending_pipeline_select.take() {
+                    app.pipelines.select(&pipe_id);
                 }
             }
             app.update_filter_selection();
             let new_ids: std::collections::HashSet<u64> =
-                app.pipelines.items.iter().map(|p| p.id()).collect();
+                app.pipelines.items().iter().map(|p| p.id()).collect();
             app.pipeline_jobs.retain(|id, _| new_ids.contains(id));
             app.fetching_pipelines.clear();
-            app.project_cache.data.pipelines = app.pipelines.items.clone();
+            app.project_cache.data.pipelines = app.pipelines.items().to_vec();
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
@@ -908,14 +899,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             pipeline_id,
             status,
         } => {
-            if let Some(pipeline) = app
-                .pipelines
-                .items
-                .iter_mut()
-                .find(|p| p.id() == pipeline_id)
-            {
-                pipeline.status = status;
-            }
+            app.pipelines
+                .update(&pipeline_id, |pipeline| pipeline.status = status);
         }
         Event::JobStatusRevert { job_id, status } => {
             app.jobs.update(&job_id, |job| job.status = status);

@@ -145,12 +145,13 @@ pub(crate) fn flip_pipeline_statuses(
 ) -> Vec<OptimisticRow> {
     ids.iter()
         .map(|&id| {
-            let previous = app
-                .pipelines
-                .items
-                .iter_mut()
-                .find(|pipeline| pipeline.id() == id && pipeline.status != status)
-                .map(|pipeline| std::mem::replace(&mut pipeline.status, status.to_string()));
+            let mut previous = None;
+            app.pipelines.update_first(
+                |pipeline| pipeline.id() == id && pipeline.status != status,
+                |pipeline| {
+                    previous = Some(std::mem::replace(&mut pipeline.status, status.to_string()))
+                },
+            );
             (id, previous)
         })
         .collect()
@@ -773,10 +774,6 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
         close_log_left_behind(app);
     } else {
         match app.active_tab {
-            crate::app::Tab::Pipelines => {
-                app.pipelines
-                    .move_by(app.filtered_pipelines().len(), down, rows)
-            }
             crate::app::Tab::Milestones => {
                 app.milestones
                     .move_by(app.filtered_milestones().len(), down, rows)
@@ -1405,7 +1402,7 @@ pub fn handle_active_tab_key(
                     {
                         let pipe_id = mr.head_pipeline.as_ref().map(|p| p.id()).or_else(|| {
                             app.pipelines
-                                .items
+                                .items()
                                 .iter()
                                 .find(|p| p.ref_branch() == mr.source_branch)
                                 .map(|p| p.id())
@@ -1589,11 +1586,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::PipelinesEnterJobs, key_event)
             {
-                let pipe_id = app
-                    .pipelines
-                    .state
-                    .selected()
-                    .and_then(|idx| app.filtered_pipelines().get(idx).map(|p| p.id()));
+                let pipe_id = app.pipelines.cursor_row().map(|p| p.id());
                 if let Some(pipeline_id) = pipe_id {
                     let project_context = app.project_path_for_pipeline(pipeline_id);
                     spawn_open_pipeline(
@@ -1616,12 +1609,9 @@ pub fn handle_active_tab_key(
                 let is_github = app.is_github();
                 let mut fields = vec![];
                 let default_project = if app.scope.is_group() {
-                    let pipelines = app.filtered_pipelines();
                     let proj = app
                         .pipelines
-                        .state
-                        .selected()
-                        .and_then(|idx| pipelines.get(idx))
+                        .cursor_row()
                         .map(|p| p.project_path.clone())
                         .filter(|p| !p.is_empty())
                         .unwrap_or_default();
@@ -1715,137 +1705,128 @@ pub fn handle_active_tab_key(
                         ));
                     });
                 }
-            } else if let Some(selected_idx) = app.pipelines.state.selected() {
-                if let Some(item) = app.filtered_pipelines().get(selected_idx) {
-                    let pipe_id = item.id();
-                    match key_event.code {
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesSelectPipeline, key_event) =>
-                        {
-                            if app.selected_pipelines.contains(&pipe_id) {
-                                app.selected_pipelines.remove(&pipe_id);
-                            } else {
-                                app.selected_pipelines.insert(pipe_id);
-                            }
+            } else if let Some(item) = app.pipelines.cursor_row().cloned() {
+                let pipe_id = item.id();
+                match key_event.code {
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesSelectPipeline, key_event) =>
+                    {
+                        if app.selected_pipelines.contains(&pipe_id) {
+                            app.selected_pipelines.remove(&pipe_id);
+                        } else {
+                            app.selected_pipelines.insert(pipe_id);
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesRetry, key_event) =>
-                        {
-                            spawn_pipeline_retry(app, tx, pipe_id, PipelineRetry::Pipeline, fx);
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesRetryFailed, key_event) =>
-                        {
-                            spawn_pipeline_retry(app, tx, pipe_id, PipelineRetry::FailedJobs, fx);
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesOpenWorkflow, key_event) =>
-                        {
-                            if !app.is_github() {
-                                app.show_error(
-                                    "Workflow browser is only available for GitHub Actions"
-                                        .to_string(),
-                                );
-                                return false;
-                            }
-                            let workflow = app
-                                .pipelines
-                                .items
-                                .iter()
-                                .find(|pipeline| pipeline.id() == pipe_id)
-                                .map(|pipeline| pipeline.name().to_string())
-                                .filter(|name| !name.is_empty());
-                            let Some(workflow) = workflow else {
-                                app.show_error(
-                                    "Selected pipeline has no workflow name".to_string(),
-                                );
-                                return false;
-                            };
-                            let Some(client) = app.gitlab_client.clone() else {
-                                return false;
-                            };
-                            let project_context = app.project_path_for_pipeline(pipe_id);
-                            let tx2 = tx.clone();
-                            fx.spawn(async move {
-                                let result = client
-                                    .open_in_browser(crate::backend::WebTarget::Workflow {
-                                        project: &project_context,
-                                        workflow: &workflow,
-                                    })
-                                    .await;
-                                let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::Pipelines,
-                                    CommandOutcome::read_only(result),
-                                ));
-                            });
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesOpenInBrowser, key_event) =>
-                        {
-                            let Some(client) = app.gitlab_client.clone() else {
-                                return false;
-                            };
-                            let project_path = if !item.project_path.is_empty() {
-                                item.project_path.clone()
-                            } else {
-                                app.scope.as_str().to_string()
-                            };
-                            let pid_str = pipe_id.to_string();
-                            let tx2 = tx.clone();
-                            fx.spawn(async move {
-                                let result = client
-                                    .open_in_browser(crate::backend::WebTarget::Pipeline {
-                                        project: &project_path,
-                                        id: &pid_str,
-                                    })
-                                    .await;
-                                let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::Pipelines,
-                                    CommandOutcome::read_only(result),
-                                ));
-                            });
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesCopyUrl, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_pipeline_url() {
-                                app.show_error(format!("Failed to copy pipeline URL: {error}"));
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesCopyId, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_pipeline_id() {
-                                app.show_error(format!("Failed to copy pipeline ID: {error}"));
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesCopySha, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_pipeline_sha() {
-                                app.show_error(format!("Failed to copy commit SHA: {error}"));
-                            }
-                        }
-                        _ => handled = false,
                     }
-                } else {
-                    handled = false;
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesRetry, key_event) =>
+                    {
+                        spawn_pipeline_retry(app, tx, pipe_id, PipelineRetry::Pipeline, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesRetryFailed, key_event) =>
+                    {
+                        spawn_pipeline_retry(app, tx, pipe_id, PipelineRetry::FailedJobs, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesOpenWorkflow, key_event) =>
+                    {
+                        if !app.is_github() {
+                            app.show_error(
+                                "Workflow browser is only available for GitHub Actions".to_string(),
+                            );
+                            return false;
+                        }
+                        let workflow = app
+                            .pipelines
+                            .get(&pipe_id)
+                            .map(|pipeline| pipeline.name().to_string())
+                            .filter(|name| !name.is_empty());
+                        let Some(workflow) = workflow else {
+                            app.show_error("Selected pipeline has no workflow name".to_string());
+                            return false;
+                        };
+                        let Some(client) = app.gitlab_client.clone() else {
+                            return false;
+                        };
+                        let project_context = app.project_path_for_pipeline(pipe_id);
+                        let tx2 = tx.clone();
+                        fx.spawn(async move {
+                            let result = client
+                                .open_in_browser(crate::backend::WebTarget::Workflow {
+                                    project: &project_context,
+                                    workflow: &workflow,
+                                })
+                                .await;
+                            let _ = tx2.send(Event::CommandCompleted(
+                                crate::app::Tab::Pipelines,
+                                CommandOutcome::read_only(result),
+                            ));
+                        });
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesOpenInBrowser, key_event) =>
+                    {
+                        let Some(client) = app.gitlab_client.clone() else {
+                            return false;
+                        };
+                        let project_path = if !item.project_path.is_empty() {
+                            item.project_path.clone()
+                        } else {
+                            app.scope.as_str().to_string()
+                        };
+                        let pid_str = pipe_id.to_string();
+                        let tx2 = tx.clone();
+                        fx.spawn(async move {
+                            let result = client
+                                .open_in_browser(crate::backend::WebTarget::Pipeline {
+                                    project: &project_path,
+                                    id: &pid_str,
+                                })
+                                .await;
+                            let _ = tx2.send(Event::CommandCompleted(
+                                crate::app::Tab::Pipelines,
+                                CommandOutcome::read_only(result),
+                            ));
+                        });
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesCopyUrl, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_pipeline_url() {
+                            app.show_error(format!("Failed to copy pipeline URL: {error}"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesCopyId, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_pipeline_id() {
+                            app.show_error(format!("Failed to copy pipeline ID: {error}"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesCopySha, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_pipeline_sha() {
+                            app.show_error(format!("Failed to copy commit SHA: {error}"));
+                        }
+                    }
+                    _ => handled = false,
                 }
             } else {
                 handled = false;
@@ -1859,13 +1840,17 @@ pub fn handle_active_tab_key(
             {
                 let pipelines: Vec<String> = app
                     .pipelines
-                    .items
+                    .items()
                     .iter()
                     .map(|p| format!("#{} — {} ({})", p.id(), p.ref_branch(), p.status()))
                     .collect();
                 let mut pre_selected = std::collections::HashSet::new();
                 if let Some(active_id) = app.active_pipeline_id
-                    && let Some(i) = app.pipelines.items.iter().position(|p| p.id() == active_id)
+                    && let Some(i) = app
+                        .pipelines
+                        .items()
+                        .iter()
+                        .position(|p| p.id() == active_id)
                     && let Some(p) = pipelines.get(i)
                 {
                     pre_selected.insert(p.clone());
@@ -2031,20 +2016,14 @@ pub fn handle_active_tab_key(
                                 .active_pipeline_id
                                 .and_then(|pipe_id| {
                                     app.pipelines
-                                        .items
-                                        .iter()
-                                        .find(|p| p.id() == pipe_id)
+                                        .get(&pipe_id)
                                         .map(|p| p.ref_branch().to_string())
                                 })
                                 .unwrap_or_else(|| "master".to_string());
                             let active_pipe_path = app
                                 .active_pipeline_id
                                 .and_then(|p_id| {
-                                    app.pipelines
-                                        .items
-                                        .iter()
-                                        .find(|p| p.id() == p_id)
-                                        .map(|p| p.project_path.clone())
+                                    app.pipelines.get(&p_id).map(|p| p.project_path.clone())
                                 })
                                 .filter(|p| !p.is_empty());
                             let project_path =
@@ -2876,22 +2855,20 @@ pub fn handle_active_tab_key(
                 match app.active_tab {
                     crate::app::Tab::Dashboard => open_from_dashboard(app, tx, fx),
                     crate::app::Tab::Pipelines => {
-                        if let Some(idx) = app.pipelines.state.selected() {
-                            let pipe_info = app.filtered_pipelines().get(idx).map(|p| {
-                                // A group-scoped list mixes projects, so the row's
-                                // own path wins over the scope it was listed under.
-                                (p.id(), app.scope.project_of(&p.project_path).to_string())
-                            });
-                            if let Some((pipeline_id, project_context)) = pipe_info {
-                                spawn_open_pipeline(
-                                    app,
-                                    tx,
-                                    pipeline_id,
-                                    project_context,
-                                    PipelineOpening::Descend,
-                                    fx,
-                                );
-                            }
+                        let pipe_info = app.pipelines.cursor_row().map(|p| {
+                            // A group-scoped list mixes projects, so the row's
+                            // own path wins over the scope it was listed under.
+                            (p.id(), app.scope.project_of(&p.project_path).to_string())
+                        });
+                        if let Some((pipeline_id, project_context)) = pipe_info {
+                            spawn_open_pipeline(
+                                app,
+                                tx,
+                                pipeline_id,
+                                project_context,
+                                PipelineOpening::Descend,
+                                fx,
+                            );
                         }
                     }
                     _ => {
@@ -3065,11 +3042,9 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Pipelines => {
-                            app.pipelines.next(app.filtered_pipelines().len());
-                        }
                         crate::app::Tab::Issues
                         | crate::app::Tab::MergeRequests
+                        | crate::app::Tab::Pipelines
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
@@ -3110,11 +3085,9 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Pipelines => {
-                            app.pipelines.previous(app.filtered_pipelines().len());
-                        }
                         crate::app::Tab::Issues
                         | crate::app::Tab::MergeRequests
+                        | crate::app::Tab::Pipelines
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
@@ -3155,11 +3128,9 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Pipelines => {
-                            app.pipelines.first(app.filtered_pipelines().len());
-                        }
                         crate::app::Tab::Issues
                         | crate::app::Tab::MergeRequests
+                        | crate::app::Tab::Pipelines
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
@@ -3203,11 +3174,9 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Pipelines => {
-                            app.pipelines.last(app.filtered_pipelines().len());
-                        }
                         crate::app::Tab::Issues
                         | crate::app::Tab::MergeRequests
+                        | crate::app::Tab::Pipelines
                         | crate::app::Tab::Jobs
                         | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
@@ -3541,8 +3510,8 @@ pub fn apply_opened_pipeline(
             return false;
         }
     };
-    let is_still_listed = app.active_tab == crate::app::Tab::Pipelines
-        && app.pipelines.items.iter().any(|p| p.id() == pipeline_id);
+    let is_still_listed =
+        app.active_tab == crate::app::Tab::Pipelines && app.pipelines.get(&pipeline_id).is_some();
     match contents {
         PipelineContents::Downstream(level) => {
             if is_still_listed {
@@ -3714,30 +3683,31 @@ pub(crate) mod tests {
     #[test]
     fn second_flip_while_in_flight_keeps_the_revert_with_the_first() {
         let mut app = App::default();
-        app.pipelines.items = vec![crate::domain::pipelines::Pipeline {
-            id: 1,
-            status: "failed".to_string(),
-            r#ref: "main".to_string(),
-            updated_at: String::new(),
-            name: String::new(),
-            display_title: String::new(),
-            event: String::new(),
-            head_sha: String::new(),
-            actor_login: String::new(),
-            duration_seconds: None,
-            created_at: None,
-            source: None,
-            project_path: String::new(),
-            web_url: None,
-            commit: None,
-        }];
+        app.pipelines
+            .set_items(vec![crate::domain::pipelines::Pipeline {
+                id: 1,
+                status: "failed".to_string(),
+                r#ref: "main".to_string(),
+                updated_at: String::new(),
+                name: String::new(),
+                display_title: String::new(),
+                event: String::new(),
+                head_sha: String::new(),
+                actor_login: String::new(),
+                duration_seconds: None,
+                created_at: None,
+                source: None,
+                project_path: String::new(),
+                web_url: None,
+                commit: None,
+            }]);
 
         let first = flip_pipeline_statuses(&mut app, &[1], "running");
         let second = flip_pipeline_statuses(&mut app, &[1], "running");
 
         assert_eq!(first, vec![(1, Some("failed".to_string()))]);
         assert_eq!(second, vec![(1, None)]);
-        assert_eq!(app.pipelines.items[0].status, "running");
+        assert_eq!(app.pipelines.items()[0].status, "running");
     }
 
     /// Dispatches `key_event` through `handle_active_tab_key`, discarding the
@@ -4019,8 +3989,8 @@ pub(crate) mod tests {
             web_url: None,
             commit: None,
         };
-        app.pipelines.items = vec![pipe];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipe]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         dispatch(
             &mut app,
@@ -4028,7 +3998,8 @@ pub(crate) mod tests {
         );
 
         assert_eq!(
-            app.pipelines.items[0].status, "running",
+            app.pipelines.items()[0].status,
+            "running",
             "Ctrl+d must not flip the pipeline status to canceled"
         );
     }
@@ -4039,7 +4010,7 @@ pub(crate) mod tests {
 
         let mut app = App::default();
         app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![Pipeline {
+        app.pipelines.set_items(vec![Pipeline {
             id: 42,
             status: "running".to_string(),
             r#ref: String::new(),
@@ -4055,8 +4026,8 @@ pub(crate) mod tests {
             project_path: String::new(),
             web_url: None,
             commit: None,
-        }];
-        app.pipelines.state.select(Some(0));
+        }]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         dispatch(
             &mut app,
@@ -4068,7 +4039,7 @@ pub(crate) mod tests {
             dialog.action,
             crate::app::ConfirmAction::CancelPipeline(42)
         ));
-        assert_eq!(app.pipelines.items[0].status, "running");
+        assert_eq!(app.pipelines.items()[0].status, "running");
     }
 
     #[tokio::test]
@@ -4084,8 +4055,8 @@ pub(crate) mod tests {
             opened_pipeline: None,
         });
         app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![listed_pipeline(42)];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![listed_pipeline(42)]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.config.keybindings.set(Action::PipelinesRetry, &["z"]);
 
         dispatch(
@@ -4093,7 +4064,8 @@ pub(crate) mod tests {
             &KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
         );
         assert_ne!(
-            app.pipelines.items[0].status, "running",
+            app.pipelines.items()[0].status,
+            "running",
             "the old default no longer retries"
         );
 
@@ -4102,7 +4074,8 @@ pub(crate) mod tests {
             &KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE),
         );
         assert_eq!(
-            app.pipelines.items[0].status, "running",
+            app.pipelines.items()[0].status,
+            "running",
             "the remapped key retries"
         );
     }
@@ -4562,24 +4535,25 @@ pub(crate) mod tests {
         let mut app = App::default();
         bind_vim_page_keys(&mut app);
         app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![crate::domain::pipelines::Pipeline {
-            id: 1,
-            status: "running".to_string(),
-            r#ref: "main".to_string(),
-            updated_at: "".to_string(),
-            name: "".to_string(),
-            display_title: "".to_string(),
-            event: "".to_string(),
-            head_sha: "".to_string(),
-            actor_login: "".to_string(),
-            duration_seconds: None,
-            created_at: None,
-            source: None,
-            project_path: String::new(),
-            web_url: None,
-            commit: None,
-        }];
-        app.pipelines.state.select(Some(0));
+        app.pipelines
+            .set_items(vec![crate::domain::pipelines::Pipeline {
+                id: 1,
+                status: "running".to_string(),
+                r#ref: "main".to_string(),
+                updated_at: "".to_string(),
+                name: "".to_string(),
+                display_title: "".to_string(),
+                event: "".to_string(),
+                head_sha: "".to_string(),
+                actor_login: "".to_string(),
+                duration_seconds: None,
+                created_at: None,
+                source: None,
+                project_path: String::new(),
+                web_url: None,
+                commit: None,
+            }]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 22));
         app.detail_scroll = 5;
@@ -4588,7 +4562,7 @@ pub(crate) mod tests {
             &mut app,
             &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
         );
-        assert_eq!(app.pipelines.items[0].status, "running");
+        assert_eq!(app.pipelines.items()[0].status, "running");
         assert_eq!(app.detail_scroll, 15);
     }
 
@@ -4865,7 +4839,7 @@ pub(crate) mod tests {
     #[test]
     fn jobs_reply_after_leaving_pipelines_is_cached_without_switching_tabs() {
         let mut app = App::default();
-        app.pipelines.items = vec![listed_pipeline(7)];
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
         app.active_tab = crate::app::Tab::Issues;
         app.tab_fetches.start(crate::app::Tab::Jobs);
 
@@ -4889,7 +4863,7 @@ pub(crate) mod tests {
     #[test]
     fn opened_jobs_end_a_failure_of_the_jobs_tab() {
         let mut app = App::default();
-        app.pipelines.items = vec![listed_pipeline(7)];
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
         app.active_tab = crate::app::Tab::Pipelines;
         app.tab_fetches.fail(
             crate::app::Tab::Jobs,
@@ -4917,7 +4891,7 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("acme".to_string());
         app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![listed_pipeline(7)];
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
 
         apply_opened_pipeline(
             &mut app,
@@ -4937,7 +4911,7 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.active_tab = crate::app::Tab::Pipelines;
         app.detail_visible = true;
-        app.pipelines.items = vec![listed_pipeline(7)];
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
 
         apply_opened_pipeline(
             &mut app,
@@ -4957,7 +4931,7 @@ pub(crate) mod tests {
     fn downstream_reply_for_a_pipeline_no_longer_listed_does_not_descend() {
         let mut app = App::default();
         app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![listed_pipeline(7)];
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
         let level = || crate::domain::pipelines::ChildLevel {
             children: vec![listed_pipeline(8)],
             pending: vec![],
@@ -4974,7 +4948,7 @@ pub(crate) mod tests {
 
         assert_eq!(app.nav_depth(), 1);
         assert_eq!(app.current_parent_id(), Some(7));
-        let listed: Vec<u64> = app.pipelines.items.iter().map(|p| p.id()).collect();
+        let listed: Vec<u64> = app.pipelines.items().iter().map(|p| p.id()).collect();
         assert_eq!(listed, vec![8]);
     }
 
@@ -5318,8 +5292,8 @@ pub(crate) mod tests {
             Action::PipelinesCancel => {
                 let mut app = App::default();
                 app.active_tab = Tab::Pipelines;
-                app.pipelines.items = vec![listed_pipeline(1)];
-                app.pipelines.state.select(Some(0));
+                app.pipelines.set_items(vec![listed_pipeline(1)]);
+                app.pipelines.select(&app.pipelines.items()[0].id());
                 app
             }
             Action::JobsCancel => {

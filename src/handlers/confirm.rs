@@ -79,10 +79,7 @@ fn delete_mr(app: &mut App) {
 }
 
 fn cancel_pipeline(app: &mut App) {
-    let Some(selected_idx) = app.pipelines.state.selected() else {
-        return;
-    };
-    let Some(pipe_id) = app.filtered_pipelines().get(selected_idx).map(|p| p.id()) else {
+    let Some(pipe_id) = app.pipelines.cursor_row().map(|p| p.id()) else {
         return;
     };
     let project_path = app.project_path_for_pipeline(pipe_id);

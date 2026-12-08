@@ -800,7 +800,7 @@ pub fn missing_scope_message(error: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "The GitHub token lacks the project scope ({scopes}). Run: gh auth refresh -s {scopes}"
+        "The GitHub token lacks the project scope ({scopes}). Run: gh auth refresh -s project"
     ))
 }
 
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!(
             missing_scope_message(error).as_deref(),
             Some(
-                "The GitHub token lacks the project scope (read:project). Run: gh auth refresh -s read:project"
+                "The GitHub token lacks the project scope (read:project). Run: gh auth refresh -s project"
             )
         );
         assert_eq!(missing_scope_message("gh command failed: HTTP 502"), None);

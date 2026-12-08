@@ -378,7 +378,7 @@ fn board_columns_step_with_brackets_and_cards_with_j_and_k() {
 fn a_token_without_the_project_scope_raises_a_clear_error() {
     let mut session = projects_session(true, &[("TEST_GH_PROJECT_SCOPE_ERROR", "1")]);
     session
-        .wait_for_screen_contains("gh auth refresh -s read:project", 30000)
+        .wait_for_screen_contains("gh auth refresh -s project", 30000)
         .expect("the missing scope is named with the command that adds it");
     let screen = session.emulator.get_text();
     assert!(

@@ -177,15 +177,15 @@ async fn stacked_prs(
     stacked
 }
 
-/// Runs the dialog's action against its `project_path`, the project the
-/// dialog was opened for, never one re-resolved from the iid. `merge` is
-/// `None` for actions that do not merge.
 /// What the dialog's form held when Submit was pressed.
 struct SubmittedChoices {
     merge: Option<MergeChoices>,
     project_edit: Option<crate::domain::projects::ProjectItemEdit>,
 }
 
+/// Runs the dialog's action against its `project_path`, the project the
+/// dialog was opened for, never one re-resolved from the iid. `choices.merge`
+/// is `None` for actions that do not merge.
 fn run_submit_action(
     app: &mut App,
     confirm_action: crate::app::ConfirmAction,

@@ -1977,6 +1977,16 @@ pub fn handle_active_tab_key(
             {
                 let added = app.select_all_filtered();
                 show_selected_all_notice(app, added);
+            } else if app
+                .config
+                .keybindings
+                .matches(Action::JobsTogglePreview, key_event)
+            {
+                app.detail_visible = !app.detail_visible;
+                app.details_zoomed = false;
+                if !app.detail_visible {
+                    app.close_job_trace();
+                }
             } else if let Some((job_id, job_name)) =
                 app.selected_job().map(|j| (j.id(), j.name().to_string()))
             {

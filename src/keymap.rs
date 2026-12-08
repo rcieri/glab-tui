@@ -275,6 +275,7 @@ registry! {
     PipelinesSelectAll => ActionSpec::new(PIPELINES, "select_all", &["Ctrl+a"], "Select all filtered pipelines (in select mode)");
 
     JobsEnterPipeline => ActionSpec::new(JOBS, "enter_pipeline", &["p"], "Switch to pipeline selector");
+    JobsTogglePreview => ActionSpec::new(JOBS, "toggle_preview", &["i"], "Show / hide the job preview (log tail)");
     JobsSelectJob => ActionSpec::new(JOBS, "select_job", &["Space"], "Check / uncheck job for bulk retry/cancel");
     JobsRetry => ActionSpec::new(JOBS, "retry", &["r"], "Retry selected job(s)");
     JobsRetryPipeline => ActionSpec::new(JOBS, "retry_pipeline", &["R"], "Retry the whole pipeline these jobs belong to");

@@ -1002,6 +1002,26 @@ mod tests {
     }
 
     #[test]
+    fn the_preview_toggle_hides_the_jobs_preview_with_its_log_and_shows_it_again() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.detail_visible = true;
+        app.details_zoomed = true;
+        app.job_trace_follow = true;
+
+        update(&mut app, press(KeyCode::Char('i'), KeyModifiers::NONE));
+
+        assert!(!app.detail_visible);
+        assert!(!app.details_zoomed);
+        assert!(app.job_trace.is_none(), "the log lives in the preview");
+        assert!(!app.job_trace_follow);
+
+        update(&mut app, press(KeyCode::Char('i'), KeyModifiers::NONE));
+
+        assert!(app.detail_visible);
+        assert_eq!(app.active_tab, Tab::Jobs);
+    }
+
+    #[test]
     fn a_refresh_of_the_shown_pipeline_keeps_the_selected_job_and_its_log() {
         let mut app = jobs_tab_showing_pipeline_7();
 

@@ -838,6 +838,7 @@ The preview beside the jobs shows the last 200 lines of the highlighted job's lo
 | `y` | Copy job web URL | `copy_url` |
 | `Y` | Copy job ID | `copy_id` |
 | `Alt+y` | Copy pipeline commit SHA | `copy_sha` |
+| `i` | Show / hide the preview (hiding it closes an open log) | `toggle_preview` |
 | `E` | Jump to the next failure line in the job trace (fetches the trace first when it is not shown) | `jump_to_failure` |
 | `o` | Open job in browser | `open_in_browser` |
 | `e` | Open job trace in `$EDITOR` | `view_trace_editor` |

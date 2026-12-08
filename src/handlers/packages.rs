@@ -80,7 +80,10 @@ pub fn request_missing_files(app: &mut App, tx: &UnboundedSender<Event>, fx: &mu
         let tx = app.scoped_sender(tx.clone());
         fx.spawn(async move {
             let mut failure = None;
-            for package_id in request.package_ids {
+            for (position, package_id) in request.package_ids.into_iter().enumerate() {
+                if position > 0 {
+                    crate::backend::rate_limit::pace_bulk_operation().await;
+                }
                 let files = match packages::list_package_files(&client, &project, package_id).await
                 {
                     Ok(files) => files,

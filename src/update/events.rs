@@ -741,6 +741,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     failures.push(format!("Failed to load review comments: {err}"));
                 }
             }
+            app.refresh_diff_threads();
             if let Some(err) = viewed_error {
                 failures.push(format!(
                     "Failed to load GitHub viewed state, so marks stay local until the next \
@@ -934,6 +935,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                         &thread_id,
                         was_resolved,
                     );
+                    app.refresh_diff_threads();
                     app.show_cli_error(error);
                 }
             }

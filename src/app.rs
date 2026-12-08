@@ -1615,6 +1615,10 @@ pub struct DiffView {
     pub focused_thread_id: Option<String>,
     /// Threads the user collapsed or expanded, with the state they were in.
     pub toggled_threads: HashMap<String, ResolutionState>,
+    /// The threads of `App::current_comments` anchored in this diff, oldest
+    /// first. Rebuilt by `refresh_threads` whenever those notes change, so a
+    /// redraw never regroups them against every line of the diff.
+    pub threads: Vec<ReviewThread>,
 }
 
 /// Narrowest line-number column, and what any diff under 10 000 lines gets —
@@ -2039,6 +2043,7 @@ impl DiffView {
             hide_reviewed: false,
             focused_thread_id: None,
             toggled_threads: HashMap::new(),
+            threads: Vec::new(),
         };
 
         view.update_active_lines();
@@ -2225,16 +2230,24 @@ impl DiffView {
             .any(|line| note_position_anchors(position, Some(line), Some(line)))
     }
 
-    /// The threads of `notes` anchored on a line of this diff, oldest first.
-    pub fn in_diff_threads(&self, notes: &[DiscussionNote]) -> Vec<ReviewThread> {
-        group_threads(notes, |position| self.contains_anchor(position))
+    /// Rebuilds `threads` from the MR's notes, and drops the toggles of the
+    /// threads that changed state since: resolving or reopening a thread
+    /// shows it as its new state says.
+    pub fn refresh_threads(&mut self, notes: &[DiscussionNote]) {
+        self.threads = group_threads(notes, |position| self.contains_anchor(position))
             .into_iter()
             .filter(|thread| matches!(thread.anchor, ThreadAnchor::InDiff { .. }))
-            .collect()
+            .collect();
+        let threads = &self.threads;
+        self.toggled_threads.retain(|id, state| {
+            threads
+                .iter()
+                .any(|thread| thread.id == *id && thread.resolution_state() == *state)
+        });
     }
 
     /// The threads anchored on the row under the cursor.
-    pub fn threads_at_cursor<'a>(&self, threads: &'a [ReviewThread]) -> Vec<&'a ReviewThread> {
+    pub fn threads_at_cursor(&self) -> Vec<&ReviewThread> {
         let (left, right) = if self.side_by_side {
             let Some(row) = self.side_by_side_lines.get(self.cursor_idx) else {
                 return Vec::new();
@@ -2246,7 +2259,7 @@ impl DiffView {
             };
             (Some(line), Some(line))
         };
-        threads
+        self.threads
             .iter()
             .filter(|thread| thread_anchors_row(thread, left, right))
             .collect()
@@ -2254,8 +2267,8 @@ impl DiffView {
 
     /// The thread the thread keys act on: the last one stepped to when the
     /// cursor is still on it, else the first thread on the cursor's row.
-    pub fn focused_thread<'a>(&self, threads: &'a [ReviewThread]) -> Option<&'a ReviewThread> {
-        let at_cursor = self.threads_at_cursor(threads);
+    pub fn focused_thread(&self) -> Option<&ReviewThread> {
+        let at_cursor = self.threads_at_cursor();
         at_cursor
             .iter()
             .copied()
@@ -2265,8 +2278,9 @@ impl DiffView {
 
     /// Every thread's first anchor line in diff order, files included, so the
     /// cursor can step between threads of different files.
-    pub fn thread_stops(&self, threads: &[ReviewThread]) -> Vec<ThreadStop> {
-        let mut stops: Vec<ThreadStop> = threads
+    pub fn thread_stops(&self) -> Vec<ThreadStop> {
+        let mut stops: Vec<ThreadStop> = self
+            .threads
             .iter()
             .filter_map(|thread| {
                 let position = thread.root().position.as_ref()?;
@@ -2302,18 +2316,14 @@ impl DiffView {
     }
 
     /// The thread one step from the cursor, in diff order across files.
-    pub fn adjacent_thread<'a>(
-        &self,
-        threads: &'a [ReviewThread],
-        direction: ThreadDirection,
-    ) -> Option<&'a ReviewThread> {
-        let current = self
-            .focused_thread(threads)
-            .map(|thread| thread.id.as_str());
+    pub fn adjacent_thread(&self, direction: ThreadDirection) -> Option<&ReviewThread> {
+        let current = self.focused_thread().map(|thread| thread.id.as_str());
         let cursor_row = self.cursor_diff_row().unwrap_or_default();
-        let stops = self.thread_stops(threads);
+        let stops = self.thread_stops();
         let stop = adjacent_stop(&stops, current, cursor_row, direction)?;
-        threads.iter().find(|thread| thread.id == stop.thread_id)
+        self.threads
+            .iter()
+            .find(|thread| thread.id == stop.thread_id)
     }
 
     /// Puts the cursor on the thread's anchor line and makes it the focused
@@ -2341,16 +2351,6 @@ impl DiffView {
             self.toggled_threads
                 .insert(thread.id.clone(), thread.resolution_state());
         }
-    }
-
-    /// Drops the toggles of threads that changed state since: resolving or
-    /// reopening a thread shows it as its new state says.
-    pub fn forget_stale_toggles(&mut self, threads: &[ReviewThread]) {
-        self.toggled_threads.retain(|id, state| {
-            threads
-                .iter()
-                .any(|thread| thread.id == *id && thread.resolution_state() == *state)
-        });
     }
 
     /// Takes over where the user left `previous`, the same diff fetched again
@@ -5525,6 +5525,18 @@ impl App {
         match self.diff_view_mut() {
             Some(open) => *open = diff,
             None => self.modal_stack.insert(0, Modal::Diff(Box::new(diff))),
+        }
+    }
+
+    /// Rebuilds the open diff's threads from `current_comments`. Every change
+    /// to `current_comments` calls it, or `DiffView::refresh_threads` on a
+    /// diff taken off the modal stack.
+    pub fn refresh_diff_threads(&mut self) {
+        let comments = &self.current_comments;
+        for modal in &mut self.modal_stack {
+            if let Modal::Diff(diff_view) = modal {
+                diff_view.refresh_threads(comments);
+            }
         }
     }
 

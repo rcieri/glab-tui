@@ -20,8 +20,7 @@ fn focused_thread(app: &mut App, diff_view: &DiffView, action: Action) -> Option
         show_focus_hint(app, action);
         return None;
     }
-    let threads = diff_view.in_diff_threads(&app.current_comments);
-    let thread = diff_view.focused_thread(&threads).cloned();
+    let thread = diff_view.focused_thread().cloned();
     if thread.is_none() {
         app.show_error("No thread on this line.".to_string());
     }
@@ -67,6 +66,7 @@ pub(crate) fn set_focused_resolved(
         resolved,
     };
     request_resolution(app, request, tx, fx);
+    diff_view.refresh_threads(&app.current_comments);
 }
 
 /// A thread to resolve or reopen, with the ids the forge and the notes know
@@ -106,6 +106,7 @@ pub(crate) fn request_resolution(
         return;
     }
     set_resolved(&mut app.current_comments, &discussion_id, resolved);
+    app.refresh_diff_threads();
     let verb = if resolved { "Resolving" } else { "Reopening" };
     let _ = tx.send(Event::CommandStarted(format!("{verb} thread MR #{mr_iid}")));
     let tx = tx.clone();
@@ -151,8 +152,7 @@ pub(crate) fn toggle_focused(app: &mut App, diff_view: &mut DiffView) {
 /// Moves the cursor to the next or previous thread of the diff, whichever
 /// file it is in.
 pub(crate) fn step(app: &mut App, diff_view: &mut DiffView, direction: Direction) {
-    let threads = diff_view.in_diff_threads(&app.current_comments);
-    let Some(thread) = diff_view.adjacent_thread(&threads, direction) else {
+    let Some(thread) = diff_view.adjacent_thread(direction).cloned() else {
         let end = match direction {
             Direction::Next => "No thread below the cursor.",
             Direction::Previous => "No thread above the cursor.",
@@ -161,7 +161,7 @@ pub(crate) fn step(app: &mut App, diff_view: &mut DiffView, direction: Direction
         return;
     };
     let was_hiding_reviewed = diff_view.hide_reviewed;
-    if diff_view.jump_to_thread(thread) {
+    if diff_view.jump_to_thread(&thread) {
         keep_reviewed_files_shown(app, was_hiding_reviewed, diff_view.hide_reviewed);
     }
 }
@@ -212,6 +212,7 @@ diff --git a/b.rs b/b.rs
             note(2, "b", "a.rs", 3, true),
             note(3, "c", "b.rs", 2, false),
         ];
+        app.refresh_diff_threads();
         app
     }
 
@@ -271,12 +272,13 @@ diff --git a/b.rs b/b.rs
             note(1, "first", "a.rs", 2, false),
             note(2, "second", "a.rs", 2, false),
         ];
+        app.refresh_diff_threads();
         app.diff_view_mut().unwrap().cursor_idx = 0;
         app.diff_view_mut().unwrap().update_active_lines();
         let focused = |app: &App| {
-            let view = app.diff_view().unwrap();
-            let threads = view.in_diff_threads(&app.current_comments);
-            view.focused_thread(&threads)
+            app.diff_view()
+                .unwrap()
+                .focused_thread()
                 .map(|thread| thread.id.clone())
         };
 
@@ -295,34 +297,36 @@ diff --git a/b.rs b/b.rs
      {
         let mut app = app_with_threads();
         let mut view = app.diff_view().unwrap().clone();
-        let thread_named = |view: &DiffView, notes: &[DiscussionNote], id: &str| {
-            view.in_diff_threads(notes)
-                .into_iter()
+        let thread_named = |view: &DiffView, id: &str| {
+            view.threads
+                .iter()
                 .find(|thread| thread.id == id)
+                .cloned()
                 .unwrap()
         };
 
-        let resolved = thread_named(&view, &app.current_comments, "b");
+        let resolved = thread_named(&view, "b");
         assert!(!view.is_thread_expanded(&resolved));
         view.toggle_thread(&resolved);
         assert!(view.is_thread_expanded(&resolved));
 
         set_resolved(&mut app.current_comments, "b", false);
-        let reopened = thread_named(&view, &app.current_comments, "b");
-        view.forget_stale_toggles(&view.in_diff_threads(&app.current_comments));
+        view.refresh_threads(&app.current_comments);
+        let reopened = thread_named(&view, "b");
         assert!(
             view.is_thread_expanded(&reopened),
             "open threads show their notes"
         );
 
         set_resolved(&mut app.current_comments, "b", true);
-        let resolved_again = thread_named(&view, &app.current_comments, "b");
+        view.refresh_threads(&app.current_comments);
+        let resolved_again = thread_named(&view, "b");
         assert!(
             !view.is_thread_expanded(&resolved_again),
             "a thread resolved again collapses, whatever it was toggled to before"
         );
 
-        let open = thread_named(&view, &app.current_comments, "a");
+        let open = thread_named(&view, "a");
         view.toggle_thread(&open);
         assert!(
             !view.is_thread_expanded(&open),

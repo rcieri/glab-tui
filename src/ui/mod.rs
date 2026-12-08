@@ -1175,24 +1175,22 @@ pub fn render(f: &mut Frame, app: &mut App) {
             let mut left_list_lines = Vec::new();
             let mut right_list_lines = Vec::new();
 
-            let diff_threads = updated_diff_view.in_diff_threads(current_comments);
-            updated_diff_view.forget_stale_toggles(&diff_threads);
             let focused_thread_id = updated_diff_view
-                .focused_thread(&diff_threads)
-                .map(|thread| thread.id.clone());
+                .focused_thread()
+                .map(|thread| thread.id.as_str());
             let diff_thread_rows = |left: Option<&crate::app::DiffLine>,
                                     right: Option<&crate::app::DiffLine>,
                                     is_cursor: bool| {
                 let mut rows = Vec::new();
-                for thread in diff_threads
+                for thread in updated_diff_view
+                    .threads
                     .iter()
                     .filter(|thread| crate::app::thread_anchors_row(thread, left, right))
                 {
                     let view = ThreadView {
                         thread,
                         expanded: updated_diff_view.is_thread_expanded(thread),
-                        focused: is_cursor
-                            && focused_thread_id.as_deref() == Some(thread.id.as_str()),
+                        focused: is_cursor && focused_thread_id == Some(thread.id.as_str()),
                     };
                     rows.extend(thread_rows(
                         ctx,

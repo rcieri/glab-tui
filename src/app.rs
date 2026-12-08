@@ -4775,6 +4775,8 @@ pub struct App {
     /// Deployment whose job log opens in the editor once its in-flight fetch
     /// lands.
     pub pending_deployment_log: Option<u64>,
+    /// Variable whose edit overlay opens once its in-flight value read lands.
+    pub pending_variable_edit: Option<crate::domain::variables::VariableId>,
     /// Job whose log scrolls to its first failure once its in-flight fetch
     /// lands.
     pub pending_job_trace_failure: Option<u64>,
@@ -4969,6 +4971,7 @@ impl App {
             opening_pipeline: None,
             pending_job_trace_editor: None,
             pending_deployment_log: None,
+            pending_variable_edit: None,
             pending_job_trace_failure: None,
             job_trace_scroll_to_line: None,
             job_trace_wrap: false,
@@ -5537,6 +5540,7 @@ impl App {
         self.pending_pipeline_select = None;
         self.pending_job_trace_editor = None;
         self.pending_deployment_log = None;
+        self.pending_variable_edit = None;
         self.pending_job_trace_failure = None;
         self.active_pipeline_project = None;
         self.selected_milestone_issues = None;
@@ -9324,6 +9328,27 @@ impl App {
         self.pending_deployment_log = None;
         self.active_tab == Tab::Environments
             && self.selected_deployment().map(|d| d.id) == Some(deployment_id)
+    }
+
+    /// Consumes the pending value read for `variable` and says whether its
+    /// edit overlay should open, which it does only while that row is still
+    /// highlighted on the Variables tab and no other overlay is open.
+    pub fn take_pending_variable_edit(
+        &mut self,
+        variable: &crate::domain::variables::Variable,
+    ) -> bool {
+        let Some(pending) = self
+            .pending_variable_edit
+            .take_if(|pending| variable.has_id(pending))
+        else {
+            return false;
+        };
+        self.active_tab == Tab::Variables
+            && !self.has_modal()
+            && self
+                .variables
+                .cursor_row()
+                .is_some_and(|row| row.has_id(&pending))
     }
 
     /// Whether `key` moves focus between the environment list and the shown

@@ -2672,4 +2672,95 @@ mod tests {
         assert!(app.job_trace.is_some());
         assert!(app.job_trace_follow);
     }
+
+    /// The Variables tab listing `DEPLOY_REGION` (highlighted) and
+    /// `DEPLOY_URL`, both readable.
+    fn app_on_variables() -> App {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Variables;
+        app.variables.set_items(vec![
+            readable_variable("DEPLOY_REGION"),
+            readable_variable("DEPLOY_URL"),
+        ]);
+        app.sync_list_views();
+        app
+    }
+
+    fn readable_variable(key: &str) -> crate::domain::variables::Variable {
+        crate::domain::variables::Variable::new(
+            key,
+            crate::domain::variables::VariableKind::Variable,
+        )
+    }
+
+    fn value_fetched(key: &str) -> Event {
+        Event::VariableValueFetched {
+            variable: Box::new(readable_variable(key)),
+            result: Ok(crate::secret::SecretText::new("eu-west-1".to_string())),
+        }
+    }
+
+    #[test]
+    fn pressing_edit_twice_reads_the_value_once() {
+        let mut app = app_on_variables();
+
+        let first = update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let second = update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(spawned(&first) + spawned(&second), 1);
+    }
+
+    #[test]
+    fn value_read_opens_the_edit_overlay_on_its_row() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        update(&mut app, value_fetched("DEPLOY_REGION"));
+
+        let form = app.variable_form().expect("the edit overlay is open");
+        assert_eq!(form.mode(), crate::domain::variables::WriteMode::Update);
+    }
+
+    #[test]
+    fn value_read_landing_after_moving_to_another_row_opens_nothing() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+
+        update(&mut app, value_fetched("DEPLOY_REGION"));
+
+        assert!(app.variable_form().is_none());
+    }
+
+    #[test]
+    fn value_read_landing_on_another_tab_opens_nothing() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        app.active_tab = Tab::Issues;
+
+        update(&mut app, value_fetched("DEPLOY_REGION"));
+
+        assert!(app.variable_form().is_none());
+    }
+
+    #[test]
+    fn value_read_landing_on_the_create_overlay_keeps_it() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('n'), KeyModifiers::NONE));
+
+        update(&mut app, value_fetched("DEPLOY_REGION"));
+
+        let form = app.variable_form().expect("the create overlay stays open");
+        assert_eq!(form.mode(), crate::domain::variables::WriteMode::Create);
+    }
+
+    #[test]
+    fn value_read_nobody_asked_for_opens_nothing() {
+        let mut app = app_on_variables();
+
+        update(&mut app, value_fetched("DEPLOY_REGION"));
+
+        assert!(app.variable_form().is_none());
+    }
 }

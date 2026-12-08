@@ -4,7 +4,10 @@
 //! * `n` opens an empty overlay. `Enter` or `e` on a row first reads the
 //!   variable's current value in the background (`Event::VariableValueFetched`
 //!   opens the overlay with it), except for a row whose value the host never
-//!   returns, which opens at once with an empty value.
+//!   returns, which opens at once with an empty value. The read is recorded
+//!   in `App::pending_variable_edit`: a second press on the same row while
+//!   it runs starts no second read, and `App::take_pending_variable_edit`
+//!   drops a reply once the row, the tab or the open overlay changed.
 //! * Save sends the overlay's `VariableWrite` through `save_variable` and
 //!   closes the overlay, so its value is overwritten even when the call
 //!   fails: the error reaches the toast and the Terminal tab, never the
@@ -118,6 +121,10 @@ fn edit_selected(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     let Some(client) = app.gitlab_client.clone() else {
         return;
     };
+    let id = variable.id();
+    if app.pending_variable_edit.replace(id.clone()) == Some(id) {
+        return;
+    }
     let scope = app.scope.clone();
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {

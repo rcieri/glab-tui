@@ -295,7 +295,7 @@ pub fn dispatch_pending_related_mrs_fetch(
 
     if app
         .issues
-        .items
+        .items()
         .iter()
         .any(|i| i.iid == iid && i.related_mrs.is_some())
     {
@@ -1586,7 +1586,7 @@ mod tests {
             std::time::Instant::now() - RELATED_MRS_DEBOUNCE - std::time::Duration::from_millis(10);
         app.pending_related_mrs_iid = Some(7);
         app.pending_related_mrs_since = Some(now);
-        app.issues.items.push(crate::domain::issues::Issue {
+        app.issues.push(crate::domain::issues::Issue {
             iid: 7,
             title: "already fetched".into(),
             state: "opened".into(),

@@ -15,6 +15,7 @@ pub(super) fn tick(app: &mut App, now: Instant, tx: &UnboundedSender<Event>, fx:
     app.last_tick = now;
     app.expire_typed_keys();
     app.tick();
+    app.advance_dashboard_clock();
     dispatch_debounced_fetches(app, tx, fx);
     poll_followed_job_trace(app, tx, fx);
     refresh_periodically(app, now, tx, fx);

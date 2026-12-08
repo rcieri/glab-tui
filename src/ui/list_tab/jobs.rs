@@ -41,6 +41,7 @@ pub(crate) fn duration_text(seconds: u64) -> String {
 
 impl ColumnDef for JobColumn {
     type Row = Job;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Id,
@@ -81,7 +82,7 @@ impl ColumnDef for JobColumn {
         }
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Id => Constraint::Length(8),
             Self::Stage => Constraint::Length(14),
@@ -317,6 +318,7 @@ mod tests {
         ]);
         list.refresh(ViewInputs {
             kind,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -384,6 +386,7 @@ mod tests {
         );
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query,
             enabled_columns: None,
             column_order: None,
@@ -478,6 +481,7 @@ mod tests {
     fn refresh_staged(list: &mut ListTab<JobColumn>, query: &str, sort: Option<(&str, bool)>) {
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query,
             enabled_columns: None,
             column_order: None,

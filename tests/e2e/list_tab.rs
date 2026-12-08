@@ -1,8 +1,9 @@
-//! End-to-end coverage for the generic list-tab model on the Jobs, Todos,
-//! Runners, Releases, Branches and Environments tabs: exact rendered cells,
-//! search running through the cached view, search reaching the Release Notes
-//! column under the label the table shows, the Jobs columns only one host
-//! has, and the Todos cells that read the host.
+//! End-to-end coverage for the generic list-tab model on the Issues, Jobs,
+//! Todos, Runners, Releases, Branches and Environments tabs: exact rendered
+//! cells, search running through the cached view, search reaching the Release
+//! Notes column under the label the table shows, the Issues and Jobs columns
+//! only one host or the group scope has, and the Todos cells that read the
+//! host.
 
 use crate::{Sandbox, TestSession};
 
@@ -190,4 +191,86 @@ fn github_todos_tab_marks_an_issue_with_a_hash_and_searches_through_the_view() {
     session
         .wait_for_screen_without("Todo Item 1", 5000)
         .expect("search must filter the notifications view");
+}
+
+/// The Issues columns of both hosts and the group scope, Project first.
+const ISSUES_WITH_PROJECT: &str =
+    "active_tab = \"issues\"\n[issues]\ncolumns = [\"Project\", \"ID\", \"Title\", \"Due Date\"]\n";
+
+fn issues_session(is_github: bool, args: &[&str]) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), ISSUES_WITH_PROJECT).unwrap();
+    TestSession::launch_with_args(sandbox, 24, 140, args, &[])
+}
+
+#[test]
+fn gitlab_issues_tab_shows_the_due_date_column_and_searches_through_the_view() {
+    // The mock lists issue #7 (Worktree for seven) and #8 (Worktree for eight).
+    let mut session = issues_session(false, &[]);
+    session
+        .wait_for_screen_contains("Worktree for eight", 15000)
+        .expect("the issues fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(
+        screen.contains("Due Date"),
+        "Due Date header missing: {screen}"
+    );
+    assert!(
+        !screen.contains("Project"),
+        "the group-scope Project column drawn in a repository: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"eight");
+    session
+        .wait_for_screen_without("Worktree for seven", 5000)
+        .expect("search must filter the issues view");
+    assert!(session.emulator.get_text().contains("Worktree for eight"));
+}
+
+#[test]
+fn github_issues_tab_leaves_out_the_gitlab_only_due_date_column() {
+    // The mock lists issue #7 (Bug: Crash on startup).
+    let mut session = issues_session(true, &[]);
+    session
+        .wait_for_screen_contains("Crash on startup", 15000)
+        .expect("the issues fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("#7"), "ID cell missing: {screen}");
+    assert!(
+        !screen.contains("Due Date"),
+        "the GitLab-only Due Date column drawn on GitHub: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"no such issue");
+    session
+        .wait_for_screen_without("Crash on startup", 5000)
+        .expect("search must filter the issues view");
+}
+
+#[test]
+fn group_scope_issues_tab_shows_each_issues_project() {
+    // The mock lists issue #5 in test-group/alpha and in test-group/beta.
+    let mut session = issues_session(false, &["-g", "test-group"]);
+    session
+        .wait_for_screen_contains("Beta crash", 15000)
+        .expect("the group issues fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(
+        screen.contains("Project"),
+        "Project header missing: {screen}"
+    );
+    // The Project column is too narrow for the whole path at this width.
+    for project in ["test-group/alp", "test-group/bet"] {
+        assert!(screen.contains(project), "{project} cell missing: {screen}");
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"alpha");
+    session
+        .wait_for_screen_without("Beta crash", 5000)
+        .expect("search must filter the group issues view");
 }

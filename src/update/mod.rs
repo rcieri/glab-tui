@@ -1723,7 +1723,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(app.project_cache.data.issues.is_empty());
         assert!(app.tab_fetches.is_loading(Tab::Issues));
         assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
@@ -1737,7 +1737,7 @@ mod tests {
             ),
         );
 
-        let shown: Vec<u64> = app.issues.items.iter().map(|issue| issue.iid).collect();
+        let shown: Vec<u64> = app.issues.items().iter().map(|issue| issue.iid).collect();
         assert_eq!(shown, vec![2]);
         assert!(!app.tab_fetches.is_loading(Tab::Issues));
     }
@@ -1783,7 +1783,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(!app.tab_fetches.is_loading(Tab::Issues));
         assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
         assert!(app.tab_fetches.is_due(
@@ -1816,7 +1816,7 @@ mod tests {
     fn issues_tab_whose_refresh_failed_over_cached_rows() -> (App, std::time::Instant) {
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![issue(1)];
+        app.issues.set_items(vec![issue(1)]);
         app.mark_cached_tabs_restored();
         let base = std::time::Instant::now();
         update(&mut app, Event::Tick(base));
@@ -1828,7 +1828,7 @@ mod tests {
     fn a_failed_refresh_keeps_the_cached_rows_stale_and_the_tab_unrefreshed() {
         let (app, _) = issues_tab_whose_refresh_failed_over_cached_rows();
 
-        assert_eq!(app.issues.items.len(), 1);
+        assert_eq!(app.issues.items().len(), 1);
         assert_eq!(
             app.tab_fetches.stale(Tab::Issues),
             Some(crate::app::StaleData::RefreshFailed)
@@ -2306,7 +2306,7 @@ mod tests {
     fn a_deleted_issue_is_refetched_once() {
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![issue(1), issue(2)];
+        app.issues.set_items(vec![issue(1), issue(2)]);
         let refetch = update(
             &mut app,
             Event::CommandCompleted(Tab::Issues, Ok(CommandOutcome::Mutated)),
@@ -2319,7 +2319,7 @@ mod tests {
         assert_eq!(spawned(&deleted), 0);
         assert_eq!(app.tab_fetches.current_request(Tab::Issues), request);
         assert!(app.tab_fetches.is_loading(Tab::Issues));
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
     }
 
     #[test]
@@ -2469,7 +2469,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
@@ -2697,10 +2697,10 @@ mod tests {
         use crossterm::event::MouseEventKind;
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(r#"{"iid": 1, "title": "Test Issue", "state": "opened", "updated_at": "2026-01-01T00:00:00Z", "author": {"username": "user"}}"#).unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(Tab::Issues);
         let content_area = ratatui::layout::Rect::new(0, 5, 80, 20);
         app.content_rect = Some(content_area);
         app.layout = Some(crate::ui::layout::LayoutPlan {
@@ -2720,7 +2720,7 @@ mod tests {
 
         update(&mut app, click_event);
 
-        assert_eq!(app.issues.state.selected(), Some(0));
+        assert_eq!(app.issues.cursor_pos(), Some(0));
     }
 
     #[test]

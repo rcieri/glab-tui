@@ -132,6 +132,12 @@ if [[ "$*" == *"api"* ]]; then
     fi
     if [[ "$*" == "api user" ]]; then
         echo '{"username": "test-user", "web_url": "https://gitlab.com/test-user"}'
+    elif [[ "$*" == "api user/keys?per_page=100" ]]; then
+        cat "$FIXTURES_DIR/ssh_keys.json"
+    elif [[ "$*" == "api user/gpg_keys?per_page=100" ]]; then
+        cat "$FIXTURES_DIR/gpg_keys.json"
+    elif [[ "$*" == "api -X DELETE user/keys/"* || "$*" == "api -X DELETE user/gpg_keys/"* ]]; then
+        :
     elif [[ "$2" == runners/* ]]; then
         cat "$FIXTURES_DIR/runner_${2#runners/}.json"
     elif [[ "$*" =~ /events\?(.*\&)?page=1([^0-9]|$) ]]; then
@@ -289,16 +295,10 @@ elif [[ "$*" == *"mr view"* ]]; then
     sed "s/\"head0000\"/\"${TEST_GLAB_MR_HEAD_SHA:-head0000}\"/" "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr note list"* ]]; then
     cat "$FIXTURES_DIR/mr_notes.json"
-elif [[ "$*" == "ssh-key list --output json --per-page 100" ]]; then
-    cat "$FIXTURES_DIR/ssh_keys.json"
-elif [[ "$*" == "gpg-key list --output json" ]]; then
-    cat "$FIXTURES_DIR/gpg_keys.json"
 elif [[ "$1 $2" == "ssh-key add" || "$1 $2" == "gpg-key add" ]]; then
     # The key file is kept under <log>.added.<kind>, so a test can check
     # what was uploaded by path.
     cp "$3" "$LOG_FILE.added.${1%-key}"
-elif [[ "$1 $2" == "ssh-key delete" || "$1 $2" == "gpg-key delete" ]]; then
-    :
 elif [[ "$*" == *"runner list"* ]]; then
     cat "$FIXTURES_DIR/runners.json"
 elif [[ "$*" == *"release list"* ]]; then

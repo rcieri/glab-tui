@@ -220,7 +220,7 @@ mod tests {
             {"id": 2, "title": "other", "key": WORK_KEY.replace("IHzl", "IPv9")}
         ])
         .to_string();
-        let gpg = r#"[{"key_id": "3AA5C34371567BD2", "emails": [], "revoked": false}]"#;
+        let gpg = r#"[{"id": 301, "key_id": "3AA5C34371567BD2", "emails": [], "revoked": false}]"#;
         AccountKeys {
             identity: Some(AccountIdentity {
                 host: "gitlab.com".into(),
@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(app.ssh_keys.cursor_row().map(|key| key.id), Some(2));
         assert_eq!(
             app.gpg_keys.cursor_row().map(|key| key.id.as_str()),
-            Some("3AA5C34371567BD2")
+            Some("301")
         );
     }
 

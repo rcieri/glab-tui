@@ -634,6 +634,7 @@
         "GhBackend::list_gpg_keys, parse_github_gpg_keys"
       ],
       "read": {
+        "id": {},
         "key_id": {},
         "emails": {
           "email": {},
@@ -644,6 +645,14 @@
         "expires_at": {},
         "raw_key": {}
       }
+    },
+    {
+      "method": "delete",
+      "path": "/user/gpg_keys/{gpg_key_id}",
+      "code": [
+        "GhBackend::delete_gpg_key"
+      ],
+      "read": {}
     },
     {
       "method": "get",
@@ -657,6 +666,14 @@
         "title": {},
         "created_at": {}
       }
+    },
+    {
+      "method": "delete",
+      "path": "/user/keys/{key_id}",
+      "code": [
+        "GhBackend::delete_ssh_key"
+      ],
+      "read": {}
     },
     {
       "method": "get",

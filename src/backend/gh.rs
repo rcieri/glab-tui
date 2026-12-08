@@ -4225,6 +4225,8 @@ impl KeyOps for GhBackend {
 
     async fn add_ssh_key(&self, key_file: &Path, title: &str) -> Result<()> {
         let path = key_file.to_string_lossy();
+        // `gh ssh-key add` reads the key from its file: through `raw_api` it
+        // would be the request body, which the Terminal log records.
         self.cli
             .run(
                 &["ssh-key", "add", &path, "--title", title],
@@ -4236,38 +4238,38 @@ impl KeyOps for GhBackend {
 
     async fn add_gpg_key(&self, key_file: &Path) -> Result<()> {
         let path = key_file.to_string_lossy();
+        // `gh gpg-key add` reads the key from its file: through `raw_api` it
+        // would be the request body, which the Terminal log records.
         self.cli
             .run(&["gpg-key", "add", &path], "Adding GPG Key")
             .await
             .map(|_| ())
     }
 
-    /// `gh ssh-key delete` reaches authentication keys only, so a signing key
-    /// is deleted through its own endpoint.
     async fn delete_ssh_key(&self, key: &SshKey) -> Result<()> {
-        let id = key.id.to_string();
-        match key.usage {
-            SshKeyUsage::Signing => self
-                .cli
-                .raw_api(
-                    &format!("user/ssh_signing_keys/{id}"),
-                    "DELETE",
-                    None,
-                    "Deleting SSH Signing Key",
-                )
-                .await
-                .map(|_| ()),
-            SshKeyUsage::Auth | SshKeyUsage::AuthAndSigning => self
-                .cli
-                .run(&["ssh-key", "delete", &id, "--yes"], "Deleting SSH Key")
-                .await
-                .map(|_| ()),
-        }
+        let (endpoint, desc) = match key.usage {
+            SshKeyUsage::Signing => (
+                format!("user/ssh_signing_keys/{}", key.id),
+                "Deleting SSH Signing Key",
+            ),
+            SshKeyUsage::Auth | SshKeyUsage::AuthAndSigning => {
+                (format!("user/keys/{}", key.id), "Deleting SSH Key")
+            }
+        };
+        self.cli
+            .raw_api(&endpoint, "DELETE", None, desc)
+            .await
+            .map(|_| ())
     }
 
     async fn delete_gpg_key(&self, key: &GpgKey) -> Result<()> {
         self.cli
-            .run(&["gpg-key", "delete", &key.id, "--yes"], "Deleting GPG Key")
+            .raw_api(
+                &format!("user/gpg_keys/{}", key.id),
+                "DELETE",
+                None,
+                "Deleting GPG Key",
+            )
             .await
             .map(|_| ())
     }

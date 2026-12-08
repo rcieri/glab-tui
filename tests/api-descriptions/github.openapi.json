@@ -972,6 +972,7 @@
           "created_at",
           "emails",
           "expires_at",
+          "id",
           "key_id",
           "raw_key",
           "revoked"
@@ -6135,6 +6136,30 @@
         ]
       }
     },
+    "/user/gpg_keys/{gpg_key_id}": {
+      "delete": {
+        "operationId": "UsersDeleteGpgKeyForAuthenticatedUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gpg_key_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_gpg_key"
+        ]
+      }
+    },
     "/user/keys": {
       "get": {
         "operationId": "UsersListPublicSshKeysForAuthenticatedUser",
@@ -6171,6 +6196,30 @@
         },
         "x-read-at": [
           "GhBackend::list_ssh_keys, parse_github_ssh_keys"
+        ]
+      }
+    },
+    "/user/keys/{key_id}": {
+      "delete": {
+        "operationId": "UsersDeletePublicSshKeyForAuthenticatedUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_ssh_key"
         ]
       }
     },

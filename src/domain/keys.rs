@@ -150,7 +150,7 @@ pub struct GpgEmail {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpgKey {
-    /// What `gpg-key delete` takes: GitHub's key id, GitLab's numeric id.
+    /// The server's numeric id, which the delete endpoint takes.
     pub id: String,
     pub key_id: Option<String>,
     pub fingerprint: Option<String>,
@@ -340,7 +340,7 @@ struct GitlabSshKey {
     created_at: Option<String>,
 }
 
-/// `glab ssh-key list -F json`.
+/// GitLab's `user/keys` reply.
 pub fn parse_gitlab_ssh_keys(raw: &str) -> serde_json::Result<Vec<SshKey>> {
     let listed: Vec<GitlabSshKey> = serde_json::from_str(raw)?;
     Ok(listed
@@ -384,6 +384,7 @@ fn ssh_key(
 
 #[derive(Debug, Deserialize)]
 struct GithubGpgKey {
+    id: u64,
     key_id: String,
     #[serde(default)]
     emails: Vec<GithubGpgEmail>,
@@ -410,7 +411,7 @@ pub fn parse_github_gpg_keys(raw: &str, now: DateTime<Utc>) -> serde_json::Resul
         .map(|key| {
             let expires_at = timestamp(key.expires_at.as_deref());
             GpgKey {
-                id: key.key_id.clone(),
+                id: key.id.to_string(),
                 key_id: Some(key.key_id.to_ascii_uppercase()),
                 fingerprint: None,
                 emails: key
@@ -439,7 +440,7 @@ pub struct GitlabGpgEntry {
     pub created_at: Option<String>,
 }
 
-/// `glab gpg-key list -F json`.
+/// GitLab's `user/gpg_keys` reply.
 pub fn parse_gitlab_gpg_entries(raw: &str) -> serde_json::Result<Vec<GitlabGpgEntry>> {
     serde_json::from_str(raw)
 }
@@ -1066,6 +1067,7 @@ mod tests {
     #[test]
     fn github_gpg_keys_list_verified_emails_and_a_key_id() {
         let json = serde_json::json!([{
+            "id": 301,
             "key_id": "3aa5c34371567bd2",
             "emails": [{"email": "rc@example.com", "verified": true}, {"email": "x@y.z", "verified": false}],
             "created_at": "2024-03-01T00:00:00Z",
@@ -1077,7 +1079,7 @@ mod tests {
 
         let keys = parse_github_gpg_keys(&json, now()).unwrap();
 
-        assert_eq!(keys[0].id, "3aa5c34371567bd2");
+        assert_eq!(keys[0].id, "301");
         assert_eq!(keys[0].key_id.as_deref(), Some("3AA5C34371567BD2"));
         assert_eq!(keys[0].emails[0].is_verified, Some(true));
         assert_eq!(keys[0].emails[1].is_verified, Some(false));
@@ -1173,12 +1175,12 @@ mod tests {
             emails: vec![],
         }];
         let present = parse_github_gpg_keys(
-            r#"[{"key_id": "3aa5c34371567bd2", "emails": [], "revoked": false}]"#,
+            r#"[{"id": 1, "key_id": "3aa5c34371567bd2", "emails": [], "revoked": false}]"#,
             now(),
         )
         .unwrap();
         let absent = parse_github_gpg_keys(
-            r#"[{"key_id": "FFFFFFFFFFFFFFFF", "emails": [], "revoked": false}]"#,
+            r#"[{"id": 2, "key_id": "FFFFFFFFFFFFFFFF", "emails": [], "revoked": false}]"#,
             now(),
         )
         .unwrap();
@@ -1216,7 +1218,7 @@ mod tests {
         let ssh = KeyTarget::Ssh(Box::new(server_ssh("work-laptop", ED25519_LINE)));
         let unreadable = KeyTarget::Ssh(Box::new(server_ssh("odd", "not a key")));
         let listed = parse_github_gpg_keys(
-            r#"[{"key_id": "3AA5C34371567BD2", "emails": [], "revoked": false}]"#,
+            r#"[{"id": 1, "key_id": "3AA5C34371567BD2", "emails": [], "revoked": false}]"#,
             now(),
         )
         .unwrap()

@@ -3290,12 +3290,10 @@ impl KeyOps for GlabBackend {
     }
 
     async fn list_ssh_keys(&self) -> Result<Vec<SshKey>> {
+        let endpoint = format!("user/keys?per_page={GITLAB_MAX_PER_PAGE}");
         let raw = self
             .cli
-            .run(
-                &["ssh-key", "list", "--output", "json", "--per-page", "100"],
-                "Fetching SSH Keys",
-            )
+            .raw_api(&endpoint, "GET", None, "Fetching SSH Keys")
             .await?;
         Ok(parse_gitlab_ssh_keys(&raw)?)
     }
@@ -3304,12 +3302,10 @@ impl KeyOps for GlabBackend {
     /// reads the key id, fingerprint, emails and dates out of it. Without
     /// `gpg` the rows keep the server's id.
     async fn list_gpg_keys(&self) -> Result<Vec<GpgKey>> {
+        let endpoint = format!("user/gpg_keys?per_page={GITLAB_MAX_PER_PAGE}");
         let raw = self
             .cli
-            .run(
-                &["gpg-key", "list", "--output", "json"],
-                "Fetching GPG Keys",
-            )
+            .raw_api(&endpoint, "GET", None, "Fetching GPG Keys")
             .await?;
         let mut keys = Vec::new();
         for entry in parse_gitlab_gpg_entries(&raw)? {
@@ -3321,6 +3317,8 @@ impl KeyOps for GlabBackend {
 
     async fn add_ssh_key(&self, key_file: &Path, title: &str) -> Result<()> {
         let path = key_file.to_string_lossy();
+        // `glab ssh-key add` reads the key from its file: through `raw_api` it
+        // would be the request body, which the Terminal log records.
         self.cli
             .run(
                 &["ssh-key", "add", &path, "--title", title],
@@ -3332,6 +3330,8 @@ impl KeyOps for GlabBackend {
 
     async fn add_gpg_key(&self, key_file: &Path) -> Result<()> {
         let path = key_file.to_string_lossy();
+        // `glab gpg-key add` reads the key from its file: through `raw_api` it
+        // would be the request body, which the Terminal log records.
         self.cli
             .run(&["gpg-key", "add", &path], "Adding GPG Key")
             .await
@@ -3340,8 +3340,10 @@ impl KeyOps for GlabBackend {
 
     async fn delete_ssh_key(&self, key: &SshKey) -> Result<()> {
         self.cli
-            .run(
-                &["ssh-key", "delete", &key.id.to_string()],
+            .raw_api(
+                &format!("user/keys/{}", key.id),
+                "DELETE",
+                None,
                 "Deleting SSH Key",
             )
             .await
@@ -3350,7 +3352,12 @@ impl KeyOps for GlabBackend {
 
     async fn delete_gpg_key(&self, key: &GpgKey) -> Result<()> {
         self.cli
-            .run(&["gpg-key", "delete", &key.id], "Deleting GPG Key")
+            .raw_api(
+                &format!("user/gpg_keys/{}", key.id),
+                "DELETE",
+                None,
+                "Deleting GPG Key",
+            )
             .await
             .map(|_| ())
     }

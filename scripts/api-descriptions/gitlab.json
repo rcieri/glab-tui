@@ -548,6 +548,49 @@
         "username": {},
         "web_url": {}
       }
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/user/gpg_keys",
+      "code": [
+        "GlabBackend::list_gpg_keys, parse_gitlab_gpg_entries"
+      ],
+      "read": {
+        "id": {},
+        "key": {},
+        "created_at": {}
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/api/v4/user/gpg_keys/{key_id}",
+      "code": [
+        "GlabBackend::delete_gpg_key"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/user/keys",
+      "code": [
+        "GlabBackend::list_ssh_keys, parse_gitlab_ssh_keys"
+      ],
+      "read": {
+        "id": {},
+        "title": {},
+        "key": {},
+        "usage_type": {},
+        "expires_at": {},
+        "created_at": {}
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/api/v4/user/keys/{key_id}",
+      "code": [
+        "GlabBackend::delete_ssh_key"
+      ],
+      "read": {}
     }
   ],
   "graphql": {

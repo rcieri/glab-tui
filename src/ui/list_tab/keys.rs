@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn gpg_email_column_text_lists_every_address() {
         let keys = parse_github_gpg_keys(
-            r#"[{"key_id": "AB", "revoked": false, "emails": [
+            r#"[{"id": 1, "key_id": "AB", "revoked": false, "emails": [
                 {"email": "a@x.io", "verified": true}, {"email": "b@x.io", "verified": false}]}]"#,
             Utc::now(),
         )

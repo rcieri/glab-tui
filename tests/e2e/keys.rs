@@ -215,7 +215,7 @@ fn deletes_after_a_confirmation_showing_the_fingerprint(is_github: bool, delete_
     session.press_keys(b"\x1b");
     session.settle(500);
     assert!(
-        !session.get_cli_calls().contains("ssh-key delete"),
+        !session.get_cli_calls().contains("DELETE"),
         "cancelling deleted the key:\n{}",
         session.get_cli_calls()
     );
@@ -234,15 +234,18 @@ fn deletes_after_a_confirmation_showing_the_fingerprint(is_github: bool, delete_
 
 #[test]
 fn github_deletes_after_a_confirmation_showing_the_fingerprint() {
-    deletes_after_a_confirmation_showing_the_fingerprint(true, "gh ssh-key delete 102 --yes\n");
+    deletes_after_a_confirmation_showing_the_fingerprint(true, "gh api -X DELETE user/keys/102\n");
 }
 
 #[test]
 fn gitlab_deletes_after_a_confirmation_showing_the_fingerprint() {
-    deletes_after_a_confirmation_showing_the_fingerprint(false, "glab ssh-key delete 12\n");
+    deletes_after_a_confirmation_showing_the_fingerprint(
+        false,
+        "glab api -X DELETE user/keys/12\n",
+    );
 }
 
-/// `gh ssh-key delete` only reaches authentication keys.
+/// GitHub keeps signing keys apart from authentication keys.
 #[test]
 fn github_deletes_a_signing_key_through_its_own_endpoint() {
     let mut session = keys_session(true);
@@ -318,8 +321,8 @@ fn github_deletes_a_gpg_key_after_a_confirmation_showing_its_key_id() {
     session.press_keys(b"h\r");
 
     session
-        .wait_for_cli_call("gh gpg-key delete 3AA5C34371567BD2 --yes\n", 10_000)
-        .expect("confirming deletes the key by its id");
+        .wait_for_cli_call("gh api -X DELETE user/gpg_keys/301\n", 10_000)
+        .expect("confirming deletes the key by its server id");
 }
 
 #[test]
@@ -335,6 +338,6 @@ fn gitlab_deletes_a_gpg_key_after_a_confirmation_showing_its_fingerprint() {
     session.press_keys(b"h\r");
 
     session
-        .wait_for_cli_call("glab gpg-key delete 7\n", 10_000)
+        .wait_for_cli_call("glab api -X DELETE user/gpg_keys/7\n", 10_000)
         .expect("confirming deletes the key by its server id");
 }

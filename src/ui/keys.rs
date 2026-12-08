@@ -326,7 +326,7 @@ mod tests {
             {"id": 1, "title": "\u{1b}[31mlaptop\u{1b}[0m", "key": KEY, "usage_type": "auth"}
         ])
         .to_string();
-        let gpg = r#"[{"key_id": "3AA5C34371567BD2", "revoked": false,
+        let gpg = r#"[{"id": 301, "key_id": "3AA5C34371567BD2", "revoked": false,
             "emails": [{"email": "rc@example.com", "verified": true}], "created_at": "2024-03-01T00:00:00Z"}]"#;
         app.apply_account_keys(AccountKeys {
             identity: None,

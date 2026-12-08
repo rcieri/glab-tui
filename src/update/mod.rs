@@ -59,10 +59,11 @@ fn may_move_highlight(event: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Tab, TextInput, TextInputAction};
+    use crate::app::{TextInput, TextInputAction};
     use crate::effect::{EditPurpose, ForegroundJob};
     use crate::event::CommandOutcome;
     use crate::keybinding::KeyPress;
+    use crate::tab::Tab;
     use crate::tab_fetches::minutes;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 

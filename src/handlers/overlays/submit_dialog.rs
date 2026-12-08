@@ -195,14 +195,14 @@ fn run_submit_action(
                 match res {
                     Ok(_) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Milestones,
+                            crate::tab::Tab::Milestones,
                             Ok(CommandOutcome::Mutated),
                         ));
                         let _ = tx.send(Event::MilestoneDeleted);
                     }
                     Err(e) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Milestones,
+                            crate::tab::Tab::Milestones,
                             Err(e.to_string()),
                         ));
                     }
@@ -231,7 +231,7 @@ fn run_submit_action(
                     }
                     Err(e) => {
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Milestones,
+                            crate::tab::Tab::Milestones,
                             Err(e.to_string()),
                         ));
                     }
@@ -260,7 +260,7 @@ fn run_submit_action(
                     }
                     Err(e) => {
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Milestones,
+                            crate::tab::Tab::Milestones,
                             Err(e.to_string()),
                         ));
                     }
@@ -277,14 +277,14 @@ fn run_submit_action(
                 match res {
                     Ok(_) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Releases,
+                            crate::tab::Tab::Releases,
                             Ok(CommandOutcome::Mutated),
                         ));
                         let _ = tx.send(Event::ReleaseDeleted);
                     }
                     Err(e) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Releases,
+                            crate::tab::Tab::Releases,
                             Err(e.to_string()),
                         ));
                     }
@@ -302,17 +302,17 @@ fn run_submit_action(
                 match res {
                     Ok(_) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Branches,
+                            crate::tab::Tab::Branches,
                             Ok(CommandOutcome::Mutated),
                         ));
                     }
                     Err(e) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Branches,
+                            crate::tab::Tab::Branches,
                             Ok(CommandOutcome::Mutated),
                         ));
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Branches,
+                            crate::tab::Tab::Branches,
                             Err(format!("Failed to delete branch: {e}")),
                         ));
                     }
@@ -339,12 +339,12 @@ fn run_submit_action(
                     }
                 }
                 let _ = tx.send(Event::CommandCompleted(
-                    crate::app::Tab::Branches,
+                    crate::tab::Tab::Branches,
                     Ok(CommandOutcome::Mutated),
                 ));
                 if !errors.is_empty() {
                     let _ = tx.send(Event::CommandCompleted(
-                        crate::app::Tab::Branches,
+                        crate::tab::Tab::Branches,
                         Err(format!("Failed to delete branches: {}", errors.join("; "))),
                     ));
                 }
@@ -363,7 +363,7 @@ fn run_submit_action(
             fx.spawn(async move {
                 let result = client.close_issue(&project_path, iid).await;
                 let _ = tx2.send(Event::CommandCompleted(
-                    crate::app::Tab::Issues,
+                    crate::tab::Tab::Issues,
                     CommandOutcome::mutation(result),
                 ));
             });
@@ -375,14 +375,14 @@ fn run_submit_action(
                 match res {
                     Ok(_) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Issues,
+                            crate::tab::Tab::Issues,
                             Ok(CommandOutcome::Mutated),
                         ));
                         let _ = tx.send(Event::IssueDeleted);
                     }
                     Err(e) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Issues,
+                            crate::tab::Tab::Issues,
                             Err(format!("Failed to delete issue: {e}")),
                         ));
                     }
@@ -401,7 +401,7 @@ fn run_submit_action(
             fx.spawn(async move {
                 let result = client.reopen_issue(&project_path, iid).await;
                 let _ = tx2.send(Event::CommandCompleted(
-                    crate::app::Tab::Issues,
+                    crate::tab::Tab::Issues,
                     CommandOutcome::mutation(result),
                 ));
             });
@@ -422,7 +422,7 @@ fn run_submit_action(
             fx.spawn(async move {
                 let result = client.close_mr(&project_path, iid).await;
                 let _ = tx2.send(Event::CommandCompleted(
-                    crate::app::Tab::MergeRequests,
+                    crate::tab::Tab::MergeRequests,
                     CommandOutcome::mutation(result),
                 ));
             });
@@ -434,14 +434,14 @@ fn run_submit_action(
                 match res {
                     Ok(_) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::MergeRequests,
+                            crate::tab::Tab::MergeRequests,
                             Ok(CommandOutcome::Mutated),
                         ));
                         let _ = tx.send(Event::MrDeleted);
                     }
                     Err(e) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::MergeRequests,
+                            crate::tab::Tab::MergeRequests,
                             Err(format!("Failed to delete merge request: {e}")),
                         ));
                     }
@@ -462,7 +462,7 @@ fn run_submit_action(
             fx.spawn(async move {
                 let result = client.reopen_mr(&project_path, iid).await;
                 let _ = tx2.send(Event::CommandCompleted(
-                    crate::app::Tab::MergeRequests,
+                    crate::tab::Tab::MergeRequests,
                     CommandOutcome::mutation(result),
                 ));
             });
@@ -494,7 +494,7 @@ fn run_submit_action(
                 let options = merge.options(mr_sha.as_deref(), squashes_every_merge);
                 let result = client.merge_mr(&project_path, iid, &options).await;
                 let _ = tx2.send(Event::CommandCompleted(
-                    crate::app::Tab::MergeRequests,
+                    crate::tab::Tab::MergeRequests,
                     result
                         .map_err(|e| {
                             // Strip the verbose glab prefix so the toast stays readable.
@@ -530,7 +530,7 @@ fn run_submit_action(
                     .merge_pr_stack(&project_path, pr_number, method)
                     .await;
                 let _ = tx.send(Event::CommandCompleted(
-                    crate::app::Tab::MergeRequests,
+                    crate::tab::Tab::MergeRequests,
                     CommandOutcome::mutation(result),
                 ));
             });
@@ -600,7 +600,7 @@ fn run_submit_action(
                     }
                 }
                 let _ = tx2.send(Event::CommandCompleted(
-                    crate::app::Tab::MergeRequests,
+                    crate::tab::Tab::MergeRequests,
                     if failures.is_empty() {
                         Ok(CommandOutcome::Mutated)
                     } else {
@@ -636,7 +636,7 @@ fn run_submit_action(
             fx.spawn(async move {
                 let result = client.revoke_mr(&project_path, iid).await;
                 let _ = tx2.send(Event::CommandCompleted(
-                    crate::app::Tab::MergeRequests,
+                    crate::tab::Tab::MergeRequests,
                     CommandOutcome::mutation(result),
                 ));
             });
@@ -649,7 +649,7 @@ fn run_submit_action(
             fx.spawn(async move {
                 let result = client.rebase_mr(&project_path, iid).await;
                 let _ = tx2.send(Event::CommandCompleted(
-                    crate::app::Tab::MergeRequests,
+                    crate::tab::Tab::MergeRequests,
                     CommandOutcome::mutation(result),
                 ));
             });
@@ -715,7 +715,7 @@ fn run_submit_action(
                 )
                 .await;
                 let _ = tx.send(Event::CommandCompleted(
-                    crate::app::Tab::Environments,
+                    crate::tab::Tab::Environments,
                     result
                         .map_err(|e| {
                             format!("Failed to stop environment {}: {e}", environment.name)
@@ -743,13 +743,13 @@ fn run_submit_action(
                 .await;
                 if let Err(e) = result {
                     let _ = tx.send(Event::CommandCompleted(
-                        crate::app::Tab::Environments,
+                        crate::tab::Tab::Environments,
                         Err(format!("Failed to roll back {environment}: {e}")),
                     ));
                     return;
                 }
                 let _ = tx.send(Event::CommandCompleted(
-                    crate::app::Tab::Environments,
+                    crate::tab::Tab::Environments,
                     Ok(CommandOutcome::Mutated),
                 ));
                 match crate::domain::deployments::list_deployments(
@@ -767,7 +767,7 @@ fn run_submit_action(
                     }
                     Err(e) => {
                         let _ = tx.send(Event::CommandCompleted(
-                            crate::app::Tab::Environments,
+                            crate::tab::Tab::Environments,
                             Err(format!("Failed to fetch deployments: {e}")),
                         ));
                     }

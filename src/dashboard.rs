@@ -52,7 +52,7 @@
 //! * **E2E coverage:** `tests/e2e/dashboard.rs` (driven by `events.json` /
 //!   `gh_events.json` with `cat_relative` `HOURS_AGO_<n>` placeholders).
 
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::backend::BackendKind;
 use crate::domain::contributions::{Contribution, ContributionHistory, TargetKind};
 use crate::domain::dashboard::{
@@ -64,6 +64,7 @@ use crate::domain::mr::MergeRequest;
 use crate::domain::pipelines::Pipeline;
 use crate::domain::releases::Release;
 use crate::domain::state_query::StateQuery;
+use crate::tab::Tab;
 use crate::tab_fetches::Trigger;
 use crate::utils::format::parse_rfc3339;
 use chrono::{DateTime, Utc};

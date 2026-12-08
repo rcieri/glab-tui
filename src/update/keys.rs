@@ -111,7 +111,7 @@ pub(super) fn handle_key(
         handlers::search::handle_trace_search_key(app, key_event);
         return;
     }
-    if app.active_tab == crate::app::Tab::Jobs
+    if app.active_tab == crate::tab::Tab::Jobs
         && app.job_trace.is_some()
         && app
             .config
@@ -123,7 +123,7 @@ pub(super) fn handle_key(
         return;
     }
 
-    if app.active_tab == crate::app::Tab::Jobs
+    if app.active_tab == crate::tab::Tab::Jobs
         && app.job_trace.is_some()
         && app
             .config

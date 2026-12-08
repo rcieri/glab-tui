@@ -1214,7 +1214,7 @@ pub fn apply_field_text_change(
                     }
                     Err(e) => {
                         let _ = tx_spawn.send(Event::CommandCompleted(
-                            crate::app::Tab::Milestones,
+                            crate::tab::Tab::Milestones,
                             Err(e.to_string()),
                         ));
                     }

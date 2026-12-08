@@ -208,10 +208,10 @@ pub fn handle_key(
                                 None => {
                                     if !app.focus_issue(None, id) && !app.focus_mr(None, id) {
                                         match app.active_tab {
-                                            crate::app::Tab::Issues => {
+                                            crate::tab::Tab::Issues => {
                                                 jump_to_unloaded_issue(app, id, tx, fx)
                                             }
-                                            crate::app::Tab::MergeRequests => {
+                                            crate::tab::Tab::MergeRequests => {
                                                 jump_to_unloaded_mr(app, id, tx, fx)
                                             }
                                             _ => app.show_error(format!(
@@ -1102,11 +1102,11 @@ mod tests {
         let config = crate::config::isolate_config();
         let repo = cached_repository(config.path());
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Branches;
+        app.active_tab = crate::tab::Tab::Branches;
 
         open_switch_repo(&mut app, &repo.to_string_lossy());
 
-        assert!(!app.tab_fetches.is_loading(crate::app::Tab::Branches));
+        assert!(!app.tab_fetches.is_loading(crate::tab::Tab::Branches));
         crate::utils::cache::flush_cache_writes();
     }
 
@@ -1158,7 +1158,7 @@ mod tests {
         cache
     }
 
-    fn assert_restored_from_cache(app: &App, tabs: &[crate::app::Tab]) {
+    fn assert_restored_from_cache(app: &App, tabs: &[crate::tab::Tab]) {
         for tab in tabs {
             assert!(app.tab_fetches.is_loaded(*tab), "{tab:?} is loaded");
             assert_eq!(
@@ -1180,7 +1180,7 @@ mod tests {
         assert_eq!(app.scope.as_str(), "group/project");
         assert_restored_from_cache(
             &app,
-            &[crate::app::Tab::Branches, crate::app::Tab::Environments],
+            &[crate::tab::Tab::Branches, crate::tab::Tab::Environments],
         );
         crate::utils::cache::flush_cache_writes();
     }
@@ -1196,7 +1196,7 @@ mod tests {
         assert_eq!(app.scope, crate::scope::Scope::Group("grp".to_string()));
         assert_restored_from_cache(
             &app,
-            &[crate::app::Tab::Branches, crate::app::Tab::Environments],
+            &[crate::tab::Tab::Branches, crate::tab::Tab::Environments],
         );
         crate::utils::cache::flush_cache_writes();
     }

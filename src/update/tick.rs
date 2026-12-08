@@ -1,7 +1,8 @@
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;
 use crate::fetch;
+use crate::tab::Tab;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 

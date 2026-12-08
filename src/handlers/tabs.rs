@@ -1,9 +1,10 @@
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event, ScopedSender};
 use crate::git_helpers::{get_default_branch, slugify};
 use crate::keybinding::KeyPress;
 use crate::keymap::{Action, KeyContext};
+use crate::tab::Tab;
 use ratatui::widgets::ListState;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -160,7 +161,7 @@ pub(crate) fn flip_pipeline_statuses(
 /// Closes the open log after a Jobs navigation key, so it never stays under
 /// another job.
 fn close_log_left_behind(app: &mut App) {
-    if app.active_tab == crate::app::Tab::Jobs {
+    if app.active_tab == crate::tab::Tab::Jobs {
         app.close_job_trace();
     }
 }
@@ -354,7 +355,7 @@ fn spawn_fetch_deployments(
             }
             Err(e) => {
                 let _ = tx.send(Event::CommandCompleted(
-                    crate::app::Tab::Environments,
+                    crate::tab::Tab::Environments,
                     Err(format!("Failed to fetch deployments: {e}")),
                 ));
             }
@@ -418,7 +419,7 @@ fn handle_environments_key(
                 })
                 .await;
             let _ = tx.send(Event::CommandCompleted(
-                crate::app::Tab::Environments,
+                crate::tab::Tab::Environments,
                 CommandOutcome::read_only(result),
             ));
         });
@@ -699,7 +700,7 @@ fn apply_page_scroll(app: &mut App, key_event: &KeyPress) -> bool {
         let trace_rows = app
             .job_trace
             .as_ref()
-            .filter(|_| app.active_tab == crate::app::Tab::Jobs)
+            .filter(|_| app.active_tab == crate::tab::Tab::Jobs)
             .map(|view| view.viewport_height())
             .filter(|&rows| rows > 0);
         let full_page = trace_rows
@@ -772,7 +773,7 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
     if let Some(list) = app.list_navigation_mut(app.active_tab) {
         list.move_by(down, rows);
         close_log_left_behind(app);
-    } else if app.active_tab == crate::app::Tab::Terminal {
+    } else if app.active_tab == crate::tab::Tab::Terminal {
         // The terminal log counts its scroll up from the newest line.
         app.terminal_scroll = if down {
             app.terminal_scroll.saturating_sub(rows)
@@ -784,10 +785,10 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
     if app.select_mode {
         app.update_visual_selection();
     }
-    if app.active_tab == crate::app::Tab::Issues {
+    if app.active_tab == crate::tab::Tab::Issues {
         maybe_fetch_related_mrs(app, tx);
     }
-    if app.active_tab == crate::app::Tab::MergeRequests {
+    if app.active_tab == crate::tab::Tab::MergeRequests {
         maybe_fetch_mr_related_issues(app, tx);
     }
     true
@@ -812,7 +813,7 @@ pub fn handle_active_tab_key(
     }
     let mut handled = true;
     match app.active_tab {
-        crate::app::Tab::Issues => match key_event.code {
+        crate::tab::Tab::Issues => match key_event.code {
             _ if app
                 .config
                 .keybindings
@@ -1052,7 +1053,7 @@ pub fn handle_active_tab_key(
                             })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Issues,
+                            crate::tab::Tab::Issues,
                             CommandOutcome::read_only(result),
                         ));
                     });
@@ -1152,7 +1153,7 @@ pub fn handle_active_tab_key(
             }
             _ => handled = false,
         },
-        crate::app::Tab::MergeRequests => {
+        crate::tab::Tab::MergeRequests => {
             if app
                 .config
                 .keybindings
@@ -1321,7 +1322,7 @@ pub fn handle_active_tab_key(
                             fx.spawn(async move {
                                 let result = client.approve_mr(&project_path, mr_iid).await;
                                 let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::MergeRequests,
+                                    crate::tab::Tab::MergeRequests,
                                     CommandOutcome::mutation(result),
                                 ));
                             });
@@ -1398,14 +1399,14 @@ pub fn handle_active_tab_key(
                                 .find(|p| p.ref_branch() == mr.source_branch)
                                 .map(|p| p.id())
                         });
-                        app.set_active_tab_keeping_preview(crate::app::Tab::Pipelines);
+                        app.set_active_tab_keeping_preview(crate::tab::Tab::Pipelines);
                         app.pending_pipeline_select = pipe_id;
                         if let Some(client) = app.gitlab_client.clone() {
                             crate::fetch::spawn_tab_refresh(
                                 fx,
                                 &client,
                                 app,
-                                crate::app::Tab::Pipelines,
+                                crate::tab::Tab::Pipelines,
                                 tx,
                             );
                         }
@@ -1441,7 +1442,7 @@ pub fn handle_active_tab_key(
                                 })
                                 .await;
                             let _ = tx2.send(Event::CommandCompleted(
-                                crate::app::Tab::MergeRequests,
+                                crate::tab::Tab::MergeRequests,
                                 CommandOutcome::read_only(result),
                             ));
                         });
@@ -1474,7 +1475,7 @@ pub fn handle_active_tab_key(
                                     .toggle_mr_draft(&project_path, mr_iid, !is_draft)
                                     .await;
                                 let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::MergeRequests,
+                                    crate::tab::Tab::MergeRequests,
                                     CommandOutcome::mutation(result),
                                 ));
                             });
@@ -1571,7 +1572,7 @@ pub fn handle_active_tab_key(
                 handled = false;
             }
         }
-        crate::app::Tab::Pipelines => {
+        crate::tab::Tab::Pipelines => {
             if app
                 .config
                 .keybindings
@@ -1691,7 +1692,7 @@ pub fn handle_active_tab_key(
                             .run_pipeline(&project_path, &branch, false, &[], &[], "")
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Pipelines,
+                            crate::tab::Tab::Pipelines,
                             CommandOutcome::mutation(result),
                         ));
                     });
@@ -1757,7 +1758,7 @@ pub fn handle_active_tab_key(
                                 })
                                 .await;
                             let _ = tx2.send(Event::CommandCompleted(
-                                crate::app::Tab::Pipelines,
+                                crate::tab::Tab::Pipelines,
                                 CommandOutcome::read_only(result),
                             ));
                         });
@@ -1785,7 +1786,7 @@ pub fn handle_active_tab_key(
                                 })
                                 .await;
                             let _ = tx2.send(Event::CommandCompleted(
-                                crate::app::Tab::Pipelines,
+                                crate::tab::Tab::Pipelines,
                                 CommandOutcome::read_only(result),
                             ));
                         });
@@ -1823,7 +1824,7 @@ pub fn handle_active_tab_key(
                 handled = false;
             }
         }
-        crate::app::Tab::Jobs => {
+        crate::tab::Tab::Jobs => {
             if app
                 .config
                 .keybindings
@@ -2025,7 +2026,7 @@ pub fn handle_active_tab_key(
                                     .download_artifact(&project_path, &ref_name, &job_name)
                                     .await;
                                 let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::Jobs,
+                                    crate::tab::Tab::Jobs,
                                     CommandOutcome::read_only(result),
                                 ));
                             });
@@ -2049,7 +2050,7 @@ pub fn handle_active_tab_key(
                                         })
                                         .await;
                                     let _ = tx2.send(Event::CommandCompleted(
-                                        crate::app::Tab::Jobs,
+                                        crate::tab::Tab::Jobs,
                                         CommandOutcome::read_only(result),
                                     ));
                                 });
@@ -2146,7 +2147,7 @@ pub fn handle_active_tab_key(
                 handled = false;
             }
         }
-        crate::app::Tab::Runners => {
+        crate::tab::Tab::Runners => {
             if app
                 .config
                 .keybindings
@@ -2170,7 +2171,7 @@ pub fn handle_active_tab_key(
                             fx.spawn(async move {
                                 let result = client.pause_runner(&scope, runner_id).await;
                                 let _ = tx.send(Event::CommandCompleted(
-                                    crate::app::Tab::Runners,
+                                    crate::tab::Tab::Runners,
                                     CommandOutcome::mutation(result),
                                 ));
                             });
@@ -2190,7 +2191,7 @@ pub fn handle_active_tab_key(
                             fx.spawn(async move {
                                 let result = client.resume_runner(&scope, runner_id).await;
                                 let _ = tx.send(Event::CommandCompleted(
-                                    crate::app::Tab::Runners,
+                                    crate::tab::Tab::Runners,
                                     CommandOutcome::mutation(result),
                                 ));
                             });
@@ -2232,7 +2233,7 @@ pub fn handle_active_tab_key(
                                 })
                                 .await;
                             let _ = tx2.send(Event::CommandCompleted(
-                                crate::app::Tab::Runners,
+                                crate::tab::Tab::Runners,
                                 CommandOutcome::read_only(result),
                             ));
                         });
@@ -2261,7 +2262,7 @@ pub fn handle_active_tab_key(
                 handled = false;
             }
         }
-        crate::app::Tab::Releases => match key_event.code {
+        crate::tab::Tab::Releases => match key_event.code {
             _ if app
                 .config
                 .keybindings
@@ -2332,7 +2333,7 @@ pub fn handle_active_tab_key(
                             })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Releases,
+                            crate::tab::Tab::Releases,
                             CommandOutcome::read_only(result),
                         ));
                     });
@@ -2340,7 +2341,7 @@ pub fn handle_active_tab_key(
             }
             _ => handled = false,
         },
-        crate::app::Tab::Todos => match key_event.code {
+        crate::tab::Tab::Todos => match key_event.code {
             _ if app
                 .config
                 .keybindings
@@ -2423,7 +2424,7 @@ pub fn handle_active_tab_key(
             }
             _ => handled = false,
         },
-        crate::app::Tab::Milestones => match key_event.code {
+        crate::tab::Tab::Milestones => match key_event.code {
             _ if app
                 .config
                 .keybindings
@@ -2529,7 +2530,7 @@ pub fn handle_active_tab_key(
                             })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Milestones,
+                            crate::tab::Tab::Milestones,
                             CommandOutcome::read_only(result),
                         ));
                     });
@@ -2537,7 +2538,7 @@ pub fn handle_active_tab_key(
             }
             _ => handled = false,
         },
-        crate::app::Tab::Branches => {
+        crate::tab::Tab::Branches => {
             if app
                 .config
                 .keybindings
@@ -2665,7 +2666,7 @@ pub fn handle_active_tab_key(
                             })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Branches,
+                            crate::tab::Tab::Branches,
                             CommandOutcome::read_only(result),
                         ));
                     });
@@ -2684,13 +2685,13 @@ pub fn handle_active_tab_key(
                 handled = false;
             }
         }
-        crate::app::Tab::Environments => {
+        crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
-        crate::app::Tab::Terminal => {
+        crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
-        crate::app::Tab::Dashboard => {
+        crate::tab::Tab::Dashboard => {
             use crate::dashboard::CardStep;
             if app
                 .config
@@ -2775,7 +2776,7 @@ pub fn handle_active_tab_key(
                         }
                         Err(e) => {
                             let _ = tx.send(Event::CommandCompleted(
-                                crate::app::Tab::Todos,
+                                crate::tab::Tab::Todos,
                                 Err(format!("Update failed: {e}")),
                             ));
                         }
@@ -2791,24 +2792,24 @@ pub fn handle_active_tab_key(
                     app.pending_job_trace_failure = None;
                 } else if app.details_zoomed {
                     app.details_zoomed = false;
-                    if app.active_tab == crate::app::Tab::Jobs {
+                    if app.active_tab == crate::tab::Tab::Jobs {
                         app.close_job_trace();
                     }
                 } else if app.detail_visible {
                     app.detail_visible = false;
-                } else if app.active_tab == crate::app::Tab::Jobs {
+                } else if app.active_tab == crate::tab::Tab::Jobs {
                     if app.job_trace.is_some() {
                         app.close_job_trace();
                     } else {
                         app.close_opened_pipeline();
-                        app.set_active_tab(crate::app::Tab::Pipelines);
+                        app.set_active_tab(crate::tab::Tab::Pipelines);
                     }
-                } else if app.active_tab == crate::app::Tab::Pipelines && app.nav_depth() > 0 {
+                } else if app.active_tab == crate::tab::Tab::Pipelines && app.nav_depth() > 0 {
                     app.ascend();
                 } else if app.dashboard.queue_table.is_some() && !app.search_query.is_empty() {
                     app.clear_search_query();
                 } else if app.close_queue_table()
-                    || (app.active_tab == crate::app::Tab::Dashboard && app.leave_dashboard_level())
+                    || (app.active_tab == crate::tab::Tab::Dashboard && app.leave_dashboard_level())
                 {
                 } else if !app.search_query.is_empty() {
                     // Last-resort Esc action: drop the active filter. The
@@ -2831,8 +2832,8 @@ pub fn handle_active_tab_key(
             }
             _ if app.config.keybindings.matches(Action::ListOpen, key_event) => {
                 match app.active_tab {
-                    crate::app::Tab::Dashboard => open_from_dashboard(app, tx, fx),
-                    crate::app::Tab::Pipelines => {
+                    crate::tab::Tab::Dashboard => open_from_dashboard(app, tx, fx),
+                    crate::tab::Tab::Pipelines => {
                         let pipe_info = app.pipelines.cursor_row().map(|p| {
                             // A group-scoped list mixes projects, so the row's
                             // own path wins over the scope it was listed under.
@@ -2858,7 +2859,7 @@ pub fn handle_active_tab_key(
                         } else {
                             // Already zoomed in! Second Enter enters edit mode
                             match app.active_tab {
-                                crate::app::Tab::Issues => {
+                                crate::tab::Tab::Issues => {
                                     if let Some(issue) = app.issues.cursor_row() {
                                         let is_github = app.is_github();
                                         let mut doc = crate::entity_editor::build_issue_document(
@@ -2891,7 +2892,7 @@ pub fn handle_active_tab_key(
                                         });
                                     }
                                 }
-                                crate::app::Tab::MergeRequests => {
+                                crate::tab::Tab::MergeRequests => {
                                     if let Some(mr) = app.mrs.cursor_row() {
                                         {
                                             let is_github = app.is_github();
@@ -2938,7 +2939,7 @@ pub fn handle_active_tab_key(
                                         }
                                     }
                                 }
-                                crate::app::Tab::Milestones => {
+                                crate::tab::Tab::Milestones => {
                                     if let Some(m) = app.milestones.cursor_row() {
                                         let is_github = app.is_github();
                                         let issues = app.milestone_issues(m.iid);
@@ -2973,7 +2974,7 @@ pub fn handle_active_tab_key(
                                         });
                                     }
                                 }
-                                crate::app::Tab::Releases => {
+                                crate::tab::Tab::Releases => {
                                     if let Some(release) = app.releases.cursor_row().cloned() {
                                         crate::entity_editor::open_release_edit_menu(app, &release);
                                     }
@@ -3016,33 +3017,33 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues
-                        | crate::app::Tab::MergeRequests
-                        | crate::app::Tab::Pipelines
-                        | crate::app::Tab::Jobs
-                        | crate::app::Tab::Todos
-                        | crate::app::Tab::Milestones
-                        | crate::app::Tab::Runners
-                        | crate::app::Tab::Releases
-                        | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        crate::tab::Tab::Issues
+                        | crate::tab::Tab::MergeRequests
+                        | crate::tab::Tab::Pipelines
+                        | crate::tab::Tab::Jobs
+                        | crate::tab::Tab::Todos
+                        | crate::tab::Tab::Milestones
+                        | crate::tab::Tab::Runners
+                        | crate::tab::Tab::Releases
+                        | crate::tab::Tab::Branches
+                        | crate::tab::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.next();
                             }
                             close_log_left_behind(app);
                         }
-                        crate::app::Tab::Dashboard => app.step_dashboard(true),
-                        crate::app::Tab::Terminal => {
+                        crate::tab::Tab::Dashboard => app.step_dashboard(true),
+                        crate::tab::Tab::Terminal => {
                             app.terminal_scroll = app.terminal_scroll.saturating_sub(1);
                         }
                     }
                     if app.select_mode {
                         app.update_visual_selection();
                     }
-                    if app.active_tab == crate::app::Tab::Issues {
+                    if app.active_tab == crate::tab::Tab::Issues {
                         maybe_fetch_related_mrs(app, tx);
                     }
-                    if app.active_tab == crate::app::Tab::MergeRequests {
+                    if app.active_tab == crate::tab::Tab::MergeRequests {
                         maybe_fetch_mr_related_issues(app, tx);
                     }
                 }
@@ -3057,33 +3058,33 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues
-                        | crate::app::Tab::MergeRequests
-                        | crate::app::Tab::Pipelines
-                        | crate::app::Tab::Jobs
-                        | crate::app::Tab::Todos
-                        | crate::app::Tab::Milestones
-                        | crate::app::Tab::Runners
-                        | crate::app::Tab::Releases
-                        | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        crate::tab::Tab::Issues
+                        | crate::tab::Tab::MergeRequests
+                        | crate::tab::Tab::Pipelines
+                        | crate::tab::Tab::Jobs
+                        | crate::tab::Tab::Todos
+                        | crate::tab::Tab::Milestones
+                        | crate::tab::Tab::Runners
+                        | crate::tab::Tab::Releases
+                        | crate::tab::Tab::Branches
+                        | crate::tab::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.previous();
                             }
                             close_log_left_behind(app);
                         }
-                        crate::app::Tab::Dashboard => app.step_dashboard(false),
-                        crate::app::Tab::Terminal => {
+                        crate::tab::Tab::Dashboard => app.step_dashboard(false),
+                        crate::tab::Tab::Terminal => {
                             app.terminal_scroll = app.terminal_scroll.saturating_add(1);
                         }
                     }
                     if app.select_mode {
                         app.update_visual_selection();
                     }
-                    if app.active_tab == crate::app::Tab::Issues {
+                    if app.active_tab == crate::tab::Tab::Issues {
                         maybe_fetch_related_mrs(app, tx);
                     }
-                    if app.active_tab == crate::app::Tab::MergeRequests {
+                    if app.active_tab == crate::tab::Tab::MergeRequests {
                         maybe_fetch_mr_related_issues(app, tx);
                     }
                 }
@@ -3098,33 +3099,33 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues
-                        | crate::app::Tab::MergeRequests
-                        | crate::app::Tab::Pipelines
-                        | crate::app::Tab::Jobs
-                        | crate::app::Tab::Todos
-                        | crate::app::Tab::Milestones
-                        | crate::app::Tab::Runners
-                        | crate::app::Tab::Releases
-                        | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        crate::tab::Tab::Issues
+                        | crate::tab::Tab::MergeRequests
+                        | crate::tab::Tab::Pipelines
+                        | crate::tab::Tab::Jobs
+                        | crate::tab::Tab::Todos
+                        | crate::tab::Tab::Milestones
+                        | crate::tab::Tab::Runners
+                        | crate::tab::Tab::Releases
+                        | crate::tab::Tab::Branches
+                        | crate::tab::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.first();
                             }
                             close_log_left_behind(app);
                         }
-                        crate::app::Tab::Dashboard => app.select_first_on_dashboard(),
-                        crate::app::Tab::Terminal => {
+                        crate::tab::Tab::Dashboard => app.select_first_on_dashboard(),
+                        crate::tab::Tab::Terminal => {
                             app.terminal_scroll = usize::MAX;
                         }
                     }
                     if app.select_mode {
                         app.update_visual_selection();
                     }
-                    if app.active_tab == crate::app::Tab::Issues {
+                    if app.active_tab == crate::tab::Tab::Issues {
                         maybe_fetch_related_mrs(app, tx);
                     }
-                    if app.active_tab == crate::app::Tab::MergeRequests {
+                    if app.active_tab == crate::tab::Tab::MergeRequests {
                         maybe_fetch_mr_related_issues(app, tx);
                     }
                 }
@@ -3142,33 +3143,33 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues
-                        | crate::app::Tab::MergeRequests
-                        | crate::app::Tab::Pipelines
-                        | crate::app::Tab::Jobs
-                        | crate::app::Tab::Todos
-                        | crate::app::Tab::Milestones
-                        | crate::app::Tab::Runners
-                        | crate::app::Tab::Releases
-                        | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        crate::tab::Tab::Issues
+                        | crate::tab::Tab::MergeRequests
+                        | crate::tab::Tab::Pipelines
+                        | crate::tab::Tab::Jobs
+                        | crate::tab::Tab::Todos
+                        | crate::tab::Tab::Milestones
+                        | crate::tab::Tab::Runners
+                        | crate::tab::Tab::Releases
+                        | crate::tab::Tab::Branches
+                        | crate::tab::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.last();
                             }
                             close_log_left_behind(app);
                         }
-                        crate::app::Tab::Dashboard => app.select_last_on_dashboard(),
-                        crate::app::Tab::Terminal => {
+                        crate::tab::Tab::Dashboard => app.select_last_on_dashboard(),
+                        crate::tab::Tab::Terminal => {
                             app.terminal_scroll = 0;
                         }
                     }
                     if app.select_mode {
                         app.update_visual_selection();
                     }
-                    if app.active_tab == crate::app::Tab::Issues {
+                    if app.active_tab == crate::tab::Tab::Issues {
                         maybe_fetch_related_mrs(app, tx);
                     }
-                    if app.active_tab == crate::app::Tab::MergeRequests {
+                    if app.active_tab == crate::tab::Tab::MergeRequests {
                         maybe_fetch_mr_related_issues(app, tx);
                     }
                 }
@@ -3288,7 +3289,7 @@ pub(crate) fn jump_to_mr_tab(
     }
     app.detail_scroll = 0;
     if let Some(client) = client {
-        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::app::Tab::MergeRequests, &tx);
+        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::tab::Tab::MergeRequests, &tx);
     } else {
         app.show_error("No backend client available to load Merge Requests.".to_string());
     }
@@ -3344,13 +3345,13 @@ fn spawn_open_pipeline(
         Some(waiting)
             if app
                 .tab_fetches
-                .is_current(crate::app::Tab::Jobs, waiting.request) =>
+                .is_current(crate::tab::Tab::Jobs, waiting.request) =>
         {
             (waiting.refetch_jobs, waiting.superseded_jobs_fetch)
         }
-        _ => (false, app.tab_fetches.is_loading(crate::app::Tab::Jobs)),
+        _ => (false, app.tab_fetches.is_loading(crate::tab::Tab::Jobs)),
     };
-    let tx = app.start_tab_fetch(crate::app::Tab::Jobs, tx.clone());
+    let tx = app.start_tab_fetch(crate::tab::Tab::Jobs, tx.clone());
     app.opening_pipeline = Some(crate::app::OpeningPipeline {
         request: tx.request(),
         pipeline_id,
@@ -3467,7 +3468,7 @@ pub fn apply_opened_pipeline(
     opening: PipelineOpening,
     result: Result<PipelineContents, String>,
 ) -> bool {
-    app.tab_fetches.stop_loading(crate::app::Tab::Jobs);
+    app.tab_fetches.stop_loading(crate::tab::Tab::Jobs);
     app.opening_pipeline = None;
     let contents = match result {
         Ok(contents) => contents,
@@ -3477,7 +3478,7 @@ pub fn apply_opened_pipeline(
         }
     };
     let is_still_listed =
-        app.active_tab == crate::app::Tab::Pipelines && app.pipelines.get(&pipeline_id).is_some();
+        app.active_tab == crate::tab::Tab::Pipelines && app.pipelines.get(&pipeline_id).is_some();
     match contents {
         PipelineContents::Downstream(level) => {
             if is_still_listed {
@@ -3492,12 +3493,12 @@ pub fn apply_opened_pipeline(
             }
             if !jobs.is_empty() || opening == PipelineOpening::Descend {
                 app.jobs.set_items(jobs);
-                app.tab_fetches.succeed(crate::app::Tab::Jobs);
+                app.tab_fetches.succeed(crate::tab::Tab::Jobs);
                 app.open_pipeline_in_jobs_tab(pipeline_id);
                 app.jobs.reset_cursor();
                 app.detail_scroll = 0;
                 app.close_job_trace();
-                app.set_active_tab_keeping_preview(crate::app::Tab::Jobs);
+                app.set_active_tab_keeping_preview(crate::tab::Tab::Jobs);
                 true
             } else {
                 app.show_error(format!("Pipeline {pipeline_id} has no jobs of its own"));
@@ -3524,7 +3525,7 @@ pub(crate) fn jump_to_issue_tab(
     }
     app.detail_scroll = 0;
     if let Some(client) = client {
-        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::app::Tab::Issues, &tx);
+        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::tab::Tab::Issues, &tx);
     } else {
         app.show_error("No backend client available to load Issues.".to_string());
     }
@@ -3807,7 +3808,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn page_down_on_a_shown_job_log_moves_by_the_log_pane_rows() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Jobs;
+        app.active_tab = crate::tab::Tab::Jobs;
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 30));
         let mut view = crate::ui::job_trace::JobTraceView::new(
@@ -3820,7 +3821,7 @@ pub(crate) mod tests {
         dispatch(&mut app, &page_down);
         assert_eq!(app.detail_scroll, 20);
 
-        app.active_tab = crate::app::Tab::Issues;
+        app.active_tab = crate::tab::Tab::Issues;
         dispatch(&mut app, &page_down);
         assert_eq!(app.detail_scroll, 48);
     }
@@ -3917,7 +3918,7 @@ pub(crate) mod tests {
                 })
                 .collect(),
         );
-        app.refresh_list_view(crate::app::Tab::Issues);
+        app.refresh_list_view(crate::tab::Tab::Issues);
         app.detail_scroll = 5;
 
         dispatch(
@@ -3937,7 +3938,7 @@ pub(crate) mod tests {
         use crate::domain::pipelines::Pipeline;
 
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         let pipe = Pipeline {
             id: 42,
             status: "running".to_string(),
@@ -3975,7 +3976,7 @@ pub(crate) mod tests {
         use crate::domain::pipelines::Pipeline;
 
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.pipelines.set_items(vec![Pipeline {
             id: 42,
             status: "running".to_string(),
@@ -4020,7 +4021,7 @@ pub(crate) mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.pipelines.set_items(vec![listed_pipeline(42)]);
         app.pipelines.select(&app.pipelines.items()[0].id());
         app.config.keybindings.set(Action::PipelinesRetry, &["z"]);
@@ -4046,7 +4047,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn group_app_with_gitlab_client(tab: crate::app::Tab) -> App {
+    fn group_app_with_gitlab_client(tab: crate::tab::Tab) -> App {
         let mut app = App::default();
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
             is_github: false,
@@ -4064,7 +4065,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn trigger_pipeline_key_spawns_nothing_on_the_group_pipelines_placeholder() {
-        let mut app = group_app_with_gitlab_client(crate::app::Tab::Pipelines);
+        let mut app = group_app_with_gitlab_client(crate::tab::Tab::Pipelines);
         let press = KeyPress::from(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
         let tx = app.tx.clone();
         let mut fx = crate::effect::Effects::default();
@@ -4077,7 +4078,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn n_on_the_group_releases_placeholder_still_opens_the_create_release_form() {
-        let mut app = group_app_with_gitlab_client(crate::app::Tab::Releases);
+        let mut app = group_app_with_gitlab_client(crate::tab::Tab::Releases);
 
         dispatch(
             &mut app,
@@ -4103,7 +4104,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Jobs;
+        app.active_tab = crate::tab::Tab::Jobs;
         app.active_pipeline_id = Some(7);
         app.jobs.set_items(vec![job(3), job(1), job(2)]);
         app.jobs.select(&3);
@@ -4143,7 +4144,7 @@ pub(crate) mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.active_tab = crate::app::Tab::Jobs;
+        app.active_tab = crate::tab::Tab::Jobs;
         app.jobs.set_items(vec![Job {
             id: 1,
             status: "success".to_string(),
@@ -4500,7 +4501,7 @@ pub(crate) mod tests {
     async fn ctrl_d_does_not_also_cancel_pipeline() {
         let mut app = App::default();
         bind_vim_page_keys(&mut app);
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.pipelines
             .set_items(vec![crate::domain::pipelines::Pipeline {
                 id: 1,
@@ -4550,7 +4551,7 @@ pub(crate) mod tests {
 
     fn app_with_branches(count: usize) -> App {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Branches;
+        app.active_tab = crate::tab::Tab::Branches;
         app.branches.set_items(
             (0..count)
                 .map(|i| crate::domain::branches::Branch {
@@ -4619,7 +4620,7 @@ pub(crate) mod tests {
         use crate::domain::milestones::Milestone;
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("acme".to_string());
-        app.active_tab = crate::app::Tab::Milestones;
+        app.active_tab = crate::tab::Tab::Milestones;
         let milestone = |id: u64, project: &str| Milestone {
             id,
             iid: 3,
@@ -4670,7 +4671,7 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Repository("acme/alpha".to_string());
         app.mrs.set_items(vec![mr_in("acme/alpha", 1, "bob")]);
-        app.refresh_list_view(crate::app::Tab::MergeRequests);
+        app.refresh_list_view(crate::tab::Tab::MergeRequests);
         let client = crate::domain::client::GitlabClient {
             is_github: false,
             backend: crate::backend::create_backend(false),
@@ -4693,17 +4694,17 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn following_an_mr_pipeline_from_an_open_preview_keeps_the_preview_open() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::MergeRequests;
+        app.active_tab = crate::tab::Tab::MergeRequests;
         app.detail_visible = true;
         app.mrs.set_items(vec![mr_in("acme/app", 3, "alice")]);
-        app.refresh_list_view(crate::app::Tab::MergeRequests);
+        app.refresh_list_view(crate::tab::Tab::MergeRequests);
 
         dispatch(
             &mut app,
             &KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::Pipelines);
+        assert_eq!(app.active_tab, crate::tab::Tab::Pipelines);
         assert!(app.detail_visible);
     }
 
@@ -4715,7 +4716,7 @@ pub(crate) mod tests {
     async fn group_milestone_create_uses_project_of_highlighted_filtered_row() {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("grp".to_string());
-        app.active_tab = crate::app::Tab::Milestones;
+        app.active_tab = crate::tab::Tab::Milestones;
         app.milestones.set_items(
             serde_json::from_value(serde_json::json!([
                 { "iid": 1, "title": "Alpha", "description": null, "start_date": null,
@@ -4726,8 +4727,8 @@ pub(crate) mod tests {
             .expect("milestone fixtures"),
         );
         app.column_filters
-            .insert(crate::app::Tab::Milestones, column_filter("Title", "Beta"));
-        app.refresh_list_view(crate::app::Tab::Milestones);
+            .insert(crate::tab::Tab::Milestones, column_filter("Title", "Beta"));
+        app.refresh_list_view(crate::tab::Tab::Milestones);
 
         dispatch(
             &mut app,
@@ -4741,7 +4742,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn select_stage_selects_visible_jobs_in_the_highlighted_stage() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Jobs;
+        app.active_tab = crate::tab::Tab::Jobs;
         app.jobs.set_items(
             serde_json::from_value(serde_json::json!([
                 { "id": 1, "status": "success", "stage": "build", "name": "compile" },
@@ -4751,7 +4752,7 @@ pub(crate) mod tests {
             .expect("job fixtures"),
         );
         app.column_filters
-            .insert(crate::app::Tab::Jobs, column_filter("Name", "e2e"));
+            .insert(crate::tab::Tab::Jobs, column_filter("Name", "e2e"));
         app.jobs.select(&3);
         app.sync_list_views();
 
@@ -4773,7 +4774,7 @@ pub(crate) mod tests {
             mr_in("me/repo", 3, "bob"),
         ]);
         app.column_filters.insert(
-            crate::app::Tab::MergeRequests,
+            crate::tab::Tab::MergeRequests,
             column_filter("Author", "bob"),
         );
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -4786,7 +4787,7 @@ pub(crate) mod tests {
             &mut crate::effect::Effects::default(),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::MergeRequests);
+        assert_eq!(app.active_tab, crate::tab::Tab::MergeRequests);
         assert_eq!(app.selected_mr_ref(), Some(("me/repo".to_string(), 3)));
     }
 
@@ -4812,8 +4813,8 @@ pub(crate) mod tests {
     fn jobs_reply_after_leaving_pipelines_is_cached_without_switching_tabs() {
         let mut app = App::default();
         app.pipelines.set_items(vec![listed_pipeline(7)]);
-        app.active_tab = crate::app::Tab::Issues;
-        app.tab_fetches.start(crate::app::Tab::Jobs);
+        app.active_tab = crate::tab::Tab::Issues;
+        app.tab_fetches.start(crate::tab::Tab::Jobs);
 
         apply_opened_pipeline(
             &mut app,
@@ -4822,12 +4823,12 @@ pub(crate) mod tests {
             Ok(PipelineContents::Jobs(vec![job(70)])),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::Issues);
+        assert_eq!(app.active_tab, crate::tab::Tab::Issues);
         assert_eq!(app.active_pipeline_id, None);
         assert!(app.jobs.items().is_empty());
         let cached: Vec<u64> = app.pipeline_jobs[&7].iter().map(|j| j.id()).collect();
         assert_eq!(cached, vec![70]);
-        assert!(!app.tab_fetches.is_loading(crate::app::Tab::Jobs));
+        assert!(!app.tab_fetches.is_loading(crate::tab::Tab::Jobs));
     }
 
     /// Opening a pipeline is a Jobs request, so the jobs it puts on the Jobs
@@ -4836,13 +4837,13 @@ pub(crate) mod tests {
     fn opened_jobs_end_a_failure_of_the_jobs_tab() {
         let mut app = App::default();
         app.pipelines.set_items(vec![listed_pipeline(7)]);
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.tab_fetches.fail(
-            crate::app::Tab::Jobs,
+            crate::tab::Tab::Jobs,
             crate::tab_fetches::Kept::Rows,
             std::time::Instant::now(),
         );
-        app.tab_fetches.start(crate::app::Tab::Jobs);
+        app.tab_fetches.start(crate::tab::Tab::Jobs);
 
         apply_opened_pipeline(
             &mut app,
@@ -4851,9 +4852,9 @@ pub(crate) mod tests {
             Ok(PipelineContents::Jobs(vec![job(70)])),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::Jobs);
-        assert!(app.tab_fetches.is_refreshed(crate::app::Tab::Jobs));
-        assert_eq!(app.tab_fetches.stale(crate::app::Tab::Jobs), None);
+        assert_eq!(app.active_tab, crate::tab::Tab::Jobs);
+        assert!(app.tab_fetches.is_refreshed(crate::tab::Tab::Jobs));
+        assert_eq!(app.tab_fetches.stale(crate::tab::Tab::Jobs), None);
     }
 
     /// A group-scope pipeline with no project of its own must not record the
@@ -4862,7 +4863,7 @@ pub(crate) mod tests {
     fn opening_a_pipeline_without_a_project_records_none_in_group_scope() {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("acme".to_string());
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.pipelines.set_items(vec![listed_pipeline(7)]);
 
         apply_opened_pipeline(
@@ -4881,7 +4882,7 @@ pub(crate) mod tests {
     #[test]
     fn opening_a_pipeline_from_an_open_inspector_keeps_the_preview_open_on_jobs() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.detail_visible = true;
         app.pipelines.set_items(vec![listed_pipeline(7)]);
 
@@ -4892,7 +4893,7 @@ pub(crate) mod tests {
             Ok(PipelineContents::Jobs(vec![job(70)])),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::Jobs);
+        assert_eq!(app.active_tab, crate::tab::Tab::Jobs);
         assert!(app.detail_visible);
     }
 
@@ -4902,7 +4903,7 @@ pub(crate) mod tests {
     #[test]
     fn downstream_reply_for_a_pipeline_no_longer_listed_does_not_descend() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.pipelines.set_items(vec![listed_pipeline(7)]);
         let level = || crate::domain::pipelines::ChildLevel {
             children: vec![listed_pipeline(8)],
@@ -5051,7 +5052,7 @@ pub(crate) mod tests {
     /// is empty.
     fn app_with_focused_deployments(deployments: serde_json::Value) -> App {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Environments;
+        app.active_tab = crate::tab::Tab::Environments;
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 22));
         app.environments.set_items(
@@ -5248,7 +5249,7 @@ pub(crate) mod tests {
                     project_path: "acme/a".to_string(),
                     related_mrs: None,
                 }]);
-                app.refresh_list_view(crate::app::Tab::Issues);
+                app.refresh_list_view(crate::tab::Tab::Issues);
                 app
             }
             Action::MrsRevokeMr
@@ -5258,7 +5259,7 @@ pub(crate) mod tests {
                 let mut app = App::default();
                 app.active_tab = Tab::MergeRequests;
                 app.mrs.set_items(vec![mr_in("acme/a", 1, "user")]);
-                app.refresh_list_view(crate::app::Tab::MergeRequests);
+                app.refresh_list_view(crate::tab::Tab::MergeRequests);
                 app
             }
             Action::PipelinesCancel => {
@@ -5305,7 +5306,7 @@ pub(crate) mod tests {
                         project_path: "acme/a".to_string(),
                         ..Default::default()
                     }]);
-                app.refresh_list_view(crate::app::Tab::Milestones);
+                app.refresh_list_view(crate::tab::Tab::Milestones);
                 app
             }
             Action::BranchesDeleteBranch => app_with_branches(1),

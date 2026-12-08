@@ -2441,12 +2441,12 @@ page_size = 250
                 .tabs
                 .as_ref()
                 .unwrap()
-                .contains(&crate::app::Tab::Runners)
+                .contains(&crate::tab::Tab::Runners)
         );
 
         config.layout.tabs = Some(vec![
-            crate::app::Tab::MergeRequests,
-            crate::app::Tab::Issues,
+            crate::tab::Tab::MergeRequests,
+            crate::tab::Tab::Issues,
         ]);
         config.layout.preview = PreviewPlacement::Bottom;
         config.save_layout(SaveMenu::Global).unwrap();
@@ -2472,7 +2472,7 @@ page_size = 250
         assert_eq!(config.theme_preset.as_deref(), Some("nord"));
         assert_eq!(
             config.layout.tabs,
-            Some(vec![crate::app::Tab::MergeRequests])
+            Some(vec![crate::tab::Tab::MergeRequests])
         );
         assert_eq!(config.layout.preview, PreviewPlacement::Auto);
         assert_eq!(config.layout.nav_width, 30);

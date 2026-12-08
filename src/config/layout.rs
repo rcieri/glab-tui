@@ -1,8 +1,8 @@
 //! The `[layout]` config section: which tabs show and in what order, where
 //! the navigation, preview and terminal panes go, and how big they are.
 
-use crate::app::Tab;
 use crate::custom_commands::ConfigProblem;
+use crate::tab::Tab;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Where the preview pane sits next to the list. On a tab that cannot zoom
@@ -334,7 +334,7 @@ pub(super) fn drop_invalid_values(file: &mut toml::Value) -> Vec<ConfigProblem> 
 
 mod tab_names {
     use super::parse_tab_name;
-    use crate::app::Tab;
+    use crate::tab::Tab;
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer>(

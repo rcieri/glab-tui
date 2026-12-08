@@ -2140,10 +2140,17 @@ pub fn handle_key(
                             return;
                         }
                         let res = match field {
-                            Some(crate::app::SelectorField::IssueType) => client
-                                .list_issue_types(&issue_project)
-                                .await
-                                .map(|types| types.iter().map(|t| t.name().to_string()).collect()),
+                            Some(crate::app::SelectorField::IssueType) => {
+                                client.list_issue_types(&issue_project).await.map(|types| {
+                                    types
+                                        .iter()
+                                        .map(|t| t.name().to_string())
+                                        .chain(std::iter::once(
+                                            crate::entity_editor::NO_VALUE.to_string(),
+                                        ))
+                                        .collect()
+                                })
+                            }
                             Some(crate::app::SelectorField::Labels) => client
                                 .fetch_labels(&scope)
                                 .await

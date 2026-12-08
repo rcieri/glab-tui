@@ -4,11 +4,19 @@
 //! `ListTab` owns the rows, the filtered and sorted view over them, and a
 //! cursor holding the selected row's natural key. The view is rebuilt only
 //! when the rows or the view inputs (search query, visible columns, column
-//! filters, sort) change, so renderers and handlers read it instead of
-//! re-running the pipeline.
+//! filters, sort, scope, the key of a `RowFilter` passed to
+//! `refresh_filtered`, the ages a search, filter or sort reads) change, so
+//! renderers and handlers read it instead of re-running the pipeline.
+//!
+//! `ColumnDef::Extra` hands a cell the tab state it reads beyond its row.
+//!
+//! The Dashboard queue preview draws the Issues or MRs view while that tab
+//! is hidden: `TableContext::show_cursor` draws it without its cursor, and
+//! `RowFilter::keeping_cursor` leaves the cursor's key alone.
 
 pub mod branches;
 pub mod environments;
+pub mod issues;
 pub mod jobs;
 pub mod releases;
 pub mod runners;
@@ -16,7 +24,7 @@ pub mod todos;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Rect};
@@ -47,7 +55,7 @@ pub enum SortKey {
 }
 
 /// What a column cell needs from the frame being drawn.
-pub struct CellContext<'a> {
+pub struct CellContext<'a, X = ()> {
     pub kind: BackendKind,
     pub theme: &'a Theme,
     pub icons: &'a Icons,
@@ -55,6 +63,8 @@ pub struct CellContext<'a> {
     pub is_highlighted: bool,
     /// The style of the whole row: the highlight style on the cursor row.
     pub row_style: Style,
+    /// The tab's own state the cells read, `ColumnDef::Extra`.
+    pub extra: &'a X,
 }
 
 /// `value` as the pill `badge_style_for` gives `label`, or plain text for
@@ -89,6 +99,18 @@ pub(super) fn badge_cell(
     )
 }
 
+/// A column width that is `base` in a table at least 120 cells wide and
+/// narrower below 120 and 90 cells.
+pub(crate) fn col_w(table_width: u16, base: u16) -> Constraint {
+    if table_width >= 120 {
+        Constraint::Length(base)
+    } else if table_width >= 90 {
+        Constraint::Length(base.min(14))
+    } else {
+        Constraint::Length(base.min(10))
+    }
+}
+
 /// Values a column filter offers and matches for a cell showing `text`; an
 /// empty cell offers none.
 fn cell_filter_values(text: Cow<'_, str>) -> Vec<String> {
@@ -103,6 +125,10 @@ fn cell_filter_values(text: Cow<'_, str>) -> Vec<String> {
 /// and sort key, defined once.
 pub trait ColumnDef: Copy + Eq + 'static {
     type Row: Row;
+
+    /// App state beyond the row that the tab's cells read, such as label
+    /// colours; `()` for a tab whose cells read only the row.
+    type Extra<'a>;
 
     /// Every column the tab can show, in display order.
     const ALL: &'static [Self];
@@ -124,7 +150,21 @@ pub trait ColumnDef: Copy + Eq + 'static {
         self.only_on().is_none_or(|only| only == kind)
     }
 
-    fn width(self) -> Constraint;
+    /// Whether the column shows data only a group or organization listing
+    /// carries. In repository scope it is left out of the table, the column
+    /// picker, the search and the column filters.
+    fn only_in_group(self) -> bool {
+        false
+    }
+
+    /// Whether rows listed from `kind`'s host, in group scope when
+    /// `is_group`, have this column.
+    fn is_available(self, kind: BackendKind, is_group: bool) -> bool {
+        self.is_available_on(kind) && (is_group || !self.only_in_group())
+    }
+
+    /// The column's width in a table `table_width` cells wide.
+    fn width(self, table_width: u16) -> Constraint;
 
     fn header_alignment(self) -> Alignment {
         Alignment::Left
@@ -139,7 +179,7 @@ pub trait ColumnDef: Copy + Eq + 'static {
         self.text(row, kind)
     }
 
-    fn cell(self, row: &Self::Row, ctx: &CellContext) -> Cell<'static>;
+    fn cell(self, row: &Self::Row, ctx: &CellContext<'_, Self::Extra<'_>>) -> Cell<'static>;
 
     fn sort_key(self, row: &Self::Row, kind: BackendKind) -> SortKey {
         SortKey::Text(self.text(row, kind).into_owned())
@@ -172,12 +212,25 @@ pub trait ColumnDef: Copy + Eq + 'static {
     fn from_label(label: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|c| c.label() == label)
     }
+
+    /// The column `kind`'s host has under `name`, or under the other
+    /// host's name for the same column (`MRs` / `PRs`), so a filter or sort
+    /// saved on one host holds on the other.
+    fn named_on(name: &str, kind: BackendKind) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .filter(|col| col.is_available_on(kind))
+            .find(|col| crate::column_order::same_column(col.label(), name))
+    }
 }
 
 /// The inputs a view is computed from, borrowed from the app state.
 #[derive(Clone, Copy)]
 pub struct ViewInputs<'a> {
     pub kind: BackendKind,
+    /// Whether the rows come from a group or organization listing.
+    pub is_group: bool,
     pub query: &'a str,
     /// `None` shows every column.
     pub enabled_columns: Option<&'a HashSet<String>>,
@@ -188,10 +241,45 @@ pub struct ViewInputs<'a> {
     pub sort: Option<(&'a str, bool)>,
 }
 
+/// Rows a view keeps beyond what the search and the column filters pass,
+/// such as the issues of a Dashboard queue.
+pub struct RowFilter<'a, R> {
+    key: u64,
+    keeps: &'a dyn Fn(&R) -> bool,
+    keeps_cursor: bool,
+}
+
+impl<'a, R> RowFilter<'a, R> {
+    /// `key` holds every input besides the row that `keeps` reads. The view
+    /// is filtered again when the rows or the key change, and only then, so
+    /// a key that leaves out an input `keeps` reads leaves rows in the view
+    /// that no longer pass.
+    pub fn new(key: &impl Hash, keeps: &'a dyn Fn(&R) -> bool) -> Self {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        Self {
+            key: hasher.finish(),
+            keeps,
+            keeps_cursor: false,
+        }
+    }
+
+    /// For a view drawn without its cursor (`TableContext::show_cursor`
+    /// false): a cursor on a row the filter drops keeps that row's key, so
+    /// the view without the filter lands on the same row again.
+    pub fn keeping_cursor(self) -> Self {
+        Self {
+            keeps_cursor: true,
+            ..self
+        }
+    }
+}
+
 /// An owned copy of the `ViewInputs` the current view was built from.
 #[derive(Debug)]
 struct ViewSpec {
     kind: BackendKind,
+    is_group: bool,
     query: String,
     enabled_columns: Option<HashSet<String>>,
     column_order: Option<Vec<String>>,
@@ -199,23 +287,29 @@ struct ViewSpec {
     sort: Option<(String, bool)>,
     /// What `age_texts` returned when the view was built.
     ages: Vec<String>,
+    /// The `RowFilter` key, hashed.
+    row_filter: Option<u64>,
 }
 
 impl ViewSpec {
-    fn from_inputs(inputs: ViewInputs, ages: Vec<String>) -> Self {
+    fn from_inputs(inputs: ViewInputs, ages: Vec<String>, row_filter: Option<u64>) -> Self {
         Self {
             kind: inputs.kind,
+            is_group: inputs.is_group,
             query: inputs.query.to_string(),
             enabled_columns: inputs.enabled_columns.cloned(),
             column_order: inputs.column_order.map(<[String]>::to_vec),
             column_filters: inputs.column_filters.cloned().unwrap_or_default(),
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
             ages,
+            row_filter,
         }
     }
 
-    fn matches(&self, inputs: ViewInputs) -> bool {
-        self.kind == inputs.kind
+    fn matches(&self, inputs: ViewInputs, row_filter: Option<u64>) -> bool {
+        self.row_filter == row_filter
+            && self.kind == inputs.kind
+            && self.is_group == inputs.is_group
             && self.query == inputs.query
             && self.enabled_columns.as_ref() == inputs.enabled_columns
             && self.column_order.as_deref() == inputs.column_order
@@ -227,11 +321,11 @@ impl ViewSpec {
     }
 
     fn is_column_visible<C: ColumnDef>(&self, col: C) -> bool {
-        col.is_available_on(self.kind)
-            && self
-                .enabled_columns
-                .as_ref()
-                .is_none_or(|set| set.contains(col.label()))
+        col.is_available(self.kind, self.is_group)
+            && self.enabled_columns.as_ref().is_none_or(|set| {
+                set.iter()
+                    .any(|name| crate::column_order::same_column(name, col.label()))
+            })
     }
 }
 
@@ -283,6 +377,32 @@ impl<C: ColumnDef> ListTab<C> {
         true
     }
 
+    /// Apply `update` to the first row `pick` accepts; false when none does.
+    pub fn update_first(
+        &mut self,
+        mut pick: impl FnMut(&C::Row) -> bool,
+        update: impl FnOnce(&mut C::Row),
+    ) -> bool {
+        let Some(row) = self.items.iter_mut().find(|row| pick(row)) else {
+            return false;
+        };
+        update(row);
+        self.spec = None;
+        true
+    }
+
+    /// Apply `update` to every row at once, for a change that reads several
+    /// rows, such as linking them to another list's.
+    pub fn update_all(&mut self, update: impl FnOnce(&mut [C::Row])) {
+        update(&mut self.items);
+        self.spec = None;
+    }
+
+    pub fn push(&mut self, row: C::Row) {
+        self.items.push(row);
+        self.spec = None;
+    }
+
     pub fn retain(&mut self, keep: impl FnMut(&C::Row) -> bool) {
         self.items.retain(keep);
         self.view.clear();
@@ -307,21 +427,36 @@ impl<C: ColumnDef> ListTab<C> {
     /// Rebuild the view if the rows, `inputs` or an age the view reads
     /// changed since the last build.
     pub fn refresh(&mut self, inputs: ViewInputs) {
+        self.refresh_filtered(inputs, None);
+    }
+
+    /// `refresh`, keeping only the rows `row_filter` keeps.
+    pub fn refresh_filtered(
+        &mut self,
+        inputs: ViewInputs,
+        row_filter: Option<RowFilter<'_, C::Row>>,
+    ) {
+        let key = row_filter.as_ref().map(|filter| filter.key);
+        let keeps_cursor = row_filter
+            .as_ref()
+            .is_some_and(|filter| filter.keeps_cursor);
         let ages = age_texts::<C>(&self.items, inputs);
         if self
             .spec
             .as_ref()
-            .is_some_and(|spec| spec.matches(inputs) && spec.ages == ages)
+            .is_some_and(|spec| spec.matches(inputs, key) && spec.ages == ages)
         {
             return;
         }
-        let spec = ViewSpec::from_inputs(inputs, ages);
-        self.view = build_view::<C>(&self.items, &spec);
+        let spec = ViewSpec::from_inputs(inputs, ages, key);
+        self.view = build_view::<C>(&self.items, &spec, row_filter);
         self.spec = Some(spec);
-        self.settle_cursor();
+        self.settle_cursor(keeps_cursor);
     }
 
-    fn settle_cursor(&mut self) {
+    /// `keeps_cursor` leaves a cursor whose row the view lacks on that row's
+    /// key and only clamps its position.
+    fn settle_cursor(&mut self, keeps_cursor: bool) {
         let found = self.cursor.as_ref().and_then(|key| {
             self.view
                 .iter()
@@ -329,6 +464,13 @@ impl<C: ColumnDef> ListTab<C> {
         });
         match found {
             Some(pos) => self.cursor_pos = Some(pos),
+            None if keeps_cursor => {
+                self.cursor_pos = self
+                    .view
+                    .len()
+                    .checked_sub(1)
+                    .map(|last| self.cursor_pos.unwrap_or(0).min(last));
+            }
             None if self.view.is_empty() => {
                 self.cursor = None;
                 self.cursor_pos = None;
@@ -392,7 +534,7 @@ impl<C: ColumnDef> ListTab<C> {
     /// Distinct column-filter values over every row, not just the view, so
     /// a value that the current filter hides can still be picked.
     pub fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String> {
-        let Some(col) = C::from_label(column).filter(|col| col.is_available_on(kind)) else {
+        let Some(col) = C::named_on(column, kind) else {
             return Vec::new();
         };
         let values: BTreeSet<String> = self
@@ -403,11 +545,17 @@ impl<C: ColumnDef> ListTab<C> {
         values.into_iter().collect()
     }
 
-    pub fn render(&mut self, f: &mut Frame, area: Rect, table: TableContext<'_, C::Row>) {
+    pub fn render(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        table: TableContext<'_, C::Row, C::Extra<'_>>,
+    ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
+        let cursor_pos = self.cursor_pos.filter(|_| table.show_cursor);
         let rows = self.view.iter().enumerate().map(|(pos, &idx)| {
-            let is_highlighted = self.cursor_pos == Some(pos);
+            let is_highlighted = cursor_pos == Some(pos);
             let row_style = if is_highlighted {
                 table.highlight_style
             } else {
@@ -420,6 +568,7 @@ impl<C: ColumnDef> ListTab<C> {
                 query: table.query,
                 is_highlighted,
                 row_style,
+                extra: &table.extra,
             };
             let row = &self.items[idx];
             let mut cells: Vec<Cell> = columns.iter().map(|col| col.cell(row, &ctx)).collect();
@@ -449,7 +598,7 @@ impl<C: ColumnDef> ListTab<C> {
                 Cell::from(Line::from(label).alignment(col.header_alignment()))
             })
             .collect();
-        let mut widths: Vec<Constraint> = columns.iter().map(|col| col.width()).collect();
+        let mut widths: Vec<Constraint> = columns.iter().map(|col| col.width(area.width)).collect();
         if show_checked_column {
             header_cells.insert(0, Cell::from(""));
             widths.insert(0, Constraint::Length(1));
@@ -465,13 +614,17 @@ impl<C: ColumnDef> ListTab<C> {
             .block(table.block)
             .row_highlight_style(Style::default())
             .highlight_symbol(format!(" {} ", table.icons.highlight_arrow));
-        self.table_state.select(self.cursor_pos);
-        f.render_stateful_widget(widget, area, &mut self.table_state);
+        if table.show_cursor {
+            self.table_state.select(self.cursor_pos);
+            f.render_stateful_widget(widget, area, &mut self.table_state);
+        } else {
+            f.render_stateful_widget(widget, area, &mut TableState::default());
+        }
     }
 }
 
 /// Everything a list-tab table needs from the frame being drawn.
-pub struct TableContext<'a, R = ()> {
+pub struct TableContext<'a, R = (), X = ()> {
     pub kind: BackendKind,
     pub block: Block<'a>,
     pub header_style: Style,
@@ -480,6 +633,12 @@ pub struct TableContext<'a, R = ()> {
     pub icons: &'a Icons,
     pub query: &'a str,
     pub is_checked: Option<&'a dyn Fn(&R) -> bool>,
+    /// Whether the cursor row is highlighted. Without it the table is drawn
+    /// from its first row, and the cursor and the scroll position the
+    /// cursor-drawn table keeps are left alone.
+    pub show_cursor: bool,
+    /// What the cells read beyond the row, `ColumnDef::Extra`.
+    pub extra: X,
 }
 
 /// The text of every `shows_age` column of every row, when a search, a
@@ -496,7 +655,7 @@ fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> 
     let columns: Vec<C> = C::ALL
         .iter()
         .copied()
-        .filter(|col| col.shows_age() && col.is_available_on(inputs.kind))
+        .filter(|col| col.shows_age() && col.is_available(inputs.kind, inputs.is_group))
         .collect();
     if columns.is_empty() {
         return Vec::new();
@@ -511,7 +670,11 @@ fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> 
         .collect()
 }
 
-fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
+fn build_view<C: ColumnDef>(
+    items: &[C::Row],
+    spec: &ViewSpec,
+    row_filter: Option<RowFilter<'_, C::Row>>,
+) -> Vec<usize> {
     let query = spec.query.trim();
     let searchable: Vec<C> = C::ALL
         .iter()
@@ -522,13 +685,14 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
         .column_filters
         .iter()
         .filter(|(_, selected)| !selected.is_empty())
-        .filter_map(|(label, selected)| C::from_label(label).map(|col| (col, selected)))
-        .filter(|(col, _)| col.is_available_on(spec.kind))
+        .filter_map(|(label, selected)| C::named_on(label, spec.kind).map(|col| (col, selected)))
+        .filter(|(col, _)| col.is_available(spec.kind, spec.is_group))
         .collect();
     let matcher = &*crate::app::FUZZY_MATCHER;
     let mut scored: Vec<(usize, Option<i64>)> = items
         .iter()
         .enumerate()
+        .filter(|(_, row)| row_filter.as_ref().is_none_or(|filter| (filter.keeps)(row)))
         .filter_map(|(idx, row)| {
             if query.is_empty() {
                 Some((idx, None))
@@ -557,10 +721,11 @@ fn build_view<C: ColumnDef>(items: &[C::Row], spec: &ViewSpec) -> Vec<usize> {
         scored.sort_by_key(|a| std::cmp::Reverse(a.1));
     }
     let mut view: Vec<usize> = scored.into_iter().map(|(idx, _)| idx).collect();
-    let sort = spec
-        .sort
-        .as_ref()
-        .and_then(|(label, asc)| C::from_label(label).map(|col| (col, *asc)));
+    let sort = spec.sort.as_ref().and_then(|(label, asc)| {
+        C::named_on(label, spec.kind)
+            .or_else(|| C::from_label(label))
+            .map(|col| (col, *asc))
+    });
     if let Some((col, ascending)) = sort {
         let mut keyed: Vec<(SortKey, usize)> = view
             .into_iter()
@@ -662,20 +827,22 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
     }
 }
 
-/// Labels of the columns `kind` has, in display order, for `Tab::columns`.
-pub fn column_labels<C: ColumnDef>(kind: BackendKind) -> Vec<&'static str> {
+/// Labels of the columns `kind` has, in group scope when `is_group`, in
+/// display order, for `Tab::columns`.
+pub fn column_labels<C: ColumnDef>(kind: BackendKind, is_group: bool) -> Vec<&'static str> {
     C::ALL
         .iter()
-        .filter(|col| col.is_available_on(kind))
+        .filter(|col| col.is_available(kind, is_group))
         .map(|col| col.label())
         .collect()
 }
 
-/// Labels of the columns `kind` shows before the user configures any.
-pub fn default_column_labels<C: ColumnDef>(kind: BackendKind) -> Vec<&'static str> {
+/// Labels of the columns `kind` shows, in group scope when `is_group`,
+/// before the user configures any.
+pub fn default_column_labels<C: ColumnDef>(kind: BackendKind, is_group: bool) -> Vec<&'static str> {
     C::ALL
         .iter()
-        .filter(|col| col.is_default() && col.is_available_on(kind))
+        .filter(|col| col.is_default() && col.is_available(kind, is_group))
         .map(|col| col.label())
         .collect()
 }
@@ -702,6 +869,7 @@ mod tests {
         let inputs = ViewInputs {
             kind: BackendKind::GitLab,
             query: "main",
+            is_group: false,
             enabled_columns: None,
             column_order: None,
             column_filters: None,
@@ -731,6 +899,7 @@ mod tests {
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
             query: "",
+            is_group: false,
             enabled_columns: None,
             column_order: None,
             column_filters: None,
@@ -763,6 +932,7 @@ mod tests {
     ) -> ViewInputs<'a> {
         ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query,
             enabled_columns: None,
             column_order: None,
@@ -904,6 +1074,7 @@ mod tests {
 
     impl ColumnDef for CountingColumn {
         type Row = Numbered;
+        type Extra<'a> = ();
 
         const ALL: &'static [Self] = &[Self];
 
@@ -915,7 +1086,7 @@ mod tests {
             true
         }
 
-        fn width(self) -> Constraint {
+        fn width(self, _table_width: u16) -> Constraint {
             Constraint::Fill(1)
         }
 
@@ -957,6 +1128,7 @@ mod tests {
 
     impl ColumnDef for HostColumn {
         type Row = Numbered;
+        type Extra<'a> = ();
 
         const ALL: &'static [Self] = &[Self::Both, Self::GitLabOnly, Self::GitHubOnly];
 
@@ -980,7 +1152,7 @@ mod tests {
             }
         }
 
-        fn width(self) -> Constraint {
+        fn width(self, _table_width: u16) -> Constraint {
             Constraint::Fill(1)
         }
 
@@ -998,6 +1170,230 @@ mod tests {
         }
     }
 
+    /// The table `list` draws into a `width` x 4 screen, one string per line.
+    fn drawn<C: ColumnDef>(list: &mut ListTab<C>, width: u16, extra: C::Extra<'_>) -> Vec<String> {
+        drawn_with_cursor(list, width, extra, true)
+    }
+
+    fn drawn_with_cursor<C: ColumnDef>(
+        list: &mut ListTab<C>,
+        width: u16,
+        extra: C::Extra<'_>,
+        show_cursor: bool,
+    ) -> Vec<String> {
+        let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 4)).expect("terminal");
+        terminal
+            .draw(|f| {
+                list.render(
+                    f,
+                    f.area(),
+                    TableContext {
+                        kind: BackendKind::GitLab,
+                        block: Block::default(),
+                        header_style: Style::default(),
+                        highlight_style: Style::default(),
+                        theme: &ctx.theme,
+                        icons: ctx.icons,
+                        query: "",
+                        is_checked: None,
+                        show_cursor,
+                        extra,
+                    },
+                );
+            })
+            .expect("draw");
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct UnitColumn;
+
+    impl ColumnDef for UnitColumn {
+        type Row = Numbered;
+        type Extra<'a> = &'a str;
+
+        const ALL: &'static [Self] = &[Self];
+
+        fn label(self) -> &'static str {
+            "Size"
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            Cow::Owned(row.0.to_string())
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext<'_, &str>) -> Cell<'static> {
+            Cell::from(format!("{} {}", row.0, ctx.extra))
+        }
+    }
+
+    #[test]
+    fn a_cell_reads_the_state_the_table_hands_it() {
+        let mut list: ListTab<UnitColumn> = ListTab::default();
+        list.set_items(vec![Numbered(7)]);
+        list.refresh(inputs("", None, None));
+
+        let lines = drawn(&mut list, 20, "MiB");
+
+        assert!(lines[1].contains("7 MiB"), "{lines:?}");
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum TieredColumn {
+        Name,
+        Rest,
+    }
+
+    impl ColumnDef for TieredColumn {
+        type Row = Numbered;
+        type Extra<'a> = ();
+
+        const ALL: &'static [Self] = &[Self::Name, Self::Rest];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::Name => "Name",
+                Self::Rest => "Rest",
+            }
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn width(self, table_width: u16) -> Constraint {
+            match self {
+                Self::Name if table_width >= 30 => Constraint::Length(12),
+                Self::Name => Constraint::Length(6),
+                Self::Rest => Constraint::Fill(1),
+            }
+        }
+
+        fn text(self, _row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            match self {
+                Self::Name => Cow::Borrowed("abcdefghij"),
+                Self::Rest => Cow::Borrowed("-"),
+            }
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
+            Cell::from(self.text(row, ctx.kind).into_owned())
+        }
+    }
+
+    #[test]
+    fn a_column_narrows_with_the_table() {
+        let mut list: ListTab<TieredColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1)]);
+        list.refresh(inputs("", None, None));
+
+        assert!(drawn(&mut list, 40, ())[1].contains("abcdefghij"));
+        let narrow = drawn(&mut list, 24, ());
+        assert!(
+            narrow[1].contains("abcdef") && !narrow[1].contains("abcdefg"),
+            "{narrow:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_drawn_without_its_cursor_keeps_the_cursor_and_the_scroll() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items((1..=9).map(Numbered).collect());
+        list.refresh(inputs("", None, None));
+        list.last();
+        let arrow = crate::ui::render_ctx::RenderCtx::for_tests()
+            .icons
+            .highlight_arrow
+            .clone();
+        let with_cursor = drawn(&mut list, 12, ());
+        assert!(
+            with_cursor[3].contains(&format!("{arrow} 9")),
+            "{with_cursor:?}"
+        );
+
+        let without = drawn_with_cursor(&mut list, 12, (), false);
+        assert!(without[1].contains('1'), "{without:?}");
+        assert!(!without.concat().contains(arrow.as_str()), "{without:?}");
+
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(9));
+        assert_eq!(drawn(&mut list, 12, ()), with_cursor);
+    }
+
+    #[test]
+    fn a_row_filter_is_applied_again_only_when_its_key_changes() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items((1..=6).map(Numbered).collect());
+        let shown = |list: &ListTab<CountingColumn>| -> Vec<u64> {
+            list.view_rows().map(|row| row.0).collect()
+        };
+        let at_most = |limit: u64| move |row: &Numbered| row.0 <= limit;
+
+        list.refresh_filtered(
+            inputs("", None, None),
+            Some(RowFilter::new(&3, &at_most(3))),
+        );
+        assert_eq!(shown(&list), [1, 2, 3]);
+
+        list.refresh_filtered(
+            inputs("", None, None),
+            Some(RowFilter::new(&3, &at_most(5))),
+        );
+        assert_eq!(shown(&list), [1, 2, 3], "an unchanged key reuses the view");
+
+        list.refresh_filtered(
+            inputs("", None, None),
+            Some(RowFilter::new(&5, &at_most(5))),
+        );
+        assert_eq!(shown(&list), [1, 2, 3, 4, 5]);
+
+        list.refresh(inputs("", None, None));
+        assert_eq!(shown(&list), [1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn a_row_filter_keeping_the_cursor_leaves_it_on_a_row_the_filter_drops() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items((1..=6).map(Numbered).collect());
+        list.select(&5);
+        list.refresh(inputs("", None, None));
+        let at_most_3 = |row: &Numbered| row.0 <= 3;
+
+        list.refresh_filtered(
+            inputs("", None, None),
+            Some(RowFilter::new(&3, &at_most_3).keeping_cursor()),
+        );
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(5));
+        assert_eq!(list.cursor_pos(), Some(2));
+
+        list.refresh(inputs("", None, None));
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(5));
+        assert_eq!(list.cursor_pos(), Some(4));
+
+        list.refresh_filtered(inputs("", None, None), Some(RowFilter::new(&3, &at_most_3)));
+        assert_eq!(
+            list.cursor_row().map(|row| row.0),
+            Some(3),
+            "without keeping_cursor the cursor moves into the view"
+        );
+    }
+
     #[test]
     fn a_column_of_one_host_is_left_out_on_the_other() {
         let mut list: ListTab<HostColumn> = ListTab::default();
@@ -1013,11 +1409,11 @@ mod tests {
             [HostColumn::Both, HostColumn::GitHubOnly]
         );
         assert_eq!(
-            column_labels::<HostColumn>(BackendKind::GitHub),
+            column_labels::<HostColumn>(BackendKind::GitHub, false),
             ["Both", "Hub"]
         );
         assert_eq!(
-            default_column_labels::<HostColumn>(BackendKind::GitLab),
+            default_column_labels::<HostColumn>(BackendKind::GitLab, false),
             ["Both", "Lab"]
         );
         assert!(
@@ -1047,5 +1443,155 @@ mod tests {
         list.refresh(inputs("", Some(&filters), None));
         let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
         assert_eq!(shown, [1], "the filter did not apply on GitLab");
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum ScopeColumn {
+        Number,
+        Project,
+    }
+
+    impl ColumnDef for ScopeColumn {
+        type Row = Numbered;
+        type Extra<'a> = ();
+
+        const ALL: &'static [Self] = &[Self::Project, Self::Number];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::Number => "Number",
+                Self::Project => "Project",
+            }
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn only_in_group(self) -> bool {
+            self == Self::Project
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            match self {
+                Self::Number => Cow::Owned(row.0.to_string()),
+                Self::Project => Cow::Owned(format!("project{}", row.0)),
+            }
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
+            Cell::from(self.text(row, ctx.kind).into_owned())
+        }
+    }
+
+    #[test]
+    fn a_group_scope_column_is_left_out_in_a_repository() {
+        let mut list: ListTab<ScopeColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1), Numbered(2)]);
+        let in_group = |query, filters, is_group| ViewInputs {
+            is_group,
+            ..inputs(query, filters, None)
+        };
+
+        list.refresh(in_group("", None, false));
+        assert_eq!(list.visible_columns(), [ScopeColumn::Number]);
+        assert_eq!(
+            column_labels::<ScopeColumn>(BackendKind::GitLab, false),
+            ["Number"]
+        );
+        assert_eq!(
+            default_column_labels::<ScopeColumn>(BackendKind::GitLab, true),
+            ["Project", "Number"]
+        );
+
+        list.refresh(in_group("project1", None, false));
+        assert_eq!(list.view_rows().count(), 0, "search reached Project");
+        let filters = HashMap::from([(
+            "Project".to_string(),
+            HashSet::from(["project1".to_string()]),
+        )]);
+        list.refresh(in_group("", Some(&filters), false));
+        assert_eq!(list.view_rows().count(), 2, "a Project filter applied");
+
+        list.refresh(in_group("", Some(&filters), true));
+        assert_eq!(
+            list.visible_columns(),
+            [ScopeColumn::Project, ScopeColumn::Number]
+        );
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [1], "the Project filter did not apply in a group");
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum LinkColumn {
+        Mrs,
+        Prs,
+    }
+
+    impl ColumnDef for LinkColumn {
+        type Row = Numbered;
+        type Extra<'a> = ();
+
+        const ALL: &'static [Self] = &[Self::Mrs, Self::Prs];
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::Mrs => "MRs",
+                Self::Prs => "PRs",
+            }
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn only_on(self) -> Option<BackendKind> {
+            match self {
+                Self::Mrs => Some(BackendKind::GitLab),
+                Self::Prs => Some(BackendKind::GitHub),
+            }
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            Cow::Owned(format!("#{}", row.0))
+        }
+
+        fn cell(self, row: &Numbered, ctx: &CellContext) -> Cell<'static> {
+            Cell::from(self.text(row, ctx.kind).into_owned())
+        }
+    }
+
+    #[test]
+    fn a_column_answers_to_the_other_hosts_name_for_it() {
+        let mut list: ListTab<LinkColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1), Numbered(2)]);
+        let enabled = HashSet::from(["Related MRs".to_string()]);
+        let filters = HashMap::from([("MRs".to_string(), HashSet::from(["#2".to_string()]))]);
+        let on_github = |filters, sort| ViewInputs {
+            kind: BackendKind::GitHub,
+            enabled_columns: Some(&enabled),
+            ..inputs("", filters, sort)
+        };
+
+        list.refresh(on_github(None, Some(("MRs", false))));
+        assert_eq!(list.visible_columns(), [LinkColumn::Prs]);
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [2, 1], "the MRs sort did not apply to PRs");
+        assert_eq!(
+            list.distinct_filter_values("MRs", BackendKind::GitHub),
+            ["#1", "#2"]
+        );
+
+        list.refresh(on_github(Some(&filters), None));
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [2], "the MRs filter did not apply to PRs");
     }
 }

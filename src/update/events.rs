@@ -153,15 +153,17 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::IssuesFetched(listed, issues) => {
             app.tab_fetches.succeed(app::Tab::Issues);
-            app.issues.items = issues;
-            crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
+            app.issues.set_items(issues);
+            app.issues.update_all(|issues| {
+                crate::fetch::sync_linked_references(issues, &mut app.mrs.items)
+            });
             if let Some(target_iid) = app.pending_issue_select.take() {
                 app.select_visible_issue(None, target_iid);
             }
             app.rebuild_milestone_progress_cache();
             app.update_filter_selection();
             crate::handlers::tabs::maybe_fetch_related_mrs(app, tx);
-            app.project_cache.data.issues = app.issues.items.clone();
+            app.project_cache.data.issues = app.issues.items().to_vec();
             app.project_cache.data.issues_state_query = listed;
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
@@ -169,7 +171,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.tab_fetches.succeed(app::Tab::MergeRequests);
             app.mrs.items = mrs;
             app.apply_pr_stacks();
-            crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
+            app.issues.update_all(|issues| {
+                crate::fetch::sync_linked_references(issues, &mut app.mrs.items)
+            });
             if let Some(target_iid) = app.pending_mr_select.take() {
                 app.select_visible_mr(None, target_iid);
             }
@@ -194,16 +198,16 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let project = issue.project_path.clone();
             let is_listed = app
                 .issues
-                .items
+                .items()
                 .iter()
                 .any(|i| i.iid == iid && app.is_listed_in(&i.project_path, Some(&project)));
             if !is_listed {
-                app.issues.items.push(*issue);
+                app.issues.push(*issue);
                 app.update_filter_selection();
             }
             app.focus_issue(Some(&project), iid);
             crate::handlers::tabs::maybe_fetch_related_mrs(app, tx);
-            app.project_cache.data.issues = app.issues.items.clone();
+            app.project_cache.data.issues = app.issues.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::IssueFetched(iid, Err(err)) => {
@@ -456,7 +460,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         // A deletion's `CommandCompleted` arrives first and already refetches
         // the list, so this arm only clears the rows the fetch replaces.
         Event::IssueDeleted => {
-            app.issues.items.clear();
+            app.issues.set_items(Vec::new());
             app.milestone_progress_cache.clear();
         }
         Event::MrDeleted => {
@@ -661,10 +665,16 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
                 Err(e) => crate::domain::issues::RelatedMrsState::Failed(e),
             };
-            if let Some(issue) = app.issues.items.iter_mut().find(|i| i.iid == issue_iid) {
-                issue.related_mrs = Some(new_state);
-                crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
-                app.project_cache.data.issues = app.issues.items.clone();
+            if app.issues.update_first(
+                |i| i.iid == issue_iid,
+                |issue| {
+                    issue.related_mrs = Some(new_state);
+                },
+            ) {
+                app.issues.update_all(|issues| {
+                    crate::fetch::sync_linked_references(issues, &mut app.mrs.items)
+                });
+                app.project_cache.data.issues = app.issues.items().to_vec();
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }
@@ -682,7 +692,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             };
             if let Some(mr) = app.mrs.items.iter_mut().find(|m| m.iid == mr_iid) {
                 mr.related_issues = Some(new_state);
-                crate::fetch::sync_linked_references(&mut app.issues.items, &mut app.mrs.items);
+                app.issues.update_all(|issues| {
+                    crate::fetch::sync_linked_references(issues, &mut app.mrs.items)
+                });
                 app.project_cache.data.mrs = app.mrs.items.clone();
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }

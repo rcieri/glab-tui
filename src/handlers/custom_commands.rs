@@ -402,15 +402,13 @@ fn targets(app: &App, pane: CommandPane) -> Result<Selection, String> {
             let issues: Vec<&crate::domain::issues::Issue> = if app.selected_issues.is_empty() {
                 let issue = app
                     .issues
-                    .state
-                    .selected()
-                    .and_then(|index| app.filtered_issues().get(index).copied())
+                    .cursor_row()
                     .ok_or_else(|| "no issue is selected".to_string())?;
                 vec![issue]
             } else {
                 let loaded: Vec<_> = app
                     .issues
-                    .items
+                    .items()
                     .iter()
                     .filter(|i| {
                         app.selected_issues
@@ -948,8 +946,9 @@ mod tests {
     fn selected_issues_each_get_a_run_in_number_order() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.issues.items = vec![issue(30, "c"), issue(10, "a"), issue(20, "b")];
-        app.issues.state.select(Some(0));
+        app.issues
+            .set_items(vec![issue(30, "c"), issue(10, "a"), issue(20, "b")]);
+        app.refresh_list_view(crate::app::Tab::Issues);
         app.selected_issues = [(String::new(), 30), (String::new(), 10)]
             .into_iter()
             .collect();
@@ -974,7 +973,7 @@ mod tests {
     fn selection_that_is_no_longer_loaded_is_refused() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.issues.items = vec![issue(1, "a")];
+        app.issues.set_items(vec![issue(1, "a")]);
         app.selected_issues = [(String::new(), 99)].into_iter().collect();
 
         assert_eq!(
@@ -1116,15 +1115,15 @@ mod tests {
     fn group_scope_issue_takes_its_repo_name_from_the_web_url() {
         let mut app = App::default();
         app.scope = Scope::Group("acme".to_string());
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(
                 r#"{"iid": 9, "title": "Crash", "state": "opened", "updated_at": "",
                     "author": {"username": "carol"},
                     "web_url": "https://gitlab.com/acme/sub/tool/-/issues/9"}"#,
             )
             .unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(crate::app::Tab::Issues);
 
         let values = single_values(&app, CommandPane::Issues).unwrap();
         assert_eq!(

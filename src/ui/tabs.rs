@@ -1,7 +1,8 @@
 use crate::app::{App, EntityDocument, InspectorContent, Tab};
 use crate::command_log::StatusFilter;
 use crate::ui::helpers::sort_header_label;
-use crate::ui::list_tab::TableContext;
+use crate::ui::list_tab::issues::{IssueCells, IssueColumn};
+use crate::ui::list_tab::{TableContext, col_w};
 use crate::ui::render_ctx::RenderCtx;
 use crate::utils::format::{format_ref, sanitize_untrusted, time_ago, truncate};
 use ratatui::{
@@ -72,17 +73,6 @@ fn render_list_preview(
     settle_detail_scroll(app, max_detail_scroll);
 }
 
-/// Return a responsive column width: uses `base` normally but shrinks on narrow terminals.
-fn col_w(content_width: u16, base: u16) -> Constraint {
-    if content_width >= 120 {
-        Constraint::Length(base)
-    } else if content_width >= 90 {
-        Constraint::Length(base.min(14))
-    } else {
-        Constraint::Length(base.min(10))
-    }
-}
-
 /// The list and preview placeholders for a repository-only tab opened in
 /// group scope. Names the configured switch-repo key, since that is how the
 /// user gets out.
@@ -114,115 +104,49 @@ fn group_scope_unavailable<'a>(
     [list, preview]
 }
 
-/// Widths of the Type, Severity and Weight columns, which hold short values.
-const ISSUE_TYPE_COLUMN_WIDTH: u16 = 11;
-const ISSUE_SEVERITY_COLUMN_WIDTH: u16 = 9;
-const ISSUE_WEIGHT_COLUMN_WIDTH: u16 = 7;
-
-/// The Type cell: the type's glyph and name, colored by what it counts as.
-fn issue_type_cell(
-    issue: &crate::domain::issues::Issue,
-    icons: &crate::config::Icons,
-    theme: &crate::config::Theme,
-) -> (String, Style) {
-    use crate::domain::issues::IssueCategory;
-    let Some(issue_type) = &issue.issue_type else {
-        return ("—".to_string(), Style::default().fg(theme.text_muted));
-    };
-    let (glyph, color) = match issue_type.category() {
-        IssueCategory::Incident => (&icons.issue_type_incident, theme.red),
-        IssueCategory::Issue => (&icons.issue_type_issue, theme.purple),
-        IssueCategory::Task => (&icons.issue_type_task, theme.green),
-        IssueCategory::Test => (&icons.issue_type_test, theme.blue),
-    };
-    (
-        truncate(
-            &format!("{glyph} {}", issue_type.name()),
-            usize::from(ISSUE_TYPE_COLUMN_WIDTH),
-        ),
-        Style::default().fg(color),
-    )
-}
-
-/// The Severity cell: `S1` to `S4` when set, `S?` for an incident without
-/// one, a dash for an issue that has none to show.
-fn issue_severity_cell(
-    issue: &crate::domain::issues::Issue,
-    theme: &crate::config::Theme,
-) -> (String, Style) {
-    use crate::domain::issues::Severity;
-    match issue.severity {
-        Some(severity) => {
-            let color = match severity {
-                Severity::S1 | Severity::S2 => theme.red,
-                Severity::S3 => theme.yellow,
-                Severity::S4 => theme.blue,
-            };
-            (severity.label().to_string(), Style::default().fg(color))
-        }
-        None if issue.shows_severity() => ("S?".to_string(), Style::default().fg(theme.text_muted)),
-        None => ("—".to_string(), Style::default().fg(theme.text_muted)),
-    }
-}
-
-/// Which of the table's cells (counting the leading bar cell) the epic line
-/// of the tree is written in: the Title column, else the first one.
-fn epic_title_column(shown: &crate::column_order::ShownColumns, permutation: &[usize]) -> usize {
-    let displayed = crate::column_order::permute(shown.labels().to_vec(), permutation);
-    1 + displayed
-        .iter()
-        .position(|label| *label == "Title")
-        .unwrap_or(0)
-}
-
-struct EpicHeaderStyle<'a> {
-    prefix: char,
-    /// Cells in a row, the bar cell included.
-    column_count: usize,
-    title_slot: usize,
-    style: Style,
-    muted: Style,
-    expanded_icon: &'a str,
-}
-
-/// The table rows of the epic tree: an epic line before each run of its
-/// issues, whose rows are `issue_rows`. Also the index of the row showing
-/// the `selected_issue`-th issue.
-fn epic_tree_rows<'a>(
-    issue_rows: Vec<Row<'a>>,
-    ordered: &[&crate::domain::issues::Issue],
-    selected_issue: Option<usize>,
-    header: EpicHeaderStyle<'_>,
-) -> (Vec<Row<'a>>, Option<usize>) {
+/// The epic lines of the epic tree over the listed `issues`: one above
+/// each run of an epic's issues, naming it and counting them.
+fn epic_sections(
+    issues: &[&crate::domain::issues::Issue],
+    ctx: &RenderCtx<'_>,
+) -> Vec<crate::ui::list_tab::Section> {
     use crate::domain::issues::TreeRow;
-    let mut issue_rows = issue_rows.into_iter();
-    let mut rows = Vec::new();
-    let mut selected_row = None;
-    for tree_row in crate::domain::issues::tree_rows(ordered) {
-        match tree_row {
-            TreeRow::Epic { epic, count } => {
-                let (name, style) = match epic {
-                    Some(epic) => (epic.label(header.prefix), header.style),
-                    None => ("No epic".to_string(), header.muted),
-                };
-                let text = truncate(&format!("{} {name} ({count})", header.expanded_icon), 100);
-                let mut cells: Vec<Cell> = vec![Cell::from(""); header.column_count];
-                cells[header.title_slot.min(header.column_count - 1)] =
-                    super::helpers::sanitized_cell(&text, style);
-                rows.push(Row::new(cells).height(1));
-            }
-            TreeRow::Issue(idx) => {
-                if Some(idx) == selected_issue {
-                    selected_row = Some(rows.len());
-                }
-                if let Some(row) = issue_rows.next() {
-                    rows.push(row);
-                }
-            }
-        }
-    }
-    (rows, selected_row)
+    let rows = crate::domain::issues::tree_rows(issues);
+    rows.iter()
+        .enumerate()
+        .filter_map(|(line, row)| {
+            let TreeRow::Epic { epic, count } = row else {
+                return None;
+            };
+            let Some(TreeRow::Issue(before)) = rows.get(line + 1) else {
+                return None;
+            };
+            let (name, style) = match epic {
+                Some(epic) => (
+                    epic.label(ctx.kind.epic_reference_prefix()),
+                    Style::default()
+                        .fg(ctx.theme.purple)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                None => (
+                    "No epic".to_string(),
+                    Style::default().fg(ctx.theme.text_muted),
+                ),
+            };
+            Some(crate::ui::list_tab::Section {
+                before: *before,
+                text: truncate(
+                    &format!("{} {name} ({count})", ctx.icons.folder_expanded),
+                    EPIC_LINE_MAX_CHARS,
+                ),
+                style,
+            })
+        })
+        .collect()
 }
+
+/// Longest epic line of the epic tree, as long as a Title cell.
+const EPIC_LINE_MAX_CHARS: usize = 100;
 
 pub(crate) fn render_tab_issues(
     f: &mut Frame,
@@ -238,7 +162,7 @@ pub(crate) fn render_tab_issues(
         return;
     }
     let icons = ctx.icons;
-    if app.issues.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+    if app.issues.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!("\n\n {} Loading issues...", icons.label_loading))
                 .alignment(Alignment::Center)
@@ -258,457 +182,52 @@ pub(crate) fn render_tab_issues(
             detail_rect,
         );
     } else {
-        let search_text = crate::domain::issue_query::IssueQuery::parse(&app.search_query).text;
-        let mut filtered_issues = App::filtered_issues_list(
-            &app.issues.items,
-            &app.search_query,
-            &app.enabled_columns,
-            app.group_ascending
-                .get(&Tab::Issues)
-                .copied()
-                .unwrap_or(true),
-            app.group_by_column.get(&Tab::Issues).unwrap_or(&None),
-        );
-        App::apply_column_filters(
-            &mut filtered_issues,
-            &app.column_filters,
-            Tab::Issues,
-            App::issue_filter_values,
-        );
-        app.retain_queue_issues(app.shown_queue(), &mut filtered_issues);
-        let filtered_issues = app.in_view_order(filtered_issues);
-
-        let permutation = app.column_permutation(Tab::Issues);
-        let shown = app.shown_columns(Tab::Issues);
-        let issue_rows = filtered_issues.iter().enumerate().map(|(idx, i)| {
-            let is_selected = app.issues.state.selected() == Some(idx);
-            let is_checked = app
-                .selected_issues
-                .contains(&(i.project_path.clone(), i.iid));
-            let (state_text, state_style) = if i.state.eq_ignore_ascii_case("opened")
-                || i.state.eq_ignore_ascii_case("open")
-                || i.state.eq_ignore_ascii_case("OPEN")
-            {
-                (
-                    format!("{} OPEN", icons.state_open),
-                    Style::default()
-                        .fg(theme.green)
-                        .bg(if is_selected {
-                            theme.highlight_bg
-                        } else {
-                            theme.green_bg
-                        })
-                        .add_modifier(Modifier::BOLD),
-                )
-            } else {
-                (
-                    format!("{} CLOSED", icons.state_closed),
-                    Style::default()
-                        .fg(theme.red)
-                        .bg(if is_selected {
-                            theme.highlight_bg
-                        } else {
-                            theme.red_bg
-                        })
-                        .add_modifier(Modifier::BOLD),
-                )
-            };
-            let mut cells = Vec::new();
-            if app.scope.is_group() && shown.contains("Project") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&i.project_path, 35),
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.badge_group_bg),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("ID") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &format!("#{}", i.iid),
-                    &search_text,
-                    is_selected,
-                    false,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("State") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &state_text,
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    state_style,
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Type") {
-                let (text, style) = issue_type_cell(i, icons, theme);
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &text,
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    style,
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Severity") {
-                let (text, style) = issue_severity_cell(i, theme);
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &text,
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    style,
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Title") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&i.title, 100),
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Assignees") {
-                let assignees_str = if i.assignees.is_empty() {
-                    "—".to_string()
-                } else {
-                    i.assignees
-                        .iter()
-                        .map(|a| format!("@{}", a.username))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&assignees_str, 20),
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.blue),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Labels") {
-                cells.push(super::helpers::render_labels_cell(
-                    &i.labels,
-                    &app.label_colors,
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    24,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Milestone") {
-                let milestone_str = i
-                    .milestone
-                    .as_ref()
-                    .map(|m| m.title.clone())
-                    .unwrap_or_else(|| "—".to_string());
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&milestone_str, 18),
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.yellow),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Epic") {
-                let epic_str = i.epic.as_ref().map_or_else(
-                    || "—".to_string(),
-                    |epic| epic.label(ctx.kind.epic_reference_prefix()),
-                );
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&epic_str, 24),
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(if i.epic.is_some() {
-                        theme.purple
-                    } else {
-                        theme.text_muted
-                    }),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Weight") {
-                let weight_str = i.weight.map_or_else(|| "—".to_string(), |w| w.to_string());
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &weight_str,
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.yellow),
-                    Alignment::Right,
-                    &ctx.theme,
-                ));
-            }
-            let show_related_mrs = shown.contains(if ctx.kind.is_github() { "PRs" } else { "MRs" });
-            if show_related_mrs {
-                let related_str = match &i.related_mrs {
-                    None if app.fetching_related_mrs.contains(&i.iid) => "…".to_string(),
-                    None => "--".to_string(),
-                    Some(crate::domain::issues::RelatedMrsState::Empty) => "--".to_string(),
-                    Some(crate::domain::issues::RelatedMrsState::Failed(_)) => "!".to_string(),
-                    Some(crate::domain::issues::RelatedMrsState::Items(items)) => {
-                        let prefix = "!";
-                        if items.is_empty() {
-                            "--".to_string()
-                        } else {
-                            let mut parts = Vec::new();
-                            for r in items.iter().take(2) {
-                                let st = if !r.state.is_empty() {
-                                    r.state.as_str()
-                                } else {
-                                    app.mrs
-                                        .items
-                                        .iter()
-                                        .find(|m| m.iid == r.iid)
-                                        .map(|m| m.state.as_str())
-                                        .unwrap_or("")
-                                };
-                                let sym = match st {
-                                    "opened" | "open" => &icons.state_open,
-                                    "closed" | "close" => &icons.state_closed,
-                                    "merged" => &icons.state_merged,
-                                    _ => "",
-                                };
-                                if sym.is_empty() {
-                                    parts.push(format!("{}{}", prefix, r.iid));
-                                } else {
-                                    parts.push(format!("{}{} {}", prefix, r.iid, sym));
-                                }
-                            }
-                            if items.len() > 2 {
-                                parts.push(format!("+{}", items.len() - 2));
-                            }
-                            parts.join(", ")
-                        }
-                    }
-                };
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&related_str, 16),
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.purple),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Due Date") {
-                let due_str = i.due_date.as_deref().unwrap_or("—");
-                cells.push(super::helpers::render_fuzzy_cell(
-                    due_str,
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.yellow),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Author") {
-                let author_str = format!("@{}", i.author.username);
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&author_str, 15),
-                    &search_text,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.blue),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            let row_style = if is_selected {
-                Style::default().bg(ctx.theme.highlight_bg)
-            } else {
-                Style::default()
-            };
-            let bar_cell = Cell::from(ratatui::text::Span::styled(
-                " ",
-                if is_checked {
-                    Style::default().bg(ctx.theme.checked_bg)
-                } else {
-                    Style::default()
-                },
-            ));
-            let mut cells = crate::column_order::permute(cells, &permutation);
-            cells.insert(0, bar_cell);
-            Row::new(cells).style(row_style).height(1)
+        // On the Dashboard the table previews the selected queue row, with no
+        // issue highlighted until `Enter` opens the queue.
+        let show_cursor = app.active_tab != Tab::Dashboard;
+        let sections = app.is_epic_tree_shown().then(|| {
+            let listed: Vec<_> = app.issues.view_rows().collect();
+            epic_sections(&listed, ctx)
         });
-
-        let mut header_cells = Vec::new();
-        let mut widths = Vec::new();
-
-        header_cells.push(Cell::from(""));
-        widths.push(Constraint::Length(1));
-
-        let sort = app.sort_for(Tab::Issues);
-        let header_line = |name: &str| Line::from(sort_header_label(name, sort, icons));
-        let header = |name: &str| Cell::from(header_line(name));
-
-        if app.scope.is_group() && shown.contains("Project") {
-            header_cells.push(header("Project"));
-            widths.push(col_w(content_area.width, 30));
-        }
-
-        if shown.contains("ID") {
-            header_cells.push(header("ID"));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("State") {
-            header_cells.push(Cell::from(
-                header_line("State").alignment(Alignment::Center),
-            ));
-            widths.push(Constraint::Length(10));
-        }
-        if shown.contains("Type") {
-            header_cells.push(header("Type"));
-            widths.push(Constraint::Length(ISSUE_TYPE_COLUMN_WIDTH));
-        }
-        if shown.contains("Severity") {
-            header_cells.push(header("Severity"));
-            widths.push(Constraint::Length(ISSUE_SEVERITY_COLUMN_WIDTH));
-        }
-        if shown.contains("Title") {
-            header_cells.push(header("Title"));
-            widths.push(Constraint::Fill(1));
-        }
-        if shown.contains("Assignees") {
-            header_cells.push(header("Assignees"));
-            widths.push(col_w(content_area.width, 22));
-        }
-        if shown.contains("Labels") {
-            header_cells.push(header("Labels"));
-            widths.push(col_w(content_area.width, 26));
-        }
-        if shown.contains("Milestone") {
-            header_cells.push(header("Milestone"));
-            widths.push(col_w(content_area.width, 18));
-        }
-        if shown.contains("Epic") {
-            header_cells.push(header("Epic"));
-            widths.push(col_w(content_area.width, 24));
-        }
-        if shown.contains("Weight") {
-            header_cells.push(Cell::from(
-                header_line("Weight").alignment(Alignment::Right),
-            ));
-            widths.push(Constraint::Length(ISSUE_WEIGHT_COLUMN_WIDTH));
-        }
-        let show_related_mrs = shown.contains(if ctx.kind.is_github() { "PRs" } else { "MRs" });
-        if show_related_mrs {
-            header_cells.push(header(if ctx.kind.is_github() { "PRs" } else { "MRs" }));
-            widths.push(col_w(content_area.width, 16));
-        }
-        if shown.contains("Due Date") {
-            header_cells.push(header("Due Date"));
-            widths.push(col_w(content_area.width, 20));
-        }
-        if shown.contains("Author") {
-            header_cells.push(header("Author"));
-            widths.push(col_w(content_area.width, 18));
-        }
-
-        let header_cells = crate::column_order::permute_after(header_cells, 1, &permutation);
-        let widths = crate::column_order::permute_after(widths, 1, &permutation);
-
-        let selected_issue = app.issues.state.selected();
-        let (rows, tree_selection) = if app.is_epic_tree_shown() {
-            let epic_title_slot = epic_title_column(&shown, &permutation);
-            let (rows, selected_row) = epic_tree_rows(
-                issue_rows.collect(),
-                &filtered_issues,
-                selected_issue,
-                EpicHeaderStyle {
-                    prefix: ctx.kind.epic_reference_prefix(),
-                    column_count: widths.len(),
-                    title_slot: epic_title_slot,
-                    style: Style::default()
-                        .fg(theme.purple)
-                        .add_modifier(Modifier::BOLD),
-                    muted: Style::default().fg(theme.text_muted),
-                    expanded_icon: &icons.folder_expanded,
-                },
-            );
-            (rows, Some(selected_row))
-        } else {
-            (issue_rows.collect(), None)
+        let search_text = crate::domain::issue_query::IssueQuery::parse(&app.search_query).text;
+        let table = TableContext {
+            kind: ctx.kind,
+            block: main_block,
+            header_style,
+            highlight_style: ctx.highlight_style(),
+            theme,
+            icons,
+            query: &search_text,
+            is_checked: Some(&|issue: &crate::domain::issues::Issue| {
+                app.selected_issues
+                    .contains(&(issue.project_path.clone(), issue.iid))
+            }),
+            show_cursor,
+            extra: IssueCells {
+                label_colors: &app.label_colors,
+                fetching_related_mrs: &app.fetching_related_mrs,
+                mrs: &app.mrs.items,
+            },
         };
-        let table = Table::new(rows, widths)
-            .header(Row::new(header_cells).style(header_style).height(1))
-            .block(main_block)
-            .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", icons.highlight_arrow));
-
-        if let Some(selected_row) = tree_selection {
-            let mut tree_state = ratatui::widgets::TableState::default()
-                .with_offset(app.epic_tree_offset)
-                .with_selected(selected_row);
-            f.render_stateful_widget(table, content_area, &mut tree_state);
-            app.epic_tree_offset = tree_state.offset();
-        } else {
-            f.render_stateful_widget(table, content_area, &mut app.issues.state);
-        }
-        let preview_block = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.border))
-            .title(format!(" {} Preview ", icons.label_details))
-            .title_style(
-                Style::default()
-                    .fg(theme.text_muted)
-                    .add_modifier(Modifier::BOLD),
-            );
-        let selected_issue_idx = app.issues.state.selected();
-        if let Some(selected) = selected_issue_idx {
-            if let Some(issue) = filtered_issues.get(selected) {
-                let is_github = ctx.kind.is_github();
-                let doc = crate::entity_editor::build_issue_document(
-                    issue,
-                    is_github,
-                    app.fetching_related_mrs.contains(&issue.iid),
-                );
-                let max_detail_scroll = super::inspector::render_entity_inspector(
-                    f,
-                    ctx,
-                    &doc,
-                    detail_rect,
-                    super::inspector::InspectorMode::ReadOnly {
-                        scroll: app.detail_scroll,
-                        title_suffix: "",
-                    },
-                    &app.label_colors,
-                );
-                settle_detail_scroll(app, max_detail_scroll);
-            } else {
-                f.render_widget(Paragraph::new("").block(preview_block), detail_rect);
+        match &sections {
+            Some(sections) => {
+                app.issues
+                    .render_sectioned(f, content_area, table, sections, IssueColumn::Title)
             }
-        } else {
-            f.render_widget(
-                Paragraph::new("Select an item to view preview...")
-                    .block(preview_block)
-                    .style(Style::default().fg(theme.text_muted)),
-                detail_rect,
-            );
+            None => app.issues.render(f, content_area, table),
         }
+        let doc = app
+            .issues
+            .cursor_row()
+            .filter(|_| show_cursor)
+            .map(|issue| {
+                crate::entity_editor::build_issue_document(
+                    issue,
+                    ctx.kind.is_github(),
+                    app.fetching_related_mrs.contains(&issue.iid),
+                )
+            });
+        render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_details);
     }
 }
 pub(crate) fn render_tab_merge_requests(
@@ -1227,7 +746,7 @@ pub(crate) fn render_tab_merge_requests(
                                     r.state.as_str()
                                 } else {
                                     app.issues
-                                        .items
+                                        .items()
                                         .iter()
                                         .find(|i| i.iid == r.iid)
                                         .map(|i| i.state.as_str())
@@ -1876,6 +1395,8 @@ pub(crate) fn render_tab_jobs(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|job| app.selected_jobs.contains(&job.id())),
+                show_cursor: true,
+                extra: (),
             },
         );
 
@@ -2105,6 +1626,8 @@ pub(crate) fn render_tab_runners(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
+                show_cursor: true,
+                extra: (),
             },
         );
         let doc = app
@@ -2166,6 +1689,8 @@ pub(crate) fn render_tab_releases(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
+                show_cursor: true,
+                extra: (),
             },
         );
         let doc = app
@@ -2237,6 +1762,8 @@ pub(crate) fn render_tab_todos(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|todo| app.selected_todos.contains(&todo.id)),
+                show_cursor: true,
+                extra: (),
             },
         );
 
@@ -2572,6 +2099,8 @@ pub(crate) fn render_tab_branches(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|branch| app.selected_branches.contains(&branch.name)),
+                show_cursor: true,
+                extra: (),
             },
         );
         let doc = app
@@ -2624,6 +2153,8 @@ pub(crate) fn render_tab_environments(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
+                show_cursor: true,
+                extra: (),
             },
         );
         let has_deployments = app
@@ -2953,7 +2484,7 @@ mod tests {
         let backend = TestBackend::new(100, 30);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.issues.items = vec![Issue {
+        app.issues.set_items(vec![Issue {
             iid: 1,
             title: "Issue 1".to_string(),
             state: "opened".to_string(),
@@ -2975,8 +2506,8 @@ mod tests {
             severity: None,
             weight: None,
             epic: None,
-        }];
-        app.issues.state.select(Some(0));
+        }]);
+        app.refresh_list_view(crate::app::Tab::Issues);
         app.detail_scroll = 999;
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -3490,7 +3021,7 @@ mod tests {
         let backend = TestBackend::new(50, 10);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.issues.items = vec![Issue {
+        app.issues.set_items(vec![Issue {
             iid: 1,
             title: "Issue 1".to_string(),
             state: "opened".to_string(),
@@ -3512,8 +3043,8 @@ mod tests {
             severity: None,
             weight: None,
             epic: None,
-        }];
-        app.issues.state.select(Some(0));
+        }]);
+        app.refresh_list_view(crate::app::Tab::Issues);
         app.selected_issues.insert(("owner/repo".to_string(), 1));
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -3860,7 +3391,7 @@ mod tests {
         let backend = TestBackend::new(160, 20);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.issues.items = vec![Issue {
+        app.issues.set_items(vec![Issue {
             iid: 1,
             title: "Issue 1".to_string(),
             state: "opened".to_string(),
@@ -3882,7 +3413,7 @@ mod tests {
             severity: None,
             weight: None,
             epic: None,
-        }];
+        }]);
         app.group_by_column
             .insert(Tab::Issues, Some("Title".to_string()));
         app.group_ascending.insert(Tab::Issues, false);
@@ -3899,6 +3430,7 @@ mod tests {
         app.group_ascending.insert(Tab::Environments, false);
         app.active_tab = Tab::Environments;
         app.sync_list_views();
+        app.refresh_list_view(Tab::Issues);
 
         let headers = |terminal: &Terminal<TestBackend>| buffer_rows(terminal)[0].clone();
         terminal
@@ -3994,11 +3526,13 @@ mod tests {
                 app.column_order.insert(tab, reversed.clone());
                 match tab {
                     Tab::Issues => {
-                        app.issues.items = serde_json::from_value(serde_json::json!([{
-                            "iid": 1, "title": CELL, "state": "opened", "updated_at": "",
-                            "author": { "username": "u1" }
-                        }]))
-                        .unwrap();
+                        app.issues.set_items(
+                            serde_json::from_value(serde_json::json!([{
+                                "iid": 1, "title": CELL, "state": "opened", "updated_at": "",
+                                "author": { "username": "u1" }
+                            }]))
+                            .unwrap(),
+                        );
                     }
                     Tab::MergeRequests => {
                         app.mrs.items = serde_json::from_value(serde_json::json!([{

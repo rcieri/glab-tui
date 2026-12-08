@@ -1112,7 +1112,7 @@ pub fn handle_key(
 
                     let listed_issue = app
                         .issues
-                        .items
+                        .items()
                         .iter()
                         .find(|i| i.iid == entity_iid)
                         .cloned();
@@ -1153,33 +1153,36 @@ pub fn handle_key(
                     } else {
                         Some(milestone.clone())
                     };
-                    if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == entity_iid) {
-                        if !title.is_empty() {
-                            item.title = title.clone();
-                        }
-                        if let Some(change) = &classification.issue_type {
-                            item.issue_type = change.to.clone();
-                        }
-                        if let Some(change) = &classification.severity {
-                            item.severity = change.to;
-                        }
-                        if let Some(change) = &classification.epic {
-                            item.epic = change.to.clone();
-                        }
-                        if let Some(to) = weight_change {
-                            item.weight = to;
-                        }
-                        item.description = Some(description.clone());
-                        item.milestone =
-                            new_milestone
-                                .clone()
-                                .map(|t| crate::domain::issues::Milestone {
-                                    title: t,
-                                    iid: 0,
-                                    id: 0,
-                                    state: String::new(),
-                                });
-                    }
+                    app.issues.update_first(
+                        |i| i.iid == entity_iid,
+                        |item| {
+                            if !title.is_empty() {
+                                item.title = title.clone();
+                            }
+                            if let Some(change) = &classification.issue_type {
+                                item.issue_type = change.to.clone();
+                            }
+                            if let Some(change) = &classification.severity {
+                                item.severity = change.to;
+                            }
+                            if let Some(change) = &classification.epic {
+                                item.epic = change.to.clone();
+                            }
+                            if let Some(to) = weight_change {
+                                item.weight = to;
+                            }
+                            item.description = Some(description.clone());
+                            item.milestone =
+                                new_milestone
+                                    .clone()
+                                    .map(|t| crate::domain::issues::Milestone {
+                                        title: t,
+                                        iid: 0,
+                                        id: 0,
+                                        state: String::new(),
+                                    });
+                        },
+                    );
 
                     let initial_title = menu
                         .initial_fields
@@ -1302,21 +1305,24 @@ pub fn handle_key(
                     } else {
                         Some(milestone.clone())
                     };
-                    if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == entity_iid) {
-                        if !title.is_empty() {
-                            item.title = title.clone();
-                        }
-                        item.description = Some(description.clone());
-                        item.milestone =
-                            new_milestone
-                                .clone()
-                                .map(|t| crate::domain::issues::Milestone {
-                                    title: t,
-                                    iid: 0,
-                                    id: 0,
-                                    state: String::new(),
-                                });
-                    }
+                    app.issues.update_first(
+                        |i| i.iid == entity_iid,
+                        |item| {
+                            if !title.is_empty() {
+                                item.title = title.clone();
+                            }
+                            item.description = Some(description.clone());
+                            item.milestone =
+                                new_milestone
+                                    .clone()
+                                    .map(|t| crate::domain::issues::Milestone {
+                                        title: t,
+                                        iid: 0,
+                                        id: 0,
+                                        state: String::new(),
+                                    });
+                        },
+                    );
 
                     let client = app.gitlab_client.clone().unwrap();
                     let project = if !menu.entity_project.is_empty() {
@@ -1946,7 +1952,7 @@ pub fn handle_key(
                 } else if matches!(purpose, crate::app::SelectorPurpose::CreateMrFromIssue) {
                     let issues: Vec<String> = app
                         .issues
-                        .items
+                        .items()
                         .iter()
                         .filter(|i| i.state == "opened" || i.state == "open")
                         .map(|i| format!("#{} {}", i.iid, i.title))
@@ -1963,7 +1969,7 @@ pub fn handle_key(
                     is_loading = false;
                 } else if field == Some(crate::app::SelectorField::Project) {
                     let mut known = Vec::new();
-                    for i in &app.issues.items {
+                    for i in app.issues.items() {
                         if !i.project_path.is_empty() {
                             known.push(i.project_path.clone());
                         }
@@ -2019,7 +2025,7 @@ pub fn handle_key(
                         }
                     }
                 } else if entity_type == "issue" {
-                    if let Some(issue) = app.issues.items.iter().find(|i| i.iid == entity_iid) {
+                    if let Some(issue) = app.issues.items().iter().find(|i| i.iid == entity_iid) {
                         match field {
                             Some(crate::app::SelectorField::IssueType) => {
                                 if let Some(issue_type) = &issue.issue_type {
@@ -2242,7 +2248,7 @@ pub fn handle_key(
                     menu.fields[menu.selected_idx].value.clone()
                 } else if entity_type == "issue" {
                     app.issues
-                        .items
+                        .items()
                         .iter()
                         .find(|i| i.iid == entity_iid)
                         .and_then(|i| i.due_date.clone())
@@ -2301,7 +2307,7 @@ pub fn handle_key(
                         "title" => {
                             if entity_type == "issue" {
                                 app.issues
-                                    .items
+                                    .items()
                                     .iter()
                                     .find(|i| i.iid == entity_iid)
                                     .map(|i| i.title.clone())
@@ -2331,7 +2337,7 @@ pub fn handle_key(
                             .unwrap_or_default(),
                         "weight" => app
                             .issues
-                            .items
+                            .items()
                             .iter()
                             .find(|i| i.iid == entity_iid)
                             .and_then(|i| i.weight)

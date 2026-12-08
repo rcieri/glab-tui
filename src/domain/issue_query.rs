@@ -8,7 +8,7 @@
 
 use crate::domain::issues::Issue;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Field {
     Type,
     Severity,
@@ -28,7 +28,7 @@ impl Field {
 
 const NO_VALUE: &str = "none";
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
 pub struct IssueQuery {
     /// What is left of the search text once the qualifiers are taken out.
     pub text: String,

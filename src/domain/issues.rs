@@ -309,26 +309,22 @@ where
     }
 }
 
-/// `issues` with each epic's issues together: the epics in the order each
-/// first appears, then the issues without one. Issues keep their order inside
-/// a group.
-pub fn order_by_epic(issues: Vec<&Issue>) -> Vec<&Issue> {
+/// `rows` with each epic's issues together: the epics in the order each
+/// first appears, then the issues without one. `issue` reads a row's issue.
+/// Rows keep their order inside a group.
+pub fn order_by_epic<'a, T: Copy>(rows: Vec<T>, issue: impl Fn(T) -> &'a Issue) -> Vec<T> {
+    let epic_key = |row: T| issue(row).epic.as_ref().map(EpicRef::key);
     let mut epics: Vec<Option<(u64, u64)>> = Vec::new();
-    for issue in &issues {
-        let key = issue.epic.as_ref().map(EpicRef::key);
+    for &row in &rows {
+        let key = epic_key(row);
         if key.is_some() && !epics.contains(&key) {
             epics.push(key);
         }
     }
     epics.push(None);
-    let mut ordered = Vec::with_capacity(issues.len());
+    let mut ordered = Vec::with_capacity(rows.len());
     for epic in epics {
-        ordered.extend(
-            issues
-                .iter()
-                .copied()
-                .filter(|issue| issue.epic.as_ref().map(EpicRef::key) == epic),
-        );
+        ordered.extend(rows.iter().copied().filter(|&row| epic_key(row) == epic));
     }
     ordered
 }
@@ -589,7 +585,7 @@ mod tests {
             in_epic(4, Some((12, "Auth"))),
         ];
 
-        let ordered = order_by_epic(issues.iter().collect());
+        let ordered = order_by_epic(issues.iter().collect(), |issue| issue);
 
         assert_eq!(
             ordered.iter().map(|issue| issue.iid).collect::<Vec<_>>(),

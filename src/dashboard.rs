@@ -38,11 +38,15 @@
 //!   `Loading` or `TabFetches::failure_reason` (which `dashboard_card_shows_failure`
 //!   suppresses duplicate toasts for) and `App::dashboard_count_cut`
 //!   (`StateFilter` or `FetchLimit` at `Backend::max_listed_rows`).
+//! * **Clock:** `App::dashboard_now()` reads `App::dashboard_clock`, which
+//!   `advance_dashboard_clock` moves on from `Event::Tick` once the minute
+//!   or the local date changed, so the cards and the queue tables count from
+//!   one moment.
 //! * **Queue tables:** `Enter` on an MR/PR or Issues queue row calls
 //!   `App::open_queue_table`, setting `DashboardState::queue_table`
 //!   (`QueueTable::Mrs` / `Issues`) and switching to that tab while keeping
-//!   `App::shown_tab()` on the Dashboard; `filtered_mrs` / `filtered_issues`
-//!   filter live to the queue, `Esc` calls `close_queue_table`, and
+//!   `App::shown_tab()` on the Dashboard; `filtered_mrs` and the Issues view
+//!   (`shown_issue_queue`, a keyed row filter) filter live to the queue, `Esc` calls `close_queue_table`, and
 //!   `shown_queue()` previews the hovered queue unfocused before `Enter`.
 //! * **E2E coverage:** `tests/e2e/dashboard.rs` (driven by `events.json` /
 //!   `gh_events.json` with `cat_relative` `HOURS_AGO_<n>` placeholders).
@@ -343,6 +347,26 @@ impl QueueTable {
     }
 }
 
+/// An issue queue with everything besides the issue that
+/// `IssueQueue::holds` reads, the key of the Issues view's row filter.
+#[derive(Debug, Clone, Hash)]
+pub struct IssueQueueView {
+    queue: IssueQueue,
+    /// `None` for everyone.
+    person: Option<String>,
+    now: Now,
+}
+
+impl IssueQueueView {
+    pub fn holds(&self, issue: &Issue) -> bool {
+        let person = self
+            .person
+            .as_deref()
+            .map_or(Person::Everyone, Person::User);
+        self.queue.holds(issue, person, self.now)
+    }
+}
+
 /// One entry of the list below the cards.
 #[derive(Debug, Clone, Copy)]
 pub enum DashboardItem<'a> {
@@ -539,10 +563,37 @@ impl DashboardState {
     }
 }
 
+/// Whole minutes since the epoch: the dashboard clock moves on when they
+/// change.
+fn minute_of(instant: DateTime<Utc>) -> i64 {
+    instant.timestamp().div_euclid(60)
+}
+
 impl App {
-    /// The current moment, with the configured idle thresholds.
+    /// The dashboard clock, with the configured idle thresholds.
     pub fn dashboard_now(&self) -> Now {
-        Now::current(self.config.dashboard.idle_days())
+        Now {
+            idle: self.config.dashboard.idle_days(),
+            ..self.dashboard_clock
+        }
+    }
+
+    /// Moves the dashboard clock to the current moment once the minute or
+    /// the local date changed. Called on every tick.
+    pub fn advance_dashboard_clock(&mut self) {
+        self.advance_dashboard_clock_to(Now::current(self.config.dashboard.idle_days()));
+    }
+
+    /// Moves the dashboard clock to `current` once the minute or the local
+    /// date differs from the clock's. Returns whether it moved.
+    pub(crate) fn advance_dashboard_clock_to(&mut self, current: Now) -> bool {
+        let clock = self.dashboard_clock;
+        let moved =
+            current.today != clock.today || minute_of(current.instant) != minute_of(clock.instant);
+        if moved {
+            self.dashboard_clock = current;
+        }
+        moved
     }
 
     /// The tab the sidebar and the title show: the Dashboard while one of
@@ -580,13 +631,20 @@ impl App {
         mrs.retain(|mr| queue.holds(mr, person, signed_in, now));
     }
 
-    /// Keeps only the issues of `queue`, if it lists issues.
-    pub fn retain_queue_issues(&self, queue: Option<QueueTable>, issues: &mut Vec<&Issue>) {
-        let Some(QueueTable::Issues(queue)) = queue else {
-            return;
+    /// The issue queue the Issues table shows, if `shown_queue` is one.
+    pub fn shown_issue_queue(&self) -> Option<IssueQueueView> {
+        let Some(QueueTable::Issues(queue)) = self.shown_queue() else {
+            return None;
         };
-        let (now, person) = (self.dashboard_now(), self.dashboard_person());
-        issues.retain(|issue| queue.holds(issue, person, now));
+        let person = match self.dashboard_person() {
+            Person::Everyone => None,
+            Person::User(login) => Some(login.to_string()),
+        };
+        Some(IssueQueueView {
+            queue,
+            person,
+            now: self.dashboard_now(),
+        })
     }
 
     /// Lists `table` in its tab's table below the cards, on its first item.
@@ -596,7 +654,7 @@ impl App {
         self.dashboard.focus = DashboardFocus::List;
         match table {
             QueueTable::Mrs(_) => self.mrs.state.select(Some(0)),
-            QueueTable::Issues(_) => self.issues.state.select(Some(0)),
+            QueueTable::Issues(_) => self.issues.reset_cursor(),
         }
         self.update_filter_selection();
     }
@@ -766,7 +824,7 @@ impl App {
     ) -> Vec<DashboardItem<'_>> {
         let signed_in = self.dashboard_signed_in_user();
         let person = self.dashboard_person();
-        let (issues, mrs) = (&self.issues.items, &self.mrs.items);
+        let (issues, mrs) = (self.issues.items(), &self.mrs.items);
         let contributions = self.dashboard.contributions.contributions();
         let since = self.dashboard.contributors_view.activity_since(now);
         match row {
@@ -842,7 +900,7 @@ impl App {
         }
         let listed = match tab {
             Tab::MergeRequests => self.mrs.items.len(),
-            Tab::Issues => self.issues.items.len(),
+            Tab::Issues => self.issues.items().len(),
             _ => return None,
         };
         let client = self.gitlab_client.as_ref()?;
@@ -883,7 +941,7 @@ impl App {
         Some(match self.dashboard.contributors_view {
             ContributorsView::OpenWork => {
                 let load = dashboard::workload(
-                    &self.issues.items,
+                    self.issues.items(),
                     &self.mrs.items,
                     person,
                     signed_in,
@@ -916,7 +974,7 @@ impl App {
     /// sort column with the login breaking ties.
     fn sorted_contributors(&self, now: Now) -> Vec<&str> {
         let mut logins = dashboard::contributor_logins(
-            &self.issues.items,
+            self.issues.items(),
             &self.mrs.items,
             self.dashboard.contributions.contributions(),
             self.dashboard_signed_in_user(),
@@ -1230,6 +1288,139 @@ mod tests {
         let state = DashboardState::default();
         state.grid_columns.set(2);
         state
+    }
+
+    #[test]
+    fn the_dashboard_clock_moves_on_with_the_minute_or_the_local_date() {
+        use chrono::{NaiveDate, TimeZone};
+        let at = |minute, second, day| Now {
+            instant: Utc
+                .with_ymd_and_hms(2026, 12, 6, 15, minute, second)
+                .unwrap(),
+            today: NaiveDate::from_ymd_opt(2026, 12, day).unwrap(),
+            idle: dashboard::IdleDays::default(),
+        };
+        let mut app = App::default();
+        app.dashboard_clock = at(37, 10, 6);
+
+        assert!(!app.advance_dashboard_clock_to(at(37, 59, 6)));
+        assert_eq!(app.dashboard_now().instant, at(37, 10, 6).instant);
+        assert!(app.advance_dashboard_clock_to(at(38, 0, 6)));
+        assert_eq!(app.dashboard_now().instant, at(38, 0, 6).instant);
+        assert!(
+            app.advance_dashboard_clock_to(at(38, 1, 7)),
+            "the local date changed within the minute"
+        );
+        assert_eq!(app.dashboard_now().today, at(38, 1, 7).today);
+
+        app.config.dashboard.issue_idle_days = 3;
+        assert_eq!(app.dashboard_now().idle.issues, 3);
+    }
+
+    fn queue_issue(iid: u64, assignee: Option<&str>, updated_at: &str, due_date: &str) -> Issue {
+        Issue {
+            iid,
+            title: format!("Issue {iid}"),
+            state: "opened".to_string(),
+            labels: vec![],
+            updated_at: updated_at.to_string(),
+            created_at: None,
+            closed_at: None,
+            author: crate::domain::issues::Author {
+                username: "author".to_string(),
+            },
+            milestone: None,
+            assignees: assignee
+                .map(|login| crate::domain::issues::Assignee {
+                    username: login.to_string(),
+                })
+                .into_iter()
+                .collect(),
+            description: None,
+            due_date: Some(due_date.to_string()),
+            web_url: String::new(),
+            project_path: "group/project".to_string(),
+            related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
+        }
+    }
+
+    /// An app on the Dashboard with `issues` listed and `queue` selected.
+    fn previewing(issues: Vec<Issue>, queue: IssueQueue) -> App {
+        let mut app = App::default();
+        app.issues.set_items(issues);
+        app.active_tab = Tab::Dashboard;
+        app.dashboard.person = DashboardPerson::Everyone;
+        app.dashboard.select_row(Some(&DashboardRow::Issue(queue)));
+        app
+    }
+
+    fn previewed(app: &mut App) -> Vec<u64> {
+        app.sync_list_views();
+        app.issues.view_rows().map(|issue| issue.iid).collect()
+    }
+
+    #[test]
+    fn previewing_a_queue_leaves_the_issues_cursor_on_its_issue() {
+        let issues = vec![
+            queue_issue(1, None, "", "2026-12-31"),
+            queue_issue(2, Some("ada"), "", "2026-12-31"),
+            queue_issue(3, None, "", "2026-12-31"),
+        ];
+        let mut app = previewing(issues, IssueQueue::Unassigned);
+        app.active_tab = Tab::Issues;
+        app.sync_list_views();
+        app.issues.select(&("group/project".to_string(), 2));
+        app.sync_list_views();
+
+        app.active_tab = Tab::Dashboard;
+        assert_eq!(previewed(&mut app), [1, 3]);
+
+        app.active_tab = Tab::Issues;
+        app.sync_list_views();
+        assert_eq!(app.issues.cursor_row().map(|issue| issue.iid), Some(2));
+    }
+
+    #[test]
+    fn the_issue_queue_preview_follows_every_input_the_queue_reads() {
+        use chrono::{NaiveDate, TimeZone};
+        let at = |minute, day| Now {
+            instant: Utc.with_ymd_and_hms(2026, 12, 6, 15, minute, 0).unwrap(),
+            today: NaiveDate::from_ymd_opt(2026, 12, day).unwrap(),
+            idle: dashboard::IdleDays::default(),
+        };
+        let issues = vec![
+            queue_issue(1, Some("ada"), "2026-12-01T15:00:00Z", "2026-12-31"),
+            queue_issue(2, Some("bob"), "2026-12-05T15:00:30Z", "2026-12-06"),
+            queue_issue(3, None, "2026-12-06T12:00:00Z", "2026-12-31"),
+        ];
+        let mut app = previewing(issues, IssueQueue::Idle);
+        app.dashboard_clock = at(0, 6);
+        app.config.dashboard.issue_idle_days = 3;
+        assert_eq!(previewed(&mut app), [1]);
+
+        app.config.dashboard.issue_idle_days = 0;
+        assert_eq!(previewed(&mut app), [1, 2, 3], "the idle days changed");
+
+        app.config.dashboard.issue_idle_days = 1;
+        assert_eq!(previewed(&mut app), [1], "issue 2 is idle for under a day");
+
+        assert!(app.advance_dashboard_clock_to(at(1, 6)));
+        assert_eq!(previewed(&mut app), [1, 2], "the minute moved on");
+
+        app.dashboard.person = DashboardPerson::User("ada".to_string());
+        assert_eq!(previewed(&mut app), [1], "the person changed");
+
+        app.dashboard.person = DashboardPerson::Everyone;
+        app.dashboard
+            .select_row(Some(&DashboardRow::Issue(IssueQueue::Overdue)));
+        assert_eq!(previewed(&mut app), Vec::<u64>::new(), "the queue changed");
+
+        assert!(app.advance_dashboard_clock_to(at(1, 7)));
+        assert_eq!(previewed(&mut app), [2], "the local date moved on");
     }
 
     #[test]

@@ -169,6 +169,8 @@ fn table_context<'a, R>(
         icons: ctx.icons,
         query,
         is_checked: None,
+        show_cursor: true,
+        extra: (),
     }
 }
 

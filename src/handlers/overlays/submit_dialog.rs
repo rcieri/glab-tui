@@ -349,8 +349,9 @@ fn run_submit_action(
             });
         }
         crate::app::ConfirmAction::CloseIssue(iid) => {
-            if let Some(pos) = app.issue_index(&project_path, iid) {
-                app.issues.items.remove(pos);
+            if let Some(key) = app.issue_key(&project_path, iid) {
+                app.issues
+                    .retain(|issue| !crate::ui::list_tab::Row::has_key(issue, &key));
             }
             app.update_filter_selection();
             let Some(client) = app.gitlab_client.clone() else {
@@ -387,8 +388,9 @@ fn run_submit_action(
             });
         }
         crate::app::ConfirmAction::ReopenIssue(iid) => {
-            if let Some(pos) = app.issue_index(&project_path, iid) {
-                app.issues.items[pos].state = "opened".to_string();
+            if let Some(key) = app.issue_key(&project_path, iid) {
+                app.issues
+                    .update(&key, |issue| issue.state = "opened".to_string());
             }
             let Some(client) = app.gitlab_client.clone() else {
                 return;

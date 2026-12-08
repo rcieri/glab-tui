@@ -51,6 +51,7 @@ pub enum SshKeyColumn {
 
 impl ColumnDef for SshKeyColumn {
     type Row = SshKey;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Title,
@@ -74,7 +75,7 @@ impl ColumnDef for SshKeyColumn {
         true
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Title => Constraint::Length(20),
             Self::Type => Constraint::Length(10),
@@ -150,6 +151,7 @@ pub enum GpgKeyColumn {
 
 impl ColumnDef for GpgKeyColumn {
     type Row = GpgKey;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[Self::KeyId, Self::Email, Self::Created, Self::Status];
 
@@ -166,7 +168,7 @@ impl ColumnDef for GpgKeyColumn {
         true
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::KeyId => Constraint::Length(20),
             Self::Email => Constraint::Min(34),
@@ -261,6 +263,7 @@ mod tests {
     fn inputs(sort: Option<(&'static str, bool)>) -> ViewInputs<'static> {
         ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,

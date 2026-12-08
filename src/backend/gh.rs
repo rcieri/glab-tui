@@ -4198,6 +4198,9 @@ fn project_error(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+// Projects v2 has no REST API. `gh project` resolves the owner to its node id,
+// pages the items and flattens their field values, which `gh api graphql`
+// would leave to glab-tui.
 #[async_trait]
 impl ProjectOps for GhBackend {
     async fn list_projects(&self, owner: &str, limit: usize) -> Result<Vec<ProjectSummary>> {

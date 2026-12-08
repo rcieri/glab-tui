@@ -4612,8 +4612,11 @@ impl RepoOps for GhBackend {
 const GITHUB_PACKAGE_TYPES: [&str; 6] =
     ["npm", "maven", "rubygems", "docker", "nuget", "container"];
 
-/// How many pages of 100 packages one type reads: the list spans everything
-/// the owner publishes, not only this repository's packages.
+/// Packages one page of GitHub's package list holds, the most one call returns.
+const GITHUB_PACKAGES_PER_PAGE: usize = 100;
+
+/// How many pages of packages one type reads: the list spans everything the
+/// owner publishes, not only this repository's packages.
 const GITHUB_PACKAGE_PAGE_LIMIT: usize = 5;
 
 /// Versions a package's row holds. GitHub's page is the most one call returns.
@@ -4644,7 +4647,9 @@ impl GhBackend {
         page: usize,
     ) -> Result<String> {
         let list = |owner_path: &str| {
-            format!("/{owner_path}/packages?package_type={kind}&per_page=100&page={page}")
+            format!(
+                "/{owner_path}/packages?package_type={kind}&per_page={GITHUB_PACKAGES_PER_PAGE}&page={page}"
+            )
         };
         match self
             .cli
@@ -4683,7 +4688,7 @@ impl PackageOps for GhBackend {
                     .await?;
                 let listed = parse_github_packages(&raw, project, &owner_path)?;
                 packages.extend(listed.packages);
-                if listed.listed < 100 {
+                if listed.listed < GITHUB_PACKAGES_PER_PAGE {
                     break;
                 }
             }

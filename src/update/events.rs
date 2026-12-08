@@ -489,14 +489,17 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::EpicsFetched { request, epics } => {
             let prefix = app.kind().epic_reference_prefix();
-            let items = epics.map(|epics| {
-                let lines = std::iter::once(crate::entity_editor::NO_VALUE.to_string())
+            let lines = match &epics {
+                Ok(epics) => Ok(std::iter::once(crate::entity_editor::NO_VALUE.to_string())
                     .chain(epics.iter().map(|epic| epic.label(prefix)))
-                    .collect();
+                    .collect()),
+                Err(error) => Err(error.clone()),
+            };
+            if app.apply_selector_items(request, lines)
+                && let Ok(epics) = epics
+            {
                 app.epic_choices = epics;
-                lines
-            });
-            app.apply_selector_items(request, items);
+            }
         }
         Event::RepoAttributesFetched { labels, members } => {
             if !labels.is_empty() {

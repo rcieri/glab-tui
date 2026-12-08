@@ -2672,4 +2672,69 @@ mod tests {
         assert!(app.job_trace.is_some());
         assert!(app.job_trace_follow);
     }
+
+    fn epic(id: u64, iid: u64, title: &str) -> crate::domain::issues::EpicRef {
+        crate::domain::issues::EpicRef {
+            id,
+            iid,
+            title: title.to_string(),
+            url: String::new(),
+        }
+    }
+
+    fn loading_epic_selector(request: crate::notice::RequestTag) -> crate::app::Selector {
+        crate::app::Selector {
+            title: "Select Epic".to_string(),
+            all_items: Vec::new(),
+            selected_items: std::collections::HashSet::new(),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: true,
+            entity_iid: 1,
+            entity_type: "issue".to_string(),
+            purpose: crate::app::SelectorPurpose::Field(crate::app::SelectorField::Epic),
+            multi_select: false,
+            state: ratatui::widgets::ListState::default(),
+            request: Some(request),
+        }
+    }
+
+    #[test]
+    fn epics_fetched_for_a_replaced_selector_keep_the_choices_of_the_one_showing() {
+        let mut app = App::default();
+        let stale = app.next_request_tag();
+        let current = app.next_request_tag();
+        app.open_selector(loading_epic_selector(current));
+        app.epic_choices = vec![epic(40, 3, "Sub epic")];
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request: stale,
+                epics: Ok(vec![epic(33, 3, "Parent epic")]),
+            },
+        );
+
+        assert_eq!(app.epic_choices, vec![epic(40, 3, "Sub epic")]);
+    }
+
+    #[test]
+    fn epics_fetched_for_the_open_selector_become_its_choices() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+        app.open_selector(loading_epic_selector(request));
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request,
+                epics: Ok(vec![epic(33, 12, "Auth hardening")]),
+            },
+        );
+
+        assert_eq!(app.epic_choices, vec![epic(33, 12, "Auth hardening")]);
+        let selector = app.selector().expect("selector stays open");
+        assert_eq!(selector.all_items, vec!["--", "&12 Auth hardening"]);
+    }
 }

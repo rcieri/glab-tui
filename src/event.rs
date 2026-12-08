@@ -53,8 +53,10 @@ pub enum Event {
         snippets: Vec<crate::domain::snippets::Snippet>,
     },
     /// One file of snippet `snippet_id` read for the preview, with the
-    /// snippet's file names, or why it could not be.
+    /// snippet's file names, or why it could not be. `request` is the number
+    /// `SnippetViewer::start_read` gave the read.
     SnippetFileFetched {
+        request: u64,
         snippet_id: String,
         file_index: usize,
         result: Result<Box<crate::snippet_viewer::ReadFile>, String>,

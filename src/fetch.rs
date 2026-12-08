@@ -1216,12 +1216,12 @@ pub fn dispatch_due_snippet_read(
     let Some(viewer) = app.snippet_viewer.as_mut().filter(|viewer| viewer.is_due()) else {
         return;
     };
-    viewer.start_loading();
+    viewer.start_read();
     read_viewed_snippet_file(fx, app, tx);
 }
 
 /// Reads the file the Snippets preview is on, for `Event::SnippetFileFetched`.
-/// The caller has put the viewer in its loading state.
+/// The caller has started the read with `SnippetViewer::start_read`.
 pub fn read_viewed_snippet_file(
     fx: &mut Effects,
     app: &app::App,
@@ -1235,6 +1235,7 @@ pub fn read_viewed_snippet_file(
         return;
     };
     let file_index = viewer.file_index();
+    let request = viewer.request();
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         let result = match domain::snippets::read_snippet_file(&client, &snippet, file_index).await
@@ -1247,6 +1248,7 @@ pub fn read_viewed_snippet_file(
             Err(error) => Err(format!("{error:#}")),
         };
         let _ = tx.send(Event::SnippetFileFetched {
+            request,
             snippet_id: snippet.id,
             file_index,
             result,

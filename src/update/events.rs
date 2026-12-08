@@ -498,12 +498,13 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             }
         }
         Event::SnippetFileFetched {
+            request,
             snippet_id,
             file_index,
             result,
         } => {
             if let Some(viewer) = app.snippet_viewer.as_mut() {
-                viewer.apply(&snippet_id, file_index, result.map(|read| *read));
+                viewer.apply(request, &snippet_id, file_index, result.map(|read| *read));
             }
         }
         Event::DashboardRefreshed => {

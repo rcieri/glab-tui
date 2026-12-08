@@ -282,12 +282,6 @@ impl EpicRef {
             format!("{prefix}{} {}", self.iid, self.title)
         }
     }
-
-    /// Reads the `iid` out of a [`EpicRef::label`] text.
-    pub fn iid_in_label(label: &str) -> Option<u64> {
-        let digits = label.trim().trim_start_matches(['&', '#']);
-        digits.split_whitespace().next()?.parse().ok()
-    }
 }
 
 /// GitLab describes epic ids as strings but sends numbers, so both parse.
@@ -566,9 +560,6 @@ mod tests {
         };
 
         assert_eq!(epic.label('&'), "&12 Auth");
-        assert_eq!(EpicRef::iid_in_label("&12 Auth"), Some(12));
-        assert_eq!(EpicRef::iid_in_label("#7"), Some(7));
-        assert_eq!(EpicRef::iid_in_label("--"), None);
     }
 
     fn in_epic(iid: u64, epic: Option<(u64, &str)>) -> Issue {

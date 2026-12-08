@@ -1122,7 +1122,7 @@ pub fn handle_key(
                             &menu.fields,
                             &menu.initial_fields,
                             &app.epic_choices,
-                            app.is_github(),
+                            app.kind(),
                         )
                     }) {
                         Some(Err(reason)) => {

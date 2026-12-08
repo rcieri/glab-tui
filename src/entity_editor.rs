@@ -278,10 +278,10 @@ pub fn classification_edit(
     fields: &[crate::app::Field],
     initial_fields: &std::collections::HashMap<String, String>,
     epic_choices: &[crate::domain::issues::EpicRef],
-    is_github: bool,
+    kind: crate::backend::BackendKind,
 ) -> Result<ClassificationEdit, String> {
     use crate::backend::Reassign;
-    use crate::domain::issues::{EpicRef, IssueType, Severity};
+    use crate::domain::issues::{IssueType, Severity};
     let changed = |label: &str| -> Option<String> {
         let value = fields.iter().find(|f| f.label == label)?.value.trim();
         let initial = initial_fields.get(label).map(|v| v.trim());
@@ -305,7 +305,7 @@ pub fn classification_edit(
                 })
             },
         );
-        if !is_github && to.is_some() && !becomes_incident {
+        if kind.is_gitlab() && to.is_some() && !becomes_incident {
             return Err("GitLab sets a severity on incidents only".to_string());
         }
     }
@@ -313,13 +313,12 @@ pub fn classification_edit(
         let to = if value == NO_VALUE {
             None
         } else {
-            let iid =
-                EpicRef::iid_in_label(&value).ok_or_else(|| format!("{value} names no epic"))?;
+            let prefix = kind.epic_reference_prefix();
             let epic = epic_choices
                 .iter()
-                .find(|epic| epic.iid == iid)
+                .find(|epic| epic.label(prefix) == value)
                 .ok_or_else(|| format!("{value} is not among the epics listed"))?;
-            if is_github && epic.iid == issue.iid {
+            if kind.is_github() && epic.iid == issue.iid {
                 return Err("an issue cannot be its own parent".to_string());
             }
             Some(epic.clone())
@@ -1974,6 +1973,7 @@ pub fn open_release_edit_menu(app: &mut App, release: &crate::domain::releases::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::BackendKind;
     use crate::domain::issues::{Author, Issue, RelatedMrRef, RelatedMrsState};
 
     fn mk_issue() -> Issue {
@@ -2768,8 +2768,14 @@ mod tests {
         issue.issue_type = Some(crate::domain::issues::IssueType::Issue);
         let rows = [("Type", "issue"), ("Severity", "--"), ("Epic", "--")];
 
-        let edit = classification_edit(&issue, &edit_rows(&rows), &opened_with(&rows), &[], false)
-            .unwrap();
+        let edit = classification_edit(
+            &issue,
+            &edit_rows(&rows),
+            &opened_with(&rows),
+            &[],
+            BackendKind::GitLab,
+        )
+        .unwrap();
 
         assert_eq!(edit, ClassificationEdit::default());
     }
@@ -2780,8 +2786,14 @@ mod tests {
         let opened = [("Type", "issue"), ("Severity", "--")];
         let now = [("Type", "incident"), ("Severity", "S1")];
 
-        let edit = classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], false)
-            .unwrap();
+        let edit = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &[],
+            BackendKind::GitLab,
+        )
+        .unwrap();
 
         assert_eq!(
             edit.issue_type.map(|c| c.to),
@@ -2800,8 +2812,13 @@ mod tests {
         let opened = [("Severity", "--")];
         let now = [("Severity", "S1")];
 
-        let result =
-            classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], false);
+        let result = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &[],
+            BackendKind::GitLab,
+        );
 
         assert_eq!(
             result,
@@ -2815,8 +2832,14 @@ mod tests {
         let opened = [("Severity", "--")];
         let now = [("Severity", "S3")];
 
-        let edit = classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], true)
-            .unwrap();
+        let edit = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &[],
+            BackendKind::GitHub,
+        )
+        .unwrap();
 
         assert_eq!(
             edit.severity.map(|c| c.to),
@@ -2836,11 +2859,30 @@ mod tests {
             &edit_rows(&now),
             &opened_with(&opened),
             &choices,
-            false,
+            BackendKind::GitLab,
         )
         .unwrap();
 
         assert_eq!(edit.epic.map(|c| c.to), Some(Some(epic(40, 15, "Docs"))));
+    }
+
+    #[test]
+    fn picking_an_epic_tells_apart_epics_of_two_groups_sharing_its_number() {
+        let issue = mk_issue();
+        let choices = [epic(33, 3, "Parent epic"), epic(40, 3, "Sub epic")];
+        let opened = [("Epic", "--")];
+        let now = [("Epic", "&3 Sub epic")];
+
+        let edit = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &choices,
+            BackendKind::GitLab,
+        )
+        .unwrap();
+
+        assert_eq!(edit.epic.map(|c| c.to), Some(Some(epic(40, 3, "Sub epic"))));
     }
 
     #[test]
@@ -2850,8 +2892,14 @@ mod tests {
         let opened = [("Epic", "&12 Auth hardening")];
         let now = [("Epic", "--")];
 
-        let edit = classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], false)
-            .unwrap();
+        let edit = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &[],
+            BackendKind::GitLab,
+        )
+        .unwrap();
 
         assert_eq!(
             edit.epic,
@@ -2868,8 +2916,13 @@ mod tests {
         let opened = [("Epic", "--")];
         let now = [("Epic", "&99 Ghost")];
 
-        let result =
-            classification_edit(&issue, &edit_rows(&now), &opened_with(&opened), &[], false);
+        let result = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &[],
+            BackendKind::GitLab,
+        );
 
         assert_eq!(
             result,
@@ -2889,7 +2942,7 @@ mod tests {
             &edit_rows(&now),
             &opened_with(&opened),
             &choices,
-            true,
+            BackendKind::GitHub,
         );
 
         assert_eq!(result, Err("an issue cannot be its own parent".to_string()));

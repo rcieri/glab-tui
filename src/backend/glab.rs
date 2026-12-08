@@ -20,7 +20,7 @@ use crate::domain::mr::{
 };
 use crate::domain::notifications::{Notification, NotificationDetail, NotificationTarget};
 use crate::domain::packages::{
-    Package, PackageFile, PackageSource, PackageVersion, group_gitlab_packages,
+    Package, PackageFile, PackageSource, PackageVersion, group_gitlab_packages, is_plain_file_name,
     parse_gitlab_container_repositories, parse_gitlab_package_entries, parse_gitlab_package_files,
 };
 use crate::domain::pipelines::{Job, Pipeline};
@@ -3758,9 +3758,9 @@ impl PackageOps for GlabBackend {
         if !package.is_generic() {
             anyhow::bail!("glab downloads generic packages only");
         }
-        if file.name.contains(['/', '\\']) || file.name == ".." {
+        if !is_plain_file_name(&file.name) {
             anyhow::bail!(
-                "refusing to save package file {:?} outside the working directory",
+                "refusing to save package file {:?}: not a plain file name in the working directory",
                 file.name
             );
         }

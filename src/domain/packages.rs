@@ -272,6 +272,12 @@ pub fn install_command(target: &InstallTarget) -> Option<String> {
     })
 }
 
+/// Whether `name`, a file name the package's publisher chose, names a file
+/// in the working directory: no path separator and not `.` or `..`.
+pub fn is_plain_file_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
+}
+
 /// A Maven package is `group.id.artifact` on GitHub and `group/id/artifact`
 /// on GitLab: the last segment is the artifact.
 fn maven_coordinates(name: &str) -> (String, String) {
@@ -1043,6 +1049,16 @@ mod tests {
                 None,
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_plain_file_name_is_saved_in_the_working_directory() {
+        for name in ["glab-tui.tar.gz", ".env", "..tar", "a..b"] {
+            assert!(is_plain_file_name(name), "{name:?}");
+        }
+        for name in ["../x", "a/b", "a\\b", "..", ".", "", "/etc/passwd"] {
+            assert!(!is_plain_file_name(name), "{name:?}");
         }
     }
 }

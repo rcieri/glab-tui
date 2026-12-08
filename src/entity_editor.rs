@@ -194,6 +194,18 @@ pub fn milestone_fields(
 /// What a row of the edit menu shows for a value that is not set.
 pub const NO_VALUE: &str = "--";
 
+/// The weight a Weight row holds: `None` when it is empty or `--`.
+pub fn parse_weight(value: &str) -> Result<Option<u64>, String> {
+    let value = value.trim();
+    if value.is_empty() || value == NO_VALUE {
+        return Ok(None);
+    }
+    value
+        .parse()
+        .map(Some)
+        .map_err(|_| format!("Weight must be a whole number, not {value}"))
+}
+
 /// Which classification rows `issue_document` draws.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ClassificationRows {
@@ -1478,13 +1490,20 @@ pub fn apply_field_text_change(
         }
         "weight" => {
             if entity_is_issue(entity_type) {
+                let weight = match parse_weight(&value) {
+                    Ok(weight) => weight,
+                    Err(reason) => {
+                        app.show_error(reason);
+                        return;
+                    }
+                };
                 let project_path = app.project_path_for_issue(iid);
                 let Some(client) = app.gitlab_client.clone() else {
                     return;
                 };
                 let tx2 = tx.clone();
                 fx.spawn(async move {
-                    let result = client.update_issue_weight(&project_path, iid, &value).await;
+                    let result = client.update_issue_weight(&project_path, iid, weight).await;
                     let _ = tx2.send(Event::CommandCompleted(
                         tab,
                         CommandOutcome::mutation(result),
@@ -2907,6 +2926,17 @@ mod tests {
                 from: Some(epic(33, 12, "Auth hardening")),
                 to: None
             })
+        );
+    }
+
+    #[test]
+    fn an_empty_or_unset_weight_row_removes_the_weight() {
+        assert_eq!(parse_weight(""), Ok(None));
+        assert_eq!(parse_weight(" -- "), Ok(None));
+        assert_eq!(parse_weight("3"), Ok(Some(3)));
+        assert_eq!(
+            parse_weight("three"),
+            Err("Weight must be a whole number, not three".to_string())
         );
     }
 

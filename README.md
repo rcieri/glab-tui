@@ -690,7 +690,7 @@ These two sections apply to every tab.
 | Milestone | Searchable single-select (fetched from project) |
 | Confidential | Single-select: Public / Confidential *(GitLab only)* |
 | Due Date | Interactive calendar date picker (`Enter` to open; `h`/`l` month, `j`/`k` day) *(GitLab only)* |
-| Weight | Inline text input (integer) *(GitLab only)* |
+| Weight | Inline text input (integer, empty or `--` removes it) *(GitLab only)* |
 | Type | Single-select: the project's types (GitLab: issue, incident, task, test; GitHub: the repository's Issue Types, else issue, incident and task kept as `type::` labels) |
 | Severity | Single-select: S1 to S4 or none (GitLab sets it on incidents only; GitHub keeps it in a `severity::S1` to `severity::S4` label, created when the repository lacks it) |
 | Epic | Searchable single-select over the epics of the project's group and the groups above (GitLab, Premium), or over the open issues (GitHub, the parent issue). `--` removes it |

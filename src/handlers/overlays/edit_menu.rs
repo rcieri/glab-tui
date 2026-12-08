@@ -1133,18 +1133,19 @@ pub fn handle_key(
                         Some(Ok(edit)) => edit,
                         None => crate::entity_editor::ClassificationEdit::default(),
                     };
-                    let initial_weight = menu
-                        .initial_fields
-                        .get("Weight")
-                        .map(|s| s.trim())
-                        .unwrap_or_default();
-                    let weight_changed =
-                        weight != initial_weight && weight != crate::entity_editor::NO_VALUE;
-                    if weight_changed && weight.parse::<u64>().is_err() {
-                        app.show_error(format!("Weight must be a whole number, not {weight}"));
-                        app.push_modal(crate::app::Modal::EditMenu(menu));
-                        return;
-                    }
+                    let weight_change = match crate::entity_editor::parse_weight(&weight) {
+                        Ok(to) => {
+                            let from = menu.initial_fields.get("Weight").and_then(|initial| {
+                                crate::entity_editor::parse_weight(initial).ok().flatten()
+                            });
+                            (to != from).then_some(to)
+                        }
+                        Err(reason) => {
+                            app.show_error(reason);
+                            app.push_modal(crate::app::Modal::EditMenu(menu));
+                            return;
+                        }
+                    };
 
                     app.close_edit_menu();
                     let new_milestone = if milestone.is_empty() || milestone == "--" {
@@ -1165,8 +1166,8 @@ pub fn handle_key(
                         if let Some(change) = &classification.epic {
                             item.epic = change.to.clone();
                         }
-                        if weight_changed {
-                            item.weight = weight.parse().ok();
+                        if let Some(to) = weight_change {
+                            item.weight = to;
                         }
                         item.description = Some(description.clone());
                         item.milestone =
@@ -1279,7 +1280,7 @@ pub fn handle_key(
                         } else {
                             None
                         },
-                        weight: weight_changed.then(|| weight.clone()),
+                        weight: weight_change,
                         confidential: if !confidential.is_empty()
                             && confidential != initial_confidential
                         {

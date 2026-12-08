@@ -493,7 +493,12 @@ impl GitlabClient {
             .update_issue_due_date(project, iid, due_date)
             .await
     }
-    pub async fn update_issue_weight(&self, project: &str, iid: u64, weight: &str) -> Result<()> {
+    pub async fn update_issue_weight(
+        &self,
+        project: &str,
+        iid: u64,
+        weight: Option<u64>,
+    ) -> Result<()> {
         self.backend.update_issue_weight(project, iid, weight).await
     }
     pub async fn update_issue_confidential(

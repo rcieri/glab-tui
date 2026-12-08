@@ -337,6 +337,34 @@ fn gitlab_edit_menu_sets_type_severity_weight_and_epic() {
 }
 
 #[test]
+fn gitlab_edit_menu_clears_the_weight() {
+    let mut session = gitlab_issues();
+    session.press_keys(b"T");
+    session
+        .wait_for_screen_contains("Edit Issue #118", 5000)
+        .expect("T opens the edit menu");
+
+    session.press_keys(b"jj\r");
+    session
+        .wait_for_screen_contains("Edit Weight", 5000)
+        .expect("the Weight row asks for a number");
+    session.press_keys(b"\x7f\x7f\r");
+    session
+        .wait_for_screen_without("Edit Weight", 5000)
+        .expect("Enter keeps the emptied weight");
+    session.press_keys(b"\x18"); // Ctrl+x
+    session
+        .wait_for_cli_call("-X PUT", 5000)
+        .expect("the edit menu submits the cleared weight");
+
+    assert!(calls_starting_with(&session, "glab", &["issue", "update"]).is_empty());
+    let bodies = session.sandbox.request_bodies();
+    let body: serde_json::Value =
+        serde_json::from_str(bodies.last().expect("a request body")).unwrap();
+    assert_eq!(body, serde_json::json!({ "weight": null }));
+}
+
+#[test]
 fn gitlab_refuses_a_severity_on_an_issue_that_is_no_incident() {
     let mut session = gitlab_issues();
     session.press_keys(b"j");

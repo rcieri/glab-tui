@@ -43,8 +43,8 @@ const GITLAB_MAX_PER_PAGE: usize = 100;
 const EPIC_CHOICES_MAX: usize = 100;
 
 /// The JSON body of the REST update that sets what `glab issue update` has
-/// no flag for: the issue type, the severity and the epic. `None` when the
-/// update changes none of them.
+/// no flag for: the issue type, the severity, the epic and the removal of
+/// the weight. `None` when the update changes none of them.
 fn classification_body(update: &super::IssueUpdate) -> Option<String> {
     let mut body = serde_json::Map::new();
     if let Some(change) = &update.issue_type {
@@ -58,6 +58,9 @@ fn classification_body(update: &super::IssueUpdate) -> Option<String> {
     if let Some(change) = &update.epic {
         let epic_id = change.to.as_ref().map_or(0, |epic| epic.id);
         body.insert("epic_id".into(), epic_id.into());
+    }
+    if update.weight == Some(None) {
+        body.insert("weight".into(), serde_json::Value::Null);
     }
     (!body.is_empty()).then(|| serde_json::Value::Object(body).to_string())
 }
@@ -1583,10 +1586,8 @@ impl IssueOps for GlabBackend {
         {
             args.extend(["--due-date".into(), due_date.clone()]);
         }
-        if let Some(ref weight) = update.weight
-            && !weight.is_empty()
-        {
-            args.extend(["--weight".into(), weight.clone()]);
+        if let Some(Some(weight)) = update.weight {
+            args.extend(["--weight".into(), weight.to_string()]);
         }
         if let Some(confidential) = update.confidential {
             if confidential {
@@ -5195,6 +5196,24 @@ mod tests {
             body,
             serde_json::json!({ "severity": "unknown", "epic_id": 0 })
         );
+    }
+
+    #[test]
+    fn removing_the_weight_sends_null_and_setting_it_goes_through_the_cli_flag() {
+        let removal = super::super::IssueUpdate {
+            weight: Some(None),
+            ..Default::default()
+        };
+        let setting = super::super::IssueUpdate {
+            weight: Some(Some(3)),
+            ..Default::default()
+        };
+
+        let body: serde_json::Value =
+            serde_json::from_str(&classification_body(&removal).unwrap()).unwrap();
+
+        assert_eq!(body, serde_json::json!({ "weight": null }));
+        assert_eq!(classification_body(&setting), None);
     }
 
     #[test]

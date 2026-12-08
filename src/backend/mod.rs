@@ -169,7 +169,8 @@ pub struct IssueUpdate {
     pub remove_assignees: Vec<String>,
     pub milestone: Option<String>,
     pub due_date: Option<String>,
-    pub weight: Option<String>,
+    /// `Some(None)` removes the weight.
+    pub weight: Option<Option<u64>>,
     pub confidential: Option<bool>,
     pub issue_type: Option<Reassign<IssueType>>,
     pub severity: Option<Reassign<Severity>>,
@@ -447,12 +448,17 @@ pub trait IssueOps: Send + Sync {
         )
         .await
     }
-    async fn update_issue_weight(&self, project: &str, iid: u64, weight: &str) -> Result<()> {
+    async fn update_issue_weight(
+        &self,
+        project: &str,
+        iid: u64,
+        weight: Option<u64>,
+    ) -> Result<()> {
         self.update_issue(
             project,
             iid,
             &IssueUpdate {
-                weight: Some(weight.to_string()),
+                weight: Some(weight),
                 ..Default::default()
             },
         )

@@ -957,26 +957,36 @@ mod tests {
 
     #[test]
     fn a_deprecated_field_is_refused_unless_listed() {
-        let query = r#"{ repository(owner: "o", name: "r") { pullRequest(number: 1) {
-            reviewThreads(first: 1) { nodes { comments(first: 1) { nodes { databaseId } } } }
-        } } }"#;
+        let table: Table = serde_json::from_str(
+            r#"{"query": "Query", "mutation": null, "types": {
+                "Query": {"kind": "object", "fields": {"comment": {"type": "Comment"}}},
+                "Comment": {"kind": "object", "fields": {
+                    "databaseId": {"type": "Int", "deprecated": "Use `fullDatabaseId` instead."},
+                    "fullDatabaseId": {"type": "BigInt"}}},
+                "Int": {"kind": "scalar"},
+                "BigInt": {"kind": "scalar"}}}"#,
+        )
+        .expect("a field table");
+        let query = "{ comment { databaseId } }";
         assert_eq!(
-            github(query),
+            check_query("github", &table, query, &empty()),
             [
-                "github: graphql `PullRequestReviewComment.databaseId` is deprecated: `databaseId` \
-                 will be removed because it does not support 64-bit signed integer identifiers. \
-                 Use `fullDatabaseId` instead. Removal on 2024-07-01 UTC. (list it as \
-                 `github graphql PullRequestReviewComment.databaseId deprecated`) (at \
-                 repository.pullRequest.reviewThreads.nodes.comments.nodes.databaseId)"
+                "github: graphql `Comment.databaseId` is deprecated: Use `fullDatabaseId` \
+                 instead. (list it as `github graphql Comment.databaseId deprecated`) (at \
+                 comment.databaseId)"
             ]
         );
         let listed = Ledger::with_lists(
             r#"{"exceptions": [
-                {"key": "github graphql PullRequestReviewComment.databaseId deprecated",
+                {"key": "github graphql Comment.databaseId deprecated",
                  "reason": "r"}], "findings": []}"#,
         );
         assert_eq!(
-            check_query("github", &GITHUB, query, &listed),
+            check_query("github", &table, query, &listed),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            check_query("github", &table, "{ comment { fullDatabaseId } }", &empty()),
             Vec::<String>::new()
         );
     }

@@ -1,42 +1,15 @@
 use std::borrow::Cow;
 
 use ratatui::layout::{Alignment, Constraint};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::Span;
 use ratatui::widgets::Cell;
 
-use super::{CellContext, ColumnDef, Row};
+use super::{CellContext, ColumnDef, Row, badge_cell};
 use crate::backend::BackendKind;
 use crate::domain::deployments::Environment;
-use crate::ui::helpers::{badge_style_for, render_fuzzy_cell};
+use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::sanitize_untrusted;
-
-/// `value` as the pill `badge_style_for` gives `label`, or plain text for
-/// a value it has no pill for.
-fn badge_cell(label: &str, value: &str, ctx: &CellContext) -> Cell<'static> {
-    let row_bg = ctx.row_style.bg.unwrap_or(Color::Reset);
-    let (fg, bg, is_bold, text) = badge_style_for(
-        label,
-        value,
-        ctx.is_highlighted,
-        row_bg,
-        ctx.theme,
-        ctx.icons,
-    );
-    let mut style = ctx.row_style.fg(fg).bg(bg.unwrap_or(row_bg));
-    if is_bold {
-        style = style.add_modifier(Modifier::BOLD);
-    }
-    render_fuzzy_cell(
-        &text.unwrap_or_else(|| value.to_string()),
-        ctx.query,
-        ctx.is_highlighted,
-        false,
-        style,
-        Alignment::Left,
-        ctx.theme,
-    )
-}
 
 impl Row for Environment {
     type Key = u64;
@@ -56,6 +29,7 @@ pub enum EnvironmentColumn {
 
 impl ColumnDef for EnvironmentColumn {
     type Row = Environment;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[Self::Name, Self::State, Self::DeploymentStatus, Self::Url];
 
@@ -79,7 +53,7 @@ impl ColumnDef for EnvironmentColumn {
         }
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Name => Constraint::Length(24),
             Self::State => Constraint::Length(12),
@@ -88,7 +62,7 @@ impl ColumnDef for EnvironmentColumn {
         }
     }
 
-    fn text(self, row: &Environment) -> Cow<'_, str> {
+    fn text(self, row: &Environment, _kind: BackendKind) -> Cow<'_, str> {
         Cow::Borrowed(match self {
             Self::Name => &row.name,
             Self::State => &row.state,
@@ -103,11 +77,11 @@ impl ColumnDef for EnvironmentColumn {
     fn cell(self, row: &Environment, ctx: &CellContext) -> Cell<'static> {
         match self {
             Self::Url => Cell::from(Span::styled(
-                sanitize_untrusted(&self.text(row)).into_owned(),
+                sanitize_untrusted(&self.text(row, ctx.kind)).into_owned(),
                 Style::default().fg(ctx.theme.blue),
             )),
             Self::Name => render_fuzzy_cell(
-                &self.text(row),
+                &self.text(row, ctx.kind),
                 ctx.query,
                 ctx.is_highlighted,
                 false,
@@ -115,8 +89,13 @@ impl ColumnDef for EnvironmentColumn {
                 Alignment::Left,
                 ctx.theme,
             ),
-            Self::State => badge_cell("State", &row.state, ctx),
-            Self::DeploymentStatus => badge_cell("Deploy Status", &self.text(row), ctx),
+            Self::State => badge_cell("State", &row.state, Alignment::Left, ctx),
+            Self::DeploymentStatus => badge_cell(
+                "Deploy Status",
+                &self.text(row, ctx.kind),
+                Alignment::Left,
+                ctx,
+            ),
         }
     }
 
@@ -142,6 +121,7 @@ mod tests {
         let refresh = |list: &mut ListTab<EnvironmentColumn>, kind| {
             list.refresh(ViewInputs {
                 kind,
+                is_group: false,
                 query: "",
                 enabled_columns: None,
                 column_order: None,

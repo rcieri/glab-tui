@@ -257,6 +257,7 @@ registry! {
     MrsCopyReference => ActionSpec::new(MRS, "copy_reference", &["y"], "Copy selected {mr} as Markdown link");
     MrsViewStack => ActionSpec::new(MRS, "view_stack", &["Y"], "Browse the stack of the selected stacked PR").only(Support::GitHub);
     MrsJumpLinkedIssues => ActionSpec::new(MRS, "jump_linked_issues", &["I"], "Jump to linked Issues");
+    MrsAddWorktree => ActionSpec::new(MRS, "add_worktree", &[], "Check out the selected {mr}'s head into a git worktree beside the checkout");
 
     PipelinesTriggerPipeline => ActionSpec::new(PIPELINES, "trigger_pipeline", &["p"], "Trigger a new pipeline from the current branch");
     PipelinesRunNew => ActionSpec::new(PIPELINES, "run_new", &["n"], "Create pipeline with interactive form");
@@ -280,7 +281,7 @@ registry! {
     JobsRetry => ActionSpec::new(JOBS, "retry", &["r"], "Retry selected job(s)");
     JobsStartJob => ActionSpec::new(JOBS, "start_job", &["S"], "Start manual job").only(Support::GitLab);
     JobsSelectStage => ActionSpec::new(JOBS, "select_stage", &["s"], "Select all jobs in stage");
-    JobsCancel => ActionSpec::new(JOBS, "cancel", &["c"], "Cancel selected job(s)").destructive();
+    JobsCancel => ActionSpec::new(JOBS, "cancel", &["c"], "Cancel selected job(s)").destructive().only(Support::GitLab);
     JobsDownloadArtifact => ActionSpec::new(JOBS, "download_artifact", &["d"], "Download job artifact");
     JobsOpenInBrowser => ActionSpec::new(JOBS, "open_in_browser", &["o"], "Open selected job in browser");
     JobsViewTraceEditor => ActionSpec::new(JOBS, "view_trace_editor", &["e"], "Open job trace in external $EDITOR");
@@ -390,6 +391,8 @@ registry! {
     DiffComment => ActionSpec::new(DiffView, "comment", &["c"], "Add comment on line / selection");
     DiffCommentInEditor => ActionSpec::new(DiffView, "comment_in_editor", &["C"], "Add comment via external $EDITOR");
     DiffSuggest => ActionSpec::new(DiffView, "suggest", &["e"], "Add code suggestion via $EDITOR");
+    DiffOpenInEditor => ActionSpec::new(DiffView, "open_in_editor", &["o"], "Open the file at the cursor line in $EDITOR (in the {mr}'s worktree once added)");
+    DiffAddWorktree => ActionSpec::new(DiffView, "add_worktree", &[], "Check out the {mr}'s head into a git worktree beside the checkout");
     DiffCommentActions => ActionSpec::new(DiffView, "comment_actions", &["a"], "Interact with comments on the current line (reply, resolve, edit, delete)");
     DiffReviewThreads => ActionSpec::new(DiffView, "review_threads", &["T"], "Review threads overview (general, outdated, unresolved)");
     DiffSubmitReview => ActionSpec::new(DiffView, "submit_review", &["r"], "Submit review (comment / approve / request changes / keep as draft)");

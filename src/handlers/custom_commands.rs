@@ -402,15 +402,13 @@ fn targets(app: &App, pane: CommandPane) -> Result<Selection, String> {
             let issues: Vec<&crate::domain::issues::Issue> = if app.selected_issues.is_empty() {
                 let issue = app
                     .issues
-                    .state
-                    .selected()
-                    .and_then(|index| app.filtered_issues().get(index).copied())
+                    .cursor_row()
                     .ok_or_else(|| "no issue is selected".to_string())?;
                 vec![issue]
             } else {
                 let loaded: Vec<_> = app
                     .issues
-                    .items
+                    .items()
                     .iter()
                     .filter(|i| {
                         app.selected_issues
@@ -765,7 +763,7 @@ fn insert_repo_values(
         Some(project) => {
             let checkout = checkouts
                 .entry(project.clone())
-                .or_insert_with(|| local_checkout(&app.scope, &project));
+                .or_insert_with(|| crate::local_checkout::for_project(&app.scope, &project));
             match checkout {
                 Ok(path) => values.insert("RepoPath", path.clone()),
                 Err(reason) => values.insert_unavailable("RepoPath", reason.clone()),
@@ -797,21 +795,6 @@ fn row_project(project_path: &str, web_url: Option<&str>, scope: &Scope) -> Opti
         .and_then(crate::git_helpers::parse_project_path_from_web_url)
         .filter(|project| !project.is_empty())
         .or_else(|| scope.is_repository().then(|| scope.as_str().to_string()))
-}
-
-/// Local checkout of `project`. In repository scope that is the checkout
-/// glab-tui runs in, even when `gh` points it at an upstream of the fork;
-/// in group scope it is the recently used checkout whose remote matches.
-fn local_checkout(scope: &Scope, project: &str) -> Result<String, String> {
-    if scope.is_repository() {
-        return crate::git_helpers::repo_root()
-            .ok_or_else(|| "the working directory is not inside a git checkout".to_string());
-    }
-    crate::utils::cache::find_local_checkout(project).ok_or_else(|| {
-        format!(
-            "no local checkout of {project} is known; open it once with the repository switcher"
-        )
-    })
 }
 
 #[cfg(test)]
@@ -963,8 +946,9 @@ mod tests {
     fn selected_issues_each_get_a_run_in_number_order() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.issues.items = vec![issue(30, "c"), issue(10, "a"), issue(20, "b")];
-        app.issues.state.select(Some(0));
+        app.issues
+            .set_items(vec![issue(30, "c"), issue(10, "a"), issue(20, "b")]);
+        app.refresh_list_view(crate::app::Tab::Issues);
         app.selected_issues = [(String::new(), 30), (String::new(), 10)]
             .into_iter()
             .collect();
@@ -989,7 +973,7 @@ mod tests {
     fn selection_that_is_no_longer_loaded_is_refused() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.issues.items = vec![issue(1, "a")];
+        app.issues.set_items(vec![issue(1, "a")]);
         app.selected_issues = [(String::new(), 99)].into_iter().collect();
 
         assert_eq!(
@@ -1131,15 +1115,15 @@ mod tests {
     fn group_scope_issue_takes_its_repo_name_from_the_web_url() {
         let mut app = App::default();
         app.scope = Scope::Group("acme".to_string());
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(
                 r#"{"iid": 9, "title": "Crash", "state": "opened", "updated_at": "",
                     "author": {"username": "carol"},
                     "web_url": "https://gitlab.com/acme/sub/tool/-/issues/9"}"#,
             )
             .unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(crate::app::Tab::Issues);
 
         let values = single_values(&app, CommandPane::Issues).unwrap();
         assert_eq!(

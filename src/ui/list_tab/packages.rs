@@ -56,6 +56,7 @@ pub enum PackageColumn {
 
 impl ColumnDef for PackageColumn {
     type Row = Package;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Name,
@@ -88,7 +89,7 @@ impl ColumnDef for PackageColumn {
         }
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Name => Constraint::Fill(1),
             Self::Type => Constraint::Length(10),
@@ -99,7 +100,7 @@ impl ColumnDef for PackageColumn {
         }
     }
 
-    fn text(self, row: &Package) -> Cow<'_, str> {
+    fn text(self, row: &Package, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Name => Cow::Borrowed(&row.name),
             Self::Type => Cow::Borrowed(row.kind.label()),
@@ -113,12 +114,14 @@ impl ColumnDef for PackageColumn {
         }
     }
 
-    fn sort_key(self, row: &Package) -> SortKey {
+    fn sort_key(self, row: &Package, kind: BackendKind) -> SortKey {
         match self {
             Self::Versions => SortKey::Number(row.version_count as u64),
             Self::Size => SortKey::Number(row.total_size_bytes()),
             Self::Updated => SortKey::Text(row.updated_at.clone()),
-            Self::Name | Self::Type | Self::Latest => SortKey::Text(self.text(row).into_owned()),
+            Self::Name | Self::Type | Self::Latest => {
+                SortKey::Text(self.text(row, kind).into_owned())
+            }
         }
     }
 
@@ -126,9 +129,13 @@ impl ColumnDef for PackageColumn {
         matches!(self, Self::Name | Self::Type | Self::Latest)
     }
 
+    fn shows_age(self) -> bool {
+        matches!(self, Self::Updated)
+    }
+
     fn cell(self, row: &Package, ctx: &CellContext) -> Cell<'static> {
         let theme = ctx.theme;
-        let text = self.text(row);
+        let text = self.text(row, ctx.kind);
         let (shown, style) = match self {
             Self::Name => {
                 let marker = match ctx.is_expanded {
@@ -626,6 +633,7 @@ mod tests {
         list.set_items(packages);
         list.rows.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -806,8 +814,11 @@ mod tests {
         let with_files = package("alpha", vec![version("1.3", &[("a", 1024), ("b", 1024)])]);
         let without = package("beta", vec![version("1.0", &[])]);
 
-        assert_eq!(PackageColumn::Size.text(&with_files), "2 KB");
-        assert_eq!(PackageColumn::Size.text(&without), "");
+        assert_eq!(
+            PackageColumn::Size.text(&with_files, BackendKind::GitLab),
+            "2 KB"
+        );
+        assert_eq!(PackageColumn::Size.text(&without, BackendKind::GitLab), "");
     }
 
     #[test]

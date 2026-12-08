@@ -526,17 +526,12 @@ pub fn load_entered_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
 /// call sites keep passing their sender without churn; the dispatcher is what
 /// ultimately drives `spawn_fetch_related_mrs`.
 pub fn maybe_fetch_related_mrs(app: &mut App, _tx: &UnboundedSender<Event>) {
-    let Some(iid) = app
-        .issues
-        .state
-        .selected()
-        .and_then(|idx| app.filtered_issues().get(idx).map(|i| i.iid))
-    else {
+    let Some(iid) = app.issues.cursor_row().map(|i| i.iid) else {
         return;
     };
     if app
         .issues
-        .items
+        .items()
         .iter()
         .any(|i| i.iid == iid && i.related_mrs.is_some())
     {
@@ -783,13 +778,11 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
         close_log_left_behind(app);
     } else {
         match app.active_tab {
-            crate::app::Tab::Issues => app.issues.move_by(app.filtered_issues().len(), down, rows),
             crate::app::Tab::MergeRequests => app.mrs.move_by(app.filtered_mrs().len(), down, rows),
             crate::app::Tab::Pipelines => {
                 app.pipelines
                     .move_by(app.filtered_pipelines().len(), down, rows)
             }
-            crate::app::Tab::Todos => app.todos.move_by(app.filtered_todos().len(), down, rows),
             crate::app::Tab::Milestones => {
                 app.milestones
                     .move_by(app.filtered_milestones().len(), down, rows)
@@ -845,11 +838,8 @@ pub fn handle_active_tab_key(
             {
                 let is_github = app.is_github();
                 let project = if app.scope.is_group() {
-                    let issues = app.filtered_issues();
                     app.issues
-                        .state
-                        .selected()
-                        .and_then(|idx| issues.get(idx))
+                        .cursor_row()
                         .map(|i| {
                             if !i.project_path.is_empty() {
                                 i.project_path.clone()
@@ -929,39 +919,36 @@ pub fn handle_active_tab_key(
                         desc_scroll: 0,
                         source_on_forge: false,
                     });
-                } else if let Some(selected_idx) = app.issues.state.selected() {
-                    let filtered = app.filtered_issues();
-                    if let Some(issue) = filtered.get(selected_idx) {
-                        let is_github = app.is_github();
-                        let mut doc = crate::entity_editor::build_issue_document(
-                            issue,
-                            is_github,
-                            app.fetching_related_mrs.contains(&issue.iid),
-                        );
-                        doc.fields.push(crate::app::Field::text(
-                            "Description",
-                            issue.description.clone().unwrap_or_default(),
-                        ));
-                        app.open_edit_menu(crate::app::EditMenu {
-                            title: format!("Edit Issue #{}", issue.iid),
-                            entity_project: issue.project_path.clone(),
-                            fields: doc.fields,
-                            initial_fields: std::collections::HashMap::new(),
-                            selected_idx: 0,
-                            entity_iid: issue.iid,
-                            entity_kind: crate::app::EditEntityKind::EditIssue,
-                            state: {
-                                let mut s = ListState::default();
-                                s.select(Some(0));
-                                s
-                            },
-                            workflow_inputs: vec![],
-                            cursor_pos: 0,
-                            editing: false,
-                            desc_scroll: 0,
-                            source_on_forge: false,
-                        });
-                    }
+                } else if let Some(issue) = app.issues.cursor_row() {
+                    let is_github = app.is_github();
+                    let mut doc = crate::entity_editor::build_issue_document(
+                        issue,
+                        is_github,
+                        app.fetching_related_mrs.contains(&issue.iid),
+                    );
+                    doc.fields.push(crate::app::Field::text(
+                        "Description",
+                        issue.description.clone().unwrap_or_default(),
+                    ));
+                    app.open_edit_menu(crate::app::EditMenu {
+                        title: format!("Edit Issue #{}", issue.iid),
+                        entity_project: issue.project_path.clone(),
+                        fields: doc.fields,
+                        initial_fields: std::collections::HashMap::new(),
+                        selected_idx: 0,
+                        entity_iid: issue.iid,
+                        entity_kind: crate::app::EditEntityKind::EditIssue,
+                        state: {
+                            let mut s = ListState::default();
+                            s.select(Some(0));
+                            s
+                        },
+                        workflow_inputs: vec![],
+                        cursor_pos: 0,
+                        editing: false,
+                        desc_scroll: 0,
+                        source_on_forge: false,
+                    });
                 }
             }
             _ if app
@@ -969,18 +956,13 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesJumpRelatedMrs, key_event) =>
             {
-                let Some(issue_iid) = app
-                    .issues
-                    .state
-                    .selected()
-                    .and_then(|idx| app.filtered_issues().get(idx).map(|i| i.iid))
-                else {
+                let Some(issue_iid) = app.issues.cursor_row().map(|i| i.iid) else {
                     return false;
                 };
                 use crate::domain::issues::RelatedMrsState;
                 let state = app
                     .issues
-                    .items
+                    .items()
                     .iter()
                     .find(|i| i.iid == issue_iid)
                     .and_then(|i| i.related_mrs.as_ref());
@@ -1068,9 +1050,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesOpenInBrowser, key_event) =>
             {
-                if let Some(selected_idx) = app.issues.state.selected()
-                    && let Some(issue) = app.filtered_issues().get(selected_idx)
-                {
+                if let Some(issue) = app.issues.cursor_row() {
                     let Some(client) = app.gitlab_client.clone() else {
                         return false;
                     };
@@ -1101,9 +1081,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesSelectIssue, key_event) =>
             {
-                if let Some(selected_idx) = app.issues.state.selected()
-                    && let Some(i) = app.filtered_issues().get(selected_idx)
-                {
+                if let Some(i) = app.issues.cursor_row() {
                     let key = (i.project_path.clone(), i.iid);
                     if app.selected_issues.contains(&key) {
                         app.selected_issues.remove(&key);
@@ -1118,14 +1096,10 @@ pub fn handle_active_tab_key(
                 .matches(Action::IssuesDrillIntoScope, key_event) =>
             {
                 if app.scope.is_group()
-                    && let Some(idx) = app.issues.state.selected()
+                    && let Some(issue) = app.issues.cursor_row()
+                    && !issue.project_path.is_empty()
                 {
-                    let filtered = app.filtered_issues();
-                    if let Some(issue) = filtered.get(idx)
-                        && !issue.project_path.is_empty()
-                    {
-                        app.drill_into(issue.project_path.clone());
-                    }
+                    app.drill_into(issue.project_path.clone());
                 }
             }
             _ if app
@@ -1148,53 +1122,50 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesCreateMr, key_event) =>
             {
-                if let Some(selected_idx) = app.issues.state.selected() {
-                    let filtered = app.filtered_issues();
-                    if let Some(issue) = filtered.get(selected_idx) {
-                        let title_val = issue.title.clone();
-                        let source_branch_val = format!("{}-{}", issue.iid, slugify(&issue.title));
-                        let create_from_val = format!("#{} - {}", issue.iid, issue.title);
-                        let labels_val = if issue.labels.is_empty() {
-                            String::new()
-                        } else {
-                            issue.labels.join(", ")
-                        };
-                        let assignees_val = if issue.assignees.is_empty() {
-                            String::new()
-                        } else {
-                            issue
-                                .assignees
-                                .iter()
-                                .map(|a| format!("@{}", a.username))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        };
-                        let milestone_val = issue
-                            .milestone
-                            .as_ref()
-                            .map(|m| m.title.clone())
-                            .unwrap_or_default();
-                        let project_val = if !issue.project_path.is_empty() {
-                            issue.project_path.clone()
-                        } else {
-                            app.scope.as_str().to_string()
-                        };
-                        open_create_mr_form(
-                            app,
-                            crate::entity_editor::MrFieldValues {
-                                title: title_val,
-                                labels: labels_val,
-                                assignees: assignees_val,
-                                milestone: milestone_val,
-                                create_from_issue: create_from_val,
-                                source_branch: source_branch_val,
-                                ..Default::default()
-                            },
-                            project_val,
-                            issue.iid,
-                            false,
-                        );
-                    }
+                if let Some(issue) = app.issues.cursor_row() {
+                    let title_val = issue.title.clone();
+                    let source_branch_val = format!("{}-{}", issue.iid, slugify(&issue.title));
+                    let create_from_val = format!("#{} - {}", issue.iid, issue.title);
+                    let labels_val = if issue.labels.is_empty() {
+                        String::new()
+                    } else {
+                        issue.labels.join(", ")
+                    };
+                    let assignees_val = if issue.assignees.is_empty() {
+                        String::new()
+                    } else {
+                        issue
+                            .assignees
+                            .iter()
+                            .map(|a| format!("@{}", a.username))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    let milestone_val = issue
+                        .milestone
+                        .as_ref()
+                        .map(|m| m.title.clone())
+                        .unwrap_or_default();
+                    let project_val = if !issue.project_path.is_empty() {
+                        issue.project_path.clone()
+                    } else {
+                        app.scope.as_str().to_string()
+                    };
+                    open_create_mr_form(
+                        app,
+                        crate::entity_editor::MrFieldValues {
+                            title: title_val,
+                            labels: labels_val,
+                            assignees: assignees_val,
+                            milestone: milestone_val,
+                            create_from_issue: create_from_val,
+                            source_branch: source_branch_val,
+                            ..Default::default()
+                        },
+                        project_val,
+                        issue.iid,
+                        false,
+                    );
                 }
             }
             _ => handled = false,
@@ -1433,6 +1404,20 @@ pub fn handle_active_tab_key(
                                 app.scope.as_str().to_string()
                             };
                             spawn_open_diff(app, tx, mr_iid, project_context, fx);
+                        }
+                        _ if app
+                            .config
+                            .keybindings
+                            .matches(Action::MrsAddWorktree, key_event) =>
+                        {
+                            let project = if !mr.project_path.is_empty() {
+                                mr.project_path.clone()
+                            } else {
+                                app.scope.as_str().to_string()
+                            };
+                            crate::handlers::diff_view::spawn_check_out_mr_worktree(
+                                app, project, mr_iid, tx, fx,
+                            );
                         }
                         _ if app
                             .config
@@ -2953,40 +2938,36 @@ pub fn handle_active_tab_key(
                             // Already zoomed in! Second Enter enters edit mode
                             match app.active_tab {
                                 crate::app::Tab::Issues => {
-                                    if let Some(selected_idx) = app.issues.state.selected() {
-                                        let filtered = app.filtered_issues();
-                                        if let Some(issue) = filtered.get(selected_idx) {
-                                            let is_github = app.is_github();
-                                            let mut doc =
-                                                crate::entity_editor::build_issue_document(
-                                                    issue,
-                                                    is_github,
-                                                    app.fetching_related_mrs.contains(&issue.iid),
-                                                );
-                                            doc.fields.push(crate::app::Field::text(
-                                                "Description",
-                                                issue.description.clone().unwrap_or_default(),
-                                            ));
-                                            app.open_edit_menu(crate::app::EditMenu {
-                                                title: format!("Edit Issue #{}", issue.iid),
-                                                entity_project: issue.project_path.clone(),
-                                                fields: doc.fields,
-                                                initial_fields: std::collections::HashMap::new(),
-                                                selected_idx: 0,
-                                                entity_iid: issue.iid,
-                                                entity_kind: crate::app::EditEntityKind::EditIssue,
-                                                state: {
-                                                    let mut s = ListState::default();
-                                                    s.select(Some(0));
-                                                    s
-                                                },
-                                                workflow_inputs: vec![],
-                                                cursor_pos: 0,
-                                                editing: false,
-                                                desc_scroll: 0,
-                                                source_on_forge: false,
-                                            });
-                                        }
+                                    if let Some(issue) = app.issues.cursor_row() {
+                                        let is_github = app.is_github();
+                                        let mut doc = crate::entity_editor::build_issue_document(
+                                            issue,
+                                            is_github,
+                                            app.fetching_related_mrs.contains(&issue.iid),
+                                        );
+                                        doc.fields.push(crate::app::Field::text(
+                                            "Description",
+                                            issue.description.clone().unwrap_or_default(),
+                                        ));
+                                        app.open_edit_menu(crate::app::EditMenu {
+                                            title: format!("Edit Issue #{}", issue.iid),
+                                            entity_project: issue.project_path.clone(),
+                                            fields: doc.fields,
+                                            initial_fields: std::collections::HashMap::new(),
+                                            selected_idx: 0,
+                                            entity_iid: issue.iid,
+                                            entity_kind: crate::app::EditEntityKind::EditIssue,
+                                            state: {
+                                                let mut s = ListState::default();
+                                                s.select(Some(0));
+                                                s
+                                            },
+                                            workflow_inputs: vec![],
+                                            cursor_pos: 0,
+                                            editing: false,
+                                            desc_scroll: 0,
+                                            source_on_forge: false,
+                                        });
                                     }
                                 }
                                 crate::app::Tab::MergeRequests => {
@@ -3119,16 +3100,15 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues => {
-                            app.issues.next(app.filtered_issues().len());
-                        }
                         crate::app::Tab::MergeRequests => {
                             app.mrs.next(app.filtered_mrs().len());
                         }
                         crate::app::Tab::Pipelines => {
                             app.pipelines.next(app.filtered_pipelines().len());
                         }
-                        crate::app::Tab::Jobs
+                        crate::app::Tab::Issues
+                        | crate::app::Tab::Jobs
+                        | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3138,9 +3118,6 @@ pub fn handle_active_tab_key(
                                 list.next();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Todos => {
-                            app.todos.next(app.filtered_todos().len());
                         }
                         crate::app::Tab::Milestones => {
                             app.milestones.next(app.filtered_milestones().len());
@@ -3171,16 +3148,15 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues => {
-                            app.issues.previous(app.filtered_issues().len());
-                        }
                         crate::app::Tab::MergeRequests => {
                             app.mrs.previous(app.filtered_mrs().len());
                         }
                         crate::app::Tab::Pipelines => {
                             app.pipelines.previous(app.filtered_pipelines().len());
                         }
-                        crate::app::Tab::Jobs
+                        crate::app::Tab::Issues
+                        | crate::app::Tab::Jobs
+                        | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3190,9 +3166,6 @@ pub fn handle_active_tab_key(
                                 list.previous();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Todos => {
-                            app.todos.previous(app.filtered_todos().len());
                         }
                         crate::app::Tab::Milestones => {
                             app.milestones.previous(app.filtered_milestones().len());
@@ -3223,16 +3196,15 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues => {
-                            app.issues.first(app.filtered_issues().len());
-                        }
                         crate::app::Tab::MergeRequests => {
                             app.mrs.first(app.filtered_mrs().len());
                         }
                         crate::app::Tab::Pipelines => {
                             app.pipelines.first(app.filtered_pipelines().len());
                         }
-                        crate::app::Tab::Jobs
+                        crate::app::Tab::Issues
+                        | crate::app::Tab::Jobs
+                        | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3242,9 +3214,6 @@ pub fn handle_active_tab_key(
                                 list.first();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Todos => {
-                            app.todos.first(app.filtered_todos().len());
                         }
                         crate::app::Tab::Milestones => {
                             app.milestones.first(app.filtered_milestones().len());
@@ -3278,16 +3247,15 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues => {
-                            app.issues.last(app.filtered_issues().len());
-                        }
                         crate::app::Tab::MergeRequests => {
                             app.mrs.last(app.filtered_mrs().len());
                         }
                         crate::app::Tab::Pipelines => {
                             app.pipelines.last(app.filtered_pipelines().len());
                         }
-                        crate::app::Tab::Jobs
+                        crate::app::Tab::Issues
+                        | crate::app::Tab::Jobs
+                        | crate::app::Tab::Todos
                         | crate::app::Tab::Runners
                         | crate::app::Tab::Releases
                         | crate::app::Tab::Branches
@@ -3297,9 +3265,6 @@ pub fn handle_active_tab_key(
                                 list.last();
                             }
                             close_log_left_behind(app);
-                        }
-                        crate::app::Tab::Todos => {
-                            app.todos.last(app.filtered_todos().len());
                         }
                         crate::app::Tab::Milestones => {
                             app.milestones.last(app.filtered_milestones().len());
@@ -3390,7 +3355,7 @@ pub(crate) fn focus_or_fetch_issue(
     if app.focus_issue(Some(project), iid) {
         return true;
     }
-    app.issues.state.select(None);
+    app.issues.reset_cursor();
     crate::fetch::spawn_fetch_issue(fx, client, project, iid, app.scoped_sender(tx.clone()));
     false
 }
@@ -3914,18 +3879,19 @@ pub(crate) mod tests {
             related_mrs: None,
         };
 
-        app.issues.items = vec![mk_issue(1), mk_issue(2), mk_issue(3), mk_issue(4)];
-        app.issues.state.select(Some(2));
+        app.issues
+            .set_items(vec![mk_issue(1), mk_issue(2), mk_issue(3), mk_issue(4)]);
+        app.issues.select(&(String::new(), 3));
         app.detail_scroll = 3;
 
         // End key jumps to last element and resets detail_scroll
         dispatch(&mut app, &KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
-        assert_eq!(app.issues.state.selected(), Some(3));
+        assert_eq!(app.issues.cursor_pos(), Some(3));
         assert_eq!(app.detail_scroll, 0);
 
         // Home key jumps to first element
         dispatch(&mut app, &KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
-        assert_eq!(app.issues.state.selected(), Some(0));
+        assert_eq!(app.issues.cursor_pos(), Some(0));
         assert_eq!(app.detail_scroll, 0);
     }
 
@@ -4039,28 +4005,30 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 22));
-        app.issues.items = (1..=4)
-            .map(|iid| crate::domain::issues::Issue {
-                iid,
-                title: format!("Issue {iid}"),
-                state: "opened".to_string(),
-                labels: vec![],
-                updated_at: String::new(),
-                created_at: None,
-                closed_at: None,
-                author: crate::domain::issues::Author {
-                    username: "user".to_string(),
-                },
-                milestone: None,
-                assignees: vec![],
-                description: None,
-                due_date: None,
-                web_url: String::new(),
-                project_path: String::new(),
-                related_mrs: None,
-            })
-            .collect();
-        app.issues.state.select(Some(0));
+        app.issues.set_items(
+            (1..=4)
+                .map(|iid| crate::domain::issues::Issue {
+                    iid,
+                    title: format!("Issue {iid}"),
+                    state: "opened".to_string(),
+                    labels: vec![],
+                    updated_at: String::new(),
+                    created_at: None,
+                    closed_at: None,
+                    author: crate::domain::issues::Author {
+                        username: "user".to_string(),
+                    },
+                    milestone: None,
+                    assignees: vec![],
+                    description: None,
+                    due_date: None,
+                    web_url: String::new(),
+                    project_path: String::new(),
+                    related_mrs: None,
+                })
+                .collect(),
+        );
+        app.refresh_list_view(crate::app::Tab::Issues);
         app.detail_scroll = 5;
 
         dispatch(
@@ -4068,7 +4036,7 @@ pub(crate) mod tests {
             &KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
         );
 
-        assert_eq!(app.issues.state.selected(), Some(0));
+        assert_eq!(app.issues.cursor_pos(), Some(0));
         assert_eq!(app.detail_scroll, 25);
     }
 
@@ -5362,7 +5330,7 @@ pub(crate) mod tests {
             Action::IssuesCloseEntity | Action::IssuesReopenEntity | Action::IssuesDeleteEntity => {
                 let mut app = App::default();
                 app.active_tab = Tab::Issues;
-                app.issues.items = vec![crate::domain::issues::Issue {
+                app.issues.set_items(vec![crate::domain::issues::Issue {
                     iid: 1,
                     title: "Issue 1".to_string(),
                     state: "opened".to_string(),
@@ -5380,8 +5348,8 @@ pub(crate) mod tests {
                     web_url: String::new(),
                     project_path: "acme/a".to_string(),
                     related_mrs: None,
-                }];
-                app.issues.state.select(Some(0));
+                }]);
+                app.refresh_list_view(crate::app::Tab::Issues);
                 app
             }
             Action::MrsRevokeMr

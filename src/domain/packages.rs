@@ -11,9 +11,12 @@
 //! version, listing the files of a generic version. [`install_command`] is the
 //! pure mapping from a package type to the command that installs it.
 
+use std::borrow::Cow;
+
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::command_log::shell_quote;
 use crate::domain::client::GitlabClient;
 use crate::scope::Scope;
 
@@ -263,14 +266,14 @@ fn maven_coordinates(name: &str) -> (String, String) {
 fn generic_download_command(target: &InstallTarget) -> String {
     let filename = target
         .file
-        .map_or_else(|| "<filename>".to_string(), |file| shell_word(&file.name));
+        .map_or(Cow::Borrowed("<filename>"), |file| shell_quote(&file.name));
     let mut command = format!(
         "glab packages download --name {} --version {} --filename {filename}",
-        shell_word(&target.package.name),
-        shell_word(&target.version.name),
+        shell_quote(&target.package.name),
+        shell_quote(&target.version.name),
     );
     if !target.project.is_empty() {
-        command.push_str(&format!(" -R {}", shell_word(target.project)));
+        command.push_str(&format!(" -R {}", shell_quote(target.project)));
     }
     command
 }
@@ -284,20 +287,6 @@ fn container_pull_command(target: &InstallTarget) -> Option<String> {
         ':'
     };
     Some(format!("docker pull {location}{separator}{version}"))
-}
-
-/// `word` as one shell word: bare when it holds only safe characters, else
-/// single-quoted. Package names come from whoever published the package.
-fn shell_word(word: &str) -> String {
-    let is_safe = !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-/@:+".contains(c));
-    if is_safe {
-        word.to_string()
-    } else {
-        format!("'{}'", word.replace('\'', "'\\''"))
-    }
 }
 
 #[derive(Deserialize)]

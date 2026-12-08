@@ -86,7 +86,7 @@ const PLAIN_WORD_PUNCTUATION: &str = "-_./:=@%+,";
 /// `arg` as one shell word: unchanged when it is a plain word, else
 /// single-quoted with each `'` written as `'\''`. A leading `=` is quoted
 /// because zsh expands `=name` to the path of the command `name`.
-fn shell_quote(arg: &str) -> Cow<'_, str> {
+pub(crate) fn shell_quote(arg: &str) -> Cow<'_, str> {
     let is_plain_word = !arg.is_empty()
         && !arg.starts_with('=')
         && arg

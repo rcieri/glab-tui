@@ -152,11 +152,6 @@ pub fn handle_mouse_event(
             }
 
             // Fallback: content area scrolling
-            if app.shown_tab() == crate::app::Tab::Keys {
-                app.click_keys_row(row, col);
-                return;
-            }
-
             let table_rect = app.table_area();
             if let Some(table_rect) = table_rect
                 && rect_contains(table_rect, row, col)
@@ -271,6 +266,11 @@ pub fn handle_mouse_event(
                     app.switch_to_tab(tab);
                     crate::handlers::tabs::load_entered_tab(app, tx, fx);
                 }
+                return;
+            }
+
+            if app.shown_tab() == crate::app::Tab::Keys {
+                app.click_keys_row(row, col);
                 return;
             }
 

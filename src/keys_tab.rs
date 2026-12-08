@@ -207,7 +207,9 @@ mod tests {
         KeyAddition, KeyMaterial, parse_github_gpg_keys, parse_gitlab_ssh_keys,
     };
     use crate::effect::Effects;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
 
     const WORK_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHzlhNEe/cI2qV2NKWnq5nIFBBz+8uVIw4vA1EFys22L work-laptop";
     const NEW_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIImL2q9YoKLUuF7pHajCMw+pLEL9ZPWqFwxWs0pDJNuq rc@example.com";
@@ -286,6 +288,49 @@ mod tests {
         assert_eq!(app.keys.section, KeysSection::Gpg);
         assert!(!app.click_keys_row(6, 10));
         assert!(!app.click_keys_row(3, 10));
+    }
+
+    fn drawn_keys_app() -> App {
+        let mut app = keys_app();
+        app.content_rect = Some(Rect::new(0, 0, 80, 24));
+        app.layout = Some(crate::ui::layout::LayoutPlan {
+            detail_rect: Rect::new(80, 0, 40, 24),
+            ..Default::default()
+        });
+        app.keys.ssh_rect = Rect::new(0, 3, 80, 3);
+        app.keys.gpg_rect = Rect::new(0, 7, 80, 2);
+        app
+    }
+
+    fn mouse(app: &mut App, kind: MouseEventKind, row: u16, column: u16) {
+        let tx = app.tx.clone();
+        let event = MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        crate::handlers::mouse::handle_mouse_event(app, &event, &tx, &mut Effects::default());
+    }
+
+    #[tokio::test]
+    async fn the_wheel_steps_the_active_section_and_scrolls_the_preview() {
+        let mut app = drawn_keys_app();
+
+        mouse(&mut app, MouseEventKind::ScrollDown, 4, 10);
+        mouse(&mut app, MouseEventKind::ScrollDown, 10, 90);
+
+        assert_eq!(app.ssh_keys.cursor_row().map(|key| key.id), Some(2));
+        assert_eq!(app.detail_scroll, 1);
+    }
+
+    #[tokio::test]
+    async fn a_left_click_on_a_gpg_row_selects_that_section() {
+        let mut app = drawn_keys_app();
+
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 8, 10);
+
+        assert_eq!(app.keys.section, KeysSection::Gpg);
     }
 
     #[tokio::test]

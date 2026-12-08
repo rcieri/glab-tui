@@ -352,7 +352,7 @@ pub fn dispatch_pending_mr_related_issues_fetch(
 
     if app
         .mrs
-        .items
+        .items()
         .iter()
         .any(|m| m.iid == iid && m.related_issues.is_some())
     {
@@ -1210,10 +1210,8 @@ fn prefetch_mr_head_jobs(
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
-    if let Some(client) = &app.gitlab_client
-        && let Some(idx) = app.mrs.state.selected()
-    {
-        let mr_info = app.filtered_mrs().get(idx).map(|m| {
+    if let Some(client) = &app.gitlab_client {
+        let mr_info = app.mrs.cursor_row().map(|m| {
             (
                 m.source_branch.clone(),
                 m.head_pipeline.as_ref().map(|p| p.id()),
@@ -1568,8 +1566,8 @@ mod tests {
         app.scope = crate::scope::Scope::Repository("owner/repo".to_string());
         app.active_tab = app::Tab::MergeRequests;
         app.detail_visible = true;
-        app.mrs.items = vec![mr_fixture(11, "alice", None)];
-        app.mrs.state.select(Some(0));
+        app.mrs.set_items(vec![mr_fixture(11, "alice", None)]);
+        app.refresh_list_view(crate::app::Tab::MergeRequests);
         app
     }
 

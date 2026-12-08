@@ -154,9 +154,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::IssuesFetched(listed, issues) => {
             app.tab_fetches.succeed(app::Tab::Issues);
             app.issues.set_items(issues);
-            app.issues.update_all(|issues| {
-                crate::fetch::sync_linked_references(issues, &mut app.mrs.items)
-            });
+            app.sync_linked_references();
             if let Some(target_iid) = app.pending_issue_select.take() {
                 app.select_visible_issue(None, target_iid);
             }
@@ -169,11 +167,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::MrsFetched(listed, mrs) => {
             app.tab_fetches.succeed(app::Tab::MergeRequests);
-            app.mrs.items = mrs;
+            app.mrs.set_items(mrs);
             app.apply_pr_stacks();
-            app.issues.update_all(|issues| {
-                crate::fetch::sync_linked_references(issues, &mut app.mrs.items)
-            });
+            app.sync_linked_references();
             if let Some(target_iid) = app.pending_mr_select.take() {
                 app.select_visible_mr(None, target_iid);
             }
@@ -185,12 +181,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     fx,
                     client,
                     app.scope.as_str(),
-                    app.mrs.items.iter().map(|mr| mr.iid).collect(),
+                    app.mrs.items().iter().map(|mr| mr.iid).collect(),
                     app.scoped_sender(tx.clone()),
                 );
             }
             crate::handlers::tabs::maybe_fetch_mr_related_issues(app, tx);
-            app.project_cache.data.mrs = app.mrs.items.clone();
+            app.project_cache.data.mrs = app.mrs.items().to_vec();
             app.project_cache.data.mrs_state_query = listed;
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
@@ -217,17 +213,17 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let project = mr.project_path.clone();
             let is_listed = app
                 .mrs
-                .items
+                .items()
                 .iter()
                 .any(|m| m.iid == iid && app.is_listed_in(&m.project_path, Some(&project)));
             if !is_listed {
-                app.mrs.items.push(*mr);
+                app.mrs.push(*mr);
                 app.apply_pr_stacks();
                 app.update_filter_selection();
             }
             app.focus_mr(Some(&project), iid);
             crate::handlers::tabs::maybe_fetch_mr_related_issues(app, tx);
-            app.project_cache.data.mrs = app.mrs.items.clone();
+            app.project_cache.data.mrs = app.mrs.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::MrFetched(iid, Err(err)) => {
@@ -464,7 +460,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.milestone_progress_cache.clear();
         }
         Event::MrDeleted => {
-            app.mrs.items.clear();
+            app.mrs.set_items(Vec::new());
         }
         Event::BranchesFetched(branches) => {
             app.tab_fetches.succeed(app::Tab::Branches);
@@ -657,9 +653,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     issue.related_mrs = Some(new_state);
                 },
             ) {
-                app.issues.update_all(|issues| {
-                    crate::fetch::sync_linked_references(issues, &mut app.mrs.items)
-                });
+                app.sync_linked_references();
                 app.project_cache.data.issues = app.issues.items().to_vec();
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
@@ -676,12 +670,14 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
                 Err(e) => crate::domain::mr::RelatedIssuesState::Failed(e),
             };
-            if let Some(mr) = app.mrs.items.iter_mut().find(|m| m.iid == mr_iid) {
-                mr.related_issues = Some(new_state);
-                app.issues.update_all(|issues| {
-                    crate::fetch::sync_linked_references(issues, &mut app.mrs.items)
-                });
-                app.project_cache.data.mrs = app.mrs.items.clone();
+            if app.mrs.update_first(
+                |m| m.iid == mr_iid,
+                |mr| {
+                    mr.related_issues = Some(new_state);
+                },
+            ) {
+                app.sync_linked_references();
+                app.project_cache.data.mrs = app.mrs.items().to_vec();
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }

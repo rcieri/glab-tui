@@ -327,7 +327,7 @@ pub fn handle_key(
 
                                     app.issues.set_items(Vec::new());
                                     app.milestone_progress_cache.clear();
-                                    app.mrs.items.clear();
+                                    app.mrs.set_items(Vec::new());
                                     app.pipelines.items.clear();
                                     app.runners.set_items(Vec::new());
                                     app.releases.set_items(Vec::new());
@@ -344,11 +344,7 @@ pub fn handle_key(
                                     ));
 
                                     app.issues.reset_cursor();
-                                    app.mrs.state.select(if app.mrs.items.is_empty() {
-                                        None
-                                    } else {
-                                        Some(0)
-                                    });
+                                    app.mrs.reset_cursor();
                                     app.pipelines
                                         .state
                                         .select(if app.pipelines.items.is_empty() {

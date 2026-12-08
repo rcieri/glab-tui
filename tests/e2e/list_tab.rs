@@ -1,9 +1,9 @@
-//! End-to-end coverage for the generic list-tab model on the Issues, Jobs,
-//! Todos, Runners, Releases, Branches and Environments tabs: exact rendered
-//! cells, search running through the cached view, search reaching the Release
-//! Notes column under the label the table shows, the Issues and Jobs columns
-//! only one host or the group scope has, and the Todos cells that read the
-//! host.
+//! End-to-end coverage for the generic list-tab model on the Issues, MRs/PRs,
+//! Jobs, Todos, Runners, Releases, Branches and Environments tabs: exact
+//! rendered cells, search running through the cached view, search reaching
+//! the Release Notes column under the label the table shows, the Issues,
+//! MRs/PRs and Jobs columns only one host or the group scope has, and the
+//! Todos cells that read the host.
 
 use crate::{Sandbox, TestSession};
 
@@ -272,4 +272,91 @@ fn group_scope_issues_tab_shows_each_issues_project() {
     session
         .wait_for_screen_without("Beta crash", 5000)
         .expect("search must filter the group issues view");
+}
+
+/// The MRs/PRs columns of both hosts and both scopes, Project first.
+const MRS_WITH_PROJECT: &str = "active_tab = \"mrs\"\n[mrs]\ncolumns = [\"Project\", \"ID\", \"Title\", \"Pipeline\", \"Stack\"]\n";
+
+fn mrs_session(is_github: bool, args: &[&str]) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), MRS_WITH_PROJECT).unwrap();
+    TestSession::launch_with_args(sandbox, 24, 140, args, &[])
+}
+
+#[test]
+fn gitlab_mrs_tab_shows_the_pipeline_column_and_searches_through_the_view() {
+    // The mock lists MR !2 (Feature: Add pagination support).
+    let mut session = mrs_session(false, &[]);
+    session
+        .wait_for_screen_contains("Add pagination support", 15000)
+        .expect("the MRs fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("!2"), "ID cell missing: {screen}");
+    assert!(
+        screen.contains("Pipeline"),
+        "Pipeline header missing: {screen}"
+    );
+    for absent in ["Project", "Stack"] {
+        assert!(
+            !screen.contains(absent),
+            "the {absent} column drawn in a GitLab repository: {screen}"
+        );
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"no such merge request");
+    session
+        .wait_for_screen_without("Add pagination support", 5000)
+        .expect("search must filter the MRs view");
+}
+
+#[test]
+fn github_prs_tab_names_the_pipeline_column_action_and_shows_the_stack_column() {
+    // The mock lists PRs #11 (Stack top), #10, #12 (Lone change) and #1.
+    let mut session = mrs_session(true, &[]);
+    session
+        .wait_for_screen_contains("Lone change", 15000)
+        .expect("the PRs fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("!12"), "ID cell missing: {screen}");
+    for header in ["Action", "Stack"] {
+        assert!(screen.contains(header), "{header} header missing: {screen}");
+    }
+    assert!(
+        !screen.contains("Project"),
+        "the group-scope Project column drawn in a repository: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"lone");
+    session
+        .wait_for_screen_without("Stack top", 5000)
+        .expect("search must filter the PRs view");
+    assert!(session.emulator.get_text().contains("Lone change"));
+}
+
+#[test]
+fn group_scope_mrs_tab_shows_each_mrs_project() {
+    // The mock lists MR !5 in test-group/alpha and in test-group/beta.
+    let mut session = mrs_session(false, &["-g", "test-group"]);
+    session
+        .wait_for_screen_contains("Beta feature", 15000)
+        .expect("the group MRs fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(
+        screen.contains("Project"),
+        "Project header missing: {screen}"
+    );
+    // The Project column is too narrow for the whole path at this width.
+    for project in ["test-group/alp", "test-group/bet"] {
+        assert!(screen.contains(project), "{project} cell missing: {screen}");
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"alpha");
+    session
+        .wait_for_screen_without("Beta feature", 5000)
+        .expect("search must filter the group MRs view");
 }

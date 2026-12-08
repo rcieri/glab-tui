@@ -50,15 +50,13 @@ fn selected_issue(app: &mut App, build: fn(u64) -> ConfirmAction) {
 }
 
 fn selected_mr(app: &mut App, build: fn(u64) -> ConfirmAction) {
-    let Some(selected_idx) = app.mrs.state.selected() else {
+    let Some(mr) = app.mrs.cursor_row() else {
         return;
     };
-    let Some(mr) = app.filtered_mrs().get(selected_idx).cloned().cloned() else {
-        return;
-    };
+    let mr_iid = mr.iid;
     let project_path = app.scope.project_of(&mr.project_path).to_string();
     app.open_submit_dialog(SubmitDialog::build_with_project(
-        build(mr.iid),
+        build(mr_iid),
         project_path,
         app,
     ));

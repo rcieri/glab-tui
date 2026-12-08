@@ -266,11 +266,7 @@ pub(crate) fn render_queue_table(
         return;
     };
     let count = match table {
-        QueueTable::Mrs(_) => {
-            let mut mrs = app.filtered_mrs();
-            app.retain_queue_mrs(Some(table), &mut mrs);
-            mrs.len()
-        }
+        QueueTable::Mrs(_) => app.mrs.view_rows().count(),
         QueueTable::Issues(_) => app.issues.view_rows().count(),
     };
     let theme = &render.theme;
@@ -295,20 +291,14 @@ pub(crate) fn render_queue_table(
         ))
         .title(Line::styled(hint, Style::default().fg(theme.text_muted)).right_aligned());
     match table {
-        QueueTable::Mrs(_) => {
-            let kept_state = (!is_open).then(|| std::mem::take(&mut app.mrs.state));
-            super::tabs::render_tab_merge_requests(
-                f,
-                render,
-                app,
-                list_area,
-                detail_rect,
-                list_block,
-            );
-            if let Some(kept_state) = kept_state {
-                app.mrs.state = kept_state;
-            }
-        }
+        QueueTable::Mrs(_) => super::tabs::render_tab_merge_requests(
+            f,
+            render,
+            app,
+            list_area,
+            detail_rect,
+            list_block,
+        ),
         QueueTable::Issues(_) => {
             super::tabs::render_tab_issues(f, render, app, list_area, detail_rect, list_block)
         }
@@ -668,7 +658,7 @@ fn mr_queue_style<'a>(queue: MrQueue, ctx: &Context<'a>) -> (&'a str, Color) {
 }
 
 fn merge_requests_body(ctx: &Context) -> Vec<Line<'static>> {
-    let mrs = &ctx.app.mrs.items;
+    let mrs = ctx.app.mrs.items();
     ctx.rows
         .iter()
         .filter_map(|row| match row {
@@ -1590,7 +1580,7 @@ fn listed_title<'a>(app: &'a App, target: &ContributionTarget) -> Option<&'a str
             .map(|issue| issue.title.as_str()),
         TargetKind::MergeRequest => app
             .mrs
-            .items
+            .items()
             .iter()
             .find(|mr| mr.iid == target.iid)
             .map(|mr| mr.title.as_str()),
@@ -1773,22 +1763,24 @@ mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.mrs.items = (1..=100)
-            .map(|iid| {
-                serde_json::from_value(serde_json::json!({
-                    "iid": iid,
-                    "title": format!("mr {iid}"),
-                    "state": "opened",
-                    "updated_at": "2026-10-28T00:00:00Z",
-                    "author": { "username": "bob" },
-                    "milestone": null,
-                    "target_branch": "main",
-                    "draft": false,
-                    "description": null,
-                }))
-                .expect("a valid merge request")
-            })
-            .collect();
+        app.mrs.set_items(
+            (1..=100)
+                .map(|iid| {
+                    serde_json::from_value(serde_json::json!({
+                        "iid": iid,
+                        "title": format!("mr {iid}"),
+                        "state": "opened",
+                        "updated_at": "2026-10-28T00:00:00Z",
+                        "author": { "username": "bob" },
+                        "milestone": null,
+                        "target_branch": "main",
+                        "draft": false,
+                        "description": null,
+                    }))
+                    .expect("a valid merge request")
+                })
+                .collect(),
+        );
         let (theme, icons) = (Theme::default(), Icons::ascii());
         let now = app.dashboard_now();
         let ctx = Context {
@@ -1921,7 +1913,7 @@ mod tests {
     #[test]
     fn a_contribution_without_a_title_in_the_feed_takes_the_listed_mr_title() {
         let mut app = App::default();
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             serde_json::from_value(serde_json::json!({
                 "iid": 9,
                 "title": "Add cache",
@@ -1934,7 +1926,7 @@ mod tests {
                 "description": null,
             }))
             .expect("a valid merge request"),
-        ];
+        ]);
         let review_comment = |iid: u64, title: Option<&str>| Contribution {
             id: "1".to_string(),
             author: "cy".to_string(),

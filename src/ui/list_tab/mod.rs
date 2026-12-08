@@ -18,6 +18,7 @@ pub mod branches;
 pub mod environments;
 pub mod issues;
 pub mod jobs;
+pub mod mrs;
 pub mod releases;
 pub mod runners;
 pub mod todos;

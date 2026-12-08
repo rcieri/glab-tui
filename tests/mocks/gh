@@ -30,7 +30,7 @@ if [[ -n "$TEST_LOG_PATH" ]]; then
     mkdir -p "$TEST_LOG_PATH.argv.d"
     argv_record=$(mktemp "$TEST_LOG_PATH.argv.d/.XXXXXXXX")
     record="${argv_record%/.*}/${argv_record##*/.}"
-    if [[ " $* " == *" --input - "* || ( "$1" == "gist" && "${!#}" == "-" ) ]]; then
+    if [[ " $* " == *" --input - "* ]]; then
         cat > "$argv_record.stdin"
         mv "$argv_record.stdin" "$record.stdin"
     fi
@@ -60,39 +60,22 @@ if [[ -n "$TEST_GH_HANG_MATCH" && "$*" == *"$TEST_GH_HANG_MATCH"* ]]; then
     exec sleep 300
 fi
 
-# Gists: three, the first with two files. A file's text is the fixture of the
-# same name under snippet_files/. `gist edit` and `gist create` read the
-# file's text from stdin (recorded above), and their output is not read.
-if [[ "$1" == "gist" ]]; then
-    case "$2" in
-        list)
-            cat "$FIXTURES_DIR/gh_gists.txt"
-            ;;
-        view)
-            gist_id="$3"
-            case "$gist_id" in
-                1f8a2b3c4d5e6f708192a3b4c5d6e7f8) gist_files="merge_args.rs test.rs" ;;
-                9a8b7c6d5e4f30211203a4b5c6d7e8f9) gist_files="notes.md" ;;
-                c0ffee00c0ffee00c0ffee00c0ffee00) gist_files="cleanup.sh" ;;
-                *) echo "mock: HTTP 404: Not Found" >&2; exit 1 ;;
-            esac
-            if [[ " $* " == *" --files "* ]]; then
-                printf '%s\n' $gist_files
-            else
-                gist_args="$*"
-                gist_file="${gist_args#*--filename }"
-                cat "$FIXTURES_DIR/snippet_files/${gist_file%% *}"
-            fi
-            ;;
-        edit | delete)
-            ;;
-        create)
-            echo "https://gist.github.com/test-user/0123456789abcdef0123456789abcdef"
-            ;;
-        *)
-            unhandled "$@"
-            ;;
-    esac
+# Gists: three, the first with two files, each read whole from
+# gh_gist_<id>.json. Pages are requested one after the other; the first holds
+# every gist. An update or a delete prints nothing glab-tui reads.
+if [[ "$1" == "api" && " $* " == *" /gists"* ]]; then
+    gist_endpoint="${!#}"
+    if [[ " $* " == *" -X PATCH "* || " $* " == *" -X DELETE "* ]]; then
+        :
+    elif [[ "$gist_endpoint" == "/gists?per_page="*"&page=1" ]]; then
+        cat "$FIXTURES_DIR/gh_gists.json"
+    elif [[ "$gist_endpoint" == "/gists?per_page="* ]]; then
+        echo "[]"
+    elif [[ -f "$FIXTURES_DIR/gh_gist_${gist_endpoint#/gists/}.json" ]]; then
+        cat "$FIXTURES_DIR/gh_gist_${gist_endpoint#/gists/}.json"
+    else
+        unhandled "$@"
+    fi
     exit 0
 fi
 

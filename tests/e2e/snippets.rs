@@ -5,19 +5,19 @@
 //!
 //! The mock `glab` serves `tests/fixtures/snippets.json` for the user's
 //! snippets (`$2231` has two files, `merge_args.rs` and `test.rs`) and
-//! `tests/fixtures/project_snippets.json` for the repository's. The mock `gh`
-//! serves `tests/fixtures/gh_gists.txt`, the tab-separated output of `gh gist
-//! list` (gist `1f8a2b3` has the same two files). Both read a file's text from
-//! `tests/fixtures/snippet_files/`.
+//! `tests/fixtures/project_snippets.json` for the repository's, and reads a
+//! file's text from `tests/fixtures/snippet_files/`. The mock `gh` serves
+//! `tests/fixtures/gh_gists.json` for `GET /gists` (gist `1f8a2b3` has the
+//! same two files) and `tests/fixtures/gh_gist_<id>.json`, which holds the
+//! same texts, for `GET /gists/{gist_id}`.
 //!
 //! The clipboard is the one thing the mocks cannot stand in for: `n` reads it
 //! through `arboard`. The tests hide the display from the app, so reading it
-//! fails, and the create calls themselves are checked without the app,
-//! against the pinned API description on GitLab and the CLI reference on
-//! GitHub. The path from a clipboard text to the title prompt and the create
-//! task is covered by unit tests. On macOS `arboard` reads the system
-//! pasteboard whatever the display variables say, so the tests of an
-//! unreadable clipboard only run on the other Unix systems.
+//! fails, and the create calls themselves are checked against the pinned API
+//! descriptions without the app. The path from a clipboard text to the title
+//! prompt and the create task is covered by unit tests. On macOS `arboard`
+//! reads the system pasteboard whatever the display variables say, so the
+//! tests of an unreadable clipboard only run on the other Unix systems.
 
 use crate::TestSession;
 
@@ -25,6 +25,7 @@ const ASCII_ICONS: &str = "icons = \"ascii\"\n";
 const FIRST_FILE_TEXT: &str = "fn merge_args(o: &Opts) -> Args {";
 const SECOND_FILE_TEXT: &str = "fn squash_adds_the_squash_flag() {";
 const GITHUB_FIRST_GIST: &str = "1f8a2b3c4d5e6f708192a3b4c5d6e7f8";
+const GITHUB_GIST_LISTING: &str = "api /gists?per_page=100&page=1";
 const EDITED_TEXT: &str = "fn changed() {}\n";
 /// Replaces the file the editor is opened on with `EDITED_TEXT`.
 const REWRITING_EDITOR: (&str, &str) = ("EDITOR", "printf 'fn changed() {}\\n' >");
@@ -343,60 +344,42 @@ fn gitlab_n_without_a_readable_clipboard_creates_nothing() {
     assert!(!session.get_cli_calls().contains("-X POST"));
 }
 
-/// The body `GlabBackend::create_snippet` sends for a file `snippet.txt`
-/// titled `Notes`.
+/// The bodies `GlabBackend::create_snippet` and `GhBackend::create_snippet`
+/// send for a file `snippet.txt` titled `Notes`.
 const GITLAB_CREATE_BODY: &str = r#"{"files":[{"content":"line\n","file_path":"snippet.txt"}],"title":"Notes","visibility":"private"}"#;
+const GITHUB_CREATE_BODY: &str =
+    r#"{"description":"Notes","files":{"snippet.txt":{"content":"line\n"}},"public":false}"#;
 
 #[test]
 fn creating_a_snippet_sends_only_what_the_pinned_api_descriptions_accept() {
     let ledger = crate::api_lists::Ledger::shipped();
-    for endpoint in ["/snippets", "/projects/test-owner%2Ftest-repo/snippets"] {
-        let argv = ["glab", "api", "-X", "POST", "--input", "-", endpoint];
+    for (argv, body) in [
+        (
+            ["glab", "api", "-X", "POST", "--input", "-", "/snippets"],
+            GITLAB_CREATE_BODY,
+        ),
+        (
+            [
+                "glab",
+                "api",
+                "-X",
+                "POST",
+                "--input",
+                "-",
+                "/projects/test-owner%2Ftest-repo/snippets",
+            ],
+            GITLAB_CREATE_BODY,
+        ),
+        (
+            ["gh", "api", "-X", "POST", "--input", "-", "/gists"],
+            GITHUB_CREATE_BODY,
+        ),
+    ] {
         assert_eq!(
-            crate::api_requests::check(&argv, Some(GITLAB_CREATE_BODY), None, &ledger),
+            crate::api_requests::check(&argv, Some(body), None, &ledger),
             Vec::<String>::new(),
             "{argv:?}"
         );
-    }
-}
-
-#[test]
-fn creating_a_gist_calls_only_what_the_pinned_clis_accept() {
-    use crate::cli_contract::violation;
-
-    for argv in [
-        &[
-            "gh",
-            "gist",
-            "create",
-            "--filename",
-            "snippet.txt",
-            "--desc",
-            "Notes",
-            "-",
-        ][..],
-        &[
-            "gh",
-            "gist",
-            "create",
-            "--filename",
-            "snippet.txt",
-            "--desc",
-            "Notes",
-            "-",
-        ],
-        &[
-            "gh",
-            "gist",
-            "edit",
-            GITHUB_FIRST_GIST,
-            "--filename",
-            "a.rs",
-            "-",
-        ],
-        &["gh", "gist", "delete", GITHUB_FIRST_GIST, "--yes"],
-    ] {
-        assert_eq!(violation(argv), None, "{argv:?}");
     }
 }
 
@@ -418,15 +401,12 @@ fn github_gists_list_and_preview_the_first_file() {
     let detail = the_row_below(&session, "glab merge args scratch");
     assert!(detail.contains("2 files"), "{screen}");
     let calls = session.get_cli_calls();
-    assert!(calls.contains("gist list --limit 100"), "{calls}");
-    assert!(
-        calls.contains(&format!("gist view {GITHUB_FIRST_GIST} --files")),
-        "{calls}"
-    );
-    assert!(
-        calls.contains(&format!(
-            "gist view {GITHUB_FIRST_GIST} --raw --filename merge_args.rs"
-        )),
+    assert!(calls.contains(GITHUB_GIST_LISTING), "{calls}");
+    assert_eq!(
+        calls
+            .matches(&format!("api /gists/{GITHUB_FIRST_GIST}"))
+            .count(),
+        1,
         "{calls}"
     );
 }
@@ -441,33 +421,35 @@ fn github_pages_through_the_files_of_a_gist_with_brackets() {
     wait_for_preview(&mut session, SECOND_FILE_TEXT);
     let screen = session.emulator.get_text();
     assert!(screen.contains("test.rs 2 of 2 files"), "{screen}");
-    assert!(
-        session.get_cli_calls().contains(&format!(
-            "gist view {GITHUB_FIRST_GIST} --raw --filename test.rs"
-        )),
-        "{}",
-        session.get_cli_calls()
-    );
+    session
+        .wait_for_cli_call_count(&format!("api /gists/{GITHUB_FIRST_GIST}"), 2, 5_000)
+        .expect("the second file is read from the gist");
     session.press_keys(b"[");
     wait_for_preview(&mut session, "merge_args.rs 1 of 2 files");
 }
 
 #[test]
-fn github_edit_pushes_the_saved_file_through_stdin_and_lists_again() {
+fn github_edit_pushes_the_saved_file_as_a_gist_update_and_lists_again() {
     let mut session = session_with_envs(true, &[REWRITING_EDITOR]);
     wait_for_preview(&mut session, FIRST_FILE_TEXT);
 
     session.send_input(b"e");
     session
         .wait_for_cli_call(
-            &format!("gist edit {GITHUB_FIRST_GIST} --filename merge_args.rs -"),
+            &format!("api -X PATCH --input - /gists/{GITHUB_FIRST_GIST}"),
             EDITOR_HANDOFF_MS,
         )
         .expect("the saved file is pushed");
 
-    assert_eq!(request_bodies(&session), [EDITED_TEXT]);
+    let bodies = request_bodies(&session);
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    let body: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "files": { "merge_args.rs": { "content": EDITED_TEXT } } })
+    );
     session
-        .wait_for_cli_call_count("gist list --limit 100", 2, 15_000)
+        .wait_for_cli_call_count(GITHUB_GIST_LISTING, 2, 15_000)
         .expect("the list is read again after the push");
 }
 
@@ -484,7 +466,7 @@ fn github_gists_have_neither_a_project_source_nor_a_visibility_to_change() {
     assert!(!screen.contains("Snippet Visibility"), "{screen}");
     assert!(!screen.contains("project"), "{screen}");
     assert_eq!(
-        session.get_cli_calls().matches("gist list").count(),
+        session.get_cli_calls().matches(GITHUB_GIST_LISTING).count(),
         1,
         "{}",
         session.get_cli_calls()
@@ -512,7 +494,7 @@ fn github_delete_asks_first_and_deletes_the_gist_once_confirmed() {
         .expect("d asks for confirmation");
     session.press_keys(b"\x1b");
     session.settle(500);
-    assert!(!session.get_cli_calls().contains("gist delete"));
+    assert!(!session.get_cli_calls().contains("-X DELETE"));
 
     session.press_keys(b"d");
     session
@@ -520,7 +502,7 @@ fn github_delete_asks_first_and_deletes_the_gist_once_confirmed() {
         .expect("d asks again");
     session.press_keys(b"h\r");
     session
-        .wait_for_cli_call(&format!("gist delete {GITHUB_FIRST_GIST} --yes"), 5_000)
+        .wait_for_cli_call(&format!("api -X DELETE /gists/{GITHUB_FIRST_GIST}"), 5_000)
         .expect("the confirmed delete is sent");
 }
 
@@ -535,5 +517,5 @@ fn github_n_without_a_readable_clipboard_creates_nothing() {
     session
         .wait_for_screen_contains("Failed to read the clipboard", 5_000)
         .expect("a clipboard that cannot be read is reported");
-    assert!(!session.get_cli_calls().contains("gist create"));
+    assert!(!session.get_cli_calls().contains("-X POST"));
 }

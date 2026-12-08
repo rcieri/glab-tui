@@ -31,6 +31,76 @@
         ],
         "type": "object"
       },
+      "base-gist": {
+        "additionalProperties": false,
+        "properties": {
+          "comments": {
+            "type": "integer"
+          },
+          "comments_enabled": {
+            "type": "boolean"
+          },
+          "comments_url": {
+            "type": "string"
+          },
+          "commits_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {},
+          "forks": {},
+          "forks_url": {
+            "type": "string"
+          },
+          "git_pull_url": {
+            "type": "string"
+          },
+          "git_push_url": {
+            "type": "string"
+          },
+          "history": {},
+          "html_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "owner": {},
+          "public": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "user": {}
+        },
+        "required": [
+          "description",
+          "files",
+          "html_url",
+          "id",
+          "public",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "branch-with-protection": {
         "additionalProperties": false,
         "properties": {
@@ -887,6 +957,74 @@
         "required": [
           "default_branch"
         ],
+        "type": "object"
+      },
+      "gist-simple": {
+        "additionalProperties": false,
+        "properties": {
+          "comments": {
+            "type": "integer"
+          },
+          "comments_enabled": {
+            "type": "boolean"
+          },
+          "comments_url": {
+            "type": "string"
+          },
+          "commits_url": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {},
+          "fork_of": {},
+          "forks": {},
+          "forks_url": {
+            "type": "string"
+          },
+          "git_pull_url": {
+            "type": "string"
+          },
+          "git_push_url": {
+            "type": "string"
+          },
+          "history": {},
+          "html_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "owner": {},
+          "public": {
+            "type": "boolean"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "gollum-event": {
@@ -3317,6 +3455,223 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/gists": {
+      "get": {
+        "operationId": "GistsList",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/base-gist"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_snippets, domain::snippets::GithubGist"
+        ]
+      },
+      "post": {
+        "operationId": "GistsCreate",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "content": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "object"
+                  },
+                  "public": {
+                    "oneOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::create_snippet (response not parsed)"
+        ]
+      }
+    },
+    "/gists/{gist_id}": {
+      "delete": {
+        "operationId": "GistsDelete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gist_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_snippet"
+        ]
+      },
+      "get": {
+        "operationId": "GistsGet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gist_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/gist-simple"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::read_snippet_file, domain::snippets::GithubGistDetail"
+        ]
+      },
+      "patch": {
+        "operationId": "GistsUpdate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gist_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "additionalProperties": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "content": {
+                          "type": "string"
+                        },
+                        "filename": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::update_snippet_file (response not parsed)"
+        ]
+      }
+    },
     "/notifications": {
       "get": {
         "operationId": "ActivityListNotificationsForAuthenticatedUser",

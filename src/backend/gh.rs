@@ -24,8 +24,8 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
 use crate::domain::snippets::{
-    MAX_SNIPPET_FILE_BYTES, NewSnippet, Snippet, SnippetFileContent, SnippetSource,
-    SnippetVisibility, parse_gist_list,
+    MAX_GIST_REPLY_BYTES, NewSnippet, Snippet, SnippetFileContent, SnippetSource,
+    SnippetVisibility, parse_github_gists, read_github_gist_file,
 };
 use crate::domain::state_query::StateQuery;
 use crate::event::Event;
@@ -4342,12 +4342,29 @@ impl SnippetOps for GhBackend {
         if source == SnippetSource::Project {
             anyhow::bail!("GitHub has no project snippets");
         }
-        let limit = page_size.to_string();
-        let listing = self
-            .cli
-            .run(&["gist", "list", "--limit", &limit], "Fetching Gists")
-            .await?;
-        Ok(parse_gist_list(&listing))
+        const GISTS_MAX_PER_PAGE: usize = 100;
+        let limit = page_size.max(1);
+        let per_page = limit.min(GISTS_MAX_PER_PAGE);
+        let mut gists = Vec::new();
+        for page in 1.. {
+            let listing = self
+                .cli
+                .raw_api(
+                    &format!("/gists?per_page={per_page}&page={page}"),
+                    "GET",
+                    None,
+                    "Fetching Gists",
+                )
+                .await?;
+            let fetched = parse_github_gists(&listing)?;
+            let is_last_page = fetched.len() < per_page;
+            gists.extend(fetched);
+            if is_last_page || gists.len() >= limit {
+                break;
+            }
+        }
+        gists.truncate(limit);
+        Ok(gists)
     }
 
     async fn read_snippet_file(
@@ -4355,33 +4372,25 @@ impl SnippetOps for GhBackend {
         snippet: &Snippet,
         file_index: usize,
     ) -> Result<SnippetFileContent> {
-        let files = if snippet.files.is_empty() {
-            self.cli
-                .run(
-                    &["gist", "view", &snippet.id, "--files"],
-                    "Listing Gist Files",
-                )
-                .await?
-                .lines()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_string)
-                .collect()
-        } else {
-            snippet.files.clone()
-        };
-        let name = files
-            .get(file_index)
-            .with_context(|| format!("the gist has no file number {}", file_index + 1))?;
         let captured = self
             .cli
             .run_capped(
-                &["gist", "view", &snippet.id, "--raw", "--filename", name],
+                &["api", &format!("/gists/{}", snippet.id)],
                 "Reading Gist File",
-                MAX_SNIPPET_FILE_BYTES,
+                MAX_GIST_REPLY_BYTES,
             )
             .await?;
-        SnippetFileContent::read(files, file_index, &captured.bytes, captured.is_truncated)
+        if captured.is_truncated {
+            anyhow::bail!(
+                "the gist is larger than {} MiB, too large to read here",
+                MAX_GIST_REPLY_BYTES >> 20
+            );
+        }
+        read_github_gist_file(
+            &String::from_utf8_lossy(&captured.bytes),
+            snippet.files.clone(),
+            file_index,
+        )
     }
 
     async fn update_snippet_file(
@@ -4390,10 +4399,12 @@ impl SnippetOps for GhBackend {
         file: &str,
         content: &str,
     ) -> Result<()> {
+        let payload = serde_json::json!({ "files": { file: { "content": content } } }).to_string();
         self.cli
-            .run_with_stdin(
-                &["gist", "edit", &snippet.id, "--filename", file, "-"],
-                content,
+            .raw_api(
+                &format!("/gists/{}", snippet.id),
+                "PATCH",
+                Some(&payload),
                 "Updating Gist File",
             )
             .await
@@ -4409,27 +4420,26 @@ impl SnippetOps for GhBackend {
         if source == SnippetSource::Project {
             anyhow::bail!("GitHub has no project snippets");
         }
+        let payload = serde_json::json!({
+            "description": new.title,
+            "public": false,
+            "files": { &new.file_name: { "content": new.content } }
+        })
+        .to_string();
         self.cli
-            .run_with_stdin(
-                &[
-                    "gist",
-                    "create",
-                    "--filename",
-                    &new.file_name,
-                    "--desc",
-                    &new.title,
-                    "-",
-                ],
-                &new.content,
-                "Creating Gist",
-            )
+            .raw_api("/gists", "POST", Some(&payload), "Creating Gist")
             .await
             .map(|_| ())
     }
 
     async fn delete_snippet(&self, snippet: &Snippet) -> Result<()> {
         self.cli
-            .run(&["gist", "delete", &snippet.id, "--yes"], "Deleting Gist")
+            .raw_api(
+                &format!("/gists/{}", snippet.id),
+                "DELETE",
+                None,
+                "Deleting Gist",
+            )
             .await
             .map(|_| ())
     }

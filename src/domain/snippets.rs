@@ -1,10 +1,9 @@
 //! Snippets (GitLab) and gists (GitHub), the rows of the Snippets tab.
 //!
-//! * GitHub lists the user's gists with `gh gist list`, which has no JSON
-//!   output: [`parse_gist_list`] reads its tab separated rows. A listing
-//!   carries the file count but not the file names, so
-//!   [`Snippet::files`] stays empty until a read reports them
-//!   ([`SnippetFileContent::files`]). Project snippets do not exist there.
+//! * GitHub lists the user's gists through `GET /gists` ([`parse_github_gists`]),
+//!   whose `files` map names every file, and reads one with
+//!   `GET /gists/{gist_id}` ([`read_github_gist_file`]), which carries every
+//!   file's content. Project snippets do not exist there.
 //! * GitLab lists through the snippets REST API, personal snippets
 //!   (`/snippets`) or the repository's own (`/projects/{id}/snippets`), the
 //!   one [`SnippetSource`] the tab shows at a time. Its listing names every
@@ -16,15 +15,22 @@
 //! * File contents are read one file at a time, capped at
 //!   [`MAX_SNIPPET_FILE_BYTES`] ([`SnippetFileContent::is_truncated`]); a
 //!   truncated file is shown but never edited, since pushing the cut text
-//!   back would destroy the rest.
+//!   back would destroy the rest. GitHub cuts each file at 1 MB itself and
+//!   says so with the file's `truncated` flag.
 
 use crate::domain::client::GitlabClient;
 use crate::scope::Scope;
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
+use std::collections::{BTreeMap, HashMap};
 
 /// The most bytes of one snippet file the preview and the editor read.
 pub const MAX_SNIPPET_FILE_BYTES: usize = 1 << 20;
+
+/// The most bytes of a `GET /gists/{gist_id}` reply read, which holds the
+/// content of every file of the gist.
+pub const MAX_GIST_REPLY_BYTES: usize = 32 << 20;
 
 /// Which snippets the tab lists on GitLab: the user's own, or the current
 /// repository's.
@@ -102,7 +108,7 @@ pub struct Snippet {
     pub id: String,
     pub title: String,
     pub visibility: SnippetVisibility,
-    /// File names in the host's order; empty on GitHub until a read lists them.
+    /// File names in the host's order.
     pub files: Vec<String>,
     pub file_count: usize,
     /// RFC 3339.
@@ -204,47 +210,88 @@ pub struct NewSnippet {
     pub content: String,
 }
 
-/// Reads `gh gist list` output: one gist per line, tab separated into id,
-/// description (the first file's name when it has none), file count,
-/// `public` or `secret`, and the update time. A line that is not a gist is
-/// skipped.
-pub fn parse_gist_list(output: &str) -> Vec<Snippet> {
-    output.lines().filter_map(parse_gist_row).collect()
+#[derive(Deserialize)]
+struct GithubGist {
+    id: String,
+    #[serde(default)]
+    description: Option<String>,
+    public: bool,
+    updated_at: String,
+    html_url: String,
+    files: BTreeMap<String, IgnoredAny>,
 }
 
-fn parse_gist_row(line: &str) -> Option<Snippet> {
-    const FIELDS: usize = 5;
-    let fields: Vec<&str> = line.split('\t').collect();
-    if fields.len() < FIELDS {
-        return None;
-    }
-    let id = fields[0].trim();
-    if id.is_empty() {
-        return None;
-    }
-    let tail = &fields[fields.len() - 3..];
-    let file_count = tail[0].split_whitespace().next()?.parse().ok()?;
-    let visibility = match tail[1].trim() {
-        "public" => SnippetVisibility::Public,
-        "secret" => SnippetVisibility::Secret,
-        _ => return None,
-    };
-    let title = fields[1..fields.len() - 3].join(" ");
-    Some(Snippet {
-        id: id.to_string(),
-        title: title.trim().to_string(),
-        visibility,
-        files: Vec::new(),
-        file_count,
-        updated_at: tail[2].trim().to_string(),
-        web_url: gist_url(id),
-        project_path: None,
-    })
+/// Reads one page of `GET /gists`. A gist without a description is titled
+/// with its first file's name, as gist.github.com does.
+pub fn parse_github_gists(json: &str) -> Result<Vec<Snippet>> {
+    let gists: Vec<GithubGist> = serde_json::from_str(json).context("parsing the gist list")?;
+    Ok(gists
+        .into_iter()
+        .map(|gist| {
+            let files: Vec<String> = gist.files.into_keys().collect();
+            let title = gist
+                .description
+                .filter(|description| !description.trim().is_empty())
+                .or_else(|| files.first().cloned())
+                .unwrap_or_default();
+            Snippet {
+                id: gist.id,
+                title,
+                visibility: if gist.public {
+                    SnippetVisibility::Public
+                } else {
+                    SnippetVisibility::Secret
+                },
+                file_count: files.len(),
+                files,
+                updated_at: gist.updated_at,
+                web_url: gist.html_url,
+                project_path: None,
+            }
+        })
+        .collect())
 }
 
-/// The gist's page on github.com.
-pub fn gist_url(id: &str) -> String {
-    format!("https://gist.github.com/{id}")
+#[derive(Deserialize)]
+struct GithubGistDetail {
+    files: HashMap<String, Option<GithubGistFile>>,
+}
+
+#[derive(Deserialize)]
+struct GithubGistFile {
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    truncated: bool,
+    #[serde(default)]
+    encoding: Option<String>,
+}
+
+/// Reads file `files[index]` out of a `GET /gists/{gist_id}` reply. The
+/// text is cut at [`MAX_SNIPPET_FILE_BYTES`] like a GitLab file's. A binary
+/// file comes base64 encoded and is refused, since its text would be
+/// meaningless to show or edit.
+pub fn read_github_gist_file(
+    json: &str,
+    files: Vec<String>,
+    index: usize,
+) -> Result<SnippetFileContent> {
+    let name = files
+        .get(index)
+        .with_context(|| format!("the gist has no file number {}", index + 1))?;
+    let detail: GithubGistDetail = serde_json::from_str(json).context("parsing the gist")?;
+    let file = detail
+        .files
+        .get(name)
+        .and_then(Option::as_ref)
+        .with_context(|| format!("the gist has no file {name}"))?;
+    if file.encoding.as_deref() == Some("base64") {
+        anyhow::bail!("{name} is a binary file");
+    }
+    let bytes = file.content.as_bytes();
+    let kept = &bytes[..bytes.len().min(MAX_SNIPPET_FILE_BYTES)];
+    let is_truncated = file.truncated || kept.len() < bytes.len();
+    SnippetFileContent::read(files, index, kept, is_truncated)
 }
 
 #[derive(Deserialize)]
@@ -385,33 +432,39 @@ mod tests {
     }
 
     #[test]
-    fn gist_rows_read_id_title_files_visibility_and_time() {
-        let output = "1f8a2b3c4d5e6f708192a3b4c5d6e7f8\tglab merge args scratch\t2 files\tsecret\t2026-10-05T10:00:00Z\n\
-                      9a8b7c6d5e4f30211203a4b5c6d7e8f9\tnotes.md\t1 file\tpublic\t2026-10-01T08:30:00Z\n";
+    fn gists_read_id_title_files_visibility_time_and_url() {
+        let json = r#"[
+            {"id": "1f8a2b3c", "description": "glab merge args scratch", "public": false,
+             "updated_at": "2026-10-05T10:00:00Z", "html_url": "https://gist.github.com/1f8a2b3c",
+             "files": {"test.rs": {"filename": "test.rs"}, "merge_args.rs": {"filename": "merge_args.rs"}}},
+            {"id": "9a8b7c6d", "description": null, "public": true,
+             "updated_at": "2026-10-01T08:30:00Z", "html_url": "https://gist.github.com/9a8b7c6d",
+             "files": {"notes.md": {"filename": "notes.md"}}}
+        ]"#;
 
-        let snippets = parse_gist_list(output);
+        let snippets = parse_github_gists(json).expect("fixture parses");
 
         assert_eq!(
             snippets,
             vec![
                 Snippet {
-                    id: "1f8a2b3c4d5e6f708192a3b4c5d6e7f8".to_string(),
+                    id: "1f8a2b3c".to_string(),
                     title: "glab merge args scratch".to_string(),
                     visibility: SnippetVisibility::Secret,
-                    files: Vec::new(),
+                    files: vec!["merge_args.rs".to_string(), "test.rs".to_string()],
                     file_count: 2,
                     updated_at: "2026-10-05T10:00:00Z".to_string(),
-                    web_url: "https://gist.github.com/1f8a2b3c4d5e6f708192a3b4c5d6e7f8".to_string(),
+                    web_url: "https://gist.github.com/1f8a2b3c".to_string(),
                     project_path: None,
                 },
                 Snippet {
-                    id: "9a8b7c6d5e4f30211203a4b5c6d7e8f9".to_string(),
+                    id: "9a8b7c6d".to_string(),
                     title: "notes.md".to_string(),
                     visibility: SnippetVisibility::Public,
-                    files: Vec::new(),
+                    files: vec!["notes.md".to_string()],
                     file_count: 1,
                     updated_at: "2026-10-01T08:30:00Z".to_string(),
-                    web_url: "https://gist.github.com/9a8b7c6d5e4f30211203a4b5c6d7e8f9".to_string(),
+                    web_url: "https://gist.github.com/9a8b7c6d".to_string(),
                     project_path: None,
                 },
             ]
@@ -419,22 +472,73 @@ mod tests {
     }
 
     #[test]
-    fn a_gist_description_holding_a_tab_stays_one_title() {
-        let output = "abc123def456\tleft\tright\t3 files\tpublic\t2026-10-05T10:00:00Z\n";
+    fn an_unreadable_gist_list_names_what_failed() {
+        let error = parse_github_gists("{}").expect_err("an object is not a list");
 
-        let snippets = parse_gist_list(output);
+        assert_eq!(error.to_string(), "parsing the gist list");
+    }
 
-        assert_eq!(snippets.len(), 1);
-        assert_eq!(snippets[0].title, "left right");
-        assert_eq!(snippets[0].file_count, 3);
+    fn gist_files() -> Vec<String> {
+        vec!["merge_args.rs".to_string(), "test.rs".to_string()]
     }
 
     #[test]
-    fn lines_that_are_not_gist_rows_are_skipped() {
-        let output = "\nnot a gist row\nabc\tdesc\tmany files\tpublic\t2026-10-05T10:00:00Z\n\
-                      abc\tdesc\t1 file\tunlisted\t2026-10-05T10:00:00Z\n";
+    fn a_gist_file_is_read_by_its_name_out_of_the_whole_gist() {
+        let json = r#"{"files": {
+            "merge_args.rs": {"content": "fn a() {}\n", "truncated": false},
+            "test.rs": {"content": "fn b() {}\n", "truncated": false}
+        }}"#;
 
-        assert_eq!(parse_gist_list(output), Vec::new());
+        let content = read_github_gist_file(json, gist_files(), 1).expect("file 2 exists");
+
+        assert_eq!(
+            content,
+            SnippetFileContent {
+                files: gist_files(),
+                index: 1,
+                text: "fn b() {}\n".to_string(),
+                is_truncated: false,
+            }
+        );
+    }
+
+    #[test]
+    fn a_gist_file_github_cut_is_read_as_truncated() {
+        let json = r#"{"files": {"merge_args.rs": {"content": "fn a(", "truncated": true}}}"#;
+
+        let content = read_github_gist_file(json, gist_files(), 0).expect("file 1 exists");
+
+        assert!(content.is_truncated);
+        assert_eq!(content.text, "fn a(");
+    }
+
+    #[test]
+    fn a_gist_file_past_the_preview_cap_is_cut_and_truncated() {
+        let long = "x".repeat(MAX_SNIPPET_FILE_BYTES + 1);
+        let json = serde_json::json!({"files": {"merge_args.rs": {"content": long}}}).to_string();
+
+        let content = read_github_gist_file(&json, gist_files(), 0).expect("file 1 exists");
+
+        assert!(content.is_truncated);
+        assert_eq!(content.text.len(), MAX_SNIPPET_FILE_BYTES);
+    }
+
+    #[test]
+    fn a_binary_gist_file_is_refused_with_its_name() {
+        let json = r#"{"files": {"merge_args.rs": {"content": "AAEC", "encoding": "base64"}}}"#;
+
+        let error = read_github_gist_file(json, gist_files(), 0).expect_err("binary");
+
+        assert_eq!(error.to_string(), "merge_args.rs is a binary file");
+    }
+
+    #[test]
+    fn a_gist_file_the_reply_lacks_is_named() {
+        let json = r#"{"files": {"test.rs": {"content": ""}}}"#;
+
+        let error = read_github_gist_file(json, gist_files(), 0).expect_err("missing");
+
+        assert_eq!(error.to_string(), "the gist has no file merge_args.rs");
     }
 
     #[test]

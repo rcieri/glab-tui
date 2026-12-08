@@ -10072,47 +10072,16 @@ impl App {
 }
 
 impl App {
-    /// Whether the card shows under the search: its reference, title,
-    /// status, priority and assignees are matched fuzzily.
-    fn project_item_matches_search(
-        item: &crate::domain::projects::ProjectItem,
-        query: &str,
-    ) -> bool {
-        let query = query.trim();
-        if query.is_empty() {
-            return true;
-        }
-        let haystack = format!(
-            "{} {} {} {} {}",
-            item.reference(),
-            item.title,
-            item.status.as_deref().unwrap_or_default(),
-            item.priority.as_deref().unwrap_or_default(),
-            item.assignees.join(" ")
-        );
-        FUZZY_MATCHER.fuzzy_match(&haystack, query).is_some()
-    }
-
-    /// The Projects board's columns under the current search and the column
-    /// filters the Configure View sets for the tab.
+    /// The Projects board's columns, holding the cards the table view shows,
+    /// so the search and column filters narrow both views alike.
     pub fn project_columns(&self) -> Vec<crate::domain::projects::BoardColumn> {
-        let filters = self.column_filters.get(&Tab::Projects);
-        self.projects.columns(|item| {
-            Self::project_item_matches_search(item, &self.search_query)
-                && filters.is_none_or(|filters| {
-                    filters.iter().all(|(label, selected)| {
-                        <ProjectItemColumn as crate::ui::list_tab::ColumnDef>::from_label(label)
-                            .is_none_or(|column| {
-                                crate::ui::list_tab::ColumnDef::matches_filter(
-                                    column,
-                                    item,
-                                    selected,
-                                    self.kind(),
-                                )
-                            })
-                    })
-                })
-        })
+        let shown: HashSet<&str> = self
+            .project_items
+            .view_rows()
+            .map(|item| item.id.as_str())
+            .collect();
+        self.projects
+            .columns(|item| shown.contains(item.id.as_str()))
     }
 
     /// The item under the cursor of whichever view is shown.
@@ -18289,10 +18258,28 @@ mod project_tab_tests {
         assert_eq!(app.project_items.items().len(), 1);
     }
 
+    /// An app showing `board()` on the Projects tab, its table view built.
+    fn app_showing_board() -> App {
+        let mut app = App {
+            active_tab: Tab::Projects,
+            ..App::default()
+        };
+        app.apply_project_board(board());
+        app.sync_list_views();
+        app
+    }
+
+    fn board_card_ids(app: &App) -> Vec<String> {
+        let items = &app.projects.board.as_ref().unwrap().items;
+        app.project_columns()
+            .iter()
+            .flat_map(|column| column.items.iter().map(|&index| items[index].id.clone()))
+            .collect()
+    }
+
     #[test]
     fn flipping_the_view_carries_the_highlighted_card_to_the_table() {
-        let mut app = App::default();
-        app.apply_project_board(board());
+        let mut app = app_showing_board();
         assert_eq!(
             app.selected_project_item().map(|item| item.id.as_str()),
             Some("I1")
@@ -18310,15 +18297,32 @@ mod project_tab_tests {
 
     #[test]
     fn column_filters_narrow_the_board_like_the_table() {
-        let mut app = App::default();
-        app.apply_project_board(board());
+        let mut app = app_showing_board();
         app.column_filters.insert(
             Tab::Projects,
             HashMap::from([("Status".to_string(), HashSet::from(["Todo".to_string()]))]),
         );
+        app.sync_list_views();
 
-        let columns = app.project_columns();
+        assert_eq!(board_card_ids(&app), Vec::<String>::new());
+    }
 
-        assert!(columns.iter().all(|column| column.items.is_empty()));
+    #[test]
+    fn a_search_spanning_two_columns_hides_the_card_from_the_board_like_the_table() {
+        let mut app = app_showing_board();
+        app.search_query = "oneDone".to_string();
+        app.sync_list_views();
+
+        assert_eq!(app.project_items.view_rows().count(), 0);
+        assert_eq!(board_card_ids(&app), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_search_the_table_matches_keeps_the_card_on_the_board() {
+        let mut app = app_showing_board();
+        app.search_query = "one".to_string();
+        app.sync_list_views();
+
+        assert_eq!(board_card_ids(&app), vec!["I1".to_string()]);
     }
 }

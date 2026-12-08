@@ -1654,7 +1654,7 @@ theme_preset = "default"
 # appearance = "dark"
 
 # Tab to open on launch. Valid values: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, snippets, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, snippets, gists, terminal. Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 

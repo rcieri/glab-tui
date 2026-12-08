@@ -285,7 +285,7 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # appearance = "light"   # dark | light
 
 # Tab to open on launch. Valid: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, snippets, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, snippets, gists, terminal. Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 

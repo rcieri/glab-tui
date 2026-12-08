@@ -145,7 +145,7 @@ async fn main() -> Result<()> {
             }
             None => {
                 eprintln!(
-                    "Error: --tab '{tab_str}' is not a recognised tab.\nValid values: dashboard, issues, mrs, pr, pipelines, jobs, runners, releases, todos, milestones, branches, environments, snippets, terminal."
+                    "Error: --tab '{tab_str}' is not a recognised tab.\nValid values: dashboard, issues, mrs, pr, pipelines, jobs, runners, releases, todos, milestones, branches, environments, snippets, gists, terminal."
                 );
                 std::process::exit(2);
             }

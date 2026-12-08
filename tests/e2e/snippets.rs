@@ -12,10 +12,11 @@
 //!
 //! The clipboard is the one thing the mocks cannot stand in for: `n` reads it
 //! through `arboard`. The tests hide the display from the app, so reading it
-//! fails the same way on every machine, and the create calls themselves are
-//! checked against the CLI reference without the app. The path from a
-//! clipboard text to the title prompt and the create task is covered by unit
-//! tests.
+//! fails, and the create calls themselves are checked against the CLI
+//! reference without the app. The path from a clipboard text to the title
+//! prompt and the create task is covered by unit tests. On macOS `arboard`
+//! reads the system pasteboard whatever the display variables say, so the
+//! tests of an unreadable clipboard only run on the other Unix systems.
 
 use crate::TestSession;
 
@@ -27,6 +28,7 @@ const EDITED_TEXT: &str = "fn changed() {}\n";
 /// Replaces the file the editor is opened on with `EDITED_TEXT`.
 const REWRITING_EDITOR: (&str, &str) = ("EDITOR", "printf 'fn changed() {}\\n' >");
 /// Hides the display server, so the clipboard cannot be reached.
+#[cfg(not(target_os = "macos"))]
 const NO_DISPLAY: [(&str, &str); 3] = [
     ("DISPLAY", ""),
     ("WAYLAND_DISPLAY", ""),
@@ -327,6 +329,7 @@ fn gitlab_o_opens_the_snippet_page() {
 }
 
 #[test]
+#[cfg(not(target_os = "macos"))]
 fn gitlab_n_without_a_readable_clipboard_creates_nothing() {
     let mut session = session_with_envs(false, &NO_DISPLAY);
     wait_for_preview(&mut session, FIRST_FILE_TEXT);
@@ -519,6 +522,7 @@ fn github_delete_asks_first_and_deletes_the_gist_once_confirmed() {
 }
 
 #[test]
+#[cfg(not(target_os = "macos"))]
 fn github_n_without_a_readable_clipboard_creates_nothing() {
     let mut session = session_with_envs(true, &NO_DISPLAY);
     wait_for_preview(&mut session, FIRST_FILE_TEXT);

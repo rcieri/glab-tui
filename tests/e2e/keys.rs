@@ -63,9 +63,10 @@ fn line_with<'a>(screen: &'a str, needle: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no line contains {needle:?}:\n{screen}"))
 }
 
-/// Waits for the delete dialog, whole: its title and the fingerprint line.
-fn confirm_dialog(session: &mut TestSession, title: &str, fingerprint: &str) {
-    wait_for_all(session, &[title, "Fingerprint:", fingerprint, "[ Cancel ]"]);
+/// Waits for the delete dialog, whole: its title and the line naming the
+/// key's identifier, `label` (`Fingerprint:`, `Key ID:`) then `identity`.
+fn confirm_dialog(session: &mut TestSession, title: &str, label: &str, identity: &str) {
+    wait_for_all(session, &[title, label, identity, "[ Cancel ]"]);
 }
 
 /// Checks what both hosts show alike and returns the screen for the checks
@@ -209,6 +210,7 @@ fn deletes_after_a_confirmation_showing_the_fingerprint(is_github: bool, delete_
     confirm_dialog(
         &mut session,
         "Delete SSH key 'home-desktop'",
+        "Fingerprint:",
         HOME_FINGERPRINT,
     );
 
@@ -224,6 +226,7 @@ fn deletes_after_a_confirmation_showing_the_fingerprint(is_github: bool, delete_
     confirm_dialog(
         &mut session,
         "Delete SSH key 'home-desktop'",
+        "Fingerprint:",
         HOME_FINGERPRINT,
     );
     session.press_keys(b"h\r");
@@ -251,7 +254,12 @@ fn github_deletes_a_signing_key_through_its_own_endpoint() {
     let mut session = keys_session(true);
 
     session.press_keys(b"jjd");
-    confirm_dialog(&mut session, "Delete SSH key 'ci-signing'", "SHA256:TopYQ");
+    confirm_dialog(
+        &mut session,
+        "Delete SSH key 'ci-signing'",
+        "Fingerprint:",
+        "SHA256:TopYQ",
+    );
     session.press_keys(b"h\r");
 
     session
@@ -309,13 +317,14 @@ fn gitlab_adds_a_key_of_the_keyring_through_a_file() {
 }
 
 #[test]
-fn github_deletes_a_gpg_key_after_a_confirmation_showing_its_key_id() {
+fn github_deletes_a_gpg_key_after_a_confirmation_naming_its_key_id() {
     let mut session = keys_session(true);
 
     session.press_keys(b"Jd");
     confirm_dialog(
         &mut session,
         "Delete GPG key '3AA5C34371567BD2'",
+        "Key ID:",
         "3AA5C34371567BD2",
     );
     session.press_keys(b"h\r");
@@ -333,6 +342,7 @@ fn gitlab_deletes_a_gpg_key_after_a_confirmation_showing_its_fingerprint() {
     confirm_dialog(
         &mut session,
         "Delete GPG key '3AA5C34371567BD2'",
+        "Fingerprint:",
         "AAAABBBBCCCCDDDDEEEE3AA5C34371567BD2",
     );
     session.press_keys(b"h\r");

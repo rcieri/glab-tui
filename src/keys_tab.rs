@@ -23,7 +23,9 @@
 //!   Both end in `GitlabClient::add_key`, which passes key material to the CLI
 //!   by file path only.
 //! * Delete is `Action::KeysDelete`, a destructive row, so its dialog
-//!   (`ConfirmAction::DeleteKey`) always shows the fingerprint.
+//!   (`ConfirmAction::DeleteKey`) always shows the key's most exact
+//!   identifier under its own name (`KeyTarget::identity`): the fingerprint,
+//!   else a GPG key's key ID.
 //! * The Local line under the tables is `domain::keys::ssh_local_notes` and
 //!   `gpg_local_notes`: what each local key is on the server, or that it is
 //!   missing.

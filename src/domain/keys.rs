@@ -170,12 +170,21 @@ impl GpgKey {
     }
 
     /// The most exact identity the server row has: the fingerprint, else the
-    /// key id, else the server id.
-    pub fn identity(&self) -> String {
-        self.fingerprint
-            .clone()
-            .or_else(|| self.key_id.clone())
-            .unwrap_or_else(|| format!("#{}", self.id))
+    /// key id, else the server id, each under its own name.
+    pub fn identity(&self) -> KeyIdentity {
+        if let Some(fingerprint) = &self.fingerprint {
+            return KeyIdentity::fingerprint(fingerprint.clone());
+        }
+        match &self.key_id {
+            Some(key_id) => KeyIdentity {
+                label: "Key ID",
+                value: key_id.clone(),
+            },
+            None => KeyIdentity {
+                label: "ID",
+                value: format!("#{}", self.id),
+            },
+        }
     }
 
     /// Whether the local `fingerprint` is this key: equal to the server's
@@ -855,13 +864,32 @@ impl KeyTarget {
         }
     }
 
-    /// The fingerprint the confirmation shows: the most exact one the server
-    /// row has.
-    pub fn fingerprint(&self) -> String {
+    /// What the confirmation identifies the key by: the most exact
+    /// identifier the server row has.
+    pub fn identity(&self) -> KeyIdentity {
         match self {
-            Self::Ssh(key) if key.fingerprint.is_empty() => "unknown".to_string(),
-            Self::Ssh(key) => key.fingerprint.clone(),
+            Self::Ssh(key) if key.fingerprint.is_empty() => {
+                KeyIdentity::fingerprint("unknown".to_string())
+            }
+            Self::Ssh(key) => KeyIdentity::fingerprint(key.fingerprint.clone()),
             Self::Gpg(key) => key.identity(),
+        }
+    }
+}
+
+/// An identifier of a server key and what it is ("Fingerprint", "Key ID"),
+/// so a key id is never shown as a fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyIdentity {
+    pub label: &'static str,
+    pub value: String,
+}
+
+impl KeyIdentity {
+    fn fingerprint(value: String) -> Self {
+        Self {
+            label: "Fingerprint",
+            value,
         }
     }
 }
@@ -1221,7 +1249,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_target_shows_the_most_exact_fingerprint_the_row_has() {
+    fn delete_target_names_the_most_exact_identifier_the_row_has() {
         let ssh = KeyTarget::Ssh(Box::new(server_ssh("work-laptop", ED25519_LINE)));
         let unreadable = KeyTarget::Ssh(Box::new(server_ssh("odd", "not a key")));
         let listed = parse_github_gpg_keys(
@@ -1243,17 +1271,32 @@ mod tests {
         }
         .into_key(None);
 
-        assert_eq!(ssh.fingerprint(), ED25519_FINGERPRINT);
-        assert_eq!(unreadable.fingerprint(), "unknown");
         assert_eq!(
-            KeyTarget::Gpg(Box::new(listed)).fingerprint(),
-            "3AA5C34371567BD2"
+            ssh.identity(),
+            KeyIdentity::fingerprint(ED25519_FINGERPRINT.to_string())
         );
         assert_eq!(
-            KeyTarget::Gpg(Box::new(described)).fingerprint(),
-            "AAAABBBBCCCCDDDDEEEE3AA5C34371567BD2"
+            unreadable.identity(),
+            KeyIdentity::fingerprint("unknown".to_string())
         );
-        assert_eq!(KeyTarget::Gpg(Box::new(bare)).fingerprint(), "#4");
+        assert_eq!(
+            KeyTarget::Gpg(Box::new(listed)).identity(),
+            KeyIdentity {
+                label: "Key ID",
+                value: "3AA5C34371567BD2".to_string()
+            }
+        );
+        assert_eq!(
+            KeyTarget::Gpg(Box::new(described)).identity(),
+            KeyIdentity::fingerprint("AAAABBBBCCCCDDDDEEEE3AA5C34371567BD2".to_string())
+        );
+        assert_eq!(
+            KeyTarget::Gpg(Box::new(bare)).identity(),
+            KeyIdentity {
+                label: "ID",
+                value: "#4".to_string()
+            }
+        );
     }
 
     #[test]

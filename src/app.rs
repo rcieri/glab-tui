@@ -4288,8 +4288,10 @@ impl SubmitDialog {
             ConfirmAction::DeleteKey(target) => {
                 let label = target.kind_label();
                 let name = crate::utils::format::sanitize_untrusted(&target.name()).into_owned();
-                let fingerprint =
-                    crate::utils::format::sanitize_untrusted(&target.fingerprint()).into_owned();
+                let key_identity = target.identity();
+                let identity_label = key_identity.label;
+                let identity =
+                    crate::utils::format::sanitize_untrusted(&key_identity.value).into_owned();
                 let account = app
                     .keys
                     .identity
@@ -4299,7 +4301,7 @@ impl SubmitDialog {
                 (
                     format!("Delete {label} '{name}'"),
                     format!(
-                        "Delete {label} '{name}'{account}?\n\nFingerprint: {fingerprint}\n\n\
+                        "Delete {label} '{name}'{account}?\n\n{identity_label}: {identity}\n\n\
                          Whatever signs in or signs commits with it stops working."
                     ),
                     "Delete".to_string(),
@@ -5417,7 +5419,7 @@ impl App {
     pub fn copy_selected_key_fingerprint(&mut self) -> anyhow::Result<()> {
         let fingerprint = self
             .selected_key_target()
-            .map(|target| target.fingerprint())
+            .map(|target| target.identity().value)
             .ok_or_else(|| anyhow::anyhow!("No key selected"))?;
         self.clipboard.set_text(fingerprint)?;
         Ok(())

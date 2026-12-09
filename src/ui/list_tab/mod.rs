@@ -366,6 +366,8 @@ pub struct ListTab<C: ColumnDef> {
     /// The cursor's position in `view`, kept so a cursor whose row leaves
     /// the view lands on the row now at the same position.
     cursor_pos: Option<usize>,
+    /// The row a visual selection range starts at, set by `anchor_at_cursor`.
+    anchor: Option<<C::Row as Row>::Key>,
     /// Set by `clear_cursor`: a refresh leaves the cursor empty instead of
     /// selecting a row, until `select` or a cursor key places it.
     cursor_cleared: bool,
@@ -382,6 +384,7 @@ impl<C: ColumnDef> Default for ListTab<C> {
             view: Vec::new(),
             cursor: None,
             cursor_pos: None,
+            anchor: None,
             cursor_cleared: false,
             spec: None,
             table_state: TableState::default(),
@@ -513,6 +516,20 @@ impl<C: ColumnDef> ListTab<C> {
         self.view = build_view::<C>(&self.items, &spec, row_filter, extra);
         self.spec = Some(spec);
         self.settle_cursor(keeps_cursor);
+        self.settle_anchor();
+    }
+
+    /// Moves an anchor whose row the view lacks to the cursor row, so the
+    /// range starts where the cursor stood when the anchor row left. Without
+    /// a cursor (an empty view) the anchor stays until the rows return.
+    fn settle_anchor(&mut self) {
+        let listed = self
+            .anchor
+            .as_ref()
+            .is_some_and(|key| self.view.iter().any(|&idx| self.items[idx].has_key(key)));
+        if self.anchor.is_some() && self.cursor.is_some() && !listed {
+            self.anchor = self.cursor.clone();
+        }
     }
 
     /// `keeps_cursor` leaves a cursor whose row the view lacks on that row's
@@ -561,6 +578,37 @@ impl<C: ColumnDef> ListTab<C> {
 
     pub fn cursor_pos(&self) -> Option<usize> {
         self.cursor_pos
+    }
+
+    /// Start a visual selection range at the cursor row.
+    pub fn anchor_at_cursor(&mut self) {
+        self.anchor = self.cursor.clone();
+    }
+
+    /// The view positions from the anchored row to the cursor, smaller
+    /// first. The anchor follows its row through a re-sort; once its row
+    /// leaves the view, the next rebuild moves it to the cursor row.
+    pub fn visual_range(&mut self) -> Option<std::ops::RangeInclusive<usize>> {
+        let curr = self.cursor_pos?;
+        let anchored = self.anchor.as_ref().and_then(|key| {
+            self.view
+                .iter()
+                .position(|&idx| self.items[idx].has_key(key))
+        });
+        let anchor = anchored.unwrap_or_else(|| {
+            self.anchor = self.cursor.clone();
+            curr
+        });
+        Some(anchor.min(curr)..=anchor.max(curr))
+    }
+
+    /// The rows of the view at `range`.
+    pub fn view_rows_in(
+        &self,
+        range: std::ops::RangeInclusive<usize>,
+    ) -> impl Iterator<Item = &C::Row> + '_ {
+        let (start, end) = range.into_inner();
+        self.view_rows().take(end + 1).skip(start)
     }
 
     pub fn cursor_row(&self) -> Option<&C::Row> {

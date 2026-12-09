@@ -842,6 +842,7 @@ pub trait ListNavigation {
     fn move_by(&mut self, down: bool, rows: usize);
     /// Terminal lines one row takes.
     fn row_height(&self) -> u16;
+    fn has_cursor_row(&self) -> bool;
     fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String>;
 }
 
@@ -913,6 +914,10 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
 
     fn row_height(&self) -> u16 {
         C::ROW_HEIGHT
+    }
+
+    fn has_cursor_row(&self) -> bool {
+        self.cursor_row().is_some()
     }
 
     fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String> {

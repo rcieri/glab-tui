@@ -1113,21 +1113,24 @@ pub fn handle_key(
                     } else {
                         Some(milestone.clone())
                     };
-                    if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == entity_iid) {
-                        if !title.is_empty() {
-                            item.title = title.clone();
-                        }
-                        item.description = Some(description.clone());
-                        item.milestone =
-                            new_milestone
-                                .clone()
-                                .map(|t| crate::domain::issues::Milestone {
-                                    title: t,
-                                    iid: 0,
-                                    id: 0,
-                                    state: String::new(),
-                                });
-                    }
+                    app.issues.update_first(
+                        |i| i.iid == entity_iid,
+                        |item| {
+                            if !title.is_empty() {
+                                item.title = title.clone();
+                            }
+                            item.description = Some(description.clone());
+                            item.milestone =
+                                new_milestone
+                                    .clone()
+                                    .map(|t| crate::domain::issues::Milestone {
+                                        title: t,
+                                        iid: 0,
+                                        id: 0,
+                                        state: String::new(),
+                                    });
+                        },
+                    );
 
                     let initial_title = menu
                         .initial_fields
@@ -1256,21 +1259,24 @@ pub fn handle_key(
                     } else {
                         Some(milestone.clone())
                     };
-                    if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == entity_iid) {
-                        if !title.is_empty() {
-                            item.title = title.clone();
-                        }
-                        item.description = Some(description.clone());
-                        item.milestone =
-                            new_milestone
-                                .clone()
-                                .map(|t| crate::domain::issues::Milestone {
-                                    title: t,
-                                    iid: 0,
-                                    id: 0,
-                                    state: String::new(),
-                                });
-                    }
+                    app.issues.update_first(
+                        |i| i.iid == entity_iid,
+                        |item| {
+                            if !title.is_empty() {
+                                item.title = title.clone();
+                            }
+                            item.description = Some(description.clone());
+                            item.milestone =
+                                new_milestone
+                                    .clone()
+                                    .map(|t| crate::domain::issues::Milestone {
+                                        title: t,
+                                        iid: 0,
+                                        id: 0,
+                                        state: String::new(),
+                                    });
+                        },
+                    );
 
                     let client = app.gitlab_client.clone().unwrap();
                     let project = if !menu.entity_project.is_empty() {
@@ -1482,15 +1488,18 @@ pub fn handle_key(
                     } else {
                         Some(milestone.clone())
                     };
-                    if let Some(item) = app.mrs.items.iter_mut().find(|m| m.iid == entity_iid) {
-                        if !title.is_empty() {
-                            item.title = title.clone();
-                        }
-                        item.description = Some(description.clone());
-                        item.milestone = new_milestone
-                            .clone()
-                            .map(|t| crate::domain::mr::Milestone { title: t });
-                    }
+                    app.mrs.update_first(
+                        |m| m.iid == entity_iid,
+                        |item| {
+                            if !title.is_empty() {
+                                item.title = title.clone();
+                            }
+                            item.description = Some(description.clone());
+                            item.milestone = new_milestone
+                                .clone()
+                                .map(|t| crate::domain::mr::Milestone { title: t });
+                        },
+                    );
 
                     let client = app.gitlab_client.clone().unwrap();
                     let project = if !menu.entity_project.is_empty() {
@@ -1748,7 +1757,7 @@ pub fn handle_key(
                         } else {
                             current_set.insert("Ready".to_string());
                         }
-                    } else if let Some(mr) = app.mrs.items.iter().find(|m| m.iid == entity_iid) {
+                    } else if let Some(mr) = app.mrs.items().iter().find(|m| m.iid == entity_iid) {
                         current_set.insert(if mr.draft {
                             "Draft".to_string()
                         } else {
@@ -1807,7 +1816,7 @@ pub fn handle_key(
                     if all_items.is_empty() {
                         all_items = app
                             .milestones
-                            .items
+                            .items()
                             .iter()
                             .filter(|m| {
                                 target_project.is_empty()
@@ -1893,7 +1902,7 @@ pub fn handle_key(
                 } else if matches!(purpose, crate::app::SelectorPurpose::CreateMrFromIssue) {
                     let issues: Vec<String> = app
                         .issues
-                        .items
+                        .items()
                         .iter()
                         .filter(|i| i.state == "opened" || i.state == "open")
                         .map(|i| format!("#{} {}", i.iid, i.title))
@@ -1910,22 +1919,22 @@ pub fn handle_key(
                     is_loading = false;
                 } else if field == Some(crate::app::SelectorField::Project) {
                     let mut known = Vec::new();
-                    for i in &app.issues.items {
+                    for i in app.issues.items() {
                         if !i.project_path.is_empty() {
                             known.push(i.project_path.clone());
                         }
                     }
-                    for m in &app.mrs.items {
+                    for m in app.mrs.items() {
                         if !m.project_path.is_empty() {
                             known.push(m.project_path.clone());
                         }
                     }
-                    for p in &app.pipelines.items {
+                    for p in app.pipelines.items() {
                         if !p.project_path.is_empty() {
                             known.push(p.project_path.clone());
                         }
                     }
-                    for ms in &app.milestones.items {
+                    for ms in app.milestones.items() {
                         if !ms.project_path.is_empty() {
                             known.push(ms.project_path.clone());
                         }
@@ -1966,7 +1975,7 @@ pub fn handle_key(
                         }
                     }
                 } else if entity_type == "issue" {
-                    if let Some(issue) = app.issues.items.iter().find(|i| i.iid == entity_iid) {
+                    if let Some(issue) = app.issues.items().iter().find(|i| i.iid == entity_iid) {
                         match field {
                             Some(crate::app::SelectorField::Labels) => {
                                 for l in &issue.labels {
@@ -1987,7 +1996,7 @@ pub fn handle_key(
                         }
                     }
                 } else if entity_type == "mr"
-                    && let Some(mr) = app.mrs.items.iter().find(|m| m.iid == entity_iid)
+                    && let Some(mr) = app.mrs.items().iter().find(|m| m.iid == entity_iid)
                 {
                     match field {
                         Some(crate::app::SelectorField::Labels) => {
@@ -2148,13 +2157,13 @@ pub fn handle_key(
                     menu.fields[menu.selected_idx].value.clone()
                 } else if entity_type == "issue" {
                     app.issues
-                        .items
+                        .items()
                         .iter()
                         .find(|i| i.iid == entity_iid)
                         .and_then(|i| i.due_date.clone())
                         .unwrap_or_default()
                 } else if entity_type == "milestone" {
-                    let m = app.milestones.items.iter().find(|m| m.iid == entity_iid);
+                    let m = app.milestones.items().iter().find(|m| m.iid == entity_iid);
                     if field_name == "Start Date" {
                         m.and_then(|m| m.start_date.clone()).unwrap_or_default()
                     } else {
@@ -2207,21 +2216,21 @@ pub fn handle_key(
                         "title" => {
                             if entity_type == "issue" {
                                 app.issues
-                                    .items
+                                    .items()
                                     .iter()
                                     .find(|i| i.iid == entity_iid)
                                     .map(|i| i.title.clone())
                                     .unwrap_or_default()
                             } else if entity_type == "milestone" {
                                 app.milestones
-                                    .items
+                                    .items()
                                     .iter()
                                     .find(|m| m.iid == entity_iid)
                                     .map(|m| m.title.clone())
                                     .unwrap_or_default()
                             } else {
                                 app.mrs
-                                    .items
+                                    .items()
                                     .iter()
                                     .find(|m| m.iid == entity_iid)
                                     .map(|m| m.title.clone())
@@ -2230,7 +2239,7 @@ pub fn handle_key(
                         }
                         "target_branch" => app
                             .mrs
-                            .items
+                            .items()
                             .iter()
                             .find(|m| m.iid == entity_iid)
                             .map(|m| m.target_branch.clone())

@@ -15,6 +15,7 @@ mod diff_local_checkout;
 mod diff_threads;
 mod edit_people;
 mod environments;
+mod filter_presets;
 mod gitlab_merge;
 mod group_scope_actions;
 mod job_trace;

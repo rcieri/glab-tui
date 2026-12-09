@@ -55,6 +55,19 @@ fn jump_to_unloaded_mr(app: &mut App, iid: u64, tx: &UnboundedSender<Event>, fx:
     );
 }
 
+/// The tab and name of the preset under the cursor of a filter preset
+/// picker, `None` on its own rows and in every other selector.
+fn highlighted_preset(
+    selector: &app::Selector,
+    filtered_items: &[String],
+) -> Option<(crate::tab::Tab, String)> {
+    let app::SelectorPurpose::FilterPresets { tab } = selector.purpose else {
+        return None;
+    };
+    let name = filtered_items.get(selector.cursor_idx)?;
+    (!crate::config::FilterPresets::is_reserved_name(name)).then(|| (tab, name.clone()))
+}
+
 /// Keys while a selector overlay is open.
 pub fn handle_key(
     app: &mut App,
@@ -149,6 +162,24 @@ pub fn handle_key(
                 selector.move_by(false, SELECTOR_HALF_PAGE_ROWS);
                 app.push_modal(crate::app::Modal::Selector(selector));
             }
+            Some(Action::SelectorDelete) => match highlighted_preset(&selector, &filtered_items) {
+                Some((tab, name)) => {
+                    let dialog = app::SubmitDialog::build(
+                        app::ConfirmAction::DeleteFilterPreset { tab, name },
+                        app,
+                    );
+                    app.open_submit_dialog(dialog);
+                }
+                None => app.push_modal(crate::app::Modal::Selector(selector)),
+            },
+            Some(Action::SelectorRename) => match highlighted_preset(&selector, &filtered_items) {
+                Some((tab, name)) => app.open_text_input(app::TextInput::new(
+                    " Rename Filter Preset ",
+                    name.clone(),
+                    app::TextInputAction::RenameFilterPreset { tab, name },
+                )),
+                None => app.push_modal(crate::app::Modal::Selector(selector)),
+            },
             Some(Action::SelectorToggle) => {
                 if !filtered_items.is_empty() {
                     let item = &filtered_items[selector.cursor_idx];
@@ -208,10 +239,10 @@ pub fn handle_key(
                                 None => {
                                     if !app.focus_issue(None, id) && !app.focus_mr(None, id) {
                                         match app.active_tab {
-                                            crate::app::Tab::Issues => {
+                                            crate::tab::Tab::Issues => {
                                                 jump_to_unloaded_issue(app, id, tx, fx)
                                             }
-                                            crate::app::Tab::MergeRequests => {
+                                            crate::tab::Tab::MergeRequests => {
                                                 jump_to_unloaded_mr(app, id, tx, fx)
                                             }
                                             _ => app.show_error(format!(
@@ -325,14 +356,14 @@ pub fn handle_key(
                                     }
                                     app.reset_on_scope_change();
 
-                                    app.issues.items.clear();
+                                    app.issues.set_items(Vec::new());
                                     app.milestone_progress_cache.clear();
-                                    app.mrs.items.clear();
-                                    app.pipelines.items.clear();
+                                    app.mrs.set_items(Vec::new());
+                                    app.pipelines.set_items(Vec::new());
                                     app.runners.set_items(Vec::new());
                                     app.releases.set_items(Vec::new());
                                     app.todos.set_items(Vec::new());
-                                    app.milestones.items.clear();
+                                    app.milestones.set_items(Vec::new());
                                     app.pipeline_jobs.clear();
                                     app.fetching_pipelines.clear();
                                     app.close_edit_menu();
@@ -343,23 +374,9 @@ pub fn handle_key(
                                         app.scope.as_str(),
                                     ));
 
-                                    app.issues.state.select(if app.issues.items.is_empty() {
-                                        None
-                                    } else {
-                                        Some(0)
-                                    });
-                                    app.mrs.state.select(if app.mrs.items.is_empty() {
-                                        None
-                                    } else {
-                                        Some(0)
-                                    });
-                                    app.pipelines
-                                        .state
-                                        .select(if app.pipelines.items.is_empty() {
-                                            None
-                                        } else {
-                                            Some(0)
-                                        });
+                                    app.issues.reset_cursor();
+                                    app.mrs.reset_cursor();
+                                    app.pipelines.reset_cursor();
                                     app.update_filter_selection();
 
                                     if !app.has_rows(app.active_tab) {
@@ -591,6 +608,23 @@ pub fn handle_key(
                         }
                     }
 
+                    app::SelectorPurpose::FilterPresets { tab } => {
+                        match filtered_items.get(selector.cursor_idx).map(String::as_str) {
+                            None => {}
+                            Some(app::SAVE_FILTER_PRESET_ITEM) => {
+                                app.open_text_input(app::TextInput::new(
+                                    " Save Filter Preset As ",
+                                    String::new(),
+                                    app::TextInputAction::SaveFilterPreset { tab },
+                                ));
+                            }
+                            Some(item) if item.starts_with("+ Create \"") => {
+                                app.save_filter_preset(tab, &selector.search_query);
+                            }
+                            Some(name) => app.switch_to_filter_preset(tab, name),
+                        }
+                    }
+
                     app::SelectorPurpose::CommentActions { comment_id, mr_iid } => {
                         let filtered_items = selector.get_filtered_items();
                         let mut selected_val = selector.selected_items.iter().next().cloned();
@@ -766,39 +800,43 @@ pub fn handle_key(
                                     .and_then(|s| s.split(|c: char| !c.is_numeric()).next())
                                     .and_then(|s| s.parse::<u64>().ok());
                                 let issue_details = parsed_iid.and_then(|iid| {
-                                    app.issues.items.iter().find(|i| i.iid == iid).map(|issue| {
-                                        let title = issue.title.clone();
-                                        let source_branch =
-                                            format!("{}-{}", issue.iid, slugify(&issue.title));
-                                        let labels = if issue.labels.is_empty() {
-                                            String::new()
-                                        } else {
-                                            issue.labels.join(", ")
-                                        };
-                                        let assignees = if issue.assignees.is_empty() {
-                                            String::new()
-                                        } else {
-                                            issue
-                                                .assignees
-                                                .iter()
-                                                .map(|a| format!("@{}", a.username))
-                                                .collect::<Vec<_>>()
-                                                .join(", ")
-                                        };
-                                        let milestone = issue
-                                            .milestone
-                                            .as_ref()
-                                            .map(|m| m.title.clone())
-                                            .unwrap_or_default();
-                                        (
-                                            issue.iid,
-                                            title,
-                                            source_branch,
-                                            labels,
-                                            assignees,
-                                            milestone,
-                                        )
-                                    })
+                                    app.issues
+                                        .items()
+                                        .iter()
+                                        .find(|i| i.iid == iid)
+                                        .map(|issue| {
+                                            let title = issue.title.clone();
+                                            let source_branch =
+                                                format!("{}-{}", issue.iid, slugify(&issue.title));
+                                            let labels = if issue.labels.is_empty() {
+                                                String::new()
+                                            } else {
+                                                issue.labels.join(", ")
+                                            };
+                                            let assignees = if issue.assignees.is_empty() {
+                                                String::new()
+                                            } else {
+                                                issue
+                                                    .assignees
+                                                    .iter()
+                                                    .map(|a| format!("@{}", a.username))
+                                                    .collect::<Vec<_>>()
+                                                    .join(", ")
+                                            };
+                                            let milestone = issue
+                                                .milestone
+                                                .as_ref()
+                                                .map(|m| m.title.clone())
+                                                .unwrap_or_default();
+                                            (
+                                                issue.iid,
+                                                title,
+                                                source_branch,
+                                                labels,
+                                                assignees,
+                                                milestone,
+                                            )
+                                        })
                                 });
                                 if let Some((
                                     issue_iid,
@@ -1098,11 +1136,11 @@ mod tests {
         let config = crate::config::isolate_config();
         let repo = cached_repository(config.path());
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Branches;
+        app.active_tab = crate::tab::Tab::Branches;
 
         open_switch_repo(&mut app, &repo.to_string_lossy());
 
-        assert!(!app.tab_fetches.is_loading(crate::app::Tab::Branches));
+        assert!(!app.tab_fetches.is_loading(crate::tab::Tab::Branches));
         crate::utils::cache::flush_cache_writes();
     }
 
@@ -1154,7 +1192,7 @@ mod tests {
         cache
     }
 
-    fn assert_restored_from_cache(app: &App, tabs: &[crate::app::Tab]) {
+    fn assert_restored_from_cache(app: &App, tabs: &[crate::tab::Tab]) {
         for tab in tabs {
             assert!(app.tab_fetches.is_loaded(*tab), "{tab:?} is loaded");
             assert_eq!(
@@ -1176,7 +1214,7 @@ mod tests {
         assert_eq!(app.scope.as_str(), "group/project");
         assert_restored_from_cache(
             &app,
-            &[crate::app::Tab::Branches, crate::app::Tab::Environments],
+            &[crate::tab::Tab::Branches, crate::tab::Tab::Environments],
         );
         crate::utils::cache::flush_cache_writes();
     }
@@ -1192,7 +1230,7 @@ mod tests {
         assert_eq!(app.scope, crate::scope::Scope::Group("grp".to_string()));
         assert_restored_from_cache(
             &app,
-            &[crate::app::Tab::Branches, crate::app::Tab::Environments],
+            &[crate::tab::Tab::Branches, crate::tab::Tab::Environments],
         );
         crate::utils::cache::flush_cache_writes();
     }

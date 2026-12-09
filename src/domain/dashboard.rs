@@ -19,7 +19,7 @@ pub const LATEST_RUNS_SHOWN: usize = 3;
 /// An open issue due within this many days counts as due soon.
 pub const DUE_SOON_DAYS: i64 = 7;
 /// How many days without an update make an open MR/PR or issue idle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IdleDays {
     pub mrs: u32,
     pub issues: u32,
@@ -36,7 +36,7 @@ const DUE_DATE_FORMAT: &str = "%Y-%m-%d";
 /// The moment a summary is taken at, and the age from which it counts open
 /// work as idle. Idle ages count from `instant`; due dates are calendar
 /// dates, so they count from the local `today`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Hash)]
 pub struct Now {
     pub instant: DateTime<Utc>,
     pub today: NaiveDate,

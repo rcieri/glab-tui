@@ -375,6 +375,22 @@ search_previous = "Ctrl+p"
 # columns = ["ID", "State", "Status", "Title", "Labels"]
 # [mrs.column_filters]
 # State = ["opened"]
+
+# Named filter presets per tab (gh-dash's prSections / issuesSections): `F`
+# switches the tab to one, or saves the current view under a name. Saving
+# writes the tab's whole list back to the file it came from (the global file
+# when no file sets it) and leaves the rest of that file, comments included,
+# as written. A preset's search applies to every tab, since the
+# search bar is shared. A name cannot start with `+`, which the picker keeps
+# for its own rows. Tabs: issues, mrs, pipelines, jobs, runners, releases,
+# todos, milestones, branches, environments.
+# [[filter_presets.mrs]]
+# name = "open, needs review"
+# search = "fix"
+# group_by_column = "Status"
+# group_ascending = true
+# [filter_presets.mrs.column_filters]
+# State = ["opened"]
 ```
 
 ### Layout
@@ -609,6 +625,7 @@ These two sections apply to every tab.
 | `Tab` / `,` | Open the Configure View (`Space` toggle, `Enter` filter by column values, `J`/`K` reorder columns and tabs) | `configure` |
 | `Alt+n` | Show / hide the navigation bar | `toggle_nav` |
 | `Alt+t` | Show / hide the terminal pane | `toggle_terminal_pane` |
+| `F` | Filter presets: switch the tab to a saved search, column filters and grouping, or save the current ones under a name (`+ Save current view as…`, or type a new name into the filter). `r` renames and `d` deletes the highlighted preset | `filter_presets` |
 | `Esc` | Close configure popup / overlay | — |
 | `j` / `↓` | Move selection down | `list.next_row` |
 | `k` / `↑` | Move selection up | `list.previous_row` |
@@ -1010,6 +1027,8 @@ Searchable multi-select popups are used for choosing labels, assignees, reviewer
 | `Backspace` | Delete last character in filter | — |
 | `Enter` | Confirm selection and apply (while filtering: leave the filter) | `confirm` |
 | `Esc` | Clear the filter, then cancel and return to edit menu (while filtering: leave the filter) | `close` |
+| `r` | Filter presets picker: rename the highlighted preset | `rename` |
+| `d` | Filter presets picker: delete the highlighted preset, after a confirmation | `delete` |
 
 > If you type a value that doesn't exist in the list, a **`+ Create "…"`** option appears at the top, letting you create a new label inline.
 

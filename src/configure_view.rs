@@ -2,8 +2,9 @@
 //! renderer and its mouse handler all walk the same list, so a row's index
 //! means the same thing to each of them.
 
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::config::{LayoutConfig, NavPosition, PaneSize, PreviewPlacement};
+use crate::tab::Tab;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigureSection {

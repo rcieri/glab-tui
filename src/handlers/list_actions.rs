@@ -10,8 +10,9 @@
 //! `move_half_page` for the cursor keys.
 //!
 //! `needs_row` says which shared actions leave their key to the keys after
-//! them while no row is highlighted, and `without_client` what opening in
-//! the browser does without a backend client. Both differ between tabs.
+//! them while no row is highlighted, and `reports_missing_client` whether
+//! opening in the browser without a backend client shows an error. Both
+//! differ between tabs.
 
 use crate::app::App;
 use crate::backend::{ViewEntity, WebTarget};
@@ -146,25 +147,27 @@ fn needs_row(tab: Tab, shared: SharedAction) -> bool {
 }
 
 /// Runs the shared action `key_event` is bound to on the active tab.
-/// Returns what `handlers::tabs::handle_active_tab_key` returns for the
-/// key, or `None` when the key goes on to the tab's own keys.
+/// Returns false when the key goes on to the tab's own keys.
 pub(crate) fn handle(
     app: &mut App,
     key_event: &KeyPress,
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
-) -> Option<bool> {
+) -> bool {
     let tab = app.active_tab;
-    let shared = app
+    let Some(shared) = app
         .config
         .keybindings
         .resolve(KeyContext::Tab(tab), key_event)
-        .and_then(shared_action)?;
+        .and_then(shared_action)
+    else {
+        return false;
+    };
     if needs_row(tab, shared) && !app.has_cursor_row(tab) {
-        return None;
+        return false;
     }
     match shared {
-        SharedAction::OpenInBrowser => return Some(open_in_browser(app, tab, tx, fx)),
+        SharedAction::OpenInBrowser => open_in_browser(app, tab, tx, fx),
         SharedAction::Copy { what, copy } => {
             if let Err(error) = copy(app) {
                 let what = what.replace("{mr}", app.kind().term("mr_short"));
@@ -180,7 +183,7 @@ pub(crate) fn handle(
             }
         }
     }
-    Some(true)
+    true
 }
 
 /// What a highlighted row opens in the browser, owned so the task opening
@@ -323,49 +326,23 @@ fn browser_target(app: &App, tab: Tab) -> Option<Result<BrowserTarget, String>> 
     Some(Ok(target))
 }
 
-/// What opening in the browser does on a tab without a backend client.
-enum WithoutClient {
-    /// `handle_active_tab_key` returns false at once, so no key handler
-    /// after it sees the key.
-    Decline,
-    /// Takes the key and does nothing.
-    Take,
-    /// Takes the key and shows an error.
-    Report,
-}
-
-fn without_client(tab: Tab) -> WithoutClient {
-    match tab {
-        Tab::Todos => WithoutClient::Report,
-        Tab::Runners | Tab::Branches | Tab::Environments => WithoutClient::Take,
-        Tab::Issues
-        | Tab::MergeRequests
-        | Tab::Pipelines
-        | Tab::Jobs
-        | Tab::Releases
-        | Tab::Milestones
-        | Tab::Dashboard
-        | Tab::Terminal => WithoutClient::Decline,
-    }
+/// Whether opening in the browser without a backend client shows an
+/// error on `tab`, rather than taking the key silently.
+fn reports_missing_client(tab: Tab) -> bool {
+    tab == Tab::Todos
 }
 
 /// Opens the highlighted row of `tab` in the browser and reports the
-/// outcome as `CommandCompleted` for `tab`. Returns what
-/// `handle_active_tab_key` returns for the key: true without a highlighted
-/// row, and what `without_client` says without a backend client.
-fn open_in_browser(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, fx: &mut Effects) -> bool {
+/// outcome as `CommandCompleted` for `tab`.
+fn open_in_browser(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     let Some(target) = browser_target(app, tab) else {
-        return true;
+        return;
     };
     let Some(client) = app.gitlab_client.clone() else {
-        return match without_client(tab) {
-            WithoutClient::Decline => false,
-            WithoutClient::Take => true,
-            WithoutClient::Report => {
-                app.show_error("No backend client available".to_string());
-                true
-            }
-        };
+        if reports_missing_client(tab) {
+            app.show_error("No backend client available".to_string());
+        }
+        return;
     };
     match target {
         Ok(target) => {
@@ -380,7 +357,6 @@ fn open_in_browser(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, fx: &mu
         }
         Err(message) => app.show_error(message),
     }
-    true
 }
 
 /// One step of the cursor keys.
@@ -536,10 +512,10 @@ mod tests {
             let handled = handle(&mut app, &remapped, &tx, &mut fx);
 
             let expected = match (tab, field) {
-                (Tab::Todos, _) => None,
-                (Tab::Issues | Tab::Releases | Tab::Milestones, _) => Some(true),
-                (_, "selection_toggle" | "select_all") => Some(true),
-                _ => None,
+                (Tab::Todos, _) => false,
+                (Tab::Issues | Tab::Releases | Tab::Milestones, _) => true,
+                (_, "selection_toggle" | "select_all") => true,
+                _ => false,
             };
             assert_eq!(handled, expected, "{action:?} on an empty {tab:?} list");
             let error_shown = app.toast_notice().is_some();
@@ -553,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn open_in_browser_without_a_client_takes_or_declines_its_key_per_tab() {
+    fn open_in_browser_without_a_client_reports_it_only_on_todos() {
         let remapped = KeyPress::from(KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE));
         for action in shared_list_actions()
             .into_iter()
@@ -568,13 +544,8 @@ mod tests {
             let tx = app.tx.clone();
             let mut fx = Effects::default();
 
-            let handled = handle(&mut app, &remapped, &tx, &mut fx);
+            handle(&mut app, &remapped, &tx, &mut fx);
 
-            let expected = match tab {
-                Tab::Todos | Tab::Runners | Tab::Branches | Tab::Environments => Some(true),
-                _ => Some(false),
-            };
-            assert_eq!(handled, expected, "{action:?} without a client");
             assert_eq!(
                 app.toast_notice().map(crate::notice::Notice::text),
                 (tab == Tab::Todos).then_some("No backend client available"),

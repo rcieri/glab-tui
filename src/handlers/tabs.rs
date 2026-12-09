@@ -714,8 +714,8 @@ pub fn handle_active_tab_key(
         crate::handlers::confirm::confirmation(app, action);
         return true;
     }
-    if let Some(handled) = list_actions::handle(app, key_event, tx, fx) {
-        return handled;
+    if list_actions::handle(app, key_event, tx, fx) {
+        return true;
     }
     let mut handled = true;
     match app.active_tab {
@@ -4822,8 +4822,6 @@ pub(crate) mod tests {
         app
     }
 
-    /// What one keypress did: tasks spawned, text copied, whether select
-    /// mode is on and whether anything is selected.
     #[derive(Debug, PartialEq)]
     struct Observed {
         spawned: usize,

@@ -386,7 +386,7 @@ If asked to add a new Tab (e.g., "Deployments"):
 4.  **Create Events:** Add `DeploymentsFetched(Vec<Deployment>)` to the `Event` enum in [src/event.rs](src/event.rs).
 5.  **Handle Data Fetching:** Update `refresh_tab` in [src/fetch.rs](src/fetch.rs) to fetch data for the new tab.
 6.  **Handle UI Updates:** In `events::apply` ([src/update/events.rs](src/update/events.rs)), handle `Event::DeploymentsFetched` with `app.deployments.set_items(..)`, call `app.update_filter_selection()`, copy `app.deployments.items()` into `app.project_cache` and save the cache.
-7.  **Handle List Actions:** For the tab's open-in-browser, copy and select actions, add its rows to `shared_action` and `browser_target` in [src/handlers/list_actions.rs](src/handlers/list_actions.rs), and pick its arm in `needs_row` (empty list) and `without_client` (no backend client). Nothing goes into `handle_active_tab_key`. The cursor keys, mouse scroll and clicks already go through `list_navigation_mut` (step 1).
+7.  **Handle List Actions:** For the tab's open-in-browser, copy and select actions, add its rows to `shared_action` and `browser_target` in [src/handlers/list_actions.rs](src/handlers/list_actions.rs), and pick its arm in `needs_row` (empty list). Nothing goes into `handle_active_tab_key`. The cursor keys, mouse scroll and clicks already go through `list_navigation_mut` (step 1).
 8.  **Render:** In [src/ui/tabs.rs](src/ui/tabs.rs), add a `render_tab_deployments` that calls `app.deployments.render(f, area, TableContext { .. })` and builds the details preview from `app.deployments.cursor_row()` with `render_list_preview`.
 
 ## 6. CLI Command Mapping

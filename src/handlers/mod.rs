@@ -2,6 +2,7 @@ pub mod confirm;
 pub mod custom_commands;
 pub mod diff_view;
 pub mod editor_result;
+pub mod list_actions;
 pub mod mouse;
 pub mod overlays;
 pub mod packages;

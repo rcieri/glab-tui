@@ -676,6 +676,10 @@ impl ListNavigation for PackageList {
         }
     }
 
+    fn has_cursor_row(&self) -> bool {
+        self.rows.has_cursor_row()
+    }
+
     fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String> {
         ListNavigation::distinct_filter_values(&self.rows, column, kind)
     }

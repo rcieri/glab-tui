@@ -374,7 +374,7 @@ impl ColumnDef for IssueColumn {
     }
 
     fn searchable(self) -> bool {
-        !matches!(self, Self::Mrs | Self::Prs | Self::DueDate | Self::Weight)
+        !matches!(self, Self::Mrs | Self::Prs | Self::DueDate)
     }
 
     fn sort_key(self, row: &Issue, kind: BackendKind) -> SortKey {
@@ -636,5 +636,16 @@ mod tests {
         ]));
         assert_eq!(listed_iids(&mut list, BackendKind::GitHub, "#3"), [7]);
         assert_eq!(listed_iids(&mut list, BackendKind::GitLab, "&3"), [7]);
+    }
+
+    #[test]
+    fn an_issue_is_found_by_its_weight() {
+        let mut list = issues(serde_json::json!([
+            { "iid": 1, "title": "t", "state": "opened", "updated_at": "",
+              "author": { "username": "u" }, "weight": 5 },
+            { "iid": 2, "title": "t", "state": "opened", "updated_at": "",
+              "author": { "username": "u" }, "weight": 2 }
+        ]));
+        assert_eq!(listed_iids(&mut list, BackendKind::GitLab, "5"), [1]);
     }
 }

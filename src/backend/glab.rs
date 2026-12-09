@@ -1556,26 +1556,22 @@ impl IssueOps for GlabBackend {
     }
 
     /// `glab issue view --comments` prints flat notes without discussion ids,
-    /// so the threads come from the discussions API, a page of
-    /// [`GITLAB_MAX_PER_PAGE`] at a time.
+    /// so the threads come from the discussions API. `glab api --paginate`
+    /// follows the server's next-page link because GitLab drops unreadable
+    /// notes after paging, so a short page can precede a populated one.
     async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>> {
         let encoded = Self::encode_path(project);
+        let endpoint =
+            format!("projects/{encoded}/issues/{iid}/discussions?per_page={GITLAB_MAX_PER_PAGE}");
+        let raw = self
+            .cli
+            .run(&["api", "--paginate", &endpoint], "Fetching Issue Notes")
+            .await?;
         let mut notes = Vec::new();
-        for page in 1.. {
-            let endpoint = format!(
-                "projects/{encoded}/issues/{iid}/discussions?per_page={GITLAB_MAX_PER_PAGE}&page={page}"
-            );
-            let raw = self
-                .cli
-                .raw_api(&endpoint, "GET", None, "Fetching Issue Notes")
-                .await?;
-            let discussions: Vec<GiDiscussion> =
-                serde_json::from_str(&raw).context("parsing issue discussions")?;
-            let listed = discussions.len();
-            notes.extend(flatten_discussions(discussions));
-            if listed < GITLAB_MAX_PER_PAGE {
-                break;
-            }
+        for page in serde_json::Deserializer::from_str(&raw).into_iter::<Vec<GiDiscussion>>() {
+            notes.extend(flatten_discussions(
+                page.context("parsing issue discussions")?,
+            ));
         }
         Ok(notes)
     }

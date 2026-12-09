@@ -78,7 +78,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
 | List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
 | Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
-| List issue notes (comments panel) | `GET /projects/{}/issues/{}/discussions?per_page=100&page=<P>`, until a short page | `glab issue view --comments` prints flat notes without their discussion ids |
+| List issue notes (comments panel) | `glab api --paginate projects/{}/issues/{}/discussions?per_page=100` | `glab issue view --comments` prints flat notes without their discussion ids. `--paginate` follows the server's next-page link because GitLab drops unreadable notes after paging, so a short page can precede a populated one |
 | Reply to an issue thread (comments panel) | `POST /projects/{}/issues/{}/discussions/{}/notes` | `glab issue note` cannot post into a discussion |
 | Comment on an issue or MR (comments panel) | `POST /projects/{}/issues/{}/notes` / `POST /projects/{}/merge_requests/{}/notes` | `glab issue note` and `glab mr note create` look the issue or MR up before making this one request |
 

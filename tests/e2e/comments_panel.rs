@@ -352,7 +352,7 @@ fn test_gitlab_issue_panel_lists_discussions_and_replies_through_the_api() {
     );
     assert!(
         session.get_cli_calls().contains(
-            "glab api projects/test-owner%2Ftest-repo/issues/7/discussions?per_page=100&page=1"
+            "glab api --paginate projects/test-owner%2Ftest-repo/issues/7/discussions?per_page=100"
         ),
         "{}",
         session.get_cli_calls()
@@ -374,15 +374,15 @@ fn test_gitlab_issue_panel_lists_discussions_and_replies_through_the_api() {
 }
 
 #[test]
-fn test_gitlab_issue_panel_lists_the_notes_of_every_discussions_page() {
+fn test_gitlab_issue_panel_lists_discussions_after_a_short_first_page() {
     let mut session = gitlab_issue_panel(&[("TEST_GLAB_ISSUE_DISCUSSION_PAGES", "1")]);
 
     session
-        .wait_for_screen_contains("Comments 103 · 0 unresolved", 15000)
-        .expect("100 notes from the full first page and 3 from the second");
+        .wait_for_screen_contains("Comments 102 · 0 unresolved", 15000)
+        .expect("99 notes from the short first page and 3 from the second");
     assert!(
         session.get_cli_calls().contains(
-            "glab api projects/test-owner%2Ftest-repo/issues/7/discussions?per_page=100&page=2"
+            "glab api --paginate projects/test-owner%2Ftest-repo/issues/7/discussions?per_page=100"
         ),
         "{}",
         session.get_cli_calls()

@@ -789,26 +789,29 @@ impl Selector {
             .iter()
             .any(|item| item.to_lowercase() == query.to_lowercase());
         if !exact_match {
-            if self.purpose == SelectorPurpose::JumpToId {
-                if let Some((kind, id)) = parse_jump_input(query) {
-                    let loaded = self.all_items.iter().any(|item| {
-                        let parsed = item
-                            .split(':')
-                            .next()
-                            .and_then(parse_jump_input);
-                        matches!(parsed, Some((k, iid)) if iid == id && (kind.is_none() || k == kind))
-                    });
-                    if !loaded {
-                        let label = match kind {
-                            Some(JumpKind::Issue) => format!("#{id}"),
-                            Some(JumpKind::Mr) => format!("!{id}"),
-                            None => format!("#{id} / !{id}"),
-                        };
-                        items.push((format!("+ Fetch {label} from API"), None));
+            match self.purpose {
+                SelectorPurpose::JumpToId => {
+                    if let Some((kind, id)) = parse_jump_input(query) {
+                        let loaded = self.all_items.iter().any(|item| {
+                            let parsed = item.split(':').next().and_then(parse_jump_input);
+                            matches!(parsed, Some((k, iid)) if iid == id && (kind.is_none() || k == kind))
+                        });
+                        if !loaded {
+                            let label = match kind {
+                                Some(JumpKind::Issue) => format!("#{id}"),
+                                Some(JumpKind::Mr) => format!("!{id}"),
+                                None => format!("#{id} / !{id}"),
+                            };
+                            items.push((format!("+ Fetch {label} from API"), None));
+                        }
                     }
                 }
-            } else {
-                items.push((format!("+ Create \"{query}\""), None));
+                // A picked row is read back as a project number (`number_of_label`);
+                // a Create row would carry none, so confirming it only errors.
+                SelectorPurpose::ProjectPick => {}
+                _ => {
+                    items.push((format!("+ Create \"{query}\""), None));
+                }
             }
         }
         items

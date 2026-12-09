@@ -108,6 +108,21 @@ fn gitlab_lists_the_packages_of_a_project_whose_container_registry_is_off() {
 }
 
 #[test]
+fn gitlab_lists_the_containers_of_a_project_whose_package_registry_is_off() {
+    let mut session = launch_packages_tab(false, &[("TEST_GLAB_PACKAGES_DISABLED", "1")]);
+
+    session
+        .wait_for_screen_contains("app/runner", 30000)
+        .expect("the container repositories are still listed");
+    session.settle(REDRAW_WINDOW_MS);
+    let screen = session.emulator.get_text();
+    assert!(
+        !screen.contains("app-frontend") && !screen.contains("Failed to fetch packages"),
+        "a turned-off package registry lists no packages and is no error:\n{screen}"
+    );
+}
+
+#[test]
 fn gitlab_container_registry_failure_fails_the_packages_fetch() {
     let mut session = launch_packages_tab(
         false,

@@ -3697,10 +3697,10 @@ impl RepoOps for GlabBackend {
 /// which is why the list is asked for newest first: the cut drops the oldest.
 const PACKAGE_PAGE_LIMIT: usize = 5;
 
-/// GitLab answers a project's registry repository list with 403 Forbidden
-/// when the project's container registry is turned off, and when the user
-/// may not read its images: the project then has no containers to list.
-fn is_container_registry_unavailable(error: &anyhow::Error) -> bool {
+/// GitLab answers a project's package list and its container repository list
+/// with 403 Forbidden when that registry is turned off for the project, and
+/// when the user may not read it: the project then has nothing there to list.
+fn is_registry_unavailable(error: &anyhow::Error) -> bool {
     error.to_string().contains("403")
 }
 
@@ -3717,10 +3717,15 @@ impl PackageOps for GlabBackend {
             let endpoint = format!(
                 "/projects/{encoded_project}/packages?order_by=created_at&sort=desc&per_page={GITLAB_MAX_PER_PAGE}&page={page}"
             );
-            let raw = self
+            let raw = match self
                 .cli
                 .raw_api(&endpoint, "GET", None, "Fetching Packages")
-                .await?;
+                .await
+            {
+                Ok(raw) => raw,
+                Err(error) if page == 1 && is_registry_unavailable(&error) => break,
+                Err(error) => return Err(error),
+            };
             let batch = parse_gitlab_package_entries(&raw)?;
             let is_last_page = batch.len() < GITLAB_MAX_PER_PAGE;
             entries.extend(batch);
@@ -3747,7 +3752,7 @@ impl PackageOps for GlabBackend {
             .await
         {
             Ok(raw) => packages.extend(parse_gitlab_container_repositories(&raw)?),
-            Err(error) if is_container_registry_unavailable(&error) => {}
+            Err(error) if is_registry_unavailable(&error) => {}
             Err(error) => return Err(error),
         }
         packages.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -5227,9 +5232,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_forbidden_registry_list_counts_as_no_containers() {
+    fn only_a_forbidden_registry_list_counts_as_an_empty_registry() {
         let error = |reason: &str| anyhow::anyhow!("glab api failed: {reason}");
-        assert!(is_container_registry_unavailable(&error(
+        assert!(is_registry_unavailable(&error(
             "glab: 403 Forbidden (HTTP 403)"
         )));
         for reason in [
@@ -5238,10 +5243,7 @@ mod tests {
             "glab: 401 Unauthorized (HTTP 401)",
             "timed out after 120s",
         ] {
-            assert!(
-                !is_container_registry_unavailable(&error(reason)),
-                "{reason}"
-            );
+            assert!(!is_registry_unavailable(&error(reason)), "{reason}");
         }
     }
 }

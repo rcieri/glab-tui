@@ -143,6 +143,10 @@ if [[ "$*" == *"api"* ]]; then
         exit 1
     elif [[ "$*" == *"/registry/repositories?"* ]]; then
         cat "$FIXTURES_DIR/container_repositories.json"
+    elif [[ "$*" == *"/packages?"* && -n "$TEST_GLAB_PACKAGES_DISABLED" ]]; then
+        # GitLab refuses the list of a project whose package registry is off.
+        echo "glab: 403 Forbidden (HTTP 403)" >&2
+        exit 1
     elif [[ "$*" == *"/packages?"* ]]; then
         # One page, like a project whose packages fit in it.
         if [[ "$*" =~ [?\&]page=1([^0-9]|$) ]]; then

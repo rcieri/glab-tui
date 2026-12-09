@@ -116,8 +116,9 @@ pub fn apply_fetched(
 
 /// Moves the diff cursor onto the thread the panel was opened at and closes
 /// the panel, once the diff it asked for is on screen. A panel holding an
-/// answer stays open above the diff. A diff the panel did not ask for
-/// leaves it, and every overlay above it, where it was.
+/// answer, or whose thread's file left the diff, stays open above the diff.
+/// A diff the panel did not ask for leaves it, and every overlay above it,
+/// where it was.
 pub fn land_in_diff(app: &mut App, project: &str, mr_iid: u64) {
     let Some(panel) = app.comments_panel_mut() else {
         return;
@@ -126,8 +127,8 @@ pub fn land_in_diff(app: &mut App, project: &str, mr_iid: u64) {
         return;
     };
     let is_composing = panel.compose.is_some();
-    crate::handlers::diff_view::jump_to_anchor(app, &handoff.position);
-    if !is_composing {
+    let has_landed = crate::handlers::diff_view::jump_to_anchor(app, &handoff.position);
+    if has_landed && !is_composing {
         app.close_comments_panel();
     }
 }
@@ -420,6 +421,7 @@ fn entity_label(app: &App, target: &CommentTarget) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::DiffView;
     use crate::domain::mr::DiscussionNote;
     use crossterm::event::KeyEvent;
 
@@ -616,14 +618,48 @@ mod tests {
         }
     }
 
+    const AUTH_DIFF: &str = "\
+diff --git a/src/auth.rs b/src/auth.rs
+--- a/src/auth.rs
++++ b/src/auth.rs
+@@ -40,2 +40,3 @@
+ fn check() {
++    validate();
+ }
+";
+
     #[tokio::test]
     async fn the_diff_the_panel_asked_for_closes_it() {
         let mut app = app_with_panel(CommentEntity::MergeRequest);
         await_diff(&mut app);
+        app.open_diff_view(DiffView::new(
+            42,
+            "group/repo".to_string(),
+            AUTH_DIFF.to_string(),
+        ));
 
         land_in_diff(&mut app, "group/repo", 42);
 
         assert!(app.comments_panel().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_diff_without_the_thread_file_keeps_the_panel_open() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        await_diff(&mut app);
+        let other_file = AUTH_DIFF.replace("src/auth.rs", "src/other.rs");
+        app.open_diff_view(DiffView::new(42, "group/repo".to_string(), other_file));
+
+        land_in_diff(&mut app, "group/repo", 42);
+
+        assert!(
+            app.comments_panel()
+                .is_some_and(|p| p.awaiting_diff.is_none())
+        );
+        assert_eq!(
+            toast(&app),
+            Some("src/auth.rs is no longer part of this diff.")
+        );
     }
 
     #[tokio::test]

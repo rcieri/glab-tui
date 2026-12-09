@@ -256,6 +256,7 @@ pub fn count_wrapped_lines(text: &str, width: usize) -> usize {
         }
         let mut current_line_len = 0;
         let mut first = true;
+        let mut has_placed_word = false;
         for word in line.split(' ') {
             let word_len = Span::raw(word).width();
             if word.is_empty() {
@@ -276,10 +277,12 @@ pub fn count_wrapped_lines(text: &str, width: usize) -> usize {
                 first = false;
             } else {
                 if word_len > width {
-                    if current_line_len > 0 {
+                    let mut remaining_word_len = if has_placed_word {
                         total_lines += 1;
-                    }
-                    let mut remaining_word_len = word_len;
+                        word_len
+                    } else {
+                        current_line_len + space_needed + word_len
+                    };
                     while remaining_word_len > width {
                         total_lines += 1;
                         remaining_word_len -= width;
@@ -291,6 +294,7 @@ pub fn count_wrapped_lines(text: &str, width: usize) -> usize {
                 }
                 first = false;
             }
+            has_placed_word = true;
         }
         total_lines += 1;
     }
@@ -355,6 +359,12 @@ mod tests {
     fn count_wrapped_lines_starts_a_word_longer_than_the_width_on_a_new_row() {
         let text = format!("{} {}", "a".repeat(42), "b".repeat(47));
         assert_eq!(count_wrapped_lines(&text, 46), 3);
+    }
+
+    #[test]
+    fn count_wrapped_lines_keeps_leading_indentation_on_the_row_of_a_word_longer_than_the_width() {
+        let text = format!("  {}", "b".repeat(47));
+        assert_eq!(count_wrapped_lines(&text, 46), 2);
     }
 
     #[test]

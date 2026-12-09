@@ -117,17 +117,17 @@ pub fn apply_fetched(
 }
 
 /// Moves the diff cursor onto the thread the panel was opened at and closes
-/// the panel, once the diff it asked for is on screen.
+/// the panel, once the diff it asked for is on screen. A diff the panel did
+/// not ask for leaves it, and every overlay above it, where it was.
 pub fn land_in_diff(app: &mut App, project: &str, mr_iid: u64) {
-    let Some(mut panel) = app.pop_comments_panel() else {
+    let Some(handoff) = app
+        .comments_panel_mut()
+        .and_then(|panel| panel.take_diff_handoff(project, mr_iid))
+    else {
         return;
     };
-    match panel.take_diff_handoff(project, mr_iid) {
-        Some(handoff) => {
-            crate::handlers::diff_view::jump_to_anchor(app, &handoff.position);
-        }
-        None => app.push_modal(Modal::Comments(panel)),
-    }
+    crate::handlers::diff_view::jump_to_anchor(app, &handoff.position);
+    app.close_comments_panel();
 }
 
 /// Keys while the comments panel is the top overlay.
@@ -587,6 +587,17 @@ mod tests {
             app.comments_panel().map(|p| p.visible_threads().count()),
             Some(0)
         );
+    }
+
+    #[tokio::test]
+    async fn a_diff_the_panel_did_not_ask_for_keeps_the_overlays_above_it() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        app.open_help();
+
+        land_in_diff(&mut app, "group/repo", 1);
+
+        assert!(matches!(app.top_modal(), Some(Modal::Help)));
+        assert!(app.comments_panel().is_some());
     }
 
     fn typed_text(app: &App) -> Option<String> {

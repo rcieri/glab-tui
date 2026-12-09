@@ -1,7 +1,8 @@
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;
 use crate::fetch;
+use crate::tab::Tab;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -15,6 +16,7 @@ pub(super) fn tick(app: &mut App, now: Instant, tx: &UnboundedSender<Event>, fx:
     app.last_tick = now;
     app.expire_typed_keys();
     app.tick();
+    app.advance_dashboard_clock();
     dispatch_debounced_fetches(app, tx, fx);
     poll_followed_job_trace(app, tx, fx);
     crate::handlers::pipeline_watch::spawn_due_polls(app, tx, fx);

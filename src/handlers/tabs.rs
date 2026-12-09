@@ -1,9 +1,10 @@
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event, ScopedSender};
 use crate::git_helpers::{get_default_branch, slugify};
 use crate::keybinding::KeyPress;
 use crate::keymap::{Action, KeyContext};
+use crate::tab::Tab;
 use ratatui::widgets::ListState;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -145,12 +146,13 @@ pub(crate) fn flip_pipeline_statuses(
 ) -> Vec<OptimisticRow> {
     ids.iter()
         .map(|&id| {
-            let previous = app
-                .pipelines
-                .items
-                .iter_mut()
-                .find(|pipeline| pipeline.id() == id && pipeline.status != status)
-                .map(|pipeline| std::mem::replace(&mut pipeline.status, status.to_string()));
+            let mut previous = None;
+            app.pipelines.update_first(
+                |pipeline| pipeline.id() == id && pipeline.status != status,
+                |pipeline| {
+                    previous = Some(std::mem::replace(&mut pipeline.status, status.to_string()))
+                },
+            );
             (id, previous)
         })
         .collect()
@@ -159,7 +161,7 @@ pub(crate) fn flip_pipeline_statuses(
 /// Closes the open log after a Jobs navigation key, so it never stays under
 /// another job.
 fn close_log_left_behind(app: &mut App) {
-    if app.active_tab == crate::app::Tab::Jobs {
+    if app.active_tab == crate::tab::Tab::Jobs {
         app.close_job_trace();
     }
 }
@@ -359,7 +361,7 @@ fn spawn_fetch_deployments(
             }
             Err(e) => {
                 let _ = tx.send(Event::CommandCompleted(
-                    crate::app::Tab::Environments,
+                    crate::tab::Tab::Environments,
                     Err(format!("Failed to fetch deployments: {e}")),
                 ));
             }
@@ -423,7 +425,7 @@ fn handle_environments_key(
                 })
                 .await;
             let _ = tx.send(Event::CommandCompleted(
-                crate::app::Tab::Environments,
+                crate::tab::Tab::Environments,
                 CommandOutcome::read_only(result),
             ));
         });
@@ -532,17 +534,12 @@ pub fn load_entered_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
 /// call sites keep passing their sender without churn; the dispatcher is what
 /// ultimately drives `spawn_fetch_related_mrs`.
 pub fn maybe_fetch_related_mrs(app: &mut App, _tx: &UnboundedSender<Event>) {
-    let Some(iid) = app
-        .issues
-        .state
-        .selected()
-        .and_then(|idx| app.filtered_issues().get(idx).map(|i| i.iid))
-    else {
+    let Some(iid) = app.issues.cursor_row().map(|i| i.iid) else {
         return;
     };
     if app
         .issues
-        .items
+        .items()
         .iter()
         .any(|i| i.iid == iid && i.related_mrs.is_some())
     {
@@ -558,17 +555,12 @@ pub fn maybe_fetch_related_mrs(app: &mut App, _tx: &UnboundedSender<Event>) {
 
 /// Record a request to fetch linked issues for the currently selected MR/PR.
 pub fn maybe_fetch_mr_related_issues(app: &mut App, _tx: &UnboundedSender<Event>) {
-    let Some(iid) = app
-        .mrs
-        .state
-        .selected()
-        .and_then(|idx| app.filtered_mrs().get(idx).map(|m| m.iid))
-    else {
+    let Some(iid) = app.mrs.cursor_row().map(|m| m.iid) else {
         return;
     };
     if app
         .mrs
-        .items
+        .items()
         .iter()
         .any(|m| m.iid == iid && m.related_issues.is_some())
     {
@@ -714,7 +706,7 @@ fn apply_page_scroll(app: &mut App, key_event: &KeyPress) -> bool {
         let trace_rows = app
             .job_trace
             .as_ref()
-            .filter(|_| app.active_tab == crate::app::Tab::Jobs)
+            .filter(|_| app.active_tab == crate::tab::Tab::Jobs)
             .map(|view| view.viewport_height())
             .filter(|&rows| rows > 0);
         let full_page = trace_rows
@@ -787,37 +779,22 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
     if let Some(list) = app.list_navigation_mut(app.active_tab) {
         list.move_by(down, rows);
         close_log_left_behind(app);
-    } else {
-        match app.active_tab {
-            crate::app::Tab::Issues => app.issues.move_by(app.filtered_issues().len(), down, rows),
-            crate::app::Tab::MergeRequests => app.mrs.move_by(app.filtered_mrs().len(), down, rows),
-            crate::app::Tab::Pipelines => {
-                app.pipelines
-                    .move_by(app.filtered_pipelines().len(), down, rows)
-            }
-            crate::app::Tab::Milestones => {
-                app.milestones
-                    .move_by(app.filtered_milestones().len(), down, rows)
-            }
-            // The terminal log counts its scroll up from the newest line.
-            crate::app::Tab::Terminal => {
-                app.terminal_scroll = if down {
-                    app.terminal_scroll.saturating_sub(rows)
-                } else {
-                    app.terminal_scroll.saturating_add(rows)
-                };
-            }
-            _ => {}
-        }
+    } else if app.active_tab == crate::tab::Tab::Terminal {
+        // The terminal log counts its scroll up from the newest line.
+        app.terminal_scroll = if down {
+            app.terminal_scroll.saturating_sub(rows)
+        } else {
+            app.terminal_scroll.saturating_add(rows)
+        };
     }
     app.detail_scroll = 0;
     if app.select_mode {
         app.update_visual_selection();
     }
-    if app.active_tab == crate::app::Tab::Issues {
+    if app.active_tab == crate::tab::Tab::Issues {
         maybe_fetch_related_mrs(app, tx);
     }
-    if app.active_tab == crate::app::Tab::MergeRequests {
+    if app.active_tab == crate::tab::Tab::MergeRequests {
         maybe_fetch_mr_related_issues(app, tx);
     }
     true
@@ -842,7 +819,7 @@ pub fn handle_active_tab_key(
     }
     let mut handled = true;
     match app.active_tab {
-        crate::app::Tab::Issues => match key_event.code {
+        crate::tab::Tab::Issues => match key_event.code {
             _ if app
                 .config
                 .keybindings
@@ -850,11 +827,8 @@ pub fn handle_active_tab_key(
             {
                 let is_github = app.is_github();
                 let project = if app.scope.is_group() {
-                    let issues = app.filtered_issues();
                     app.issues
-                        .state
-                        .selected()
-                        .and_then(|idx| issues.get(idx))
+                        .cursor_row()
                         .map(|i| {
                             if !i.project_path.is_empty() {
                                 i.project_path.clone()
@@ -934,39 +908,36 @@ pub fn handle_active_tab_key(
                         desc_scroll: 0,
                         source_on_forge: false,
                     });
-                } else if let Some(selected_idx) = app.issues.state.selected() {
-                    let filtered = app.filtered_issues();
-                    if let Some(issue) = filtered.get(selected_idx) {
-                        let is_github = app.is_github();
-                        let mut doc = crate::entity_editor::build_issue_document(
-                            issue,
-                            is_github,
-                            app.fetching_related_mrs.contains(&issue.iid),
-                        );
-                        doc.fields.push(crate::app::Field::text(
-                            "Description",
-                            issue.description.clone().unwrap_or_default(),
-                        ));
-                        app.open_edit_menu(crate::app::EditMenu {
-                            title: format!("Edit Issue #{}", issue.iid),
-                            entity_project: issue.project_path.clone(),
-                            fields: doc.fields,
-                            initial_fields: std::collections::HashMap::new(),
-                            selected_idx: 0,
-                            entity_iid: issue.iid,
-                            entity_kind: crate::app::EditEntityKind::EditIssue,
-                            state: {
-                                let mut s = ListState::default();
-                                s.select(Some(0));
-                                s
-                            },
-                            workflow_inputs: vec![],
-                            cursor_pos: 0,
-                            editing: false,
-                            desc_scroll: 0,
-                            source_on_forge: false,
-                        });
-                    }
+                } else if let Some(issue) = app.issues.cursor_row() {
+                    let is_github = app.is_github();
+                    let mut doc = crate::entity_editor::build_issue_document(
+                        issue,
+                        is_github,
+                        app.fetching_related_mrs.contains(&issue.iid),
+                    );
+                    doc.fields.push(crate::app::Field::text(
+                        "Description",
+                        issue.description.clone().unwrap_or_default(),
+                    ));
+                    app.open_edit_menu(crate::app::EditMenu {
+                        title: format!("Edit Issue #{}", issue.iid),
+                        entity_project: issue.project_path.clone(),
+                        fields: doc.fields,
+                        initial_fields: std::collections::HashMap::new(),
+                        selected_idx: 0,
+                        entity_iid: issue.iid,
+                        entity_kind: crate::app::EditEntityKind::EditIssue,
+                        state: {
+                            let mut s = ListState::default();
+                            s.select(Some(0));
+                            s
+                        },
+                        workflow_inputs: vec![],
+                        cursor_pos: 0,
+                        editing: false,
+                        desc_scroll: 0,
+                        source_on_forge: false,
+                    });
                 }
             }
             _ if app
@@ -974,18 +945,13 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesJumpRelatedMrs, key_event) =>
             {
-                let Some(issue_iid) = app
-                    .issues
-                    .state
-                    .selected()
-                    .and_then(|idx| app.filtered_issues().get(idx).map(|i| i.iid))
-                else {
+                let Some(issue_iid) = app.issues.cursor_row().map(|i| i.iid) else {
                     return false;
                 };
                 use crate::domain::issues::RelatedMrsState;
                 let state = app
                     .issues
-                    .items
+                    .items()
                     .iter()
                     .find(|i| i.iid == issue_iid)
                     .and_then(|i| i.related_mrs.as_ref());
@@ -1073,9 +1039,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesOpenInBrowser, key_event) =>
             {
-                if let Some(selected_idx) = app.issues.state.selected()
-                    && let Some(issue) = app.filtered_issues().get(selected_idx)
-                {
+                if let Some(issue) = app.issues.cursor_row() {
                     let Some(client) = app.gitlab_client.clone() else {
                         return false;
                     };
@@ -1095,7 +1059,7 @@ pub fn handle_active_tab_key(
                             })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Issues,
+                            crate::tab::Tab::Issues,
                             CommandOutcome::read_only(result),
                         ));
                     });
@@ -1106,9 +1070,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesSelectIssue, key_event) =>
             {
-                if let Some(selected_idx) = app.issues.state.selected()
-                    && let Some(i) = app.filtered_issues().get(selected_idx)
-                {
+                if let Some(i) = app.issues.cursor_row() {
                     let key = (i.project_path.clone(), i.iid);
                     if app.selected_issues.contains(&key) {
                         app.selected_issues.remove(&key);
@@ -1123,14 +1085,10 @@ pub fn handle_active_tab_key(
                 .matches(Action::IssuesDrillIntoScope, key_event) =>
             {
                 if app.scope.is_group()
-                    && let Some(idx) = app.issues.state.selected()
+                    && let Some(issue) = app.issues.cursor_row()
+                    && !issue.project_path.is_empty()
                 {
-                    let filtered = app.filtered_issues();
-                    if let Some(issue) = filtered.get(idx)
-                        && !issue.project_path.is_empty()
-                    {
-                        app.drill_into(issue.project_path.clone());
-                    }
+                    app.drill_into(issue.project_path.clone());
                 }
             }
             _ if app
@@ -1153,69 +1111,63 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesCreateMr, key_event) =>
             {
-                if let Some(selected_idx) = app.issues.state.selected() {
-                    let filtered = app.filtered_issues();
-                    if let Some(issue) = filtered.get(selected_idx) {
-                        let title_val = issue.title.clone();
-                        let source_branch_val = format!("{}-{}", issue.iid, slugify(&issue.title));
-                        let create_from_val = format!("#{} - {}", issue.iid, issue.title);
-                        let labels_val = if issue.labels.is_empty() {
-                            String::new()
-                        } else {
-                            issue.labels.join(", ")
-                        };
-                        let assignees_val = if issue.assignees.is_empty() {
-                            String::new()
-                        } else {
-                            issue
-                                .assignees
-                                .iter()
-                                .map(|a| format!("@{}", a.username))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        };
-                        let milestone_val = issue
-                            .milestone
-                            .as_ref()
-                            .map(|m| m.title.clone())
-                            .unwrap_or_default();
-                        let project_val = if !issue.project_path.is_empty() {
-                            issue.project_path.clone()
-                        } else {
-                            app.scope.as_str().to_string()
-                        };
-                        open_create_mr_form(
-                            app,
-                            crate::entity_editor::MrFieldValues {
-                                title: title_val,
-                                labels: labels_val,
-                                assignees: assignees_val,
-                                milestone: milestone_val,
-                                create_from_issue: create_from_val,
-                                source_branch: source_branch_val,
-                                ..Default::default()
-                            },
-                            project_val,
-                            issue.iid,
-                            false,
-                        );
-                    }
+                if let Some(issue) = app.issues.cursor_row() {
+                    let title_val = issue.title.clone();
+                    let source_branch_val = format!("{}-{}", issue.iid, slugify(&issue.title));
+                    let create_from_val = format!("#{} - {}", issue.iid, issue.title);
+                    let labels_val = if issue.labels.is_empty() {
+                        String::new()
+                    } else {
+                        issue.labels.join(", ")
+                    };
+                    let assignees_val = if issue.assignees.is_empty() {
+                        String::new()
+                    } else {
+                        issue
+                            .assignees
+                            .iter()
+                            .map(|a| format!("@{}", a.username))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    let milestone_val = issue
+                        .milestone
+                        .as_ref()
+                        .map(|m| m.title.clone())
+                        .unwrap_or_default();
+                    let project_val = if !issue.project_path.is_empty() {
+                        issue.project_path.clone()
+                    } else {
+                        app.scope.as_str().to_string()
+                    };
+                    open_create_mr_form(
+                        app,
+                        crate::entity_editor::MrFieldValues {
+                            title: title_val,
+                            labels: labels_val,
+                            assignees: assignees_val,
+                            milestone: milestone_val,
+                            create_from_issue: create_from_val,
+                            source_branch: source_branch_val,
+                            ..Default::default()
+                        },
+                        project_val,
+                        issue.iid,
+                        false,
+                    );
                 }
             }
             _ => handled = false,
         },
-        crate::app::Tab::MergeRequests => {
+        crate::tab::Tab::MergeRequests => {
             if app
                 .config
                 .keybindings
                 .matches(Action::MrsCreateMr, key_event)
             {
                 let project = if app.scope.is_group() {
-                    let mrs = app.filtered_mrs();
                     app.mrs
-                        .state
-                        .selected()
-                        .and_then(|idx| mrs.get(idx))
+                        .cursor_row()
                         .map(|m| {
                             if !m.project_path.is_empty() {
                                 m.project_path.clone()
@@ -1243,9 +1195,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::MrsSelectMr, key_event)
             {
-                if let Some(selected_idx) = app.mrs.state.selected()
-                    && let Some(m) = app.filtered_mrs().get(selected_idx)
-                {
+                if let Some(m) = app.mrs.cursor_row() {
                     let key = (m.project_path.clone(), m.iid);
                     if app.selected_mrs.contains(&key) {
                         app.selected_mrs.remove(&key);
@@ -1259,14 +1209,10 @@ pub fn handle_active_tab_key(
                 .matches(Action::MrsDrillIntoScope, key_event)
             {
                 if app.scope.is_group()
-                    && let Some(idx) = app.mrs.state.selected()
+                    && let Some(mr) = app.mrs.cursor_row()
+                    && !mr.project_path.is_empty()
                 {
-                    let filtered = app.filtered_mrs();
-                    if let Some(mr) = filtered.get(idx)
-                        && !mr.project_path.is_empty()
-                    {
-                        app.drill_into(mr.project_path.clone());
-                    }
+                    app.drill_into(mr.project_path.clone());
                 }
             } else if app
                 .config
@@ -1315,48 +1261,45 @@ pub fn handle_active_tab_key(
                         desc_scroll: 0,
                         source_on_forge: false,
                     });
-                } else if let Some(selected_idx) = app.mrs.state.selected() {
-                    let filtered = app.filtered_mrs();
-                    if let Some(mr) = filtered.get(selected_idx) {
-                        let is_github = app.is_github();
-                        let pr_suffix = if is_github { "PR" } else { "MR" };
-                        let unresolved = if app.diff_view().map(|d| d.mr_iid) == Some(mr.iid) {
-                            Some(app.unresolved_threads_count())
-                        } else {
-                            None
-                        };
-                        let is_fetching_issues = app.fetching_mr_related_issues.contains(&mr.iid);
-                        let mut doc = crate::entity_editor::build_mr_document(
-                            mr,
-                            is_github,
-                            unresolved,
-                            is_fetching_issues,
-                            &app.icons,
-                        );
-                        doc.fields.push(crate::app::Field::text(
-                            "Description",
-                            mr.description.clone().unwrap_or_default(),
-                        ));
-                        app.open_edit_menu(crate::app::EditMenu {
-                            title: format!("Edit {} #{}", pr_suffix, mr.iid),
-                            entity_project: mr.project_path.clone(),
-                            fields: doc.fields,
-                            initial_fields: std::collections::HashMap::new(),
-                            selected_idx: 0,
-                            entity_iid: mr.iid,
-                            entity_kind: crate::app::EditEntityKind::EditMr,
-                            state: {
-                                let mut s = ListState::default();
-                                s.select(Some(0));
-                                s
-                            },
-                            workflow_inputs: vec![],
-                            cursor_pos: 0,
-                            editing: false,
-                            desc_scroll: 0,
-                            source_on_forge: false,
-                        });
-                    }
+                } else if let Some(mr) = app.mrs.cursor_row() {
+                    let is_github = app.is_github();
+                    let pr_suffix = if is_github { "PR" } else { "MR" };
+                    let unresolved = if app.diff_view().map(|d| d.mr_iid) == Some(mr.iid) {
+                        Some(app.unresolved_threads_count())
+                    } else {
+                        None
+                    };
+                    let is_fetching_issues = app.fetching_mr_related_issues.contains(&mr.iid);
+                    let mut doc = crate::entity_editor::build_mr_document(
+                        mr,
+                        is_github,
+                        unresolved,
+                        is_fetching_issues,
+                        &app.icons,
+                    );
+                    doc.fields.push(crate::app::Field::text(
+                        "Description",
+                        mr.description.clone().unwrap_or_default(),
+                    ));
+                    app.open_edit_menu(crate::app::EditMenu {
+                        title: format!("Edit {} #{}", pr_suffix, mr.iid),
+                        entity_project: mr.project_path.clone(),
+                        fields: doc.fields,
+                        initial_fields: std::collections::HashMap::new(),
+                        selected_idx: 0,
+                        entity_iid: mr.iid,
+                        entity_kind: crate::app::EditEntityKind::EditMr,
+                        state: {
+                            let mut s = ListState::default();
+                            s.select(Some(0));
+                            s
+                        },
+                        workflow_inputs: vec![],
+                        cursor_pos: 0,
+                        editing: false,
+                        desc_scroll: 0,
+                        source_on_forge: false,
+                    });
                 }
             } else if app.selected_mrs.len() > 1
                 && app
@@ -1370,295 +1313,278 @@ pub fn handle_active_tab_key(
                     crate::app::ConfirmAction::BulkMergeMrs(items),
                     app,
                 ));
-            } else if let Some(selected_idx) = app.mrs.state.selected() {
-                let mr_opt = app.filtered_mrs().get(selected_idx).cloned().cloned();
-                if let Some(mr) = mr_opt {
-                    let mr_iid = mr.iid;
-                    let mr_title = mr.title.clone();
-                    match key_event.code {
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsApproveMr, key_event) =>
-                        {
-                            if let Some(client) = app.gitlab_client.clone() {
-                                let project_path = app.project_path_for_mr(mr_iid);
-                                let tx2 = tx.clone();
-                                fx.spawn(async move {
-                                    let result = client.approve_mr(&project_path, mr_iid).await;
-                                    let _ = tx2.send(Event::CommandCompleted(
-                                        crate::app::Tab::MergeRequests,
-                                        CommandOutcome::mutation(result),
-                                    ));
-                                });
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsRebaseMr, key_event) =>
-                        {
-                            use crate::domain::mr_state::{RebaseGate, rebase_gate};
-                            match rebase_gate(mr.mergeability.as_ref()) {
-                                RebaseGate::Allowed => {
-                                    app.open_submit_dialog(
-                                        crate::app::SubmitDialog::build_with_project(
-                                            crate::app::ConfirmAction::RebaseMr(mr_iid),
-                                            app.scope.project_of(&mr.project_path).to_string(),
-                                            app,
-                                        ),
-                                    );
-                                }
-                                RebaseGate::ResolveLocally => {
-                                    app.show_error(
-                                        "Resolve conflicts locally; rebase can't fix them"
-                                            .to_string(),
-                                    );
-                                }
-                                RebaseGate::NotNeeded => {
-                                    app.show_error("This MR doesn't need a rebase".to_string());
-                                }
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsMergeMr, key_event) =>
-                        {
-                            with_pr_stack(app, &mr, crate::app::StackAction::Merge, tx, fx);
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsViewDiff, key_event) =>
-                        {
-                            let project_context = if !mr.project_path.is_empty() {
-                                mr.project_path.clone()
-                            } else {
-                                app.scope.as_str().to_string()
-                            };
-                            spawn_open_diff(app, tx, mr_iid, project_context, fx);
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsAddWorktree, key_event) =>
-                        {
-                            let project = if !mr.project_path.is_empty() {
-                                mr.project_path.clone()
-                            } else {
-                                app.scope.as_str().to_string()
-                            };
-                            crate::handlers::diff_view::spawn_check_out_mr_worktree(
-                                app, project, mr_iid, tx, fx,
-                            );
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsViewRelatedPipelines, key_event) =>
-                        {
-                            let pipe_id = mr.head_pipeline.as_ref().map(|p| p.id()).or_else(|| {
-                                app.pipelines
-                                    .items
-                                    .iter()
-                                    .find(|p| p.ref_branch() == mr.source_branch)
-                                    .map(|p| p.id())
+            } else if let Some(mr) = app.mrs.cursor_row().cloned() {
+                let mr_iid = mr.iid;
+                let mr_title = mr.title.clone();
+                match key_event.code {
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsApproveMr, key_event) =>
+                    {
+                        if let Some(client) = app.gitlab_client.clone() {
+                            let project_path = app.project_path_for_mr(mr_iid);
+                            let tx2 = tx.clone();
+                            fx.spawn(async move {
+                                let result = client.approve_mr(&project_path, mr_iid).await;
+                                let _ = tx2.send(Event::CommandCompleted(
+                                    crate::tab::Tab::MergeRequests,
+                                    CommandOutcome::mutation(result),
+                                ));
                             });
-                            app.set_active_tab_keeping_preview(crate::app::Tab::Pipelines);
-                            app.pending_pipeline_select = pipe_id;
-                            if let Some(client) = app.gitlab_client.clone() {
-                                crate::fetch::spawn_tab_refresh(
-                                    fx,
-                                    &client,
-                                    app,
-                                    crate::app::Tab::Pipelines,
-                                    tx,
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsRebaseMr, key_event) =>
+                    {
+                        use crate::domain::mr_state::{RebaseGate, rebase_gate};
+                        match rebase_gate(mr.mergeability.as_ref()) {
+                            RebaseGate::Allowed => {
+                                app.open_submit_dialog(
+                                    crate::app::SubmitDialog::build_with_project(
+                                        crate::app::ConfirmAction::RebaseMr(mr_iid),
+                                        app.scope.project_of(&mr.project_path).to_string(),
+                                        app,
+                                    ),
                                 );
                             }
+                            RebaseGate::ResolveLocally => {
+                                app.show_error(
+                                    "Resolve conflicts locally; rebase can't fix them".to_string(),
+                                );
+                            }
+                            RebaseGate::NotNeeded => {
+                                app.show_error("This MR doesn't need a rebase".to_string());
+                            }
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsViewStack, key_event) =>
-                        {
-                            with_pr_stack(app, &mr, crate::app::StackAction::Browse, tx, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsMergeMr, key_event) =>
+                    {
+                        with_pr_stack(app, &mr, crate::app::StackAction::Merge, tx, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsViewDiff, key_event) =>
+                    {
+                        let project_context = if !mr.project_path.is_empty() {
+                            mr.project_path.clone()
+                        } else {
+                            app.scope.as_str().to_string()
+                        };
+                        spawn_open_diff(app, tx, mr_iid, project_context, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsAddWorktree, key_event) =>
+                    {
+                        let project = if !mr.project_path.is_empty() {
+                            mr.project_path.clone()
+                        } else {
+                            app.scope.as_str().to_string()
+                        };
+                        crate::handlers::diff_view::spawn_check_out_mr_worktree(
+                            app, project, mr_iid, tx, fx,
+                        );
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsViewRelatedPipelines, key_event) =>
+                    {
+                        let pipe_id = mr.head_pipeline.as_ref().map(|p| p.id()).or_else(|| {
+                            app.pipelines
+                                .items()
+                                .iter()
+                                .find(|p| p.ref_branch() == mr.source_branch)
+                                .map(|p| p.id())
+                        });
+                        app.set_active_tab_keeping_preview(crate::tab::Tab::Pipelines);
+                        app.pending_pipeline_select = pipe_id;
+                        if let Some(client) = app.gitlab_client.clone() {
+                            crate::fetch::spawn_tab_refresh(
+                                fx,
+                                &client,
+                                app,
+                                crate::tab::Tab::Pipelines,
+                                tx,
+                            );
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsOpenInBrowser, key_event) =>
-                        {
-                            let Some(client) = app.gitlab_client.clone() else {
-                                return false;
-                            };
-                            let project_path = if !mr.project_path.is_empty() {
-                                mr.project_path.clone()
-                            } else {
-                                app.scope.as_str().to_string()
-                            };
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsViewStack, key_event) =>
+                    {
+                        with_pr_stack(app, &mr, crate::app::StackAction::Browse, tx, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsOpenInBrowser, key_event) =>
+                    {
+                        let Some(client) = app.gitlab_client.clone() else {
+                            return false;
+                        };
+                        let project_path = if !mr.project_path.is_empty() {
+                            mr.project_path.clone()
+                        } else {
+                            app.scope.as_str().to_string()
+                        };
+                        let tx2 = tx.clone();
+                        let iid_str = mr_iid.to_string();
+                        fx.spawn(async move {
+                            let result = client
+                                .open_in_browser(crate::backend::WebTarget::View {
+                                    project: &project_path,
+                                    entity: crate::backend::ViewEntity::MergeRequest,
+                                    id: &iid_str,
+                                })
+                                .await;
+                            let _ = tx2.send(Event::CommandCompleted(
+                                crate::tab::Tab::MergeRequests,
+                                CommandOutcome::read_only(result),
+                            ));
+                        });
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsToggleDraft, key_event) =>
+                    {
+                        let is_draft = app
+                            .mrs
+                            .items()
+                            .iter()
+                            .find(|m| m.iid == mr_iid)
+                            .map(|m| m.draft)
+                            .unwrap_or_else(|| {
+                                mr_title.starts_with("Draft:") || mr_title.starts_with("WIP:")
+                            });
+                        app.mrs.update_first(
+                            |m| m.iid == mr_iid,
+                            |item| {
+                                item.draft = !is_draft;
+                            },
+                        );
+                        if let Some(client) = app.gitlab_client.clone() {
+                            let project_path = app.project_path_for_mr(mr_iid);
                             let tx2 = tx.clone();
-                            let iid_str = mr_iid.to_string();
                             fx.spawn(async move {
                                 let result = client
-                                    .open_in_browser(crate::backend::WebTarget::View {
-                                        project: &project_path,
-                                        entity: crate::backend::ViewEntity::MergeRequest,
-                                        id: &iid_str,
-                                    })
+                                    .toggle_mr_draft(&project_path, mr_iid, !is_draft)
                                     .await;
                                 let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::MergeRequests,
-                                    CommandOutcome::read_only(result),
+                                    crate::tab::Tab::MergeRequests,
+                                    CommandOutcome::mutation(result),
                                 ));
                             });
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsToggleDraft, key_event) =>
-                        {
-                            let is_draft = app
-                                .mrs
-                                .items
-                                .iter()
-                                .find(|m| m.iid == mr_iid)
-                                .map(|m| m.draft)
-                                .unwrap_or_else(|| {
-                                    mr_title.starts_with("Draft:") || mr_title.starts_with("WIP:")
-                                });
-                            if let Some(item) = app.mrs.items.iter_mut().find(|m| m.iid == mr_iid) {
-                                item.draft = !is_draft;
-                            }
-                            if let Some(client) = app.gitlab_client.clone() {
-                                let project_path = app.project_path_for_mr(mr_iid);
-                                let tx2 = tx.clone();
-                                fx.spawn(async move {
-                                    let result = client
-                                        .toggle_mr_draft(&project_path, mr_iid, !is_draft)
-                                        .await;
-                                    let _ = tx2.send(Event::CommandCompleted(
-                                        crate::app::Tab::MergeRequests,
-                                        CommandOutcome::mutation(result),
-                                    ));
-                                });
-                            }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsCopyReference, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_mr_reference() {
+                            let label = if app.is_github() { "PR" } else { "MR" };
+                            app.show_error(format!("Failed to copy {label} reference: {error}"));
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsCopyReference, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_mr_reference() {
-                                let label = if app.is_github() { "PR" } else { "MR" };
-                                app.show_error(format!(
-                                    "Failed to copy {label} reference: {error}"
-                                ));
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsJumpLinkedIssues, key_event) =>
+                    {
+                        use crate::domain::mr::RelatedIssuesState;
+                        let state = app
+                            .mrs
+                            .items()
+                            .iter()
+                            .find(|m| m.iid == mr_iid)
+                            .and_then(|m| m.related_issues.as_ref());
+                        match state {
+                            None if app.fetching_mr_related_issues.contains(&mr_iid) => {
+                                app.show_error("Linked Issues still loading…".to_string());
                             }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::MrsJumpLinkedIssues, key_event) =>
-                        {
-                            use crate::domain::mr::RelatedIssuesState;
-                            let state = app
-                                .mrs
-                                .items
-                                .iter()
-                                .find(|m| m.iid == mr_iid)
-                                .and_then(|m| m.related_issues.as_ref());
-                            match state {
-                                None if app.fetching_mr_related_issues.contains(&mr_iid) => {
-                                    app.show_error("Linked Issues still loading…".to_string());
-                                }
-                                None => {
-                                    app.show_error(
+                            None => {
+                                app.show_error(
                                         "No linked Issues cached yet — open the Merge Request once and retry."
                                             .to_string(),
                                     );
-                                }
-                                Some(RelatedIssuesState::Empty) => {
-                                    app.show_error(
-                                        "This Merge Request / Pull Request has no linked issues."
-                                            .to_string(),
-                                    );
-                                }
-                                Some(RelatedIssuesState::Failed(msg)) => {
-                                    app.show_error(format!("Failed to fetch linked issues: {msg}"));
-                                }
-                                Some(RelatedIssuesState::Items(items)) => {
-                                    if items.len() == 1 {
-                                        let client = app.gitlab_client.clone();
-                                        jump_to_issue_tab(
-                                            app,
-                                            items[0].iid,
-                                            client,
-                                            tx.clone(),
-                                            fx,
-                                        );
-                                    } else {
-                                        let is_github = app.is_github();
-                                        let pr_term = if is_github { "PR" } else { "MR" };
-                                        app.open_selector(crate::app::Selector {
-                                            title: format!(
-                                                " Linked Issues for {pr_term} #{mr_iid} "
-                                            ),
-                                            all_items: items
-                                                .iter()
-                                                .map(|r| {
-                                                    format!(
-                                                        "#{} [{}] {}",
-                                                        r.iid,
-                                                        match r.state.as_str() {
-                                                            "opened" | "open" => "OPEN",
-                                                            "closed" | "close" => "CLOSED",
-                                                            other => other,
-                                                        },
-                                                        r.title
-                                                    )
-                                                })
-                                                .collect(),
-                                            selected_items: std::collections::HashSet::new(),
-                                            cursor_idx: 0,
-                                            search_query: String::new(),
-                                            is_filtering: false,
-                                            is_loading: false,
-                                            entity_iid: mr_iid,
-                                            entity_type: String::new(),
-                                            purpose: crate::app::SelectorPurpose::LinkedIssues,
-                                            multi_select: false,
-                                            state: {
-                                                let mut s = ListState::default();
-                                                s.select(Some(0));
-                                                s
-                                            },
-                                            request: None,
-                                        });
-                                    }
+                            }
+                            Some(RelatedIssuesState::Empty) => {
+                                app.show_error(
+                                    "This Merge Request / Pull Request has no linked issues."
+                                        .to_string(),
+                                );
+                            }
+                            Some(RelatedIssuesState::Failed(msg)) => {
+                                app.show_error(format!("Failed to fetch linked issues: {msg}"));
+                            }
+                            Some(RelatedIssuesState::Items(items)) => {
+                                if items.len() == 1 {
+                                    let client = app.gitlab_client.clone();
+                                    jump_to_issue_tab(app, items[0].iid, client, tx.clone(), fx);
+                                } else {
+                                    let is_github = app.is_github();
+                                    let pr_term = if is_github { "PR" } else { "MR" };
+                                    app.open_selector(crate::app::Selector {
+                                        title: format!(" Linked Issues for {pr_term} #{mr_iid} "),
+                                        all_items: items
+                                            .iter()
+                                            .map(|r| {
+                                                format!(
+                                                    "#{} [{}] {}",
+                                                    r.iid,
+                                                    match r.state.as_str() {
+                                                        "opened" | "open" => "OPEN",
+                                                        "closed" | "close" => "CLOSED",
+                                                        other => other,
+                                                    },
+                                                    r.title
+                                                )
+                                            })
+                                            .collect(),
+                                        selected_items: std::collections::HashSet::new(),
+                                        cursor_idx: 0,
+                                        search_query: String::new(),
+                                        is_filtering: false,
+                                        is_loading: false,
+                                        entity_iid: mr_iid,
+                                        entity_type: String::new(),
+                                        purpose: crate::app::SelectorPurpose::LinkedIssues,
+                                        multi_select: false,
+                                        state: {
+                                            let mut s = ListState::default();
+                                            s.select(Some(0));
+                                            s
+                                        },
+                                        request: None,
+                                    });
                                 }
                             }
                         }
-                        _ => handled = false,
                     }
-                } else {
-                    handled = false;
+                    _ => handled = false,
                 }
             } else {
                 handled = false;
             }
         }
-        crate::app::Tab::Pipelines => {
+        crate::tab::Tab::Pipelines => {
             if app
                 .config
                 .keybindings
                 .matches(Action::PipelinesEnterJobs, key_event)
             {
-                let pipe_id = app
-                    .pipelines
-                    .state
-                    .selected()
-                    .and_then(|idx| app.filtered_pipelines().get(idx).map(|p| p.id()));
+                let pipe_id = app.pipelines.cursor_row().map(|p| p.id());
                 if let Some(pipeline_id) = pipe_id {
                     let project_context = app.project_path_for_pipeline(pipeline_id);
                     spawn_open_pipeline(
@@ -1681,12 +1607,9 @@ pub fn handle_active_tab_key(
                 let is_github = app.is_github();
                 let mut fields = vec![];
                 let default_project = if app.scope.is_group() {
-                    let pipelines = app.filtered_pipelines();
                     let proj = app
                         .pipelines
-                        .state
-                        .selected()
-                        .and_then(|idx| pipelines.get(idx))
+                        .cursor_row()
                         .map(|p| p.project_path.clone())
                         .filter(|p| !p.is_empty())
                         .unwrap_or_default();
@@ -1775,155 +1698,146 @@ pub fn handle_active_tab_key(
                             .run_pipeline(&project_path, &branch, false, &[], &[], "")
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Pipelines,
+                            crate::tab::Tab::Pipelines,
                             CommandOutcome::mutation(result),
                         ));
                     });
                 }
-            } else if let Some(selected_idx) = app.pipelines.state.selected() {
-                if let Some(item) = app.filtered_pipelines().get(selected_idx) {
-                    let pipe_id = item.id();
-                    match key_event.code {
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesSelectPipeline, key_event) =>
-                        {
-                            if app.selected_pipelines.contains(&pipe_id) {
-                                app.selected_pipelines.remove(&pipe_id);
-                            } else {
-                                app.selected_pipelines.insert(pipe_id);
-                            }
+            } else if let Some(item) = app.pipelines.cursor_row().cloned() {
+                let pipe_id = item.id();
+                match key_event.code {
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesSelectPipeline, key_event) =>
+                    {
+                        if app.selected_pipelines.contains(&pipe_id) {
+                            app.selected_pipelines.remove(&pipe_id);
+                        } else {
+                            app.selected_pipelines.insert(pipe_id);
                         }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesRetry, key_event) =>
-                        {
-                            spawn_pipeline_retry(app, tx, pipe_id, PipelineRetry::Pipeline, fx);
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesRetryFailed, key_event) =>
-                        {
-                            spawn_pipeline_retry(app, tx, pipe_id, PipelineRetry::FailedJobs, fx);
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesOpenWorkflow, key_event) =>
-                        {
-                            if !app.is_github() {
-                                app.show_error(
-                                    "Workflow browser is only available for GitHub Actions"
-                                        .to_string(),
-                                );
-                                return false;
-                            }
-                            let workflow = app
-                                .pipelines
-                                .items
-                                .iter()
-                                .find(|pipeline| pipeline.id() == pipe_id)
-                                .map(|pipeline| pipeline.name().to_string())
-                                .filter(|name| !name.is_empty());
-                            let Some(workflow) = workflow else {
-                                app.show_error(
-                                    "Selected pipeline has no workflow name".to_string(),
-                                );
-                                return false;
-                            };
-                            let Some(client) = app.gitlab_client.clone() else {
-                                return false;
-                            };
-                            let project_context = app.project_path_for_pipeline(pipe_id);
-                            let tx2 = tx.clone();
-                            fx.spawn(async move {
-                                let result = client
-                                    .open_in_browser(crate::backend::WebTarget::Workflow {
-                                        project: &project_context,
-                                        workflow: &workflow,
-                                    })
-                                    .await;
-                                let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::Pipelines,
-                                    CommandOutcome::read_only(result),
-                                ));
-                            });
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesOpenInBrowser, key_event) =>
-                        {
-                            let Some(client) = app.gitlab_client.clone() else {
-                                return false;
-                            };
-                            let project_path = if !item.project_path.is_empty() {
-                                item.project_path.clone()
-                            } else {
-                                app.scope.as_str().to_string()
-                            };
-                            let pid_str = pipe_id.to_string();
-                            let tx2 = tx.clone();
-                            fx.spawn(async move {
-                                let result = client
-                                    .open_in_browser(crate::backend::WebTarget::Pipeline {
-                                        project: &project_path,
-                                        id: &pid_str,
-                                    })
-                                    .await;
-                                let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::Pipelines,
-                                    CommandOutcome::read_only(result),
-                                ));
-                            });
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesCopyUrl, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_pipeline_url() {
-                                app.show_error(format!("Failed to copy pipeline URL: {error}"));
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesCopyId, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_pipeline_id() {
-                                app.show_error(format!("Failed to copy pipeline ID: {error}"));
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesCopySha, key_event) =>
-                        {
-                            if let Err(error) = app.copy_selected_pipeline_sha() {
-                                app.show_error(format!("Failed to copy commit SHA: {error}"));
-                            }
-                        }
-                        _ if app
-                            .config
-                            .keybindings
-                            .matches(Action::PipelinesToggleWatch, key_event) =>
-                        {
-                            crate::handlers::pipeline_watch::toggle(app, pipe_id);
-                        }
-                        _ => handled = false,
                     }
-                } else {
-                    handled = false;
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesRetry, key_event) =>
+                    {
+                        spawn_pipeline_retry(app, tx, pipe_id, PipelineRetry::Pipeline, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesRetryFailed, key_event) =>
+                    {
+                        spawn_pipeline_retry(app, tx, pipe_id, PipelineRetry::FailedJobs, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesOpenWorkflow, key_event) =>
+                    {
+                        if !app.is_github() {
+                            app.show_error(
+                                "Workflow browser is only available for GitHub Actions".to_string(),
+                            );
+                            return false;
+                        }
+                        let workflow = app
+                            .pipelines
+                            .get(&pipe_id)
+                            .map(|pipeline| pipeline.name().to_string())
+                            .filter(|name| !name.is_empty());
+                        let Some(workflow) = workflow else {
+                            app.show_error("Selected pipeline has no workflow name".to_string());
+                            return false;
+                        };
+                        let Some(client) = app.gitlab_client.clone() else {
+                            return false;
+                        };
+                        let project_context = app.project_path_for_pipeline(pipe_id);
+                        let tx2 = tx.clone();
+                        fx.spawn(async move {
+                            let result = client
+                                .open_in_browser(crate::backend::WebTarget::Workflow {
+                                    project: &project_context,
+                                    workflow: &workflow,
+                                })
+                                .await;
+                            let _ = tx2.send(Event::CommandCompleted(
+                                crate::tab::Tab::Pipelines,
+                                CommandOutcome::read_only(result),
+                            ));
+                        });
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesOpenInBrowser, key_event) =>
+                    {
+                        let Some(client) = app.gitlab_client.clone() else {
+                            return false;
+                        };
+                        let project_path = if !item.project_path.is_empty() {
+                            item.project_path.clone()
+                        } else {
+                            app.scope.as_str().to_string()
+                        };
+                        let pid_str = pipe_id.to_string();
+                        let tx2 = tx.clone();
+                        fx.spawn(async move {
+                            let result = client
+                                .open_in_browser(crate::backend::WebTarget::Pipeline {
+                                    project: &project_path,
+                                    id: &pid_str,
+                                })
+                                .await;
+                            let _ = tx2.send(Event::CommandCompleted(
+                                crate::tab::Tab::Pipelines,
+                                CommandOutcome::read_only(result),
+                            ));
+                        });
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesCopyUrl, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_pipeline_url() {
+                            app.show_error(format!("Failed to copy pipeline URL: {error}"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesCopyId, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_pipeline_id() {
+                            app.show_error(format!("Failed to copy pipeline ID: {error}"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesCopySha, key_event) =>
+                    {
+                        if let Err(error) = app.copy_selected_pipeline_sha() {
+                            app.show_error(format!("Failed to copy commit SHA: {error}"));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesToggleWatch, key_event) =>
+                    {
+                        crate::handlers::pipeline_watch::toggle(app, pipe_id);
+                    }
+                    _ => handled = false,
                 }
             } else {
                 handled = false;
             }
         }
-        crate::app::Tab::Jobs => {
+        crate::tab::Tab::Jobs => {
             if app
                 .config
                 .keybindings
@@ -1931,13 +1845,17 @@ pub fn handle_active_tab_key(
             {
                 let pipelines: Vec<String> = app
                     .pipelines
-                    .items
+                    .items()
                     .iter()
                     .map(|p| format!("#{} — {} ({})", p.id(), p.ref_branch(), p.status()))
                     .collect();
                 let mut pre_selected = std::collections::HashSet::new();
                 if let Some(active_id) = app.active_pipeline_id
-                    && let Some(i) = app.pipelines.items.iter().position(|p| p.id() == active_id)
+                    && let Some(i) = app
+                        .pipelines
+                        .items()
+                        .iter()
+                        .position(|p| p.id() == active_id)
                     && let Some(p) = pipelines.get(i)
                 {
                     pre_selected.insert(p.clone());
@@ -2113,20 +2031,14 @@ pub fn handle_active_tab_key(
                                 .active_pipeline_id
                                 .and_then(|pipe_id| {
                                     app.pipelines
-                                        .items
-                                        .iter()
-                                        .find(|p| p.id() == pipe_id)
+                                        .get(&pipe_id)
                                         .map(|p| p.ref_branch().to_string())
                                 })
                                 .unwrap_or_else(|| "master".to_string());
                             let active_pipe_path = app
                                 .active_pipeline_id
                                 .and_then(|p_id| {
-                                    app.pipelines
-                                        .items
-                                        .iter()
-                                        .find(|p| p.id() == p_id)
-                                        .map(|p| p.project_path.clone())
+                                    app.pipelines.get(&p_id).map(|p| p.project_path.clone())
                                 })
                                 .filter(|p| !p.is_empty());
                             let project_path =
@@ -2137,7 +2049,7 @@ pub fn handle_active_tab_key(
                                     .download_artifact(&project_path, &ref_name, &job_name)
                                     .await;
                                 let _ = tx2.send(Event::CommandCompleted(
-                                    crate::app::Tab::Jobs,
+                                    crate::tab::Tab::Jobs,
                                     CommandOutcome::read_only(result),
                                 ));
                             });
@@ -2161,7 +2073,7 @@ pub fn handle_active_tab_key(
                                         })
                                         .await;
                                     let _ = tx2.send(Event::CommandCompleted(
-                                        crate::app::Tab::Jobs,
+                                        crate::tab::Tab::Jobs,
                                         CommandOutcome::read_only(result),
                                     ));
                                 });
@@ -2258,7 +2170,7 @@ pub fn handle_active_tab_key(
                 handled = false;
             }
         }
-        crate::app::Tab::Runners => {
+        crate::tab::Tab::Runners => {
             if app
                 .config
                 .keybindings
@@ -2282,7 +2194,7 @@ pub fn handle_active_tab_key(
                             fx.spawn(async move {
                                 let result = client.pause_runner(&scope, runner_id).await;
                                 let _ = tx.send(Event::CommandCompleted(
-                                    crate::app::Tab::Runners,
+                                    crate::tab::Tab::Runners,
                                     CommandOutcome::mutation(result),
                                 ));
                             });
@@ -2302,7 +2214,7 @@ pub fn handle_active_tab_key(
                             fx.spawn(async move {
                                 let result = client.resume_runner(&scope, runner_id).await;
                                 let _ = tx.send(Event::CommandCompleted(
-                                    crate::app::Tab::Runners,
+                                    crate::tab::Tab::Runners,
                                     CommandOutcome::mutation(result),
                                 ));
                             });
@@ -2344,7 +2256,7 @@ pub fn handle_active_tab_key(
                                 })
                                 .await;
                             let _ = tx2.send(Event::CommandCompleted(
-                                crate::app::Tab::Runners,
+                                crate::tab::Tab::Runners,
                                 CommandOutcome::read_only(result),
                             ));
                         });
@@ -2373,7 +2285,7 @@ pub fn handle_active_tab_key(
                 handled = false;
             }
         }
-        crate::app::Tab::Releases => match key_event.code {
+        crate::tab::Tab::Releases => match key_event.code {
             _ if app
                 .config
                 .keybindings
@@ -2444,7 +2356,7 @@ pub fn handle_active_tab_key(
                             })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Releases,
+                            crate::tab::Tab::Releases,
                             CommandOutcome::read_only(result),
                         ));
                     });
@@ -2452,7 +2364,7 @@ pub fn handle_active_tab_key(
             }
             _ => handled = false,
         },
-        crate::app::Tab::Todos => match key_event.code {
+        crate::tab::Tab::Todos => match key_event.code {
             _ if app
                 .config
                 .keybindings
@@ -2535,7 +2447,7 @@ pub fn handle_active_tab_key(
             }
             _ => handled = false,
         },
-        crate::app::Tab::Milestones => match key_event.code {
+        crate::tab::Tab::Milestones => match key_event.code {
             _ if app
                 .config
                 .keybindings
@@ -2543,11 +2455,8 @@ pub fn handle_active_tab_key(
             {
                 let is_github = app.is_github();
                 let project = if app.scope.is_group() {
-                    let milestones = app.filtered_milestones();
                     app.milestones
-                        .state
-                        .selected()
-                        .and_then(|idx| milestones.get(idx))
+                        .cursor_row()
                         .map(|m| m.project_path.clone())
                         .filter(|p| !p.is_empty())
                         .unwrap_or_default()
@@ -2591,42 +2500,37 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::MilestonesEditMilestone, key_event) =>
             {
-                if let Some(selected_idx) = app.milestones.state.selected() {
-                    let is_github = app.is_github();
-                    let milestone_opt: Option<crate::domain::milestones::Milestone> = app
-                        .filtered_milestones()
-                        .get(selected_idx)
-                        .map(|m| (*m).clone());
-                    if let Some(m) = milestone_opt {
-                        let issues_ref = app.milestone_issues(m.iid);
-                        let progress = app.milestone_progress_cache.get(&m.iid).copied();
-                        let mut doc = crate::entity_editor::build_milestone_document(
-                            &m, issues_ref, progress, is_github,
-                        );
-                        doc.fields.push(crate::app::Field::text(
-                            "Description",
-                            m.description.clone().unwrap_or_default(),
-                        ));
-                        app.open_edit_menu(crate::app::EditMenu {
-                            title: format!("Edit Milestone %{}", m.iid),
-                            entity_project: m.project_path.clone(),
-                            fields: doc.fields,
-                            initial_fields: std::collections::HashMap::new(),
-                            selected_idx: 0,
-                            entity_iid: m.iid,
-                            entity_kind: crate::app::EditEntityKind::EditMilestone,
-                            state: {
-                                let mut s = ratatui::widgets::ListState::default();
-                                s.select(Some(0));
-                                s
-                            },
-                            workflow_inputs: vec![],
-                            cursor_pos: 0,
-                            editing: false,
-                            desc_scroll: 0,
-                            source_on_forge: false,
-                        });
-                    }
+                let is_github = app.is_github();
+                let milestone_opt = app.milestones.cursor_row().cloned();
+                if let Some(m) = milestone_opt {
+                    let issues_ref = app.milestone_issues(m.iid);
+                    let progress = app.milestone_progress_cache.get(&m.iid).copied();
+                    let mut doc = crate::entity_editor::build_milestone_document(
+                        &m, issues_ref, progress, is_github,
+                    );
+                    doc.fields.push(crate::app::Field::text(
+                        "Description",
+                        m.description.clone().unwrap_or_default(),
+                    ));
+                    app.open_edit_menu(crate::app::EditMenu {
+                        title: format!("Edit Milestone %{}", m.iid),
+                        entity_project: m.project_path.clone(),
+                        fields: doc.fields,
+                        initial_fields: std::collections::HashMap::new(),
+                        selected_idx: 0,
+                        entity_iid: m.iid,
+                        entity_kind: crate::app::EditEntityKind::EditMilestone,
+                        state: {
+                            let mut s = ratatui::widgets::ListState::default();
+                            s.select(Some(0));
+                            s
+                        },
+                        workflow_inputs: vec![],
+                        cursor_pos: 0,
+                        editing: false,
+                        desc_scroll: 0,
+                        source_on_forge: false,
+                    });
                 }
             }
             _ if app
@@ -2634,35 +2538,30 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::MilestonesOpenInBrowser, key_event) =>
             {
-                if let Some(selected_idx) = app.milestones.state.selected() {
-                    let filtered = app.filtered_milestones();
-                    if let Some(milestone) = filtered.get(selected_idx) {
-                        let Some(client) = app.gitlab_client.clone() else {
-                            return false;
-                        };
-                        let project_path =
-                            app.scope.project_of(&milestone.project_path).to_string();
-                        let milestone = (*milestone).clone();
-                        let tx2 = tx.clone();
+                if let Some(milestone) = app.milestones.cursor_row().cloned() {
+                    let Some(client) = app.gitlab_client.clone() else {
+                        return false;
+                    };
+                    let project_path = app.scope.project_of(&milestone.project_path).to_string();
+                    let tx2 = tx.clone();
 
-                        fx.spawn(async move {
-                            let result = client
-                                .open_in_browser(crate::backend::WebTarget::Milestone {
-                                    project: &project_path,
-                                    milestone: &milestone,
-                                })
-                                .await;
-                            let _ = tx2.send(Event::CommandCompleted(
-                                crate::app::Tab::Milestones,
-                                CommandOutcome::read_only(result),
-                            ));
-                        });
-                    }
+                    fx.spawn(async move {
+                        let result = client
+                            .open_in_browser(crate::backend::WebTarget::Milestone {
+                                project: &project_path,
+                                milestone: &milestone,
+                            })
+                            .await;
+                        let _ = tx2.send(Event::CommandCompleted(
+                            crate::tab::Tab::Milestones,
+                            CommandOutcome::read_only(result),
+                        ));
+                    });
                 }
             }
             _ => handled = false,
         },
-        crate::app::Tab::Branches => {
+        crate::tab::Tab::Branches => {
             if app
                 .config
                 .keybindings
@@ -2790,7 +2689,7 @@ pub fn handle_active_tab_key(
                             })
                             .await;
                         let _ = tx2.send(Event::CommandCompleted(
-                            crate::app::Tab::Branches,
+                            crate::tab::Tab::Branches,
                             CommandOutcome::read_only(result),
                         ));
                     });
@@ -2809,13 +2708,13 @@ pub fn handle_active_tab_key(
                 handled = false;
             }
         }
-        crate::app::Tab::Environments => {
+        crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
-        crate::app::Tab::Terminal => {
+        crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
-        crate::app::Tab::Dashboard => {
+        crate::tab::Tab::Dashboard => {
             use crate::dashboard::CardStep;
             if app
                 .config
@@ -2900,7 +2799,7 @@ pub fn handle_active_tab_key(
                         }
                         Err(e) => {
                             let _ = tx.send(Event::CommandCompleted(
-                                crate::app::Tab::Todos,
+                                crate::tab::Tab::Todos,
                                 Err(format!("Update failed: {e}")),
                             ));
                         }
@@ -2916,25 +2815,25 @@ pub fn handle_active_tab_key(
                     app.pending_job_trace_failure = None;
                 } else if app.details_zoomed {
                     app.details_zoomed = false;
-                    if app.active_tab == crate::app::Tab::Jobs {
+                    if app.active_tab == crate::tab::Tab::Jobs {
                         app.close_job_trace();
                     }
                 } else if app.detail_visible {
                     app.detail_visible = false;
-                } else if app.active_tab == crate::app::Tab::Jobs {
+                } else if app.active_tab == crate::tab::Tab::Jobs {
                     if app.job_trace.is_some() {
                         app.close_job_trace();
                     } else {
                         app.close_opened_pipeline();
-                        app.set_active_tab(crate::app::Tab::Pipelines);
+                        app.set_active_tab(crate::tab::Tab::Pipelines);
                     }
-                } else if app.active_tab == crate::app::Tab::Pipelines && app.nav_depth() > 0 {
+                } else if app.active_tab == crate::tab::Tab::Pipelines && app.nav_depth() > 0 {
                     app.ascend();
                     app.update_filter_selection();
                 } else if app.dashboard.queue_table.is_some() && !app.search_query.is_empty() {
                     app.clear_search_query();
                 } else if app.close_queue_table()
-                    || (app.active_tab == crate::app::Tab::Dashboard && app.leave_dashboard_level())
+                    || (app.active_tab == crate::tab::Tab::Dashboard && app.leave_dashboard_level())
                 {
                 } else if !app.search_query.is_empty() {
                     // Last-resort Esc action: drop the active filter. The
@@ -2957,24 +2856,22 @@ pub fn handle_active_tab_key(
             }
             _ if app.config.keybindings.matches(Action::ListOpen, key_event) => {
                 match app.active_tab {
-                    crate::app::Tab::Dashboard => open_from_dashboard(app, tx, fx),
-                    crate::app::Tab::Pipelines => {
-                        if let Some(idx) = app.pipelines.state.selected() {
-                            let pipe_info = app.filtered_pipelines().get(idx).map(|p| {
-                                // A group-scoped list mixes projects, so the row's
-                                // own path wins over the scope it was listed under.
-                                (p.id(), app.scope.project_of(&p.project_path).to_string())
-                            });
-                            if let Some((pipeline_id, project_context)) = pipe_info {
-                                spawn_open_pipeline(
-                                    app,
-                                    tx,
-                                    pipeline_id,
-                                    project_context,
-                                    PipelineOpening::Descend,
-                                    fx,
-                                );
-                            }
+                    crate::tab::Tab::Dashboard => open_from_dashboard(app, tx, fx),
+                    crate::tab::Tab::Pipelines => {
+                        let pipe_info = app.pipelines.cursor_row().map(|p| {
+                            // A group-scoped list mixes projects, so the row's
+                            // own path wins over the scope it was listed under.
+                            (p.id(), app.scope.project_of(&p.project_path).to_string())
+                        });
+                        if let Some((pipeline_id, project_context)) = pipe_info {
+                            spawn_open_pipeline(
+                                app,
+                                tx,
+                                pipeline_id,
+                                project_context,
+                                PipelineOpening::Descend,
+                                fx,
+                            );
                         }
                     }
                     _ => {
@@ -2986,47 +2883,42 @@ pub fn handle_active_tab_key(
                         } else {
                             // Already zoomed in! Second Enter enters edit mode
                             match app.active_tab {
-                                crate::app::Tab::Issues => {
-                                    if let Some(selected_idx) = app.issues.state.selected() {
-                                        let filtered = app.filtered_issues();
-                                        if let Some(issue) = filtered.get(selected_idx) {
-                                            let is_github = app.is_github();
-                                            let mut doc =
-                                                crate::entity_editor::build_issue_document(
-                                                    issue,
-                                                    is_github,
-                                                    app.fetching_related_mrs.contains(&issue.iid),
-                                                );
-                                            doc.fields.push(crate::app::Field::text(
-                                                "Description",
-                                                issue.description.clone().unwrap_or_default(),
-                                            ));
-                                            app.open_edit_menu(crate::app::EditMenu {
-                                                title: format!("Edit Issue #{}", issue.iid),
-                                                entity_project: issue.project_path.clone(),
-                                                fields: doc.fields,
-                                                initial_fields: std::collections::HashMap::new(),
-                                                selected_idx: 0,
-                                                entity_iid: issue.iid,
-                                                entity_kind: crate::app::EditEntityKind::EditIssue,
-                                                state: {
-                                                    let mut s = ListState::default();
-                                                    s.select(Some(0));
-                                                    s
-                                                },
-                                                workflow_inputs: vec![],
-                                                cursor_pos: 0,
-                                                editing: false,
-                                                desc_scroll: 0,
-                                                source_on_forge: false,
-                                            });
-                                        }
+                                crate::tab::Tab::Issues => {
+                                    if let Some(issue) = app.issues.cursor_row() {
+                                        let is_github = app.is_github();
+                                        let mut doc = crate::entity_editor::build_issue_document(
+                                            issue,
+                                            is_github,
+                                            app.fetching_related_mrs.contains(&issue.iid),
+                                        );
+                                        doc.fields.push(crate::app::Field::text(
+                                            "Description",
+                                            issue.description.clone().unwrap_or_default(),
+                                        ));
+                                        app.open_edit_menu(crate::app::EditMenu {
+                                            title: format!("Edit Issue #{}", issue.iid),
+                                            entity_project: issue.project_path.clone(),
+                                            fields: doc.fields,
+                                            initial_fields: std::collections::HashMap::new(),
+                                            selected_idx: 0,
+                                            entity_iid: issue.iid,
+                                            entity_kind: crate::app::EditEntityKind::EditIssue,
+                                            state: {
+                                                let mut s = ListState::default();
+                                                s.select(Some(0));
+                                                s
+                                            },
+                                            workflow_inputs: vec![],
+                                            cursor_pos: 0,
+                                            editing: false,
+                                            desc_scroll: 0,
+                                            source_on_forge: false,
+                                        });
                                     }
                                 }
-                                crate::app::Tab::MergeRequests => {
-                                    if let Some(selected_idx) = app.mrs.state.selected() {
-                                        let filtered = app.filtered_mrs();
-                                        if let Some(mr) = filtered.get(selected_idx) {
+                                crate::tab::Tab::MergeRequests => {
+                                    if let Some(mr) = app.mrs.cursor_row() {
+                                        {
                                             let is_github = app.is_github();
                                             let pr_suffix = if is_github { "PR" } else { "MR" };
                                             let unresolved = if app.diff_view().map(|d| d.mr_iid)
@@ -3071,46 +2963,42 @@ pub fn handle_active_tab_key(
                                         }
                                     }
                                 }
-                                crate::app::Tab::Milestones => {
-                                    if let Some(selected_idx) = app.milestones.state.selected() {
-                                        let filtered = app.filtered_milestones();
-                                        if let Some(m) = filtered.get(selected_idx) {
-                                            let is_github = app.is_github();
-                                            let issues = app.milestone_issues(m.iid);
-                                            let progress =
-                                                app.milestone_progress_cache.get(&m.iid).copied();
-                                            let mut doc =
-                                                crate::entity_editor::build_milestone_document(
-                                                    m, issues, progress, is_github,
-                                                );
-                                            doc.fields.push(crate::app::Field::text(
-                                                "Description",
-                                                m.description.clone().unwrap_or_default(),
-                                            ));
-                                            app.open_edit_menu(crate::app::EditMenu {
-                                                title: format!("Edit Milestone %{}", m.iid),
-                                                entity_project: m.project_path.clone(),
-                                                fields: doc.fields,
-                                                initial_fields: std::collections::HashMap::new(),
-                                                selected_idx: 0,
-                                                entity_iid: m.iid,
-                                                entity_kind:
-                                                    crate::app::EditEntityKind::EditMilestone,
-                                                state: {
-                                                    let mut s = ListState::default();
-                                                    s.select(Some(0));
-                                                    s
-                                                },
-                                                workflow_inputs: vec![],
-                                                cursor_pos: 0,
-                                                editing: false,
-                                                desc_scroll: 0,
-                                                source_on_forge: false,
-                                            });
-                                        }
+                                crate::tab::Tab::Milestones => {
+                                    if let Some(m) = app.milestones.cursor_row() {
+                                        let is_github = app.is_github();
+                                        let issues = app.milestone_issues(m.iid);
+                                        let progress =
+                                            app.milestone_progress_cache.get(&m.iid).copied();
+                                        let mut doc =
+                                            crate::entity_editor::build_milestone_document(
+                                                m, issues, progress, is_github,
+                                            );
+                                        doc.fields.push(crate::app::Field::text(
+                                            "Description",
+                                            m.description.clone().unwrap_or_default(),
+                                        ));
+                                        app.open_edit_menu(crate::app::EditMenu {
+                                            title: format!("Edit Milestone %{}", m.iid),
+                                            entity_project: m.project_path.clone(),
+                                            fields: doc.fields,
+                                            initial_fields: std::collections::HashMap::new(),
+                                            selected_idx: 0,
+                                            entity_iid: m.iid,
+                                            entity_kind: crate::app::EditEntityKind::EditMilestone,
+                                            state: {
+                                                let mut s = ListState::default();
+                                                s.select(Some(0));
+                                                s
+                                            },
+                                            workflow_inputs: vec![],
+                                            cursor_pos: 0,
+                                            editing: false,
+                                            desc_scroll: 0,
+                                            source_on_forge: false,
+                                        });
                                     }
                                 }
-                                crate::app::Tab::Releases => {
+                                crate::tab::Tab::Releases => {
                                     if let Some(release) = app.releases.cursor_row().cloned() {
                                         crate::entity_editor::open_release_edit_menu(app, &release);
                                     }
@@ -3153,41 +3041,33 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues => {
-                            app.issues.next(app.filtered_issues().len());
-                        }
-                        crate::app::Tab::MergeRequests => {
-                            app.mrs.next(app.filtered_mrs().len());
-                        }
-                        crate::app::Tab::Pipelines => {
-                            app.pipelines.next(app.filtered_pipelines().len());
-                        }
-                        crate::app::Tab::Jobs
-                        | crate::app::Tab::Todos
-                        | crate::app::Tab::Runners
-                        | crate::app::Tab::Releases
-                        | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        crate::tab::Tab::Issues
+                        | crate::tab::Tab::MergeRequests
+                        | crate::tab::Tab::Pipelines
+                        | crate::tab::Tab::Jobs
+                        | crate::tab::Tab::Todos
+                        | crate::tab::Tab::Milestones
+                        | crate::tab::Tab::Runners
+                        | crate::tab::Tab::Releases
+                        | crate::tab::Tab::Branches
+                        | crate::tab::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.next();
                             }
                             close_log_left_behind(app);
                         }
-                        crate::app::Tab::Milestones => {
-                            app.milestones.next(app.filtered_milestones().len());
-                        }
-                        crate::app::Tab::Dashboard => app.step_dashboard(true),
-                        crate::app::Tab::Terminal => {
+                        crate::tab::Tab::Dashboard => app.step_dashboard(true),
+                        crate::tab::Tab::Terminal => {
                             app.terminal_scroll = app.terminal_scroll.saturating_sub(1);
                         }
                     }
                     if app.select_mode {
                         app.update_visual_selection();
                     }
-                    if app.active_tab == crate::app::Tab::Issues {
+                    if app.active_tab == crate::tab::Tab::Issues {
                         maybe_fetch_related_mrs(app, tx);
                     }
-                    if app.active_tab == crate::app::Tab::MergeRequests {
+                    if app.active_tab == crate::tab::Tab::MergeRequests {
                         maybe_fetch_mr_related_issues(app, tx);
                     }
                 }
@@ -3202,41 +3082,33 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues => {
-                            app.issues.previous(app.filtered_issues().len());
-                        }
-                        crate::app::Tab::MergeRequests => {
-                            app.mrs.previous(app.filtered_mrs().len());
-                        }
-                        crate::app::Tab::Pipelines => {
-                            app.pipelines.previous(app.filtered_pipelines().len());
-                        }
-                        crate::app::Tab::Jobs
-                        | crate::app::Tab::Todos
-                        | crate::app::Tab::Runners
-                        | crate::app::Tab::Releases
-                        | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        crate::tab::Tab::Issues
+                        | crate::tab::Tab::MergeRequests
+                        | crate::tab::Tab::Pipelines
+                        | crate::tab::Tab::Jobs
+                        | crate::tab::Tab::Todos
+                        | crate::tab::Tab::Milestones
+                        | crate::tab::Tab::Runners
+                        | crate::tab::Tab::Releases
+                        | crate::tab::Tab::Branches
+                        | crate::tab::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.previous();
                             }
                             close_log_left_behind(app);
                         }
-                        crate::app::Tab::Milestones => {
-                            app.milestones.previous(app.filtered_milestones().len());
-                        }
-                        crate::app::Tab::Dashboard => app.step_dashboard(false),
-                        crate::app::Tab::Terminal => {
+                        crate::tab::Tab::Dashboard => app.step_dashboard(false),
+                        crate::tab::Tab::Terminal => {
                             app.terminal_scroll = app.terminal_scroll.saturating_add(1);
                         }
                     }
                     if app.select_mode {
                         app.update_visual_selection();
                     }
-                    if app.active_tab == crate::app::Tab::Issues {
+                    if app.active_tab == crate::tab::Tab::Issues {
                         maybe_fetch_related_mrs(app, tx);
                     }
-                    if app.active_tab == crate::app::Tab::MergeRequests {
+                    if app.active_tab == crate::tab::Tab::MergeRequests {
                         maybe_fetch_mr_related_issues(app, tx);
                     }
                 }
@@ -3251,41 +3123,33 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues => {
-                            app.issues.first(app.filtered_issues().len());
-                        }
-                        crate::app::Tab::MergeRequests => {
-                            app.mrs.first(app.filtered_mrs().len());
-                        }
-                        crate::app::Tab::Pipelines => {
-                            app.pipelines.first(app.filtered_pipelines().len());
-                        }
-                        crate::app::Tab::Jobs
-                        | crate::app::Tab::Todos
-                        | crate::app::Tab::Runners
-                        | crate::app::Tab::Releases
-                        | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        crate::tab::Tab::Issues
+                        | crate::tab::Tab::MergeRequests
+                        | crate::tab::Tab::Pipelines
+                        | crate::tab::Tab::Jobs
+                        | crate::tab::Tab::Todos
+                        | crate::tab::Tab::Milestones
+                        | crate::tab::Tab::Runners
+                        | crate::tab::Tab::Releases
+                        | crate::tab::Tab::Branches
+                        | crate::tab::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.first();
                             }
                             close_log_left_behind(app);
                         }
-                        crate::app::Tab::Milestones => {
-                            app.milestones.first(app.filtered_milestones().len());
-                        }
-                        crate::app::Tab::Dashboard => app.select_first_on_dashboard(),
-                        crate::app::Tab::Terminal => {
+                        crate::tab::Tab::Dashboard => app.select_first_on_dashboard(),
+                        crate::tab::Tab::Terminal => {
                             app.terminal_scroll = usize::MAX;
                         }
                     }
                     if app.select_mode {
                         app.update_visual_selection();
                     }
-                    if app.active_tab == crate::app::Tab::Issues {
+                    if app.active_tab == crate::tab::Tab::Issues {
                         maybe_fetch_related_mrs(app, tx);
                     }
-                    if app.active_tab == crate::app::Tab::MergeRequests {
+                    if app.active_tab == crate::tab::Tab::MergeRequests {
                         maybe_fetch_mr_related_issues(app, tx);
                     }
                 }
@@ -3303,41 +3167,33 @@ pub fn handle_active_tab_key(
                 } else {
                     app.detail_scroll = 0;
                     match app.active_tab {
-                        crate::app::Tab::Issues => {
-                            app.issues.last(app.filtered_issues().len());
-                        }
-                        crate::app::Tab::MergeRequests => {
-                            app.mrs.last(app.filtered_mrs().len());
-                        }
-                        crate::app::Tab::Pipelines => {
-                            app.pipelines.last(app.filtered_pipelines().len());
-                        }
-                        crate::app::Tab::Jobs
-                        | crate::app::Tab::Todos
-                        | crate::app::Tab::Runners
-                        | crate::app::Tab::Releases
-                        | crate::app::Tab::Branches
-                        | crate::app::Tab::Environments => {
+                        crate::tab::Tab::Issues
+                        | crate::tab::Tab::MergeRequests
+                        | crate::tab::Tab::Pipelines
+                        | crate::tab::Tab::Jobs
+                        | crate::tab::Tab::Todos
+                        | crate::tab::Tab::Milestones
+                        | crate::tab::Tab::Runners
+                        | crate::tab::Tab::Releases
+                        | crate::tab::Tab::Branches
+                        | crate::tab::Tab::Environments => {
                             if let Some(list) = app.list_navigation_mut(app.active_tab) {
                                 list.last();
                             }
                             close_log_left_behind(app);
                         }
-                        crate::app::Tab::Milestones => {
-                            app.milestones.last(app.filtered_milestones().len());
-                        }
-                        crate::app::Tab::Dashboard => app.select_last_on_dashboard(),
-                        crate::app::Tab::Terminal => {
+                        crate::tab::Tab::Dashboard => app.select_last_on_dashboard(),
+                        crate::tab::Tab::Terminal => {
                             app.terminal_scroll = 0;
                         }
                     }
                     if app.select_mode {
                         app.update_visual_selection();
                     }
-                    if app.active_tab == crate::app::Tab::Issues {
+                    if app.active_tab == crate::tab::Tab::Issues {
                         maybe_fetch_related_mrs(app, tx);
                     }
-                    if app.active_tab == crate::app::Tab::MergeRequests {
+                    if app.active_tab == crate::tab::Tab::MergeRequests {
                         maybe_fetch_mr_related_issues(app, tx);
                     }
                 }
@@ -3412,7 +3268,7 @@ pub(crate) fn focus_or_fetch_issue(
     if app.focus_issue(Some(project), iid) {
         return true;
     }
-    app.issues.state.select(None);
+    app.issues.reset_cursor();
     crate::fetch::spawn_fetch_issue(fx, client, project, iid, app.scoped_sender(tx.clone()));
     false
 }
@@ -3429,7 +3285,7 @@ pub(crate) fn focus_or_fetch_mr(
     if app.focus_mr(Some(project), iid) {
         return true;
     }
-    app.mrs.state.select(None);
+    app.mrs.reset_cursor();
     crate::fetch::spawn_fetch_mr(
         fx,
         client,
@@ -3457,7 +3313,7 @@ pub(crate) fn jump_to_mr_tab(
     }
     app.detail_scroll = 0;
     if let Some(client) = client {
-        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::app::Tab::MergeRequests, &tx);
+        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::tab::Tab::MergeRequests, &tx);
     } else {
         app.show_error("No backend client available to load Merge Requests.".to_string());
     }
@@ -3513,13 +3369,13 @@ fn spawn_open_pipeline(
         Some(waiting)
             if app
                 .tab_fetches
-                .is_current(crate::app::Tab::Jobs, waiting.request) =>
+                .is_current(crate::tab::Tab::Jobs, waiting.request) =>
         {
             (waiting.refetch_jobs, waiting.superseded_jobs_fetch)
         }
-        _ => (false, app.tab_fetches.is_loading(crate::app::Tab::Jobs)),
+        _ => (false, app.tab_fetches.is_loading(crate::tab::Tab::Jobs)),
     };
-    let tx = app.start_tab_fetch(crate::app::Tab::Jobs, tx.clone());
+    let tx = app.start_tab_fetch(crate::tab::Tab::Jobs, tx.clone());
     app.opening_pipeline = Some(crate::app::OpeningPipeline {
         request: tx.request(),
         pipeline_id,
@@ -3636,7 +3492,7 @@ pub fn apply_opened_pipeline(
     opening: PipelineOpening,
     result: Result<PipelineContents, String>,
 ) -> bool {
-    app.tab_fetches.stop_loading(crate::app::Tab::Jobs);
+    app.tab_fetches.stop_loading(crate::tab::Tab::Jobs);
     app.opening_pipeline = None;
     let contents = match result {
         Ok(contents) => contents,
@@ -3645,8 +3501,8 @@ pub fn apply_opened_pipeline(
             return false;
         }
     };
-    let is_still_listed = app.active_tab == crate::app::Tab::Pipelines
-        && app.pipelines.items.iter().any(|p| p.id() == pipeline_id);
+    let is_still_listed =
+        app.active_tab == crate::tab::Tab::Pipelines && app.pipelines.get(&pipeline_id).is_some();
     match contents {
         PipelineContents::Downstream(level) => {
             if is_still_listed {
@@ -3661,12 +3517,12 @@ pub fn apply_opened_pipeline(
             }
             if !jobs.is_empty() || opening == PipelineOpening::Descend {
                 app.jobs.set_items(jobs);
-                app.tab_fetches.succeed(crate::app::Tab::Jobs);
+                app.tab_fetches.succeed(crate::tab::Tab::Jobs);
                 app.open_pipeline_in_jobs_tab(pipeline_id);
                 app.jobs.reset_cursor();
                 app.detail_scroll = 0;
                 app.close_job_trace();
-                app.set_active_tab_keeping_preview(crate::app::Tab::Jobs);
+                app.set_active_tab_keeping_preview(crate::tab::Tab::Jobs);
                 true
             } else {
                 app.show_error(format!("Pipeline {pipeline_id} has no jobs of its own"));
@@ -3693,7 +3549,7 @@ pub(crate) fn jump_to_issue_tab(
     }
     app.detail_scroll = 0;
     if let Some(client) = client {
-        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::app::Tab::Issues, &tx);
+        crate::fetch::spawn_tab_refresh(fx, &client, app, crate::tab::Tab::Issues, &tx);
     } else {
         app.show_error("No backend client available to load Issues.".to_string());
     }
@@ -3818,30 +3674,31 @@ pub(crate) mod tests {
     #[test]
     fn second_flip_while_in_flight_keeps_the_revert_with_the_first() {
         let mut app = App::default();
-        app.pipelines.items = vec![crate::domain::pipelines::Pipeline {
-            id: 1,
-            status: "failed".to_string(),
-            r#ref: "main".to_string(),
-            updated_at: String::new(),
-            name: String::new(),
-            display_title: String::new(),
-            event: String::new(),
-            head_sha: String::new(),
-            actor_login: String::new(),
-            duration_seconds: None,
-            created_at: None,
-            source: None,
-            project_path: String::new(),
-            web_url: None,
-            commit: None,
-        }];
+        app.pipelines
+            .set_items(vec![crate::domain::pipelines::Pipeline {
+                id: 1,
+                status: "failed".to_string(),
+                r#ref: "main".to_string(),
+                updated_at: String::new(),
+                name: String::new(),
+                display_title: String::new(),
+                event: String::new(),
+                head_sha: String::new(),
+                actor_login: String::new(),
+                duration_seconds: None,
+                created_at: None,
+                source: None,
+                project_path: String::new(),
+                web_url: None,
+                commit: None,
+            }]);
 
         let first = flip_pipeline_statuses(&mut app, &[1], "running");
         let second = flip_pipeline_statuses(&mut app, &[1], "running");
 
         assert_eq!(first, vec![(1, Some("failed".to_string()))]);
         assert_eq!(second, vec![(1, None)]);
-        assert_eq!(app.pipelines.items[0].status, "running");
+        assert_eq!(app.pipelines.items()[0].status, "running");
     }
 
     /// Dispatches `key_event` through `handle_active_tab_key`, discarding the
@@ -3936,18 +3793,19 @@ pub(crate) mod tests {
             related_mrs: None,
         };
 
-        app.issues.items = vec![mk_issue(1), mk_issue(2), mk_issue(3), mk_issue(4)];
-        app.issues.state.select(Some(2));
+        app.issues
+            .set_items(vec![mk_issue(1), mk_issue(2), mk_issue(3), mk_issue(4)]);
+        app.issues.select(&(String::new(), 3));
         app.detail_scroll = 3;
 
         // End key jumps to last element and resets detail_scroll
         dispatch(&mut app, &KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
-        assert_eq!(app.issues.state.selected(), Some(3));
+        assert_eq!(app.issues.cursor_pos(), Some(3));
         assert_eq!(app.detail_scroll, 0);
 
         // Home key jumps to first element
         dispatch(&mut app, &KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
-        assert_eq!(app.issues.state.selected(), Some(0));
+        assert_eq!(app.issues.cursor_pos(), Some(0));
         assert_eq!(app.detail_scroll, 0);
     }
 
@@ -3974,7 +3832,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn page_down_on_a_shown_job_log_moves_by_the_log_pane_rows() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Jobs;
+        app.active_tab = crate::tab::Tab::Jobs;
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 30));
         let mut view = crate::ui::job_trace::JobTraceView::new(
@@ -3987,7 +3845,7 @@ pub(crate) mod tests {
         dispatch(&mut app, &page_down);
         assert_eq!(app.detail_scroll, 20);
 
-        app.active_tab = crate::app::Tab::Issues;
+        app.active_tab = crate::tab::Tab::Issues;
         dispatch(&mut app, &page_down);
         assert_eq!(app.detail_scroll, 48);
     }
@@ -4061,28 +3919,30 @@ pub(crate) mod tests {
         let mut app = App::default();
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 22));
-        app.issues.items = (1..=4)
-            .map(|iid| crate::domain::issues::Issue {
-                iid,
-                title: format!("Issue {iid}"),
-                state: "opened".to_string(),
-                labels: vec![],
-                updated_at: String::new(),
-                created_at: None,
-                closed_at: None,
-                author: crate::domain::issues::Author {
-                    username: "user".to_string(),
-                },
-                milestone: None,
-                assignees: vec![],
-                description: None,
-                due_date: None,
-                web_url: String::new(),
-                project_path: String::new(),
-                related_mrs: None,
-            })
-            .collect();
-        app.issues.state.select(Some(0));
+        app.issues.set_items(
+            (1..=4)
+                .map(|iid| crate::domain::issues::Issue {
+                    iid,
+                    title: format!("Issue {iid}"),
+                    state: "opened".to_string(),
+                    labels: vec![],
+                    updated_at: String::new(),
+                    created_at: None,
+                    closed_at: None,
+                    author: crate::domain::issues::Author {
+                        username: "user".to_string(),
+                    },
+                    milestone: None,
+                    assignees: vec![],
+                    description: None,
+                    due_date: None,
+                    web_url: String::new(),
+                    project_path: String::new(),
+                    related_mrs: None,
+                })
+                .collect(),
+        );
+        app.refresh_list_view(crate::tab::Tab::Issues);
         app.detail_scroll = 5;
 
         dispatch(
@@ -4090,7 +3950,7 @@ pub(crate) mod tests {
             &KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
         );
 
-        assert_eq!(app.issues.state.selected(), Some(0));
+        assert_eq!(app.issues.cursor_pos(), Some(0));
         assert_eq!(app.detail_scroll, 25);
     }
 
@@ -4102,7 +3962,7 @@ pub(crate) mod tests {
         use crate::domain::pipelines::Pipeline;
 
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         let pipe = Pipeline {
             id: 42,
             status: "running".to_string(),
@@ -4120,8 +3980,8 @@ pub(crate) mod tests {
             web_url: None,
             commit: None,
         };
-        app.pipelines.items = vec![pipe];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipe]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         dispatch(
             &mut app,
@@ -4129,7 +3989,8 @@ pub(crate) mod tests {
         );
 
         assert_eq!(
-            app.pipelines.items[0].status, "running",
+            app.pipelines.items()[0].status,
+            "running",
             "Ctrl+d must not flip the pipeline status to canceled"
         );
     }
@@ -4139,8 +4000,8 @@ pub(crate) mod tests {
         use crate::domain::pipelines::Pipeline;
 
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![Pipeline {
+        app.active_tab = crate::tab::Tab::Pipelines;
+        app.pipelines.set_items(vec![Pipeline {
             id: 42,
             status: "running".to_string(),
             r#ref: String::new(),
@@ -4156,8 +4017,8 @@ pub(crate) mod tests {
             project_path: String::new(),
             web_url: None,
             commit: None,
-        }];
-        app.pipelines.state.select(Some(0));
+        }]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         dispatch(
             &mut app,
@@ -4169,7 +4030,7 @@ pub(crate) mod tests {
             dialog.action,
             crate::app::ConfirmAction::CancelPipeline(42)
         ));
-        assert_eq!(app.pipelines.items[0].status, "running");
+        assert_eq!(app.pipelines.items()[0].status, "running");
     }
 
     #[tokio::test]
@@ -4184,9 +4045,9 @@ pub(crate) mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![listed_pipeline(42)];
-        app.pipelines.state.select(Some(0));
+        app.active_tab = crate::tab::Tab::Pipelines;
+        app.pipelines.set_items(vec![listed_pipeline(42)]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.config.keybindings.set(Action::PipelinesRetry, &["z"]);
 
         dispatch(
@@ -4194,7 +4055,8 @@ pub(crate) mod tests {
             &KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE),
         );
         assert_ne!(
-            app.pipelines.items[0].status, "running",
+            app.pipelines.items()[0].status,
+            "running",
             "the old default no longer retries"
         );
 
@@ -4203,12 +4065,13 @@ pub(crate) mod tests {
             &KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE),
         );
         assert_eq!(
-            app.pipelines.items[0].status, "running",
+            app.pipelines.items()[0].status,
+            "running",
             "the remapped key retries"
         );
     }
 
-    fn group_app_with_gitlab_client(tab: crate::app::Tab) -> App {
+    fn group_app_with_gitlab_client(tab: crate::tab::Tab) -> App {
         let mut app = App::default();
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
             is_github: false,
@@ -4226,7 +4089,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn trigger_pipeline_key_spawns_nothing_on_the_group_pipelines_placeholder() {
-        let mut app = group_app_with_gitlab_client(crate::app::Tab::Pipelines);
+        let mut app = group_app_with_gitlab_client(crate::tab::Tab::Pipelines);
         let press = KeyPress::from(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
         let tx = app.tx.clone();
         let mut fx = crate::effect::Effects::default();
@@ -4239,7 +4102,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn n_on_the_group_releases_placeholder_still_opens_the_create_release_form() {
-        let mut app = group_app_with_gitlab_client(crate::app::Tab::Releases);
+        let mut app = group_app_with_gitlab_client(crate::tab::Tab::Releases);
 
         dispatch(
             &mut app,
@@ -4265,7 +4128,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Jobs;
+        app.active_tab = crate::tab::Tab::Jobs;
         app.active_pipeline_id = Some(7);
         app.jobs.set_items(vec![job(3), job(1), job(2)]);
         app.jobs.select(&3);
@@ -4305,7 +4168,7 @@ pub(crate) mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.active_tab = crate::app::Tab::Jobs;
+        app.active_tab = crate::tab::Tab::Jobs;
         app.jobs.set_items(vec![Job {
             id: 1,
             status: "success".to_string(),
@@ -4662,25 +4525,26 @@ pub(crate) mod tests {
     async fn ctrl_d_does_not_also_cancel_pipeline() {
         let mut app = App::default();
         bind_vim_page_keys(&mut app);
-        app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![crate::domain::pipelines::Pipeline {
-            id: 1,
-            status: "running".to_string(),
-            r#ref: "main".to_string(),
-            updated_at: "".to_string(),
-            name: "".to_string(),
-            display_title: "".to_string(),
-            event: "".to_string(),
-            head_sha: "".to_string(),
-            actor_login: "".to_string(),
-            duration_seconds: None,
-            created_at: None,
-            source: None,
-            project_path: String::new(),
-            web_url: None,
-            commit: None,
-        }];
-        app.pipelines.state.select(Some(0));
+        app.active_tab = crate::tab::Tab::Pipelines;
+        app.pipelines
+            .set_items(vec![crate::domain::pipelines::Pipeline {
+                id: 1,
+                status: "running".to_string(),
+                r#ref: "main".to_string(),
+                updated_at: "".to_string(),
+                name: "".to_string(),
+                display_title: "".to_string(),
+                event: "".to_string(),
+                head_sha: "".to_string(),
+                actor_login: "".to_string(),
+                duration_seconds: None,
+                created_at: None,
+                source: None,
+                project_path: String::new(),
+                web_url: None,
+                commit: None,
+            }]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 22));
         app.detail_scroll = 5;
@@ -4689,7 +4553,7 @@ pub(crate) mod tests {
             &mut app,
             &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
         );
-        assert_eq!(app.pipelines.items[0].status, "running");
+        assert_eq!(app.pipelines.items()[0].status, "running");
         assert_eq!(app.detail_scroll, 15);
     }
 
@@ -4711,7 +4575,7 @@ pub(crate) mod tests {
 
     fn app_with_branches(count: usize) -> App {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Branches;
+        app.active_tab = crate::tab::Tab::Branches;
         app.branches.set_items(
             (0..count)
                 .map(|i| crate::domain::branches::Branch {
@@ -4780,7 +4644,7 @@ pub(crate) mod tests {
         use crate::domain::milestones::Milestone;
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("acme".to_string());
-        app.active_tab = crate::app::Tab::Milestones;
+        app.active_tab = crate::tab::Tab::Milestones;
         let milestone = |id: u64, project: &str| Milestone {
             id,
             iid: 3,
@@ -4789,8 +4653,12 @@ pub(crate) mod tests {
             project_path: project.to_string(),
             ..Milestone::default()
         };
-        app.milestones.items = vec![milestone(10, "acme/alpha"), milestone(20, "acme/beta")];
-        app.milestones.state.select(Some(1));
+        app.milestones.set_items(vec![
+            milestone(10, "acme/alpha"),
+            milestone(20, "acme/beta"),
+        ]);
+        app.milestones
+            .select(&crate::ui::list_tab::Row::key(&app.milestones.items()[1]));
 
         dispatch(
             &mut app,
@@ -4826,8 +4694,8 @@ pub(crate) mod tests {
     fn opening_an_unlisted_mr_clears_the_selection_until_it_is_fetched() {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Repository("acme/alpha".to_string());
-        app.mrs.items = vec![mr_in("acme/alpha", 1, "bob")];
-        app.mrs.state.select(Some(0));
+        app.mrs.set_items(vec![mr_in("acme/alpha", 1, "bob")]);
+        app.refresh_list_view(crate::tab::Tab::MergeRequests);
         let client = crate::domain::client::GitlabClient {
             is_github: false,
             backend: crate::backend::create_backend(false),
@@ -4843,24 +4711,24 @@ pub(crate) mod tests {
         let is_listed = focus_or_fetch_mr(&mut app, &client, "acme/alpha", 9, &tx, &mut fx);
 
         assert!(!is_listed);
-        assert_eq!(app.mrs.state.selected(), None);
+        assert_eq!(app.mrs.cursor_pos(), None);
         assert_eq!(fx.into_vec().len(), 1);
     }
 
     #[tokio::test]
     async fn following_an_mr_pipeline_from_an_open_preview_keeps_the_preview_open() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::MergeRequests;
+        app.active_tab = crate::tab::Tab::MergeRequests;
         app.detail_visible = true;
-        app.mrs.items = vec![mr_in("acme/app", 3, "alice")];
-        app.mrs.state.select(Some(0));
+        app.mrs.set_items(vec![mr_in("acme/app", 3, "alice")]);
+        app.refresh_list_view(crate::tab::Tab::MergeRequests);
 
         dispatch(
             &mut app,
             &KeyEvent::new(KeyCode::Char('P'), KeyModifiers::SHIFT),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::Pipelines);
+        assert_eq!(app.active_tab, crate::tab::Tab::Pipelines);
         assert!(app.detail_visible);
     }
 
@@ -4872,17 +4740,19 @@ pub(crate) mod tests {
     async fn group_milestone_create_uses_project_of_highlighted_filtered_row() {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("grp".to_string());
-        app.active_tab = crate::app::Tab::Milestones;
-        app.milestones.items = serde_json::from_value(serde_json::json!([
-            { "iid": 1, "title": "Alpha", "description": null, "start_date": null,
-              "due_date": null, "project_path": "grp/a" },
-            { "iid": 2, "title": "Beta", "description": null, "start_date": null,
-              "due_date": null, "project_path": "grp/b" },
-        ]))
-        .expect("milestone fixtures");
+        app.active_tab = crate::tab::Tab::Milestones;
+        app.milestones.set_items(
+            serde_json::from_value(serde_json::json!([
+                { "iid": 1, "title": "Alpha", "description": null, "start_date": null,
+                  "due_date": null, "project_path": "grp/a" },
+                { "iid": 2, "title": "Beta", "description": null, "start_date": null,
+                  "due_date": null, "project_path": "grp/b" },
+            ]))
+            .expect("milestone fixtures"),
+        );
         app.column_filters
-            .insert(crate::app::Tab::Milestones, column_filter("Title", "Beta"));
-        app.milestones.state.select(Some(0));
+            .insert(crate::tab::Tab::Milestones, column_filter("Title", "Beta"));
+        app.refresh_list_view(crate::tab::Tab::Milestones);
 
         dispatch(
             &mut app,
@@ -4896,7 +4766,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn select_stage_selects_visible_jobs_in_the_highlighted_stage() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Jobs;
+        app.active_tab = crate::tab::Tab::Jobs;
         app.jobs.set_items(
             serde_json::from_value(serde_json::json!([
                 { "id": 1, "status": "success", "stage": "build", "name": "compile" },
@@ -4906,7 +4776,7 @@ pub(crate) mod tests {
             .expect("job fixtures"),
         );
         app.column_filters
-            .insert(crate::app::Tab::Jobs, column_filter("Name", "e2e"));
+            .insert(crate::tab::Tab::Jobs, column_filter("Name", "e2e"));
         app.jobs.select(&3);
         app.sync_list_views();
 
@@ -4922,13 +4792,13 @@ pub(crate) mod tests {
     fn jump_to_mr_tab_highlights_target_mr_while_a_filter_hides_earlier_rows() {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Repository("me/repo".to_string());
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             mr_in("me/repo", 1, "alice"),
             mr_in("me/repo", 2, "bob"),
             mr_in("me/repo", 3, "bob"),
-        ];
+        ]);
         app.column_filters.insert(
-            crate::app::Tab::MergeRequests,
+            crate::tab::Tab::MergeRequests,
             column_filter("Author", "bob"),
         );
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -4941,7 +4811,7 @@ pub(crate) mod tests {
             &mut crate::effect::Effects::default(),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::MergeRequests);
+        assert_eq!(app.active_tab, crate::tab::Tab::MergeRequests);
         assert_eq!(app.selected_mr_ref(), Some(("me/repo".to_string(), 3)));
     }
 
@@ -4966,9 +4836,9 @@ pub(crate) mod tests {
     #[test]
     fn jobs_reply_after_leaving_pipelines_is_cached_without_switching_tabs() {
         let mut app = App::default();
-        app.pipelines.items = vec![listed_pipeline(7)];
-        app.active_tab = crate::app::Tab::Issues;
-        app.tab_fetches.start(crate::app::Tab::Jobs);
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
+        app.active_tab = crate::tab::Tab::Issues;
+        app.tab_fetches.start(crate::tab::Tab::Jobs);
 
         apply_opened_pipeline(
             &mut app,
@@ -4977,12 +4847,12 @@ pub(crate) mod tests {
             Ok(PipelineContents::Jobs(vec![job(70)])),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::Issues);
+        assert_eq!(app.active_tab, crate::tab::Tab::Issues);
         assert_eq!(app.active_pipeline_id, None);
         assert!(app.jobs.items().is_empty());
         let cached: Vec<u64> = app.pipeline_jobs[&7].iter().map(|j| j.id()).collect();
         assert_eq!(cached, vec![70]);
-        assert!(!app.tab_fetches.is_loading(crate::app::Tab::Jobs));
+        assert!(!app.tab_fetches.is_loading(crate::tab::Tab::Jobs));
     }
 
     /// Opening a pipeline is a Jobs request, so the jobs it puts on the Jobs
@@ -4990,14 +4860,14 @@ pub(crate) mod tests {
     #[test]
     fn opened_jobs_end_a_failure_of_the_jobs_tab() {
         let mut app = App::default();
-        app.pipelines.items = vec![listed_pipeline(7)];
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.tab_fetches.fail(
-            crate::app::Tab::Jobs,
+            crate::tab::Tab::Jobs,
             crate::tab_fetches::Kept::Rows,
             std::time::Instant::now(),
         );
-        app.tab_fetches.start(crate::app::Tab::Jobs);
+        app.tab_fetches.start(crate::tab::Tab::Jobs);
 
         apply_opened_pipeline(
             &mut app,
@@ -5006,9 +4876,9 @@ pub(crate) mod tests {
             Ok(PipelineContents::Jobs(vec![job(70)])),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::Jobs);
-        assert!(app.tab_fetches.is_refreshed(crate::app::Tab::Jobs));
-        assert_eq!(app.tab_fetches.stale(crate::app::Tab::Jobs), None);
+        assert_eq!(app.active_tab, crate::tab::Tab::Jobs);
+        assert!(app.tab_fetches.is_refreshed(crate::tab::Tab::Jobs));
+        assert_eq!(app.tab_fetches.stale(crate::tab::Tab::Jobs), None);
     }
 
     /// A group-scope pipeline with no project of its own must not record the
@@ -5017,8 +4887,8 @@ pub(crate) mod tests {
     fn opening_a_pipeline_without_a_project_records_none_in_group_scope() {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("acme".to_string());
-        app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![listed_pipeline(7)];
+        app.active_tab = crate::tab::Tab::Pipelines;
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
 
         apply_opened_pipeline(
             &mut app,
@@ -5036,9 +4906,9 @@ pub(crate) mod tests {
     #[test]
     fn opening_a_pipeline_from_an_open_inspector_keeps_the_preview_open_on_jobs() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Pipelines;
+        app.active_tab = crate::tab::Tab::Pipelines;
         app.detail_visible = true;
-        app.pipelines.items = vec![listed_pipeline(7)];
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
 
         apply_opened_pipeline(
             &mut app,
@@ -5047,7 +4917,7 @@ pub(crate) mod tests {
             Ok(PipelineContents::Jobs(vec![job(70)])),
         );
 
-        assert_eq!(app.active_tab, crate::app::Tab::Jobs);
+        assert_eq!(app.active_tab, crate::tab::Tab::Jobs);
         assert!(app.detail_visible);
     }
 
@@ -5057,8 +4927,8 @@ pub(crate) mod tests {
     #[test]
     fn downstream_reply_for_a_pipeline_no_longer_listed_does_not_descend() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Pipelines;
-        app.pipelines.items = vec![listed_pipeline(7)];
+        app.active_tab = crate::tab::Tab::Pipelines;
+        app.pipelines.set_items(vec![listed_pipeline(7)]);
         let level = || crate::domain::pipelines::ChildLevel {
             children: vec![listed_pipeline(8)],
             pending: vec![],
@@ -5075,7 +4945,7 @@ pub(crate) mod tests {
 
         assert_eq!(app.nav_depth(), 1);
         assert_eq!(app.current_parent_id(), Some(7));
-        let listed: Vec<u64> = app.pipelines.items.iter().map(|p| p.id()).collect();
+        let listed: Vec<u64> = app.pipelines.items().iter().map(|p| p.id()).collect();
         assert_eq!(listed, vec![8]);
     }
 
@@ -5206,7 +5076,7 @@ pub(crate) mod tests {
     /// is empty.
     fn app_with_focused_deployments(deployments: serde_json::Value) -> App {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Environments;
+        app.active_tab = crate::tab::Tab::Environments;
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 22));
         app.environments.set_items(
@@ -5384,7 +5254,7 @@ pub(crate) mod tests {
             Action::IssuesCloseEntity | Action::IssuesReopenEntity | Action::IssuesDeleteEntity => {
                 let mut app = App::default();
                 app.active_tab = Tab::Issues;
-                app.issues.items = vec![crate::domain::issues::Issue {
+                app.issues.set_items(vec![crate::domain::issues::Issue {
                     iid: 1,
                     title: "Issue 1".to_string(),
                     state: "opened".to_string(),
@@ -5402,8 +5272,8 @@ pub(crate) mod tests {
                     web_url: String::new(),
                     project_path: "acme/a".to_string(),
                     related_mrs: None,
-                }];
-                app.issues.state.select(Some(0));
+                }]);
+                app.refresh_list_view(crate::tab::Tab::Issues);
                 app
             }
             Action::MrsRevokeMr
@@ -5412,15 +5282,15 @@ pub(crate) mod tests {
             | Action::MrsDeleteEntity => {
                 let mut app = App::default();
                 app.active_tab = Tab::MergeRequests;
-                app.mrs.items = vec![mr_in("acme/a", 1, "user")];
-                app.mrs.state.select(Some(0));
+                app.mrs.set_items(vec![mr_in("acme/a", 1, "user")]);
+                app.refresh_list_view(crate::tab::Tab::MergeRequests);
                 app
             }
             Action::PipelinesCancel => {
                 let mut app = App::default();
                 app.active_tab = Tab::Pipelines;
-                app.pipelines.items = vec![listed_pipeline(1)];
-                app.pipelines.state.select(Some(0));
+                app.pipelines.set_items(vec![listed_pipeline(1)]);
+                app.pipelines.select(&app.pipelines.items()[0].id());
                 app
             }
             Action::JobsCancel => {
@@ -5454,12 +5324,13 @@ pub(crate) mod tests {
             | Action::MilestonesDeleteMilestone => {
                 let mut app = App::default();
                 app.active_tab = Tab::Milestones;
-                app.milestones.items = vec![crate::domain::milestones::Milestone {
-                    iid: 1,
-                    project_path: "acme/a".to_string(),
-                    ..Default::default()
-                }];
-                app.milestones.state.select(Some(0));
+                app.milestones
+                    .set_items(vec![crate::domain::milestones::Milestone {
+                        iid: 1,
+                        project_path: "acme/a".to_string(),
+                        ..Default::default()
+                    }]);
+                app.refresh_list_view(crate::tab::Tab::Milestones);
                 app
             }
             Action::BranchesDeleteBranch => app_with_branches(1),

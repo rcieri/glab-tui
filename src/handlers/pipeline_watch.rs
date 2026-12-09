@@ -2,10 +2,11 @@
 //! the announcement of one that stopped running. The watch state and its
 //! rules live in `crate::pipeline_watch`.
 
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;
 use crate::pipeline_watch::{PollReply, PollVerdict, WatchTarget, is_running, watch_label};
+use crate::tab::Tab;
 use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -15,7 +16,7 @@ pub fn toggle(app: &mut App, pipeline_id: u64) {
         app.show_notice(format!("Stopped watching {label}"));
         return;
     }
-    let Some(pipeline) = app.pipelines.items.iter().find(|p| p.id() == pipeline_id) else {
+    let Some(pipeline) = app.pipelines.get(&pipeline_id) else {
         return;
     };
     let label = watch_label(
@@ -96,12 +97,7 @@ pub fn apply_poll(app: &mut App, reply: PollReply, tx: &UnboundedSender<Event>, 
         PollVerdict::Finished(finished) => {
             let scope = app.scope.as_str();
             let mut is_listed = false;
-            let levels = app.pipelines.items.iter_mut().chain(
-                app.pipeline_nav
-                    .iter_mut()
-                    .flat_map(|frame| frame.items.iter_mut()),
-            );
-            for listed in levels.filter(|p| p.id() == pipeline_id) {
+            let mut finish = |listed: &mut crate::domain::pipelines::Pipeline| {
                 let project = if listed.project_path.is_empty() {
                     scope
                 } else {
@@ -111,7 +107,17 @@ pub fn apply_poll(app: &mut App, reply: PollReply, tx: &UnboundedSender<Event>, 
                     listed.status = finished.status.clone();
                     is_listed = true;
                 }
-            }
+            };
+            app.pipelines.update_all(|rows| {
+                rows.iter_mut()
+                    .filter(|p| p.id() == pipeline_id)
+                    .for_each(&mut finish);
+            });
+            app.pipeline_nav
+                .iter_mut()
+                .flat_map(|frame| frame.items.iter_mut())
+                .filter(|p| p.id() == pipeline_id)
+                .for_each(&mut finish);
             // A list request in flight may have read the pipeline before it
             // stopped running. A new request supersedes it, so its reply is
             // dropped instead of putting the old status back.
@@ -143,7 +149,6 @@ pub fn apply_poll(app: &mut App, reply: PollReply, tx: &UnboundedSender<Event>, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Tab;
     use crate::config::WatchNotification;
     use crate::domain::pipelines::Pipeline;
     use crate::effect::Effect;
@@ -176,7 +181,7 @@ mod tests {
         let mut app = App::default();
         app.gitlab_client = Some(client(false));
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = pipelines;
+        app.pipelines.set_items(pipelines);
         app
     }
 
@@ -278,7 +283,7 @@ mod tests {
             assert!(matches!(effects.as_slice(), [Effect::RingBell]));
         }
         assert_eq!(notice(&app), Some("Pipeline #7 on main failed"));
-        assert_eq!(app.pipelines.items[0].status, "failed");
+        assert_eq!(app.pipelines.items()[0].status, "failed");
         assert!(!app.pipeline_jobs.contains_key(&7));
         assert!(!app.pipeline_watches.is_watched(7));
     }
@@ -308,7 +313,7 @@ mod tests {
             },
         );
 
-        assert_eq!(app.pipelines.items[0].status, "failed");
+        assert_eq!(app.pipelines.items()[0].status, "failed");
         assert!(app.tab_fetches.is_loading(Tab::Pipelines));
     }
 
@@ -316,12 +321,14 @@ mod tests {
     fn a_watched_pipeline_leaving_the_status_filter_moves_the_highlight_onto_a_listed_row() {
         let mut app = app_listing(vec![pipeline(8, "running"), pipeline(7, "running")]);
         assert_eq!(app.cycle_pipeline_status_filter(), Some("RUNNING"));
-        app.pipelines.state.select(Some(1));
+        app.refresh_list_view(Tab::Pipelines);
+        app.pipelines.select(&7);
 
         finish(&mut app, WatchNotification::Bell);
 
-        assert_eq!(app.filtered_pipelines().len(), 1);
-        assert_eq!(app.pipelines.state.selected(), Some(0));
+        app.refresh_list_view(Tab::Pipelines);
+        assert_eq!(app.pipelines.view_rows().count(), 1);
+        assert_eq!(app.pipelines.cursor_pos(), Some(0));
     }
 
     #[test]
@@ -346,10 +353,10 @@ mod tests {
             &mut Effects::default(),
         );
 
-        assert_eq!(app.pipelines.items[0].status, "running");
+        assert_eq!(app.pipelines.items()[0].status, "running");
         assert!(!app.pipeline_jobs.contains_key(&7));
         assert!(app.ascend());
-        assert_eq!(app.pipelines.items[0].status, "failed");
+        assert_eq!(app.pipelines.items()[0].status, "failed");
     }
 
     #[test]
@@ -357,7 +364,8 @@ mod tests {
         let mut app = app_listing(vec![pipeline(8, "running"), pipeline(7, "running")]);
         app.detail_visible = false;
         assert_eq!(app.cycle_pipeline_status_filter(), Some("RUNNING"));
-        app.pipelines.state.select(Some(1));
+        app.refresh_list_view(Tab::Pipelines);
+        app.pipelines.select(&7);
         toggle(&mut app, 7);
         app.descend_into(
             7,
@@ -381,8 +389,9 @@ mod tests {
         );
 
         assert_eq!(app.nav_depth(), 0);
-        assert_eq!(app.filtered_pipelines().len(), 1);
-        assert_eq!(app.pipelines.state.selected(), Some(0));
+        app.refresh_list_view(Tab::Pipelines);
+        assert_eq!(app.pipelines.view_rows().count(), 1);
+        assert_eq!(app.pipelines.cursor_pos(), Some(0));
     }
 
     #[test]

@@ -402,15 +402,13 @@ fn targets(app: &App, pane: CommandPane) -> Result<Selection, String> {
             let issues: Vec<&crate::domain::issues::Issue> = if app.selected_issues.is_empty() {
                 let issue = app
                     .issues
-                    .state
-                    .selected()
-                    .and_then(|index| app.filtered_issues().get(index).copied())
+                    .cursor_row()
                     .ok_or_else(|| "no issue is selected".to_string())?;
                 vec![issue]
             } else {
                 let loaded: Vec<_> = app
                     .issues
-                    .items
+                    .items()
                     .iter()
                     .filter(|i| {
                         app.selected_issues
@@ -436,15 +434,13 @@ fn targets(app: &App, pane: CommandPane) -> Result<Selection, String> {
             let mrs: Vec<&crate::domain::mr::MergeRequest> = if app.selected_mrs.is_empty() {
                 let mr = app
                     .mrs
-                    .state
-                    .selected()
-                    .and_then(|index| app.filtered_mrs().get(index).copied())
+                    .cursor_row()
                     .ok_or_else(|| format!("no {} is selected", app.kind().term("mr_short")))?;
                 vec![mr]
             } else {
                 let loaded: Vec<_> = app
                     .mrs
-                    .items
+                    .items()
                     .iter()
                     .filter(|m| app.selected_mrs.contains(&(m.project_path.clone(), m.iid)))
                     .collect();
@@ -470,15 +466,13 @@ fn targets(app: &App, pane: CommandPane) -> Result<Selection, String> {
                 if app.selected_pipelines.is_empty() {
                     let pipeline = app
                         .pipelines
-                        .state
-                        .selected()
-                        .and_then(|index| app.filtered_pipelines().get(index).copied())
+                        .cursor_row()
                         .ok_or_else(|| "no pipeline is selected".to_string())?;
                     vec![pipeline]
                 } else {
                     let loaded: Vec<_> = app
                         .pipelines
-                        .items
+                        .items()
                         .iter()
                         .filter(|p| app.selected_pipelines.contains(&p.id))
                         .collect();
@@ -723,7 +717,7 @@ fn diff_values(app: &App, checkouts: &mut CheckoutCache) -> Result<TemplateValue
             "the change leaves no line of this file".to_string(),
         ),
     }
-    let mr = app.mrs.items.iter().find(|mr| {
+    let mr = app.mrs.items().iter().find(|mr| {
         mr.iid == diff_view.mr_iid
             && (mr.project_path.is_empty()
                 || diff_view.project_path.is_empty()
@@ -948,8 +942,9 @@ mod tests {
     fn selected_issues_each_get_a_run_in_number_order() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.issues.items = vec![issue(30, "c"), issue(10, "a"), issue(20, "b")];
-        app.issues.state.select(Some(0));
+        app.issues
+            .set_items(vec![issue(30, "c"), issue(10, "a"), issue(20, "b")]);
+        app.refresh_list_view(crate::tab::Tab::Issues);
         app.selected_issues = [(String::new(), 30), (String::new(), 10)]
             .into_iter()
             .collect();
@@ -974,7 +969,7 @@ mod tests {
     fn selection_that_is_no_longer_loaded_is_refused() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.issues.items = vec![issue(1, "a")];
+        app.issues.set_items(vec![issue(1, "a")]);
         app.selected_issues = [(String::new(), 99)].into_iter().collect();
 
         assert_eq!(
@@ -1004,8 +999,9 @@ mod tests {
     fn pipeline_command_gets_the_highlighted_pipeline_id_ref_and_sha() {
         let mut app = App::default();
         app.scope = Scope::Group("acme".to_string());
-        app.pipelines.items = vec![pipeline(7, "acme/api"), pipeline(9, "acme/web")];
-        app.pipelines.state.select(Some(1));
+        app.pipelines
+            .set_items(vec![pipeline(7, "acme/api"), pipeline(9, "acme/web")]);
+        app.pipelines.select(&app.pipelines.items()[1].id());
 
         let values = single_values(&app, CommandPane::Pipelines).unwrap();
 
@@ -1019,8 +1015,9 @@ mod tests {
     fn selected_pipelines_each_get_a_run_and_unloaded_ones_are_reported() {
         let mut app = App::default();
         app.scope = Scope::Repository("acme/api".to_string());
-        app.pipelines.items = vec![pipeline(30, ""), pipeline(10, ""), pipeline(20, "")];
-        app.pipelines.state.select(Some(2));
+        app.pipelines
+            .set_items(vec![pipeline(30, ""), pipeline(10, ""), pipeline(20, "")]);
+        app.pipelines.select(&app.pipelines.items()[2].id());
         app.selected_pipelines = [30, 10, 99].into_iter().collect();
 
         let selection = targets(&app, CommandPane::Pipelines).unwrap();
@@ -1041,7 +1038,7 @@ mod tests {
     fn mr_values_come_from_the_highlighted_row() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.mrs.items = vec![
+        app.mrs.set_items(vec![
             mr(
                 r#"{"iid": 1, "title": "one", "state": "opened", "updated_at": "",
                    "author": {"username": "alice"}, "target_branch": "main",
@@ -1052,8 +1049,8 @@ mod tests {
                    "author": {"username": "bob"}, "target_branch": "release",
                    "source_branch": "fix/two", "draft": false}"#,
             ),
-        ];
-        app.mrs.state.select(Some(1));
+        ]);
+        app.mrs.select(&(String::new(), 2));
 
         let values = single_values(&app, CommandPane::MergeRequests).unwrap();
         assert_eq!(
@@ -1070,9 +1067,10 @@ mod tests {
     fn diff_values_come_from_the_cursor_and_the_open_mr() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.mrs.items = vec![mr(r#"{"iid": 7, "title": "t", "state": "opened",
+        app.mrs
+            .set_items(vec![mr(r#"{"iid": 7, "title": "t", "state": "opened",
             "updated_at": "", "author": {"username": "dan"}, "target_branch": "main",
-            "source_branch": "feat/x", "draft": false}"#)];
+            "source_branch": "feat/x", "draft": false}"#)]);
         let mut view = crate::app::DiffView::new(
             7,
             "owner/repo".to_string(),
@@ -1103,8 +1101,8 @@ mod tests {
     fn row_command_without_a_selected_row_is_refused() {
         let mut app = App::default();
         app.scope = Scope::Repository("owner/repo".to_string());
-        app.mrs.items.clear();
-        app.mrs.state.select(None);
+        app.mrs.set_items(Vec::new());
+        app.mrs.reset_cursor();
 
         assert_eq!(
             single_values(&app, CommandPane::MergeRequests),
@@ -1116,15 +1114,15 @@ mod tests {
     fn group_scope_issue_takes_its_repo_name_from_the_web_url() {
         let mut app = App::default();
         app.scope = Scope::Group("acme".to_string());
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(
                 r#"{"iid": 9, "title": "Crash", "state": "opened", "updated_at": "",
                     "author": {"username": "carol"},
                     "web_url": "https://gitlab.com/acme/sub/tool/-/issues/9"}"#,
             )
             .unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(crate::tab::Tab::Issues);
 
         let values = single_values(&app, CommandPane::Issues).unwrap();
         assert_eq!(
@@ -1150,7 +1148,7 @@ mod tests {
     #[test]
     fn branches_custom_command_resolves_branch_and_commit_sha() {
         let mut app = App::default();
-        app.active_tab = crate::app::Tab::Branches;
+        app.active_tab = crate::tab::Tab::Branches;
         app.scope = Scope::Repository("owner/repo".to_string());
         app.branches.set_items(vec![
             crate::domain::branches::Branch {

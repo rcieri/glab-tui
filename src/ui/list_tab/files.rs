@@ -156,6 +156,7 @@ pub enum SecureFileColumn {
 
 impl ColumnDef for SecureFileColumn {
     type Row = SecureFileRow;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[Self::Name, Self::Sha256, Self::Expires, Self::Uploaded];
 
@@ -176,7 +177,7 @@ impl ColumnDef for SecureFileColumn {
         Some(BackendKind::GitLab)
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Name => Constraint::Fill(2),
             Self::Sha256 => Constraint::Length(14),
@@ -247,6 +248,7 @@ pub enum ArtifactColumn {
 
 impl ColumnDef for ArtifactColumn {
     type Row = ArtifactRow;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[Self::Job, Self::Name, Self::Size, Self::Expires];
 
@@ -271,7 +273,7 @@ impl ColumnDef for ArtifactColumn {
         }
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Job => Constraint::Fill(1),
             Self::Name => Constraint::Fill(2),
@@ -344,7 +346,7 @@ mod tests {
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 8)).expect("terminal");
         terminal
             .draw(|frame| {
-                list.render_with_cursor(
+                list.render(
                     frame,
                     frame.area(),
                     crate::ui::list_tab::TableContext {
@@ -356,8 +358,9 @@ mod tests {
                         icons: &icons,
                         query: "",
                         is_checked: None,
+                        cursor: crate::ui::list_tab::Cursor::Hidden,
+                        extra: (),
                     },
-                    crate::ui::list_tab::Cursor::Hidden,
                 );
             })
             .expect("draw");
@@ -395,6 +398,7 @@ mod tests {
         ]);
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -437,6 +441,7 @@ mod tests {
         ))]);
         list.refresh(ViewInputs {
             kind: BackendKind::GitHub,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -468,6 +473,7 @@ mod tests {
         ]);
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -494,6 +500,7 @@ mod tests {
         }]);
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "deadbeef",
             enabled_columns: None,
             column_order: None,

@@ -1338,9 +1338,12 @@ pub fn apply_field_text_change(
         "title" => {
             let project_path = get_entity_project_path(app, entity_type, iid);
             if entity_is_issue(entity_type) {
-                if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == iid) {
-                    item.title = value.clone();
-                }
+                app.issues.update_first(
+                    |i| i.iid == iid,
+                    |item| {
+                        item.title = value.clone();
+                    },
+                );
             } else if entity_is_mr(entity_type)
                 && let Some(item) = app.mrs.items.iter_mut().find(|m| m.iid == iid)
             {
@@ -1397,13 +1400,16 @@ pub fn apply_field_text_change(
                 } else {
                     value.clone()
                 };
-                if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == iid) {
-                    item.due_date = if flag_value.is_empty() {
-                        None
-                    } else {
-                        Some(flag_value.clone())
-                    };
-                }
+                app.issues.update_first(
+                    |i| i.iid == iid,
+                    |item| {
+                        item.due_date = if flag_value.is_empty() {
+                            None
+                        } else {
+                            Some(flag_value.clone())
+                        };
+                    },
+                );
                 let Some(client) = app.gitlab_client.clone() else {
                     return;
                 };
@@ -1455,9 +1461,12 @@ pub fn apply_field_text_change(
         "description" => {
             let project_path = get_entity_project_path(app, entity_type, iid);
             if entity_is_issue(entity_type) {
-                if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == iid) {
-                    item.description = Some(value.clone());
-                }
+                app.issues.update_first(
+                    |i| i.iid == iid,
+                    |item| {
+                        item.description = Some(value.clone());
+                    },
+                );
             } else if entity_is_mr(entity_type)
                 && let Some(item) = app.mrs.items.iter_mut().find(|m| m.iid == iid)
             {
@@ -1503,7 +1512,7 @@ pub fn apply_selector_changes(
         SelectorField::Labels => {
             let current_labels: Vec<String> = if entity_is_issue(entity_type) {
                 app.issues
-                    .items
+                    .items()
                     .iter()
                     .find(|i| i.iid == iid)
                     .map(|i| i.labels.clone())
@@ -1552,9 +1561,12 @@ pub fn apply_selector_changes(
             }
 
             if entity_is_issue(entity_type) {
-                if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == iid) {
-                    item.labels = values;
-                }
+                app.issues.update_first(
+                    |i| i.iid == iid,
+                    |item| {
+                        item.labels = values;
+                    },
+                );
             } else if entity_is_mr(entity_type)
                 && let Some(item) = app.mrs.items.iter_mut().find(|m| m.iid == iid)
             {
@@ -1568,7 +1580,7 @@ pub fn apply_selector_changes(
                 .collect();
             let current_assignees: Vec<String> = if entity_is_issue(entity_type) {
                 app.issues
-                    .items
+                    .items()
                     .iter()
                     .find(|i| i.iid == iid)
                     .map(|i| i.assignees.iter().map(|a| a.username.clone()).collect())
@@ -1617,14 +1629,17 @@ pub fn apply_selector_changes(
             }
 
             if entity_is_issue(entity_type) {
-                if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == iid) {
-                    item.assignees = clean_values
-                        .iter()
-                        .map(|username| crate::domain::issues::Assignee {
-                            username: username.clone(),
-                        })
-                        .collect();
-                }
+                app.issues.update_first(
+                    |i| i.iid == iid,
+                    |item| {
+                        item.assignees = clean_values
+                            .iter()
+                            .map(|username| crate::domain::issues::Assignee {
+                                username: username.clone(),
+                            })
+                            .collect();
+                    },
+                );
             } else if entity_is_mr(entity_type)
                 && let Some(item) = app.mrs.items.iter_mut().find(|m| m.iid == iid)
             {
@@ -1695,18 +1710,21 @@ pub fn apply_selector_changes(
             let first_val = values.first().cloned().unwrap_or_default();
             let clear_milestone = first_val.is_empty() || first_val == "--";
             if entity_is_issue(entity_type) {
-                if let Some(item) = app.issues.items.iter_mut().find(|i| i.iid == iid) {
-                    item.milestone = if clear_milestone {
-                        None
-                    } else {
-                        Some(crate::domain::issues::Milestone {
-                            title: first_val.clone(),
-                            iid: 0,
-                            id: 0,
-                            state: String::new(),
-                        })
-                    };
-                }
+                app.issues.update_first(
+                    |i| i.iid == iid,
+                    |item| {
+                        item.milestone = if clear_milestone {
+                            None
+                        } else {
+                            Some(crate::domain::issues::Milestone {
+                                title: first_val.clone(),
+                                iid: 0,
+                                id: 0,
+                                state: String::new(),
+                            })
+                        };
+                    },
+                );
             } else if entity_is_mr(entity_type)
                 && let Some(item) = app.mrs.items.iter_mut().find(|m| m.iid == iid)
             {
@@ -1763,7 +1781,7 @@ pub fn apply_selector_changes(
 
 pub fn rebuild_edit_menu(app: &mut App, entity_type: &str, entity_iid: u64) {
     if entity_is_issue(entity_type) {
-        if let Some(issue) = app.issues.items.iter().find(|i| i.iid == entity_iid) {
+        if let Some(issue) = app.issues.items().iter().find(|i| i.iid == entity_iid) {
             let issue = issue.clone();
             let selected_idx = app.edit_menu().map(|m| m.selected_idx).unwrap_or(0);
             let is_github = app.is_github();
@@ -2120,7 +2138,7 @@ mod tests {
             project_path: String::new(),
             related_mrs: None,
         };
-        app.issues.items = vec![issue];
+        app.issues.set_items(vec![issue]);
 
         let mr = crate::domain::mr::MergeRequest {
             iid: 1,
@@ -2168,7 +2186,7 @@ mod tests {
             &mut crate::effect::Effects::default(),
         );
 
-        assert!(app.issues.items[0].milestone.is_none());
+        assert!(app.issues.items()[0].milestone.is_none());
 
         // Clear milestone by passing no value on MR
         apply_selector_changes(

@@ -36,6 +36,7 @@ pub enum RunnerColumn {
 
 impl ColumnDef for RunnerColumn {
     type Row = Runner;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::Id,
@@ -69,7 +70,7 @@ impl ColumnDef for RunnerColumn {
         matches!(self, Self::LastContact)
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Id => Constraint::Length(8),
             Self::Description => Constraint::Fill(2),

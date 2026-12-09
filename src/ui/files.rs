@@ -160,7 +160,7 @@ fn render_secure_files(
         );
         return;
     }
-    app.files.secure_files.render_with_cursor(
+    app.files.secure_files.render(
         f,
         table_area,
         TableContext {
@@ -172,8 +172,9 @@ fn render_secure_files(
             icons: ctx.icons,
             query: &app.search_query,
             is_checked: None,
+            cursor: section_cursor(app, FilesSection::SecureFiles),
+            extra: (),
         },
-        section_cursor(app, FilesSection::SecureFiles),
     );
 }
 
@@ -220,7 +221,7 @@ fn render_artifacts(
         render_note(f, ctx, text, failed, table_area);
         return;
     }
-    app.files.artifacts.render_with_cursor(
+    app.files.artifacts.render(
         f,
         table_area,
         TableContext {
@@ -232,8 +233,9 @@ fn render_artifacts(
             icons: ctx.icons,
             query: &app.search_query,
             is_checked: None,
+            cursor: section_cursor(app, FilesSection::Artifacts),
+            extra: (),
         },
-        section_cursor(app, FilesSection::Artifacts),
     );
 }
 

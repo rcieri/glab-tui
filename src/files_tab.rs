@@ -122,9 +122,9 @@ impl DownloadQueue {
 
 /// Labels of the columns `kind` has in either table, for the column picker:
 /// the artifacts' first, then the ones only secure files have.
-pub fn column_labels(kind: BackendKind) -> Vec<&'static str> {
-    let mut labels = list_tab::column_labels::<ArtifactColumn>(kind);
-    for label in list_tab::column_labels::<SecureFileColumn>(kind) {
+pub fn column_labels(kind: BackendKind, is_group: bool) -> Vec<&'static str> {
+    let mut labels = list_tab::column_labels::<ArtifactColumn>(kind, is_group);
+    for label in list_tab::column_labels::<SecureFileColumn>(kind, is_group) {
         if !labels.contains(&label) {
             labels.push(label);
         }
@@ -133,9 +133,9 @@ pub fn column_labels(kind: BackendKind) -> Vec<&'static str> {
 }
 
 /// Labels of the columns `kind` shows before the user configures any.
-pub fn default_column_labels(kind: BackendKind) -> Vec<&'static str> {
-    let mut labels = list_tab::default_column_labels::<ArtifactColumn>(kind);
-    for label in list_tab::default_column_labels::<SecureFileColumn>(kind) {
+pub fn default_column_labels(kind: BackendKind, is_group: bool) -> Vec<&'static str> {
+    let mut labels = list_tab::default_column_labels::<ArtifactColumn>(kind, is_group);
+    for label in list_tab::default_column_labels::<SecureFileColumn>(kind, is_group) {
         if !labels.contains(&label) {
             labels.push(label);
         }
@@ -545,6 +545,7 @@ mod tests {
     fn show_every_row(files: &mut FilesTab) {
         let inputs = ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,

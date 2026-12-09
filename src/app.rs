@@ -18,12 +18,13 @@ use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::templates::TemplateKind;
 use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
+use crate::ui::list_tab::issues::IssueColumn;
 use crate::ui::list_tab::jobs::JobColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::todos::TodoColumn;
 use crate::ui::list_tab::{
-    ListNavigation, ListTab, ViewInputs, column_labels, default_column_labels,
+    ListNavigation, ListTab, RowFilter, ViewInputs, column_labels, default_column_labels,
 };
 use crate::utils::format::{expand_tabs, strip_ansi_escapes};
 use crate::utils::ui::{StatefulTable, step_clamped};
@@ -249,23 +250,7 @@ impl Tab {
 
     pub fn columns(&self, kind: BackendKind, is_group: bool) -> Vec<&'static str> {
         match self {
-            Tab::Issues => {
-                let mut cols = Vec::new();
-                if is_group {
-                    cols.push("Project");
-                }
-                cols.extend(["ID", "State", "Title", "Assignees", "Labels", "Milestone"]);
-                if kind.is_github() {
-                    cols.push("PRs");
-                } else {
-                    cols.push("MRs");
-                }
-                if !kind.is_github() {
-                    cols.push("Due Date");
-                }
-                cols.push("Author");
-                cols
-            }
+            Tab::Issues => column_labels::<IssueColumn>(kind, is_group),
             Tab::MergeRequests => {
                 let mut cols = Vec::new();
                 if is_group {
@@ -313,31 +298,21 @@ impl Tab {
                 cols.extend(["Actor", "Created", "Duration", "Ref"]);
                 cols
             }
-            Tab::Jobs => column_labels::<JobColumn>(kind),
-            Tab::Runners => column_labels::<RunnerColumn>(kind),
-            Tab::Releases => column_labels::<ReleaseColumn>(kind),
-            Tab::Todos => column_labels::<TodoColumn>(kind),
+            Tab::Jobs => column_labels::<JobColumn>(kind, is_group),
+            Tab::Runners => column_labels::<RunnerColumn>(kind, is_group),
+            Tab::Releases => column_labels::<ReleaseColumn>(kind, is_group),
+            Tab::Todos => column_labels::<TodoColumn>(kind, is_group),
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
-            Tab::Branches => column_labels::<BranchColumn>(kind),
-            Tab::Environments => column_labels::<EnvironmentColumn>(kind),
-            Tab::Files => crate::files_tab::column_labels(kind),
+            Tab::Branches => column_labels::<BranchColumn>(kind, is_group),
+            Tab::Environments => column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Files => crate::files_tab::column_labels(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
 
     pub fn default_columns(&self, kind: BackendKind, is_group: bool) -> Vec<&'static str> {
         match self {
-            Tab::Issues => {
-                let mut cols = Vec::new();
-                if is_group {
-                    cols.push("Project");
-                }
-                cols.extend(["ID", "State", "Title", "Labels"]);
-                if !kind.is_github() {
-                    cols.push("Due Date");
-                }
-                cols
-            }
+            Tab::Issues => default_column_labels::<IssueColumn>(kind, is_group),
             Tab::MergeRequests => {
                 let mut cols = Vec::new();
                 if is_group {
@@ -368,14 +343,14 @@ impl Tab {
                 }
                 cols
             }
-            Tab::Jobs => default_column_labels::<JobColumn>(kind),
-            Tab::Runners => default_column_labels::<RunnerColumn>(kind),
-            Tab::Releases => default_column_labels::<ReleaseColumn>(kind),
-            Tab::Todos => default_column_labels::<TodoColumn>(kind),
+            Tab::Jobs => default_column_labels::<JobColumn>(kind, is_group),
+            Tab::Runners => default_column_labels::<RunnerColumn>(kind, is_group),
+            Tab::Releases => default_column_labels::<ReleaseColumn>(kind, is_group),
+            Tab::Todos => default_column_labels::<TodoColumn>(kind, is_group),
             Tab::Milestones => vec!["ID", "State", "Title", "Progress", "Due Date"],
-            Tab::Branches => default_column_labels::<BranchColumn>(kind),
-            Tab::Environments => default_column_labels::<EnvironmentColumn>(kind),
-            Tab::Files => crate::files_tab::default_column_labels(kind),
+            Tab::Branches => default_column_labels::<BranchColumn>(kind, is_group),
+            Tab::Environments => default_column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Files => crate::files_tab::default_column_labels(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -4594,7 +4569,7 @@ pub struct App {
     pub terminal_wrap: bool,
     pub terminal_status_filter: StatusFilter,
     pub terminal_inspector: Option<TerminalInspector>,
-    pub issues: StatefulTable<crate::domain::issues::Issue>,
+    pub issues: ListTab<IssueColumn>,
     pub mrs: StatefulTable<crate::domain::mr::MergeRequest>,
     pub pipelines: StatefulTable<crate::domain::pipelines::Pipeline>,
     pub search_query: String,
@@ -4794,6 +4769,9 @@ pub struct App {
     pub milestone_progress_cache: std::collections::HashMap<u64, (usize, usize)>,
     pub terminal_scroll: usize,
     pub dashboard: crate::dashboard::DashboardState,
+    /// The moment the Dashboard's cards and queue tables count from, moved
+    /// on by `advance_dashboard_clock` once a minute.
+    pub dashboard_clock: crate::domain::dashboard::Now,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
     pub files: crate::files_tab::FilesTab,
@@ -4858,7 +4836,7 @@ impl App {
             terminal_wrap: false,
             terminal_status_filter: StatusFilter::default(),
             terminal_inspector: None,
-            issues: StatefulTable::with_items(vec![]),
+            issues: ListTab::default(),
             mrs: StatefulTable::with_items(vec![]),
             pipelines: StatefulTable::with_items(vec![]),
             search_query: String::new(),
@@ -4967,6 +4945,7 @@ impl App {
             milestone_progress_cache: std::collections::HashMap::new(),
             terminal_scroll: 0,
             dashboard: crate::dashboard::DashboardState::default(),
+            dashboard_clock: crate::domain::dashboard::Now::current(config.dashboard.idle_days()),
             branches: ListTab::default(),
             environments: ListTab::default(),
             files: crate::files_tab::FilesTab::default(),
@@ -5472,7 +5451,7 @@ impl App {
         self.selected_milestone_issues = None;
         self.selected_milestone_iid = None;
         self.milestone_prefetch = None;
-        self.issues.state.select(Some(0));
+        self.issues.reset_cursor();
         self.mrs.state.select(Some(0));
         self.pipelines.state.select(Some(0));
         self.runners.reset_cursor();
@@ -5563,14 +5542,13 @@ impl App {
     /// Issues table shows. Returns false, leaving the selection alone, when no
     /// visible row matches.
     pub fn select_visible_issue(&mut self, project: Option<&str>, iid: u64) -> bool {
-        let idx = self
-            .filtered_issues()
-            .iter()
-            .position(|issue| issue.iid == iid && self.is_listed_in(&issue.project_path, project));
-        if let Some(idx) = idx {
-            self.issues.state.select(Some(idx));
-        }
-        idx.is_some()
+        self.refresh_list_view(Tab::Issues);
+        let key = self
+            .issues
+            .view_rows()
+            .find(|issue| issue.iid == iid && self.is_listed_in(&issue.project_path, project))
+            .map(crate::ui::list_tab::Row::key);
+        key.is_some_and(|key| self.issues.select(&key))
     }
 
     /// Highlight MR/PR `iid` (in `project` when given) among the rows the
@@ -5601,7 +5579,7 @@ impl App {
 
     pub fn project_path_for_issue(&self, iid: u64) -> String {
         self.issues
-            .items
+            .items()
             .iter()
             .find(|i| i.iid == iid)
             .map(|i| i.project_path.clone())
@@ -5628,13 +5606,14 @@ impl App {
             .unwrap_or_else(|| self.project_path_for_mr(iid))
     }
 
-    /// Position of issue `iid` of `project_path` in `issues.items`. Matching
+    /// The row key of issue `iid` of `project_path` in `issues`. Matching
     /// on the iid alone would hit another project's issue in group scope.
-    pub fn issue_index(&self, project_path: &str, iid: u64) -> Option<usize> {
+    pub fn issue_key(&self, project_path: &str, iid: u64) -> Option<(String, u64)> {
         self.issues
-            .items
+            .items()
             .iter()
-            .position(|i| i.iid == iid && self.scope.project_of(&i.project_path) == project_path)
+            .find(|i| i.iid == iid && self.scope.project_of(&i.project_path) == project_path)
+            .map(crate::ui::list_tab::Row::key)
     }
 
     /// Position of MR/PR `iid` of `project_path` in `mrs.items`.
@@ -5916,11 +5895,12 @@ impl App {
     /// Honours the active search query and column filters so a `Ctrl+A` after
     /// typing a search term selects only the matching rows.
     pub fn select_all_filtered(&mut self) -> usize {
+        self.sync_list_views();
         match self.active_tab {
             Tab::Issues => {
                 let keys: Vec<(String, u64)> = self
-                    .filtered_issues()
-                    .into_iter()
+                    .issues
+                    .view_rows()
                     .map(|i| (i.project_path.clone(), i.iid))
                     .collect();
                 let before = self.selected_issues.len();
@@ -6006,7 +5986,7 @@ impl App {
         self.select_mode = !self.select_mode;
         if self.select_mode {
             let curr = match self.active_tab {
-                Tab::Issues => self.issues.state.selected(),
+                Tab::Issues => self.issues.cursor_pos(),
                 Tab::MergeRequests => self.mrs.state.selected(),
                 Tab::Pipelines => self.pipelines.state.selected(),
                 Tab::Jobs => self.jobs.cursor_pos(),
@@ -6034,13 +6014,14 @@ impl App {
         };
         match self.active_tab {
             Tab::Issues => {
-                if let Some(curr) = self.issues.state.selected() {
-                    let filtered = self.filtered_issues();
-                    if !filtered.is_empty() {
+                if let Some(curr) = self.issues.cursor_pos() {
+                    let rows: Vec<&crate::domain::issues::Issue> =
+                        self.issues.view_rows().collect();
+                    if !rows.is_empty() {
                         let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(filtered.len().saturating_sub(1));
+                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
                         if start <= end {
-                            self.selected_issues = filtered[start..=end]
+                            self.selected_issues = rows[start..=end]
                                 .iter()
                                 .map(|i| (i.project_path.clone(), i.iid))
                                 .collect();
@@ -6120,8 +6101,7 @@ impl App {
         }
     }
     pub fn selected_issue_reference(&self) -> Option<String> {
-        let index = self.issues.state.selected()?;
-        let issue = self.filtered_issues().get(index).copied()?;
+        let issue = self.issues.cursor_row()?;
         let mut issue_copy = issue.clone();
         if issue_copy.web_url.is_empty() {
             let project = if !issue.project_path.is_empty() {
@@ -6450,7 +6430,7 @@ impl App {
     pub fn bulk_selection_summary(&self) -> Vec<(u64, String)> {
         let mut rows: Vec<(u64, String)> = if !self.selected_issues.is_empty() {
             self.issues
-                .items
+                .items()
                 .iter()
                 .filter(|i| {
                     self.selected_issues
@@ -6869,11 +6849,11 @@ impl App {
     /// Table state of a tab not yet backed by a `ListTab`.
     fn legacy_table_state_mut(&mut self) -> Option<&mut ratatui::widgets::TableState> {
         match self.active_tab {
-            Tab::Issues => Some(&mut self.issues.state),
             Tab::MergeRequests => Some(&mut self.mrs.state),
             Tab::Pipelines => Some(&mut self.pipelines.state),
             Tab::Milestones => Some(&mut self.milestones.state),
             Tab::Dashboard
+            | Tab::Issues
             | Tab::Jobs
             | Tab::Todos
             | Tab::Runners
@@ -6890,6 +6870,7 @@ impl App {
     pub fn list_navigation_mut(&mut self, tab: Tab) -> Option<&mut dyn ListNavigation> {
         self.sync_list_views();
         match tab {
+            Tab::Issues => Some(&mut self.issues),
             Tab::Jobs => Some(&mut self.jobs),
             Tab::Todos => Some(&mut self.todos),
             Tab::Runners => Some(&mut self.runners),
@@ -6903,6 +6884,7 @@ impl App {
 
     fn list_navigation(&self, tab: Tab) -> Option<&dyn ListNavigation> {
         match tab {
+            Tab::Issues => Some(&self.issues),
             Tab::Jobs => Some(&self.jobs),
             Tab::Todos => Some(&self.todos),
             Tab::Runners => Some(&self.runners),
@@ -6915,11 +6897,17 @@ impl App {
     }
 
     /// Rebuild the active tab's `ListTab` view if its rows or view inputs
-    /// changed. Hidden tabs are left alone: the search query is shared by
-    /// every tab, and rebuilding a hidden view with it would move that tab's
-    /// cursor off a row the search hides.
+    /// changed, and on the Dashboard the view of the tab whose table
+    /// previews the selected queue. Other hidden tabs are left alone: the
+    /// search query is shared by every tab, and rebuilding a hidden view
+    /// with it would move that tab's cursor off a row the search hides.
     pub fn sync_list_views(&mut self) {
         self.refresh_list_view(self.active_tab);
+        if let Some(queue) = self.shown_queue()
+            && queue.tab() != self.active_tab
+        {
+            self.refresh_list_view(queue.tab());
+        }
     }
 
     /// Rebuild `tab`'s `ListTab` view if its rows or view inputs changed,
@@ -6931,19 +6919,25 @@ impl App {
             return;
         }
         let kind = self.kind();
+        let issue_queue = self.shown_issue_queue();
+        // The Dashboard previews a queue without the cursor until `Enter`
+        // opens its table.
+        let previews_queue = self.dashboard.queue_table.is_none();
         let offered = tab.columns(kind, self.scope.is_group());
-        // A saved or default column the host offers no data for is not drawn.
+        // A saved or default column the host offers no data for, under
+        // neither host's name, is not drawn.
+        let is_offered = |col: &String| {
+            offered
+                .iter()
+                .any(|label| crate::column_order::same_column(label, col))
+        };
         let offered_enabled: Option<HashSet<String>> = self
             .enabled_columns
             .get(&tab)
-            .filter(|set| set.iter().any(|col| !offered.contains(&col.as_str())))
-            .map(|set| {
-                set.iter()
-                    .filter(|col| offered.contains(&col.as_str()))
-                    .cloned()
-                    .collect()
-            });
+            .filter(|set| !set.iter().all(is_offered))
+            .map(|set| set.iter().filter(|col| is_offered(col)).cloned().collect());
         let Self {
+            ref mut issues,
             ref mut jobs,
             ref mut todos,
             ref mut runners,
@@ -6957,10 +6951,12 @@ impl App {
             ref column_filters,
             ref group_by_column,
             ref group_ascending,
+            ref scope,
             ..
         } = *self;
         let inputs = ViewInputs {
             kind,
+            is_group: scope.is_group(),
             query: search_query,
             enabled_columns: offered_enabled
                 .as_ref()
@@ -6973,6 +6969,21 @@ impl App {
                 .map(|col| (col, group_ascending.get(&tab).copied().unwrap_or(true))),
         };
         match tab {
+            Tab::Issues => match &issue_queue {
+                Some(queue) => {
+                    let holds = |issue: &crate::domain::issues::Issue| queue.holds(issue);
+                    let filter = RowFilter::new(queue, &holds);
+                    issues.refresh_filtered(
+                        inputs,
+                        Some(if previews_queue {
+                            filter.keeping_cursor()
+                        } else {
+                            filter
+                        }),
+                    );
+                }
+                None => issues.refresh(inputs),
+            },
             Tab::Jobs => jobs.refresh(inputs),
             Tab::Todos => todos.refresh(inputs),
             Tab::Runners => runners.refresh(inputs),
@@ -7046,7 +7057,7 @@ impl App {
     /// pipeline, and the Dashboard and Terminal tabs never count.
     pub fn has_rows(&self, tab: Tab) -> bool {
         match tab {
-            Tab::Issues => !self.issues.items.is_empty(),
+            Tab::Issues => !self.issues.items().is_empty(),
             Tab::MergeRequests => !self.mrs.items.is_empty(),
             Tab::Pipelines => !self.pipelines.items.is_empty(),
             Tab::Runners => !self.runners.items().is_empty(),
@@ -7071,7 +7082,8 @@ impl App {
         self.restore_cached_mrs(data.mrs, data.mrs_state_query);
         // `workflow` is #[serde(skip)]: cached rows arrive with it unset.
         crate::fetch::derive_workflow(&mut self.mrs.items);
-        crate::fetch::sync_linked_references(&mut self.issues.items, &mut self.mrs.items);
+        self.issues
+            .update_all(|issues| crate::fetch::sync_linked_references(issues, &mut self.mrs.items));
         self.pipelines.items = data.pipelines;
         self.runners.set_items(data.runners);
         self.releases.set_items(data.releases);
@@ -7341,11 +7353,12 @@ impl App {
         issues: Vec<crate::domain::issues::Issue>,
         listed: StateQuery,
     ) {
-        self.issues.items = if self.covers_state_filter(Tab::Issues, listed) {
-            issues
-        } else {
-            Vec::new()
-        };
+        self.issues
+            .set_items(if self.covers_state_filter(Tab::Issues, listed) {
+                issues
+            } else {
+                Vec::new()
+            });
     }
 
     /// Show cached MRs/PRs, unless they were listed for fewer states than the
@@ -7965,227 +7978,6 @@ impl App {
                 let closed = issues.iter().filter(|i| i.state == "closed").count();
                 Some((closed, issues.len())).filter(|&(_, total)| total > 0)
             })
-    }
-
-    pub fn filter_issues_list<'a>(
-        items: &'a [crate::domain::issues::Issue],
-        query: &str,
-        enabled_cols: &std::collections::HashSet<String>,
-    ) -> Vec<&'a crate::domain::issues::Issue> {
-        if query.trim().is_empty() {
-            return items.iter().collect();
-        }
-        let matcher = &*FUZZY_MATCHER;
-        let q = query.trim();
-        items
-            .iter()
-            .filter(|item| {
-                let mut matches = false;
-                let mut check_match = |text: &str| {
-                    if matcher.fuzzy_match(text, q).is_some() {
-                        matches = true;
-                    }
-                };
-                if enabled_cols.contains("Project") && !item.project_path.is_empty() {
-                    check_match(&item.project_path);
-                }
-                if enabled_cols.contains("ID") {
-                    check_match(&format!("#{}", item.iid));
-                    check_match(&item.iid.to_string());
-                }
-                if enabled_cols.contains("State") {
-                    if item.state.eq_ignore_ascii_case("opened")
-                        || item.state.eq_ignore_ascii_case("open")
-                        || item.state.eq_ignore_ascii_case("OPEN")
-                    {
-                        check_match("OPEN");
-                        check_match("opened");
-                        check_match("open");
-                    } else if item.state.eq_ignore_ascii_case("closed")
-                        || item.state.eq_ignore_ascii_case("CLOSED")
-                    {
-                        check_match("CLOSED");
-                        check_match("closed");
-                    } else {
-                        check_match(&item.state);
-                    }
-                }
-                if enabled_cols.contains("Title") {
-                    check_match(&item.title);
-                }
-                if enabled_cols.contains("Author") {
-                    check_match(&item.author.username);
-                    check_match(&format!("@{}", item.author.username));
-                }
-                if enabled_cols.contains("Milestone")
-                    && let Some(m) = &item.milestone
-                {
-                    check_match(&m.title);
-                }
-                if enabled_cols.contains("Labels") {
-                    for label in &item.labels {
-                        check_match(label);
-                    }
-                }
-                if enabled_cols.contains("Assignees") {
-                    for assignee in &item.assignees {
-                        check_match(&assignee.username);
-                        check_match(&format!("@{}", assignee.username));
-                    }
-                }
-                matches
-            })
-            .collect()
-    }
-
-    pub fn filtered_issues_list<'a>(
-        items: &'a [crate::domain::issues::Issue],
-        query: &str,
-        enabled_columns: &std::collections::HashMap<Tab, std::collections::HashSet<String>>,
-        ascending: bool,
-        group_by_column: &Option<String>,
-    ) -> Vec<&'a crate::domain::issues::Issue> {
-        let default_set = std::collections::HashSet::new();
-        let enabled_cols = enabled_columns.get(&Tab::Issues).unwrap_or(&default_set);
-        let mut list = Self::filter_issues_list(items, query, enabled_cols);
-        if let Some(col) = group_by_column {
-            list.sort_by(|a, b| {
-                let val_a = match col.as_str() {
-                    "Project" => a.project_path.clone(),
-                    "State" => a.state.clone(),
-                    "Author" => a.author.username.clone(),
-                    "Labels" => a.labels.first().cloned().unwrap_or_default(),
-                    "Milestone" => a
-                        .milestone
-                        .as_ref()
-                        .map(|m| m.title.clone())
-                        .unwrap_or_default(),
-                    "Assignees" => a
-                        .assignees
-                        .first()
-                        .map(|asg| asg.username.clone())
-                        .unwrap_or_default(),
-                    "ID" => a.iid.to_string(),
-                    "Title" => a.title.clone(),
-                    "PRs" | "MRs" | "Related PRs" | "Related MRs" => match &a.related_mrs {
-                        Some(crate::domain::issues::RelatedMrsState::Items(items))
-                            if !items.is_empty() =>
-                        {
-                            format!("{:05}", items.first().map(|r| r.iid).unwrap_or(0))
-                        }
-                        _ => String::new(),
-                    },
-                    _ => String::new(),
-                };
-                let val_b = match col.as_str() {
-                    "Project" => b.project_path.clone(),
-                    "State" => b.state.clone(),
-                    "Author" => b.author.username.clone(),
-                    "Labels" => b.labels.first().cloned().unwrap_or_default(),
-                    "Milestone" => b
-                        .milestone
-                        .as_ref()
-                        .map(|m| m.title.clone())
-                        .unwrap_or_default(),
-                    "Assignees" => b
-                        .assignees
-                        .first()
-                        .map(|asg| asg.username.clone())
-                        .unwrap_or_default(),
-                    "ID" => b.iid.to_string(),
-                    "Title" => b.title.clone(),
-                    "PRs" | "MRs" | "Related PRs" | "Related MRs" => match &b.related_mrs {
-                        Some(crate::domain::issues::RelatedMrsState::Items(items))
-                            if !items.is_empty() =>
-                        {
-                            format!("{:05}", items.first().map(|r| r.iid).unwrap_or(0))
-                        }
-                        _ => String::new(),
-                    },
-                    _ => String::new(),
-                };
-                let cmp = match (val_a.parse::<u64>(), val_b.parse::<u64>()) {
-                    (Ok(a), Ok(b)) => a.cmp(&b),
-                    _ => val_a.cmp(&val_b),
-                };
-                if !ascending { cmp.reverse() } else { cmp }
-            });
-        }
-        list
-    }
-
-    pub fn issue_filter_values(item: &crate::domain::issues::Issue, col: &str) -> Vec<String> {
-        match col {
-            "Project" => {
-                if item.project_path.is_empty() {
-                    vec![]
-                } else {
-                    vec![item.project_path.clone()]
-                }
-            }
-            "Labels" => item.labels.clone(),
-            "Assignees" => item.assignees.iter().map(|a| a.username.clone()).collect(),
-            "Author" => vec![item.author.username.clone()],
-            "Milestone" => item
-                .milestone
-                .as_ref()
-                .map(|m| m.title.clone())
-                .into_iter()
-                .collect(),
-            "State" => vec![if item.state == "opened" {
-                "OPEN".to_string()
-            } else {
-                "CLOSED".to_string()
-            }],
-            "ID" => vec![item.iid.to_string()],
-            "Title" => vec![item.title.clone()],
-            "Due Date" => item
-                .due_date
-                .as_ref()
-                .map(|d| vec![d.clone()])
-                .unwrap_or_default(),
-            "PRs" | "MRs" | "Related PRs" | "Related MRs" => match &item.related_mrs {
-                Some(crate::domain::issues::RelatedMrsState::Items(items)) if !items.is_empty() => {
-                    let mut vals = vec![
-                        "Has PR".to_string(),
-                        "Has MR".to_string(),
-                        "Has PR/MR".to_string(),
-                    ];
-                    vals.extend(items.iter().map(|r| format!("#{}", r.iid)));
-                    vals.extend(items.iter().map(|r| format!("!{}", r.iid)));
-                    vals
-                }
-                _ => vec![
-                    "No PR".to_string(),
-                    "No MR".to_string(),
-                    "No PR/MR".to_string(),
-                    "--".to_string(),
-                    "—".to_string(),
-                ],
-            },
-            _ => vec![],
-        }
-    }
-
-    pub fn filtered_issues(&self) -> Vec<&crate::domain::issues::Issue> {
-        let mut list = Self::filtered_issues_list(
-            &self.issues.items,
-            &self.search_query,
-            &self.enabled_columns,
-            self.group_ascending
-                .get(&Tab::Issues)
-                .copied()
-                .unwrap_or(true),
-            self.group_by_column.get(&Tab::Issues).unwrap_or(&None),
-        );
-        Self::apply_column_filters(
-            &mut list,
-            &self.column_filters,
-            Tab::Issues,
-            Self::issue_filter_values,
-        );
-        self.retain_queue_issues(self.dashboard.queue_table, &mut list);
-        list
     }
 
     pub fn filter_mrs_list<'a>(
@@ -8903,7 +8695,7 @@ impl App {
             SelectorPurpose::Field(SelectorField::Project) => {
                 let mut known: Vec<String> = self
                     .issues
-                    .items
+                    .items()
                     .iter()
                     .map(|i| &i.project_path)
                     .chain(self.mrs.items.iter().map(|m| &m.project_path))
@@ -9094,7 +8886,7 @@ impl App {
             let closed = issues.iter().filter(|i| i.state == "closed").count();
             map.insert(iid, (closed, total));
         }
-        for issue in &self.issues.items {
+        for issue in self.issues.items() {
             let Some(m) = issue.milestone.as_ref() else {
                 continue;
             };
@@ -9428,9 +9220,6 @@ impl App {
         if tab == Tab::Files {
             return self.files.distinct_filter_values(col, self.kind());
         }
-        if let Some(list) = self.list_navigation(tab) {
-            return list.distinct_filter_values(col, self.kind());
-        }
         let mut values: BTreeSet<String> = BTreeSet::new();
         // Rows listed for one state cannot offer the others, so every state
         // stays selectable while the server narrows the list.
@@ -9442,27 +9231,11 @@ impl App {
             };
             values.extend(states.iter().map(|state| state.to_string()));
         }
+        if let Some(list) = self.list_navigation(tab) {
+            values.extend(list.distinct_filter_values(col, self.kind()));
+            return values.into_iter().collect();
+        }
         match tab {
-            Tab::Issues => {
-                let is_gh = self.is_github();
-                for item in &self.issues.items {
-                    for v in Self::issue_filter_values(item, col) {
-                        if matches!(col, "PRs" | "MRs" | "Related PRs" | "Related MRs") {
-                            if is_gh && (v == "Has MR" || v == "No MR") {
-                                continue;
-                            }
-                            if !is_gh && (v == "Has PR" || v == "No PR") {
-                                continue;
-                            }
-                            if v.starts_with('#') || v == "Has PR/MR" || v == "No PR/MR" || v == "—"
-                            {
-                                continue;
-                            }
-                        }
-                        values.insert(v);
-                    }
-                }
-            }
             Tab::MergeRequests => {
                 for item in &self.mrs.items {
                     for v in Self::mr_filter_values(item, col) {
@@ -9493,6 +9266,7 @@ impl App {
                 }
             }
             Tab::Dashboard
+            | Tab::Issues
             | Tab::Jobs
             | Tab::Todos
             | Tab::Runners
@@ -9517,66 +9291,6 @@ impl App {
         };
         let column_label = col.clone();
         let groups: std::collections::BTreeMap<String, Vec<usize>> = match self.active_tab {
-            Tab::Issues => {
-                let items = self.filtered_issues();
-                let mut map: std::collections::BTreeMap<String, Vec<usize>> =
-                    std::collections::BTreeMap::new();
-                for (idx, i) in items.iter().enumerate() {
-                    let key = match col.as_str() {
-                        "State" => i.state.clone(),
-                        "Author" => i.author.username.clone(),
-                        "Labels" => {
-                            if i.labels.is_empty() {
-                                "--".to_string()
-                            } else {
-                                i.labels[0].clone()
-                            }
-                        }
-                        "Milestone" => i
-                            .milestone
-                            .as_ref()
-                            .map(|m| m.title.clone())
-                            .unwrap_or_else(|| "--".to_string()),
-                        "Assignees" => {
-                            if i.assignees.is_empty() {
-                                "Unassigned".to_string()
-                            } else {
-                                i.assignees
-                                    .iter()
-                                    .map(|a| a.username.clone())
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            }
-                        }
-                        "ID" => format!("#{}", i.iid),
-                        "Title" => {
-                            let c = i.title.chars().next().unwrap_or('?');
-                            c.to_uppercase().to_string()
-                        }
-                        "PRs" | "MRs" | "Related PRs" | "Related MRs" => match &i.related_mrs {
-                            Some(crate::domain::issues::RelatedMrsState::Items(items))
-                                if !items.is_empty() =>
-                            {
-                                if col == "PRs" || col == "Related PRs" {
-                                    "Has PR".to_string()
-                                } else {
-                                    "Has MR".to_string()
-                                }
-                            }
-                            _ => {
-                                if col == "PRs" || col == "Related PRs" {
-                                    "No PR".to_string()
-                                } else {
-                                    "No MR".to_string()
-                                }
-                            }
-                        },
-                        _ => "Unknown".to_string(),
-                    };
-                    map.entry(key).or_default().push(idx);
-                }
-                map
-            }
             Tab::MergeRequests => {
                 let items = self.filtered_mrs();
                 let mut map: std::collections::BTreeMap<String, Vec<usize>> =
@@ -9742,24 +9456,6 @@ impl App {
     pub fn update_filter_selection(&mut self) {
         self.sync_list_views();
         match self.active_tab {
-            Tab::Issues => {
-                let len = self.filtered_issues().len();
-                let sel = self.issues.state.selected();
-                if len == 0 {
-                    self.issues.state.select(None);
-                } else {
-                    match sel {
-                        Some(idx) => {
-                            if idx >= len {
-                                self.issues.state.select(Some(len - 1));
-                            }
-                        }
-                        None => {
-                            self.issues.state.select(Some(0));
-                        }
-                    }
-                }
-            }
             Tab::MergeRequests => {
                 let len = self.filtered_mrs().len();
                 let sel = self.mrs.state.selected();
@@ -9815,6 +9511,7 @@ impl App {
                 }
             }
             Tab::Dashboard
+            | Tab::Issues
             | Tab::Jobs
             | Tab::Todos
             | Tab::Runners
@@ -9952,6 +9649,12 @@ mod tests {
     use crate::domain::issues::{Author, Issue};
     use crate::domain::milestones::Milestone;
 
+    /// The issues the Issues table lists, in table order.
+    fn listed_issues(app: &mut App) -> Vec<&Issue> {
+        app.refresh_list_view(Tab::Issues);
+        app.issues.view_rows().collect()
+    }
+
     #[test]
     fn group_scope_lists_only_the_tabs_its_host_serves() {
         let group = crate::scope::Scope::Group("acme".to_string());
@@ -10081,6 +9784,7 @@ mod tests {
         list.set_items(runners);
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "docker",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10106,6 +9810,7 @@ mod tests {
         list1.set_items(runners.clone());
         list1.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "YES",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10118,6 +9823,7 @@ mod tests {
         list2.set_items(runners);
         list2.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "NO",
             enabled_columns: Some(&enabled),
             column_order: None,
@@ -10287,6 +9993,7 @@ mod tests {
         list_asc.set_items(runners.clone());
         list_asc.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -10298,6 +10005,7 @@ mod tests {
         list_desc.set_items(runners);
         list_desc.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -10323,6 +10031,7 @@ mod tests {
         list.set_items(runners);
         list.refresh(ViewInputs {
             kind: BackendKind::GitLab,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,
@@ -10663,14 +10372,14 @@ mod tests {
     #[test]
     fn rebuild_milestone_progress_cache_aggregates_by_iid() {
         let mut app = App::default();
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             issue_with_milestone(101, "closed", 7),
             issue_with_milestone(102, "opened", 7),
             issue_with_milestone(103, "closed", 7),
             issue_with_milestone(104, "opened", 7),
             issue_with_milestone(105, "closed", 7),
             issue_with_milestone(110, "opened", 8),
-        ];
+        ]);
         app.rebuild_milestone_progress_cache();
         assert_eq!(app.milestone_progress_cache.get(&7), Some(&(3, 5)));
         assert_eq!(app.milestone_progress_cache.get(&8), Some(&(0, 1)));
@@ -10679,10 +10388,10 @@ mod tests {
     #[test]
     fn rebuild_milestone_progress_cache_prefers_milestone_issues_cache() {
         let mut app = App::default();
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             issue_with_milestone(101, "opened", 7),
             issue_with_milestone(110, "opened", 8),
-        ];
+        ]);
         let cached_issues = vec![
             issue_with_milestone(101, "opened", 7),
             issue_with_milestone(102, "closed", 7),
@@ -10697,10 +10406,10 @@ mod tests {
     #[test]
     fn rebuild_milestone_progress_cache_ignores_unset_milestones() {
         let mut app = App::default();
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             issue_with_no_milestone("closed"),
             issue_with_milestone(7, "closed", 7),
-        ];
+        ]);
         app.rebuild_milestone_progress_cache();
         assert_eq!(app.milestone_progress_cache.len(), 1);
         assert_eq!(app.milestone_progress_cache.get(&7), Some(&(1, 1)));
@@ -10913,7 +10622,7 @@ mod tests {
     #[test]
     fn selected_issue_reference_uses_the_highlighted_issue() {
         let mut app = App::default();
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(
                 r#"{
                     "iid": 42,
@@ -10926,8 +10635,8 @@ mod tests {
                 }"#,
             )
             .unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(Tab::Issues);
 
         assert_eq!(
             app.selected_issue_reference().as_deref(),
@@ -10951,7 +10660,7 @@ mod tests {
             clipboard: Box::new(RecordingClipboard(copied.clone())),
             ..App::default()
         };
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(
                 r#"{
                     "iid": 42,
@@ -10964,8 +10673,8 @@ mod tests {
                 }"#,
             )
             .unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(Tab::Issues);
         app.show_notice("Selected all 3 items");
         let status = app.header_notice().cloned();
 
@@ -10981,7 +10690,7 @@ mod tests {
     #[test]
     fn selected_issue_reference_is_unavailable_without_a_url() {
         let mut app = App::default();
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(
                 r#"{
                     "iid": 42,
@@ -10993,8 +10702,8 @@ mod tests {
                 }"#,
             )
             .unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(Tab::Issues);
 
         assert_eq!(app.selected_issue_reference(), None);
     }
@@ -11280,11 +10989,11 @@ mod tests {
             project_path: String::new(),
             related_mrs: None,
         };
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             mk_issue(3, "Third"),
             mk_issue(1, "First"),
             mk_issue(2, "Second"),
-        ];
+        ]);
         app.selected_issues
             .extend([(String::new(), 3), (String::new(), 1), (String::new(), 2)]);
 
@@ -11321,7 +11030,7 @@ mod tests {
             project_path: String::new(),
             related_mrs: None,
         };
-        app.issues.items = vec![mk_issue(1), mk_issue(2)];
+        app.issues.set_items(vec![mk_issue(1), mk_issue(2)]);
         app.selected_issues
             .extend([(String::new(), 1), (String::new(), 2)]);
         // A State column filter that hides issue 2 from the table must not
@@ -11330,7 +11039,7 @@ mod tests {
             "State".to_string(),
             ["OPEN".to_string()].into_iter().collect(),
         );
-        assert_eq!(app.filtered_issues().len(), 1);
+        assert_eq!(listed_issues(&mut app).len(), 1);
 
         assert_eq!(
             app.bulk_selection_summary(),
@@ -11424,7 +11133,8 @@ mod tests {
             project_path: String::new(),
             related_mrs: None,
         };
-        app.issues.items = vec![mk_issue(1), mk_issue(2), mk_issue(3)];
+        app.issues
+            .set_items(vec![mk_issue(1), mk_issue(2), mk_issue(3)]);
         app.active_tab = Tab::Issues;
 
         let added = app.select_all_filtered();
@@ -11454,11 +11164,11 @@ mod tests {
             project_path: String::new(),
             related_mrs: None,
         };
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             mk(1, "Fix parser"),
             mk(2, "Refactor cache"),
             mk(3, "Parser regression"),
-        ];
+        ]);
         app.active_tab = Tab::Issues;
         app.search_query = "parser".to_string();
         app.update_filter_selection();
@@ -11493,7 +11203,7 @@ mod tests {
             project_path: String::new(),
             related_mrs: None,
         };
-        app.issues.items = vec![mk_issue(1), mk_issue(2)];
+        app.issues.set_items(vec![mk_issue(1), mk_issue(2)]);
         app.active_tab = Tab::Issues;
         app.selected_issues.insert((String::new(), 1));
 
@@ -14944,14 +14654,14 @@ index 123456..789012 100644
             project_path: String::new(),
             related_mrs: None,
         };
-        app.issues.items = vec![i_open, i_closed];
+        app.issues.set_items(vec![i_open, i_closed]);
 
         // Filter Issues by new display value "OPEN"
         app.column_filters.entry(Tab::Issues).or_default().insert(
             "State".to_string(),
             ["OPEN".to_string()].into_iter().collect(),
         );
-        let res_issues = app.filtered_issues();
+        let res_issues = listed_issues(&mut app);
         assert_eq!(res_issues.len(), 1);
         assert_eq!(res_issues[0].iid, 1);
 
@@ -14960,7 +14670,7 @@ index 123456..789012 100644
             "State".to_string(),
             ["opened".to_string()].into_iter().collect(),
         );
-        let res_issues_legacy = app.filtered_issues();
+        let res_issues_legacy = listed_issues(&mut app);
         assert_eq!(res_issues_legacy.len(), 1);
         assert_eq!(res_issues_legacy[0].iid, 1);
     }
@@ -15709,7 +15419,7 @@ index 123456..789012 100644
             related_mrs: None,
         };
 
-        app.issues.items = vec![issue1, issue2];
+        app.issues.set_items(vec![issue1, issue2]);
 
         let values = app.collect_unique_column_values(Tab::Issues, "Project");
         assert_eq!(
@@ -15722,7 +15432,7 @@ index 123456..789012 100644
             "Project",
             ["group/repo-a".to_string()].into_iter().collect(),
         );
-        let filtered = app.filtered_issues();
+        let filtered = listed_issues(&mut app);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].project_path, "group/repo-a");
     }
@@ -15962,28 +15672,30 @@ index 123456..789012 100644
             active_tab: Tab::Issues,
             ..App::default()
         };
-        app.issues.items = (1..=20)
-            .map(|i| crate::domain::issues::Issue {
-                iid: i,
-                title: format!("Issue {i}"),
-                state: "opened".to_string(),
-                labels: vec![],
-                updated_at: "now".to_string(),
-                created_at: None,
-                closed_at: None,
-                author: crate::domain::issues::Author {
-                    username: "alice".to_string(),
-                },
-                milestone: None,
-                assignees: vec![],
-                description: None,
-                due_date: None,
-                web_url: "".to_string(),
-                project_path: "owner/repo".to_string(),
-                related_mrs: None,
-            })
-            .collect();
-        app.issues.state.select(Some(0));
+        app.issues.set_items(
+            (1..=20)
+                .map(|i| crate::domain::issues::Issue {
+                    iid: i,
+                    title: format!("Issue {i}"),
+                    state: "opened".to_string(),
+                    labels: vec![],
+                    updated_at: "now".to_string(),
+                    created_at: None,
+                    closed_at: None,
+                    author: crate::domain::issues::Author {
+                        username: "alice".to_string(),
+                    },
+                    milestone: None,
+                    assignees: vec![],
+                    description: None,
+                    due_date: None,
+                    web_url: "".to_string(),
+                    project_path: "owner/repo".to_string(),
+                    related_mrs: None,
+                })
+                .collect(),
+        );
+        app.refresh_list_view(Tab::Issues);
 
         // Enter select mode anchored at index 0
         app.toggle_select_mode();
@@ -15994,10 +15706,10 @@ index 123456..789012 100644
 
         // Scroll down 10 lines (to index 10)
         for _ in 0..10 {
-            app.issues.next(app.filtered_issues().len());
+            app.issues.next();
             app.update_visual_selection();
         }
-        assert_eq!(app.issues.state.selected(), Some(10));
+        assert_eq!(app.issues.cursor_pos(), Some(10));
         // Items 0..=10 (11 total) are selected
         assert_eq!(app.selected_issues.len(), 11);
         for i in 1..=11 {
@@ -16006,10 +15718,10 @@ index 123456..789012 100644
 
         // Scroll back 3 lines (to index 7)
         for _ in 0..3 {
-            app.issues.previous(app.filtered_issues().len());
+            app.issues.previous();
             app.update_visual_selection();
         }
-        assert_eq!(app.issues.state.selected(), Some(7));
+        assert_eq!(app.issues.cursor_pos(), Some(7));
         // Only items 0..=7 (8 total) remain selected
         assert_eq!(app.selected_issues.len(), 8);
         for i in 1..=8 {
@@ -16965,11 +16677,13 @@ index 123456..789012 100644
             related_mrs: None,
         };
 
-        let values_with_pr = App::issue_filter_values(&issue_with_pr, "PRs");
+        use crate::ui::list_tab::ColumnDef;
+        let values_with_pr = IssueColumn::Prs.filter_values(&issue_with_pr, BackendKind::GitHub);
         assert!(values_with_pr.contains(&"Has PR".to_string()));
         assert!(values_with_pr.contains(&"!101".to_string()));
 
-        let values_without_pr = App::issue_filter_values(&issue_without_pr, "PRs");
+        let values_without_pr =
+            IssueColumn::Prs.filter_values(&issue_without_pr, BackendKind::GitHub);
         assert!(values_without_pr.contains(&"No PR".to_string()));
 
         let mr_with_issues = MergeRequest {
@@ -17043,23 +16757,14 @@ index 123456..789012 100644
         let mr_values_without = App::mr_filter_values(&mr_without_issues, "Closes");
         assert!(mr_values_without.contains(&"No Issues".to_string()));
 
-        // Test grouping
-        app.issues.items = vec![issue_with_pr, issue_without_pr];
+        // Test sorting
+        app.issues.set_items(vec![issue_without_pr, issue_with_pr]);
         app.active_tab = Tab::Issues;
         app.group_by_column
             .insert(Tab::Issues, Some("PRs".to_string()));
-        app.rebuild_group_map();
-
-        let headers: Vec<String> = app
-            .group_items
-            .iter()
-            .filter_map(|g| match g {
-                GroupItem::Header(h) => Some(h.clone()),
-                _ => None,
-            })
-            .collect();
-        assert!(headers.iter().any(|h| h.contains("Has PR")));
-        assert!(headers.iter().any(|h| h.contains("No PR")));
+        app.group_ascending.insert(Tab::Issues, false);
+        let sorted: Vec<u64> = listed_issues(&mut app).iter().map(|i| i.iid).collect();
+        assert_eq!(sorted, [1, 2]);
 
         app.mrs.items = vec![mr_with_issues, mr_without_issues];
         app.active_tab = Tab::MergeRequests;
@@ -17508,11 +17213,11 @@ index 123456..789012 100644
         web.project_path = "acme/web".to_string();
         let mut api = issue_with_milestone(5, "opened", 1);
         api.project_path = "acme/api".to_string();
-        app.issues.items = vec![web, api];
+        app.issues.set_items(vec![web, api]);
 
         assert!(app.focus_issue(Some("acme/api"), 5));
         assert_eq!(app.active_tab, Tab::Issues);
-        let selected = app.filtered_issues()[app.issues.state.selected().unwrap()];
+        let selected = app.issues.cursor_row().unwrap();
         assert_eq!(selected.project_path, "acme/api");
 
         assert!(!app.focus_issue(Some("acme/docs"), 5));
@@ -17525,7 +17230,8 @@ index 123456..789012 100644
             detail_visible: true,
             ..Default::default()
         };
-        app.issues.items = vec![issue_with_milestone(5, "opened", 1)];
+        app.issues
+            .set_items(vec![issue_with_milestone(5, "opened", 1)]);
 
         assert!(app.focus_issue(None, 5));
         assert!(app.detail_visible);
@@ -17809,7 +17515,8 @@ index 123456..789012 100644
     #[test]
     fn cached_rows_mark_their_tab_loaded_and_stale() {
         let mut app = App::default();
-        app.issues.items = vec![issue_with_no_milestone("opened")];
+        app.issues
+            .set_items(vec![issue_with_no_milestone("opened")]);
 
         app.mark_cached_tabs_restored();
 
@@ -17869,14 +17576,15 @@ index 123456..789012 100644
 
         let mut app = App::default();
         app.restore_cached_issues(vec![issue_with_no_milestone("opened")], StateQuery::Open);
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
     }
 
     #[test]
     fn state_picker_offers_every_state_while_the_server_lists_one() {
         let mut app = github_repo_app();
         app.mrs.items = vec![mr_fixture(1, "opened", "a", false, "open")];
-        app.issues.items = vec![issue_with_no_milestone("opened")];
+        app.issues
+            .set_items(vec![issue_with_no_milestone("opened")]);
         assert_eq!(
             app.collect_unique_column_values(Tab::MergeRequests, "State"),
             vec!["OPEN".to_string()]

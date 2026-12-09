@@ -29,6 +29,7 @@ pub enum EnvironmentColumn {
 
 impl ColumnDef for EnvironmentColumn {
     type Row = Environment;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[Self::Name, Self::State, Self::DeploymentStatus, Self::Url];
 
@@ -52,7 +53,7 @@ impl ColumnDef for EnvironmentColumn {
         }
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Name => Constraint::Length(24),
             Self::State => Constraint::Length(12),
@@ -120,6 +121,7 @@ mod tests {
         let refresh = |list: &mut ListTab<EnvironmentColumn>, kind| {
             list.refresh(ViewInputs {
                 kind,
+                is_group: false,
                 query: "",
                 enabled_columns: None,
                 column_order: None,

@@ -1162,18 +1162,6 @@ pub fn handle_key(
                             if !title.is_empty() {
                                 item.title = title.clone();
                             }
-                            if let Some(change) = &classification.issue_type {
-                                item.issue_type = change.to.clone();
-                            }
-                            if let Some(change) = &classification.severity {
-                                item.severity = change.to;
-                            }
-                            if let Some(change) = &classification.epic {
-                                item.epic = change.to.clone();
-                            }
-                            if let Some(to) = weight_change {
-                                item.weight = to;
-                            }
                             item.description = Some(description.clone());
                             item.milestone =
                                 new_milestone
@@ -2660,6 +2648,25 @@ mod tests {
         assert_eq!(app.toast_notice().map(|n| n.text()), None);
         assert!(app.edit_menu().is_none(), "the edit is sent");
         assert!(!fx.into_vec().is_empty(), "the update task is queued");
+    }
+
+    #[tokio::test]
+    async fn a_weight_removal_leaves_the_listed_weight_until_the_host_confirms_it() {
+        let mut app = App::default();
+        app.issues
+            .set_items(vec![listed_issue(serde_json::json!({ "weight": 5 }))]);
+
+        let fx = submit_issue_edit(&mut app, "", &[("Weight", "5")], &[("Weight", "")]);
+
+        assert!(!fx.into_vec().is_empty(), "the update task is queued");
+        assert_eq!(
+            app.issues
+                .items()
+                .iter()
+                .map(|i| i.weight)
+                .collect::<Vec<_>>(),
+            [Some(5)]
+        );
     }
 
     #[test]

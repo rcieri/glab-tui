@@ -83,6 +83,16 @@ impl SnippetColumn {
             None => Line::from(Span::styled(title.into_owned(), base)),
         }
     }
+
+    /// The muted second line of the Title cell. File names come from the
+    /// host, so their extensions are untrusted.
+    fn detail_line(row: &Snippet, ctx: &CellContext) -> Line<'static> {
+        let detail = row.detail_line(chrono::Utc::now());
+        Line::from(Span::styled(
+            sanitize_untrusted(&detail).into_owned(),
+            ctx.row_style.fg(ctx.theme.text_muted),
+        ))
+    }
 }
 
 impl ColumnDef for SnippetColumn {
@@ -151,12 +161,7 @@ impl ColumnDef for SnippetColumn {
                 )
             }
             Self::Title => {
-                let detail = row.detail_line(chrono::Utc::now());
-                Self::two_lines(
-                    Self::title_line(row, ctx),
-                    Line::from(Span::styled(detail, ctx.row_style.fg(ctx.theme.text_muted))),
-                    ctx,
-                )
+                Self::two_lines(Self::title_line(row, ctx), Self::detail_line(row, ctx), ctx)
             }
             Self::Files => Self::two_lines(
                 Line::from(Span::styled(row.file_count.to_string(), base)),
@@ -240,5 +245,28 @@ mod tests {
             .collect();
 
         assert_eq!(defaults, ["ID", "Visibility", "Title"]);
+    }
+
+    #[test]
+    fn escape_sequences_in_file_names_never_reach_the_detail_line() {
+        let rows = snippets(serde_json::json!([
+            {"id": 1, "title": "t", "visibility": "public", "files": [{"path": "a.rs\u{1b}[31m"}]}
+        ]));
+        let theme = Theme::default();
+        let icons = Icons::ascii();
+        let ctx = CellContext {
+            kind: BackendKind::GitLab,
+            theme: &theme,
+            icons: &icons,
+            query: "",
+            is_highlighted: false,
+            row_style: Style::default(),
+            extra: &(),
+        };
+
+        assert_eq!(
+            SnippetColumn::detail_line(&rows[0], &ctx).to_string(),
+            "1 file · rs"
+        );
     }
 }

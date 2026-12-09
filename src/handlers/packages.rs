@@ -12,7 +12,7 @@ use std::path::Path;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app::{App, ConfirmAction, SubmitDialog, Tab};
+use crate::app::{App, ConfirmAction, SubmitDialog};
 use crate::backend::Capabilities;
 use crate::domain::client::GitlabClient;
 use crate::domain::packages::{self, FilesStatus, Package, PackageFile, PackageVersion};
@@ -21,6 +21,7 @@ use crate::event::{CommandOutcome, Event, PackageDownloadEvent};
 use crate::keybinding::KeyPress;
 use crate::keymap::Action;
 use crate::package_download::PackageDownloadStatus;
+use crate::tab::Tab;
 use crate::ui::list_tab::packages::SelectedLine;
 
 pub fn handle_tab_key(

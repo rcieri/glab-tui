@@ -547,11 +547,11 @@ impl PackageList {
             f,
             area,
             table,
-            Some(&Expansion {
+            &Expansion {
                 is_expanded: &is_expanded,
                 lines: &lines,
                 selected_line,
-            }),
+            },
         );
     }
 

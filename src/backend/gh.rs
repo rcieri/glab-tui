@@ -1,4 +1,4 @@
-use super::cli_args::{normalize_labels, strip_ats};
+use super::cli_args::{csv_field, normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::local_git::{has_commit, is_object_id, run_git_command};
 use super::{
@@ -253,11 +253,11 @@ fn label_swap_args<'a>(
             .is_some_and(|to| to.eq_ignore_ascii_case(label));
         if !is_kept && !removed.iter().any(|done| done.eq_ignore_ascii_case(label)) {
             removed.push(label);
-            args.extend(["--remove-label".into(), label.to_string()]);
+            args.extend(["--remove-label".into(), csv_field(label)]);
         }
     }
     if let Some(to) = to {
-        args.extend(["--add-label".into(), to]);
+        args.extend(["--add-label".into(), csv_field(&to)]);
     }
     args
 }
@@ -7146,6 +7146,19 @@ mod tests {
                 "severity::S1",
                 "--add-label",
                 "severity::S2"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_label_holding_a_comma_reaches_gh_as_one_csv_field() {
+        assert_eq!(
+            label_swap_args(["type::Bug,triage", "type::task"], None),
+            [
+                "--remove-label",
+                "\"type::Bug,triage\"",
+                "--remove-label",
+                "type::task"
             ]
         );
     }

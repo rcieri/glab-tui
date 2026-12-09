@@ -379,9 +379,6 @@ fn handle_environments_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) -> bool {
-    if handle_focused_deployments_key(app, key_event) {
-        return true;
-    }
     let Some(environment) = app.environments.cursor_row().cloned() else {
         return false;
     };
@@ -712,6 +709,11 @@ pub fn handle_active_tab_key(
         .find(|a| a.is_destructive() && app.config.keybindings.matches(*a, key_event))
     {
         crate::handlers::confirm::confirmation(app, action);
+        return true;
+    }
+    if app.active_tab == crate::tab::Tab::Environments
+        && handle_focused_deployments_key(app, key_event)
+    {
         return true;
     }
     if list_actions::handle(app, key_event, tx, fx) {
@@ -4447,6 +4449,19 @@ pub(crate) mod tests {
 
         assert_eq!(app.selected_deployment().map(|d| d.id), Some(10));
         assert_eq!(highlighted_environment(&app), Some("production"));
+    }
+
+    #[tokio::test]
+    async fn focused_deployments_keep_a_key_remapped_onto_a_shared_action() {
+        let mut app = app_with_focused_deployments(two_deployments());
+        let _copied = app.record_clipboard();
+        app.config
+            .keybindings
+            .set(Action::EnvironmentsCopyUrl, &["j"]);
+
+        dispatch(&mut app, &key(KeyCode::Char('j')));
+
+        assert_eq!(app.selected_deployment().map(|d| d.id), Some(10));
     }
 
     #[tokio::test]

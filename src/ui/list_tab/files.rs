@@ -177,6 +177,10 @@ impl ColumnDef for SecureFileColumn {
         Some(BackendKind::GitLab)
     }
 
+    fn shows_age(self) -> bool {
+        matches!(self, Self::Uploaded)
+    }
+
     fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Name => Constraint::Fill(2),
@@ -263,6 +267,10 @@ impl ColumnDef for ArtifactColumn {
 
     fn is_default(self) -> bool {
         true
+    }
+
+    fn shows_age(self) -> bool {
+        matches!(self, Self::Expires)
     }
 
     /// GitHub ties an artifact to its run, not to a job.

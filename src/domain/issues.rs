@@ -82,6 +82,14 @@ pub struct Issue {
 }
 
 impl Issue {
+    /// GitLab and GitHub repository listings say `opened`, GitHub
+    /// organization searches keep the API's `open`.
+    pub fn is_open(&self) -> bool {
+        ["opened", "open"]
+            .iter()
+            .any(|open| self.state.eq_ignore_ascii_case(open))
+    }
+
     pub fn markdown_reference(&self) -> String {
         let title = self
             .title

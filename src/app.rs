@@ -4198,11 +4198,13 @@ impl SubmitDialog {
     }
 
     fn is_thread_open(app: &App, project_path: &str, kind: ThreadKind, iid: u64) -> bool {
-        let state = match kind {
-            ThreadKind::Issue => Self::listed_issue(app, project_path, iid).map(|i| &i.state),
-            ThreadKind::MergeRequest => Self::listed_mr(app, project_path, iid).map(|m| &m.state),
-        };
-        state.is_some_and(|state| state == "opened")
+        match kind {
+            ThreadKind::Issue => Self::listed_issue(app, project_path, iid)
+                .is_some_and(crate::domain::issues::Issue::is_open),
+            ThreadKind::MergeRequest => {
+                Self::listed_mr(app, project_path, iid).is_some_and(|mr| mr.state == "opened")
+            }
+        }
     }
 
     fn listed_issue<'a>(
@@ -10653,6 +10655,17 @@ mod tests {
 
         assert!(dialog.form.toggles(SubmitDialog::LOCK_OPTIONS).is_none());
         assert!(!dialog.thread_lock().expect("a lock").also_close);
+    }
+
+    #[test]
+    fn a_lock_dialog_offers_close_for_an_issue_an_organization_search_lists_as_open() {
+        let mut app = app_with_issue(true, Some(false));
+        app.issues
+            .update(&(String::new(), 7), |issue| issue.state = "open".to_string());
+
+        let dialog = lock_dialog(&app);
+
+        assert!(dialog.form.toggles(SubmitDialog::LOCK_OPTIONS).is_some());
     }
 
     #[test]

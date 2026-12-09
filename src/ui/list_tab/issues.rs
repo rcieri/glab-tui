@@ -56,15 +56,9 @@ pub enum IssueColumn {
     Author,
 }
 
-fn is_open(issue: &Issue) -> bool {
-    ["opened", "open"]
-        .iter()
-        .any(|open| issue.state.eq_ignore_ascii_case(open))
-}
-
 /// The word the State filter offers and matches.
 fn state_word(issue: &Issue) -> &'static str {
-    if is_open(issue) { "OPEN" } else { "CLOSED" }
+    if issue.is_open() { "OPEN" } else { "CLOSED" }
 }
 
 fn assignees_text(issue: &Issue) -> String {
@@ -248,7 +242,7 @@ impl ColumnDef for IssueColumn {
     fn search_text(self, row: &Issue, kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Id => Cow::Owned(format!("#{} {}", row.iid, row.iid)),
-            Self::State if is_open(row) => Cow::Borrowed("OPEN opened open"),
+            Self::State if row.is_open() => Cow::Borrowed("OPEN opened open"),
             Self::State if row.state.eq_ignore_ascii_case("closed") => {
                 Cow::Borrowed("CLOSED closed")
             }
@@ -336,7 +330,7 @@ impl ColumnDef for IssueColumn {
             Self::Project => fuzzy(&truncate(&row.project_path, 35), theme.badge_group_bg),
             Self::Id => fuzzy(&format!("#{}", row.iid), theme.text_normal),
             Self::State => {
-                let (word, icon, fg, bg) = if is_open(row) {
+                let (word, icon, fg, bg) = if row.is_open() {
                     ("OPEN", &ctx.icons.state_open, theme.green, theme.green_bg)
                 } else {
                     ("CLOSED", &ctx.icons.state_closed, theme.red, theme.red_bg)

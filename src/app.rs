@@ -2354,13 +2354,17 @@ impl DiffView {
     }
 
     /// Takes over where the user left `previous`, the same diff fetched again
-    /// after a change to its comments: the cursor, the selected file, the
-    /// focus, the layout and the threads collapsed or expanded. A diff that
-    /// changed starts afresh.
+    /// after a change to its comments: the folded directories, the cursor,
+    /// the selected file, the focus, the layout and the threads collapsed or
+    /// expanded. A diff that changed starts afresh.
     pub fn resume_from(&mut self, previous: &DiffView) {
         if self.raw_diff != previous.raw_diff {
             return;
         }
+        self.root_node = previous.root_node.clone();
+        self.root_node
+            .sync_expansion_to_review(&previous.reviewed_files, &self.reviewed_files);
+        self.rebuild_visible_nodes_keep_position();
         self.focus_on_files = previous.focus_on_files;
         self.file_tree_visible = previous.file_tree_visible;
         self.set_side_by_side(previous.side_by_side);
@@ -12895,6 +12899,63 @@ index abcdef..ffffff 100644
         assert!(diff_view.jump_to_anchor(&added));
         let row = &diff_view.side_by_side_lines[diff_view.cursor_idx];
         assert_eq!(row.right.as_ref().and_then(|r| r.new_line_num), Some(21));
+    }
+
+    /// `docs/` sorts before `src/`, so a view that lost track of `src/`
+    /// selects `docs/` instead.
+    const DIRECTORY_BEFORE_REVIEWED_DIRECTORY_DIFF: &str = "\
+diff --git a/docs/guide.md b/docs/guide.md
+--- a/docs/guide.md
++++ b/docs/guide.md
+@@ -1,2 +1,2 @@
+ intro
+-old guide
++new guide
+diff --git a/src/app.rs b/src/app.rs
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -1,2 +1,2 @@
+ fn app() {}
+-old app
++new app
+diff --git a/src/main.rs b/src/main.rs
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    old();
++    new();
+ }
+";
+
+    #[test]
+    fn a_refetch_keeps_a_reviewed_directory_the_user_reopened_and_the_cursor_inside_it() {
+        let open = || {
+            let mut view = DiffView::new(
+                42,
+                "owner/repo".to_string(),
+                DIRECTORY_BEFORE_REVIEWED_DIRECTORY_DIFF.to_string(),
+            );
+            view.restore_review_state(
+                &view.marks_on_this_diff(&["src/app.rs", "src/main.rs"]),
+                None,
+                false,
+            );
+            view
+        };
+        let mut before = open();
+        assert!(before.jump_to_anchor(&note_position("src/main.rs", Some(2), None)));
+
+        let mut refetched = open();
+        refetched.resume_from(&before);
+
+        assert_eq!(refetched.visible_nodes, before.visible_nodes);
+        assert_eq!(selected_tree_file(&refetched), Some("src/main.rs"));
+        let line = &refetched.lines[refetched.cursor_idx];
+        assert_eq!(
+            (line.file_path.as_str(), line.new_line_num),
+            ("src/main.rs", Some(2))
+        );
     }
 
     #[test]

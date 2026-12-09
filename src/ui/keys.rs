@@ -9,10 +9,11 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::domain::keys::{LocalNote, gpg_local_notes, ssh_local_notes};
 use crate::keymap::Action;
 use crate::keys_tab::KeysSection;
+use crate::tab::Tab;
 use crate::ui::list_tab::{ListTab, TableContext};
 use crate::ui::render_ctx::RenderCtx;
 use crate::utils::format::sanitize_untrusted;

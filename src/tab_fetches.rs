@@ -57,7 +57,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::app::{StaleData, Tab};
+use crate::app::StaleData;
+use crate::tab::Tab;
 
 /// The wait after a tab's first failed fetch before an automatic fetch is
 /// due. Each further failure in a row doubles it.

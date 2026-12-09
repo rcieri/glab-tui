@@ -4,13 +4,14 @@
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app::{App, Selector, SelectorPurpose, Tab, TextInput, TextInputAction};
+use crate::app::{App, Selector, SelectorPurpose, TextInput, TextInputAction};
 use crate::domain::keys::{KeyAddition, KeyMaterial, KeyTarget};
 use crate::effect::Effects;
 use crate::event::{CommandOutcome, Event, ScopedSender};
 use crate::keybinding::KeyPress;
 use crate::keymap::Action;
 use crate::keys_tab::{KeysSection, LocalKey};
+use crate::tab::Tab;
 
 const NO_LOCAL_SSH_KEYS: &str = "No public keys (*.pub) found in ~/.ssh";
 const NO_LOCAL_GPG_KEYS: &str = "No local GPG keys found (gpg --list-keys)";

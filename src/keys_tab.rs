@@ -38,10 +38,11 @@
 
 use ratatui::layout::{Position, Rect};
 
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::domain::keys::{
     AccountIdentity, AccountKeys, KeyTarget, LocalGpgKey, LocalSshKey, abbreviate_ssh_fingerprint,
 };
+use crate::tab::Tab;
 use crate::tab_fetches::Kept;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

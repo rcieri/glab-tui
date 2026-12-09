@@ -1,5 +1,7 @@
+pub(crate) mod filter_presets;
 pub(crate) mod layout;
 
+pub use filter_presets::{FilterPreset, FilterPresets, Upsert};
 pub use layout::{
     DEFAULT_PREVIEW_MIN_WIDTH, LayoutConfig, NavPosition, PaneSize, PreviewPlacement,
 };
@@ -1553,6 +1555,7 @@ pub struct Config {
     pub environments: PaneConfig,
     pub keys: PaneConfig,
     pub terminal: PaneConfig,
+    pub filter_presets: FilterPresets,
 }
 
 impl Default for Config {
@@ -1589,6 +1592,7 @@ impl Default for Config {
             environments: PaneConfig::default(),
             keys: PaneConfig::default(),
             terminal: PaneConfig::default(),
+            filter_presets: FilterPresets::default(),
         }
     }
 }
@@ -1743,6 +1747,17 @@ issue_idle_days = 14
 
 # [mrs]
 # columns = ["ID", "State", "Status", "Title", "Labels"]
+
+# Named views of a tab: search text, column filters and grouping. `F`
+# (filter_presets) switches to one, or saves the current view under a name.
+# A preset's search applies to every tab, since the search bar is shared.
+# [[filter_presets.mrs]]
+# name = "open, mine"
+# search = "fix"
+# group_by_column = "Status"
+# group_ascending = true
+# [filter_presets.mrs.column_filters]
+# State = ["opened"]
 
 # Bind keys to your own shell commands, run through $SHELL -c (gh-dash compatible;
 # `prs` is accepted for `mrs`). Template arguments per table:
@@ -2449,12 +2464,12 @@ page_size = 250
                 .tabs
                 .as_ref()
                 .unwrap()
-                .contains(&crate::app::Tab::Runners)
+                .contains(&crate::tab::Tab::Runners)
         );
 
         config.layout.tabs = Some(vec![
-            crate::app::Tab::MergeRequests,
-            crate::app::Tab::Issues,
+            crate::tab::Tab::MergeRequests,
+            crate::tab::Tab::Issues,
         ]);
         config.layout.preview = PreviewPlacement::Bottom;
         config.save_layout(SaveMenu::Global).unwrap();
@@ -2480,7 +2495,7 @@ page_size = 250
         assert_eq!(config.theme_preset.as_deref(), Some("nord"));
         assert_eq!(
             config.layout.tabs,
-            Some(vec![crate::app::Tab::MergeRequests])
+            Some(vec![crate::tab::Tab::MergeRequests])
         );
         assert_eq!(config.layout.preview, PreviewPlacement::Auto);
         assert_eq!(config.layout.nav_width, 30);

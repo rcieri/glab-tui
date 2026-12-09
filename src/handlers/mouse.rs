@@ -269,7 +269,7 @@ pub fn handle_mouse_event(
                 return;
             }
 
-            if app.shown_tab() == crate::app::Tab::Keys {
+            if app.shown_tab() == crate::tab::Tab::Keys {
                 app.click_keys_row(row, col);
                 return;
             }
@@ -430,9 +430,9 @@ fn handle_configure_mouse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Tab;
     use crate::config::NavPosition;
     use crate::dashboard::DashboardFocus;
+    use crate::tab::Tab;
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;

@@ -111,7 +111,7 @@ pub(super) fn handle_key(
         handlers::search::handle_trace_search_key(app, key_event);
         return;
     }
-    if app.active_tab == crate::app::Tab::Jobs
+    if app.active_tab == crate::tab::Tab::Jobs
         && app.job_trace.is_some()
         && app
             .config
@@ -123,7 +123,7 @@ pub(super) fn handle_key(
         return;
     }
 
-    if app.active_tab == crate::app::Tab::Jobs
+    if app.active_tab == crate::tab::Tab::Jobs
         && app.job_trace.is_some()
         && app
             .config
@@ -159,7 +159,7 @@ pub(super) fn handle_key(
         for issue in app.issues.items() {
             items.push(format!("#{}: {}", issue.iid, issue.title));
         }
-        for mr in &app.mrs.items {
+        for mr in app.mrs.items() {
             items.push(format!("!{}: {}", mr.iid, mr.title));
         }
 
@@ -223,6 +223,14 @@ pub(super) fn handle_key(
         .matches(Action::GlobalToggleTerminalPane, key_event)
     {
         app.config.layout.terminal_pane_visible = !app.config.layout.terminal_pane_visible;
+        return;
+    }
+    if app
+        .config
+        .keybindings
+        .matches(Action::GlobalFilterPresets, key_event)
+    {
+        app.open_filter_presets();
         return;
     }
 

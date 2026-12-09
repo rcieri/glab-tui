@@ -3,8 +3,9 @@ use crate::domain::review::DraftComment;
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::entity_editor::{apply_field_text_change, rebuild_edit_menu};
 use crate::event::{CommandOutcome, Event};
+use crate::handlers;
 use crate::keybinding::KeyPress;
-use crate::{app, handlers};
+use crate::tab::Tab;
 use crossterm::event::KeyCode;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -57,6 +58,12 @@ pub fn handle_key(
                     {
                         handlers::refresh::change_page_size(app, new_size, tx, fx);
                     }
+                }
+                crate::app::TextInputAction::SaveFilterPreset { tab } => {
+                    app.save_filter_preset(tab, &value);
+                }
+                crate::app::TextInputAction::RenameFilterPreset { tab, name } => {
+                    app.rename_filter_preset(tab, &name, &value);
                 }
                 crate::app::TextInputAction::EditField {
                     entity_iid,
@@ -160,13 +167,13 @@ pub fn handle_key(
                                 {
                                     Ok(_) => {
                                         let _ = tx.send(Event::CommandCompleted(
-                                            app::Tab::Branches,
+                                            Tab::Branches,
                                             Ok(CommandOutcome::Mutated),
                                         ));
                                     }
                                     Err(e) => {
                                         let _ = tx.send(Event::CommandCompleted(
-                                            app::Tab::Branches,
+                                            Tab::Branches,
                                             Err(format!("Failed: {e}")),
                                         ));
                                     }

@@ -7,7 +7,9 @@
 //! * `Event::KeysFetched` carries everything one refresh read
 //!   (`GitlabClient::fetch_account_keys`) and `App::apply_account_keys` sets
 //!   both lists, the local keys and the account. A section the host failed to
-//!   list keeps its rows and records its error for the section to show.
+//!   list keeps its rows and records its error for the section to show, and
+//!   the tab counts as failed (`TabFetches::fail`), so it is retried on its
+//!   backoff like any failed list.
 //!   `spawn_refresh_all_tabs` leaves the tab out, so nothing is read until it
 //!   is opened.
 //! * `KeysTabState::section` is the section the keys act on: the row cursor
@@ -35,6 +37,7 @@ use crate::app::{App, Tab};
 use crate::domain::keys::{
     AccountIdentity, AccountKeys, KeyTarget, LocalGpgKey, LocalSshKey, abbreviate_ssh_fingerprint,
 };
+use crate::tab_fetches::Kept;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum KeysSection {
@@ -92,17 +95,19 @@ pub enum LocalKey {
 
 impl App {
     pub fn apply_account_keys(&mut self, keys: AccountKeys) {
-        self.tab_fetches.succeed(Tab::Keys);
         self.keys.identity = keys.identity;
         self.keys.local_ssh = keys.local_ssh;
         self.keys.local_gpg = keys.local_gpg;
+        let mut failure = None;
         match keys.ssh {
             Ok(listed) => {
                 self.ssh_keys.set_items(listed);
                 self.keys.ssh_error = None;
             }
             Err(error) => {
-                self.show_cli_error(format!("Failed to fetch SSH keys: {error}"));
+                let message = format!("Failed to fetch SSH keys: {error}");
+                self.show_cli_error(message.clone());
+                failure.get_or_insert(message);
                 self.keys.ssh_error = Some(error);
             }
         }
@@ -112,8 +117,20 @@ impl App {
                 self.keys.gpg_error = None;
             }
             Err(error) => {
-                self.show_cli_error(format!("Failed to fetch GPG keys: {error}"));
+                let message = format!("Failed to fetch GPG keys: {error}");
+                self.show_cli_error(message.clone());
+                failure.get_or_insert(message);
                 self.keys.gpg_error = Some(error);
+            }
+        }
+        match failure {
+            None => self.tab_fetches.succeed(Tab::Keys),
+            Some(_) if self.has_rows(Tab::Keys) => {
+                self.tab_fetches.fail(Tab::Keys, Kept::Rows, self.last_tick);
+            }
+            Some(reason) => {
+                self.tab_fetches
+                    .fail(Tab::Keys, Kept::Nothing { reason }, self.last_tick);
             }
         }
         self.update_filter_selection();
@@ -344,6 +361,15 @@ mod tests {
         assert_eq!(app.ssh_keys.items().len(), 2);
         assert_eq!(app.keys.ssh_error.as_deref(), Some("HTTP 403"));
         assert_eq!(app.keys.gpg_error, None);
+        let longest_backoff = std::time::Duration::from_secs(15 * 60);
+        assert!(
+            app.tab_fetches.is_due(
+                Tab::Keys,
+                app.last_tick + longest_backoff,
+                crate::tab_fetches::Trigger::Timer { elapsed: false }
+            ),
+            "a failed section is retried on the failed-tab backoff"
+        );
     }
 
     #[tokio::test]

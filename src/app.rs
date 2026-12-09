@@ -4307,10 +4307,20 @@ impl SubmitDialog {
                 let name = crate::utils::format::sanitize_untrusted(&package.name);
                 let version_name = crate::utils::format::sanitize_untrusted(&version.name);
                 let kind = package.kind.label();
-                let (noun, extra) = match package.kind {
-                    crate::domain::packages::PackageKind::Container
-                    | crate::domain::packages::PackageKind::Docker => ("tag", ""),
-                    crate::domain::packages::PackageKind::Generic => ("version", " and its files"),
+                let (noun, extra) = match (&package.source, &package.kind) {
+                    (
+                        crate::domain::packages::PackageSource::GitHub { .. },
+                        crate::domain::packages::PackageKind::Container
+                        | crate::domain::packages::PackageKind::Docker,
+                    ) => ("image version", " and every tag on it"),
+                    (
+                        _,
+                        crate::domain::packages::PackageKind::Container
+                        | crate::domain::packages::PackageKind::Docker,
+                    ) => ("tag", ""),
+                    (_, crate::domain::packages::PackageKind::Generic) => {
+                        ("version", " and its files")
+                    }
                     _ => ("version", ""),
                 };
                 (

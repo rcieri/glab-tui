@@ -463,6 +463,21 @@ fn github_delete_removes_the_selected_version_after_confirmation() {
 }
 
 #[test]
+fn github_delete_of_a_container_tag_names_the_whole_image_version() {
+    let mut session = packages_session(true);
+
+    session.press_keys(b"j\rjd");
+    confirm_dialog(&mut session, "Delete image version latest of 'image'");
+
+    session
+        .wait_for_cli_call(
+            "gh api -X DELETE /orgs/test-owner/packages/container/image/versions/202",
+            5000,
+        )
+        .expect("confirming deletes the whole image version");
+}
+
+#[test]
 fn github_download_says_the_host_has_none() {
     let mut session = packages_session(true);
 

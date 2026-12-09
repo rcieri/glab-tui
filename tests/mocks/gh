@@ -270,9 +270,12 @@ if [[ "$1" == "pr" && "$2" == "view" && " $* " == *" --web "* ]]; then
 fi
 
 # The account's keys. An add keeps the key file it was given, under
-# <log>.added.<kind>, so a test can check what was uploaded by path.
+# <log>.added.<kind>, so a test can check what was uploaded by path. It is
+# copied under a temporary name and renamed, so the test never reads a
+# partial copy.
 if [[ "$1 $2" == "ssh-key add" || "$1 $2" == "gpg-key add" ]]; then
-    cp "$3" "$LOG_FILE.added.${1%-key}"
+    added="$LOG_FILE.added.${1%-key}"
+    cp "$3" "$added.tmp" && mv "$added.tmp" "$added"
     exit 0
 fi
 if [[ "$*" == "api user" ]]; then

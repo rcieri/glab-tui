@@ -297,8 +297,10 @@ elif [[ "$*" == *"mr note list"* ]]; then
     cat "$FIXTURES_DIR/mr_notes.json"
 elif [[ "$1 $2" == "ssh-key add" || "$1 $2" == "gpg-key add" ]]; then
     # The key file is kept under <log>.added.<kind>, so a test can check
-    # what was uploaded by path.
-    cp "$3" "$LOG_FILE.added.${1%-key}"
+    # what was uploaded by path. It is copied under a temporary name and
+    # renamed, so the test never reads a partial copy.
+    added="$LOG_FILE.added.${1%-key}"
+    cp "$3" "$added.tmp" && mv "$added.tmp" "$added"
 elif [[ "$*" == *"runner list"* ]]; then
     cat "$FIXTURES_DIR/runners.json"
 elif [[ "$*" == *"release list"* ]]; then

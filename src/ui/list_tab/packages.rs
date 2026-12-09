@@ -3,10 +3,11 @@
 //! `PackageList` wraps the tab's `ListTab` with which packages are open and
 //! which show every version. An open package draws its newest versions as
 //! lines under its row, a generic version one line per file, and a last line
-//! that opens the rest. The cursor walks those lines like rows: the
-//! `ListTab` cursor stays on the package and `ChildCursor` counts the line
-//! under it, so everything that moves the highlight through
-//! `ListNavigation` (keys, wheel, clicks) reaches version lines too.
+//! that opens the rest and counts the versions the host did not list. The
+//! cursor walks those lines like rows: the `ListTab` cursor stays on the
+//! package and `ChildCursor` counts the line under it, so everything that
+//! moves the highlight through `ListNavigation` (keys, wheel, clicks)
+//! reaches version lines too.
 //! `selected_line` says what the cursor is on, which every Packages key reads.
 
 use std::borrow::Cow;
@@ -175,9 +176,9 @@ enum ChildLine<'a> {
         version: &'a PackageVersion,
         file: Option<&'a PackageFile>,
     },
-    MoreVersions {
-        hidden: usize,
-    },
+    /// Versions left out until every version is shown, and versions the host
+    /// counts but did not list, which no key brings up.
+    MoreVersions { hidden: usize, unloaded: usize },
 }
 
 fn child_lines(package: &Package, shows_every_version: bool) -> Vec<ChildLine<'_>> {
@@ -202,10 +203,21 @@ fn child_lines(package: &Package, shows_every_version: bool) -> Vec<ChildLine<'_
         }
     }
     let hidden = package.versions.len() - shown;
-    if hidden > 0 {
-        lines.push(ChildLine::MoreVersions { hidden });
+    let unloaded = package.version_count.saturating_sub(package.versions.len());
+    if hidden + unloaded > 0 {
+        lines.push(ChildLine::MoreVersions { hidden, unloaded });
     }
     lines
+}
+
+fn more_versions_text(hidden: usize, unloaded: usize, more_icon: &str) -> String {
+    match (hidden, unloaded) {
+        (0, unloaded) => format!("{INDENT}{unloaded} versions not loaded"),
+        (hidden, 0) => format!("{INDENT}{more_icon} {hidden} more versions"),
+        (hidden, unloaded) => {
+            format!("{INDENT}{more_icon} {hidden} more versions, {unloaded} not loaded")
+        }
+    }
 }
 
 /// What a line under an open package shows, which stays the same while the
@@ -619,10 +631,12 @@ fn child_cells(
                 }
                 Cell::from(Line::from(spans))
             }
-            (PackageColumn::Name, ChildLine::MoreVersions { hidden }) => Cell::from(Span::styled(
-                format!("{INDENT}{} {hidden} more versions", ctx.icons.sort_desc),
-                muted,
-            )),
+            (PackageColumn::Name, ChildLine::MoreVersions { hidden, unloaded }) => {
+                Cell::from(Span::styled(
+                    more_versions_text(hidden, unloaded, &ctx.icons.sort_desc),
+                    muted,
+                ))
+            }
             (PackageColumn::Size, ChildLine::Version { version, file }) => {
                 let bytes = file.map_or_else(|| version.size_bytes(), |file| file.size_bytes);
                 match bytes {
@@ -865,6 +879,34 @@ mod tests {
         assert_eq!(describe(&list), "version 1.0 ");
         list.next();
         assert_eq!(describe(&list), "package beta");
+    }
+
+    #[test]
+    fn versions_the_host_did_not_list_keep_the_more_line_once_every_version_shows() {
+        let mut alpha = two_packages().rows.items()[0].clone();
+        alpha.version_count = 6;
+        let mut list = list(vec![alpha]);
+        list.toggle_expanded();
+        for _ in 0..5 {
+            list.next();
+        }
+        assert_eq!(describe(&list), "more alpha");
+
+        list.show_every_version();
+
+        assert_eq!(describe(&list), "more alpha");
+        list.previous();
+        assert_eq!(describe(&list), "version 1.0 ");
+    }
+
+    #[test]
+    fn more_line_counts_hidden_and_unlisted_versions_apart() {
+        assert_eq!(more_versions_text(2, 0, "v"), "  v 2 more versions");
+        assert_eq!(
+            more_versions_text(2, 3, "v"),
+            "  v 2 more versions, 3 not loaded"
+        );
+        assert_eq!(more_versions_text(0, 3, "v"), "  3 versions not loaded");
     }
 
     #[test]

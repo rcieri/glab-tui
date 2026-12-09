@@ -7,6 +7,8 @@
 //! steps. `TEST_GLAB_TRACE_DIR` and `TEST_GH_TRACE_DIR` serve one log per job,
 //! named `<job id>.log`.
 
+use std::time::{Duration, Instant};
+
 use crate::{Sandbox, TestSession};
 
 const COLUMNS_WITHOUT_STAGE: &str = "[jobs]\ncolumns = [\"ID\", \"Status\", \"Name\"]\n";
@@ -26,6 +28,28 @@ fn write_config(sandbox: &Sandbox, config: &str) {
     let conf_dir = sandbox.config_dir.join("glab-tui");
     std::fs::create_dir_all(&conf_dir).unwrap();
     std::fs::write(conf_dir.join("config.toml"), config).unwrap();
+}
+
+/// Waits until one line of the screen holds every one of `parts`, and fails
+/// with the screen once `timeout_ms` passed without one. The header's
+/// pipeline facts and its failed-job count arrive with separate fetches, so
+/// neither part alone says the line is complete.
+fn wait_for_line_with_all(session: &mut TestSession, parts: &[&str], timeout_ms: u64) {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        let screen = session.emulator.get_text();
+        if screen
+            .lines()
+            .any(|line| parts.iter().all(|part| line.contains(part)))
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no line holds all of {parts:?}:\n{screen}"
+        );
+        session.settle(50);
+    }
 }
 
 /// GitLab's Jobs tab for the fixture pipeline: stages `prepare` (compile),
@@ -266,18 +290,17 @@ fn every_stage_folds_and_unfolds_at_once() {
 fn the_header_names_the_pipeline_its_trigger_and_how_many_jobs_failed() {
     let mut session = gitlab_staged_jobs(&[("TEST_GLAB_MR_PIPELINE", "1")]);
 
-    session
-        .wait_for_screen_contains("1 of 4 failed", 15000)
-        .expect("the header counts the failed jobs");
-
-    let screen = session.emulator.get_text();
-    let header = screen
-        .lines()
-        .find(|line| line.contains("1 of 4 failed"))
-        .unwrap();
-    for part in ["#12345", "failed", "a1b2c3d", "merge request !7"] {
-        assert!(header.contains(part), "{part:?} in {header:?}");
-    }
+    wait_for_line_with_all(
+        &mut session,
+        &[
+            "#12345",
+            "failed",
+            "a1b2c3d",
+            "merge request !7",
+            "1 of 4 failed",
+        ],
+        15000,
+    );
 }
 
 #[test]
@@ -383,16 +406,9 @@ fn github_moving_the_cursor_swaps_the_steps_and_the_log_tail() {
 fn github_header_names_the_run_its_event_and_how_many_jobs_failed() {
     let mut session = github_jobs_with_steps();
 
-    session
-        .wait_for_screen_contains("push", 30000)
-        .expect("the header names the run's event once the runs are listed");
-
-    let screen = session.emulator.get_text();
-    let header = screen
-        .lines()
-        .find(|line| line.contains("1 of 2 failed"))
-        .unwrap();
-    for part in ["#12345", "main", "a1b2c3d", "push"] {
-        assert!(header.contains(part), "{part:?} in {header:?}");
-    }
+    wait_for_line_with_all(
+        &mut session,
+        &["#12345", "main", "a1b2c3d", "push", "1 of 2 failed"],
+        30000,
+    );
 }

@@ -26,8 +26,9 @@
 //!   edited, since pushing its text back would lose the rest or replace
 //!   bytes the edit never touched.
 //! * [`SnippetViewer::apply_listing`] keeps the viewer across a list refresh
-//!   and starts the read again only when the listed `updated_at` of its
-//!   snippet changed, which is how a pushed edit shows up in the panel.
+//!   and starts the read again when the listed `updated_at` of its snippet
+//!   changed, which is how a pushed edit shows up in the panel, or when its
+//!   last read failed, so a refresh is also the retry.
 
 use crate::app::{EntityDocument, InspectorContent};
 use crate::config::Theme;
@@ -300,8 +301,8 @@ impl SnippetViewer {
 
     /// Reconciles the viewer with a refreshed listing. It follows its
     /// snippet to its new row, forgets a snippet that left the list, and
-    /// reads the file again when the snippet changed. Returns whether a read
-    /// should start now.
+    /// reads the file again when the snippet changed or its last read
+    /// failed. Returns whether a read should start now.
     pub fn apply_listing(
         viewer: &mut Option<Self>,
         snippets: &[Snippet],
@@ -323,7 +324,8 @@ impl SnippetViewer {
         if current.file_index >= current.file_count.max(1) {
             current.file_index = 0;
         }
-        if is_changed && current.body != FileBody::Waiting {
+        let has_failed = matches!(current.body, FileBody::Failed(_));
+        if has_failed || (is_changed && current.body != FileBody::Waiting) {
             current.start_read(numbers);
             return true;
         }
@@ -501,6 +503,23 @@ mod tests {
         let changed =
             SnippetViewer::apply_listing(&mut viewer, &[two_file_snippet("t2")], &mut numbers);
         assert!(changed);
+        assert_eq!(viewer.as_ref().unwrap().body(), &FileBody::Loading);
+    }
+
+    #[test]
+    fn a_listing_retries_a_failed_read_of_an_unchanged_snippet() {
+        let mut numbers = SnippetReadNumbers::default();
+        let mut viewer = Some(SnippetViewer::open(&two_file_snippet("t1")));
+        let request = viewer.as_mut().unwrap().start_read(&mut numbers);
+        viewer
+            .as_mut()
+            .unwrap()
+            .apply(request, "2231", 0, Err("HTTP 502".to_string()));
+
+        let retried =
+            SnippetViewer::apply_listing(&mut viewer, &[two_file_snippet("t1")], &mut numbers);
+
+        assert!(retried);
         assert_eq!(viewer.as_ref().unwrap().body(), &FileBody::Loading);
     }
 

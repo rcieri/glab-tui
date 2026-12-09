@@ -7326,9 +7326,12 @@ impl App {
         self.update_filter_selection();
     }
 
-    /// The tabs `layout.tabs` shows, in its order.
+    /// The tabs `layout.tabs` shows, in its order. A configured list that
+    /// filters down to nothing the host offers and the config enables shows
+    /// every such tab instead, the same fallback an unset or empty list gets.
     pub fn available_tabs(&self) -> Vec<Tab> {
-        self.config
+        let shown: Vec<Tab> = self
+            .config
             .layout
             .tab_order()
             .into_iter()
@@ -7336,7 +7339,12 @@ impl App {
                 is_shown && self.is_tab_offered(tab) && tab.is_enabled_in(&self.config)
             })
             .map(|(tab, _)| tab)
-            .collect()
+            .collect();
+        if shown.is_empty() {
+            self.enabled_tabs()
+        } else {
+            shown
+        }
     }
 
     /// Whether the host has `tab` at all. Until the client is built the host

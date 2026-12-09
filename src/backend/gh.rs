@@ -3818,8 +3818,12 @@ impl FileOps for GhBackend {
         artifact: &Artifact,
     ) -> Result<()> {
         let run_id = pipeline.id.to_string();
-        // gh finds the artifact by name in the run, then downloads and unpacks
-        // its zip, which a raw API read would leave to glab-tui.
+        // gh finds the artifact by name in the run, then downloads and
+        // unpacks its zip, which a raw API read would leave to glab-tui.
+        // With a single `-n` and no `--dir`, gh extracts into the current
+        // directory instead of one named after the artifact, so an
+        // explicit `--dir` is passed to keep artifacts of the same run
+        // from overwriting each other's files.
         self.cli
             .run(
                 &[
@@ -3829,6 +3833,8 @@ impl FileOps for GhBackend {
                     "-R",
                     project,
                     "-n",
+                    &artifact.name,
+                    "--dir",
                     &artifact.name,
                 ],
                 "Downloading Artifact",

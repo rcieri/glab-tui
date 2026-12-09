@@ -115,7 +115,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Cancel run | `gh run cancel <id> -R <repo>` |
 | Cancel job | not supported — GitHub cancels only whole runs, so the Jobs tab's `cancel` key is GitLab only |
 | Retry job | `gh run rerun --job <id> -R <repo>` |
-| Download run artifact (Files tab) | `gh run download <run id> -R <repo> -n <artifact name>` (gh finds the artifact by name in that run, then downloads and unpacks it, which a raw API read would leave to glab-tui) |
+| Download run artifact (Files tab) | `gh run download <run id> -R <repo> -n <artifact name> --dir <artifact name>` (gh finds the artifact by name in that run, then downloads and unpacks it into a directory named after it, which a raw API read would leave to glab-tui) |
 | Secure files (Files tab) | not supported. GitHub has no secure files: `FileOps::list_secure_files` and `download_secure_file` error, and `Capabilities::SECURE_FILES` leaves the section out |
 | Keep artifact (Files tab) | not supported. `FileOps::keep_artifact` errors on GitHub, which deletes artifacts when their retention ends |
 | Create release | `gh release create <tag> -R <repo> -t <name> -n <notes>` |

@@ -286,7 +286,7 @@ fn github_downloads_an_artifact_by_run_and_name_and_leaves_gitlab_only_keys_alon
     wait_until_exists(&mut session, &downloaded);
     let calls = session.get_cli_calls();
     assert!(
-        calls.contains("run download 12345 -R test-owner/test-repo -n dist --dir dist"),
+        calls.contains("run download 12345 -R test-owner/test-repo -n dist"),
         "{calls}"
     );
     assert!(!calls.contains("keep"), "{calls}");

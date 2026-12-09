@@ -110,14 +110,18 @@ elif [[ "$*" == "auth status"* ]]; then
     fi
     exit 0
 elif [[ "$*" == "run download "* ]]; then
-    # Saves the artifact in a directory named after it, like the real CLI
-    # does in the directory glab-tui runs in.
+    # glab-tui always passes --dir explicitly, so honor it like the real
+    # CLI does rather than assuming -n names the directory.
     while [[ $# -gt 0 ]]; do
-        [[ "$1" == "-n" ]] && name="$2"
+        case "$1" in
+            -n) name="$2"; shift ;;
+            --dir | -D) dir="$2"; shift ;;
+        esac
         shift
     done
-    mkdir -p "$name"
-    echo "mock artifact" > "$name/content.txt"
+    dir="${dir:-$name}"
+    mkdir -p "$dir"
+    echo "mock artifact" > "$dir/content.txt"
     exit 0
 elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* ]]; then
     # Mutations whose output glab-tui does not read.

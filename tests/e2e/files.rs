@@ -249,6 +249,39 @@ fn picking_a_pipeline_before_the_initial_fetch_lands_still_lists_secure_files() 
 }
 
 #[test]
+fn picking_a_pipeline_after_the_secure_files_failed_lists_them_again() {
+    let mut session = files_session(
+        false,
+        &[
+            ("TEST_GLAB_FAIL_MATCH", "/secure_files"),
+            ("TEST_GLAB_FAIL_NTH", "1"),
+        ],
+    );
+    session
+        .wait_for_screen_contains("mock: 404 Not Found", WAIT_MS)
+        .expect("the failed secure-files fetch is shown in its section");
+    session
+        .wait_for_screen_contains("artifacts.zip", WAIT_MS)
+        .expect("the artifacts still load");
+
+    session.press_keys(b"p");
+    session
+        .wait_for_screen_contains("#12345", WAIT_MS)
+        .expect("the selector lists the project's pipelines");
+    session.send_input(b"\r");
+
+    session
+        .wait_for_screen_contains("gcp-sa.json", WAIT_MS)
+        .expect("the pick refetches the secure files whose fetch failed");
+    let calls = session.get_cli_calls();
+    assert_eq!(
+        calls.matches("/secure_files?per_page=").count(),
+        2,
+        "{calls}"
+    );
+}
+
+#[test]
 fn github_lists_the_artifacts_of_the_run_without_secure_files() {
     let mut session = files_session(true, &[]);
 

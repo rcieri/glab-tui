@@ -247,6 +247,8 @@ fn open_pipeline_picker(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
 /// While the tab's own initial fetch is still in flight, that fetch is
 /// superseded and its secure files would be dropped with it, so this also
 /// refetches them instead of leaving the section empty for the session.
+/// It refetches them too while their last fetch failed: an artifacts-only
+/// reply succeeds the tab's fetch, which ends the retry of that failure.
 pub fn pick_pipeline(
     app: &mut App,
     pipeline_id: u64,
@@ -257,7 +259,8 @@ pub fn pick_pipeline(
     let Some(client) = app.gitlab_client.clone() else {
         return;
     };
-    let refetch_secure_files = app.tab_fetches.is_loading(Tab::Files);
+    let refetch_secure_files =
+        app.tab_fetches.is_loading(Tab::Files) || app.files.secure_files_error.is_some();
     let scope = app.scope.clone();
     let project = scope.as_str().to_string();
     let tx = app.start_tab_fetch(Tab::Files, tx.clone());

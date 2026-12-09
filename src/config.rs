@@ -2043,7 +2043,7 @@ impl Config {
         }
         layout::remove_legacy_keys(table);
 
-        fn pane_to_value(pane: &PaneConfig) -> toml::Value {
+        fn pane_to_value(pane: &PaneConfig, base: &PaneConfig) -> toml::Value {
             let mut table = toml::Table::new();
             if let Some(cols) = &pane.columns {
                 table.insert(
@@ -2077,6 +2077,8 @@ impl Config {
             }
             if !pane.group_ascending {
                 table.insert("group_ascending".to_string(), toml::Value::Boolean(false));
+            } else if !base.group_ascending {
+                table.insert("group_ascending".to_string(), toml::Value::Boolean(true));
             }
             toml::Value::Table(table)
         }
@@ -2096,7 +2098,7 @@ impl Config {
             (PANE_KEYS[10], &self.cache, &base_config.cache),
         ] {
             if pane != base_pane {
-                let val = pane_to_value(pane);
+                let val = pane_to_value(pane, base_pane);
                 if val.as_table().is_some_and(|t| !t.is_empty()) {
                     table.insert(tab_name.to_string(), val);
                 } else {
@@ -2548,6 +2550,37 @@ page_size = 250
 
         let reloaded = Config::load();
         assert!(!reloaded.prefetch_tabs);
+    }
+
+    #[test]
+    fn an_ungrouped_ascending_cache_view_survives_a_global_save() {
+        let _config = isolate_config();
+        let mut config = Config::default();
+        config.cache.group_by_column = None;
+        config.cache.group_ascending = true;
+
+        config.save_layout(SaveMenu::Global).unwrap();
+
+        assert_eq!(Config::load().cache, config.cache);
+    }
+
+    #[test]
+    fn an_ascending_view_saved_locally_overrides_a_descending_global_one() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &Config::config_path(),
+            "[issues]\ngroup_by_column = \"State\"\ngroup_ascending = false\n",
+        )
+        .unwrap();
+        let mut config = Config::load();
+        config.issues.group_ascending = true;
+
+        config.save_layout(SaveMenu::Local).unwrap();
+
+        assert_eq!(Config::load().issues, config.issues);
     }
 
     #[cfg(unix)]

@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 ### Bug Fixes
 - **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
 - **Mouse clicks select the clicked row**: Clicking a table row now highlights that row on every tab. Before, a click selected the row above it, and the first row could not be clicked (#859).
+- **Saved ascending order survives a restart**: Save View now writes `group_ascending = true` when the file underneath sorts the pane descending, so a Cache view with no grouping, or a repo-local ascending view over a descending global one, no longer comes back descending (#859).
 
 ## [0.10.0] - 2026-12-05
 

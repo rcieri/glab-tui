@@ -232,10 +232,19 @@ pub fn is_plain_file_name(name: &str) -> bool {
 }
 
 /// The file a GitLab job archive is saved as. The job id leads because every
-/// job names its archive `artifacts.zip`, and path separators in the job name
-/// become `_`, so the file is always a plain file name.
+/// job names its archive `artifacts.zip`, and every character invalid in a
+/// Windows file name (as well as the path separators) becomes `_`, so the
+/// file is always a plain file name on every platform.
 pub fn job_archive_file_name(job_id: u64, job_name: &str) -> String {
-    format!("{job_id}-{}.zip", job_name.replace(['/', '\\'], "_"))
+    let sanitized: String = job_name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    format!("{job_id}-{sanitized}.zip")
 }
 
 pub async fn list_secure_files(client: &GitlabClient, project: &str) -> Result<Vec<SecureFile>> {
@@ -435,7 +444,7 @@ mod tests {
         assert_eq!(job_archive_file_name(54321, "rspec"), "54321-rspec.zip");
         assert_eq!(
             job_archive_file_name(7, "deploy/prod: [eu\\west]"),
-            "7-deploy_prod: [eu_west].zip"
+            "7-deploy_prod_ [eu_west].zip"
         );
         assert!(is_plain_file_name(&job_archive_file_name(7, "..")));
     }

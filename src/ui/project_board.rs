@@ -200,8 +200,21 @@ fn visible_cards(
     if shown.start > 0 {
         shown = window(len, selected, (rows.saturating_sub(2) / per_card).max(1));
     }
-    let above = shown.start;
-    let below = len - shown.end;
+    // The `above` marker takes a row of its own and pushes every card
+    // below it down by one; draw it only while the selected card's two
+    // lines still land inside `rows` once it does. A viewport too short
+    // for that shows the card's title instead of a marker that hides it.
+    let above = if shown.start > 0 {
+        let selected_top = 1 + (selected - shown.start) * per_card;
+        if selected_top + per_card <= rows {
+            shown.start
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let below = len.saturating_sub(shown.end);
     (shown, above, below)
 }
 
@@ -326,5 +339,14 @@ mod tests {
     fn scrolling_reserves_a_row_above_too() {
         assert_eq!(visible_cards(8, Some(7), 7), (6..8, 6, 0));
         assert_eq!(visible_cards(8, Some(4), 8), (2..5, 2, 3));
+    }
+    #[test]
+    fn a_one_row_column_omits_the_above_marker_so_the_title_stays_visible() {
+        assert_eq!(visible_cards(3, Some(1), 1), (1..2, 0, 1));
+    }
+
+    #[test]
+    fn the_above_marker_is_kept_once_the_selected_card_still_fits_under_it() {
+        assert_eq!(visible_cards(5, Some(2), 3), (2..3, 2, 2));
     }
 }

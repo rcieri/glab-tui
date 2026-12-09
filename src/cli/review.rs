@@ -324,6 +324,11 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<serde_j
                 .with_context(|| {
                     format!("thread {thread} not found among the discussions of {iid}")
                 })?;
+            if !target.is_resolvable() {
+                bail!(
+                    "cannot resolve thread '{thread}': a general comment or review summary has no resolved state"
+                );
+            }
             client
                 .set_thread_resolved(&project, iid, target.resolution_id(), !unresolve)
                 .await?;

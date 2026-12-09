@@ -1771,10 +1771,6 @@ const VIEWED_FILES_QUERY: &str = "query($owner:String!,$name:String!,$number:Int
      files(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} \
      nodes{path viewerViewedState}}}}}";
 
-/// Review thread node ids start with this prefix. Conversation comments
-/// (`IC_`) and review summaries (`PRR_`) have no resolved state.
-const REVIEW_THREAD_NODE_PREFIX: &str = "PRRT_";
-
 /// The mutation that resolves (or reopens) one review thread. The node id
 /// travels as the `thread` variable.
 fn set_thread_resolved_mutation(resolved: bool) -> &'static str {
@@ -3378,11 +3374,6 @@ impl ReviewOps for GhBackend {
         thread_id: &str,
         resolved: bool,
     ) -> Result<()> {
-        if !thread_id.starts_with(REVIEW_THREAD_NODE_PREFIX) {
-            anyhow::bail!(
-                "cannot resolve thread '{thread_id}': a conversation comment or review summary has no resolved state on GitHub"
-            );
-        }
         let query = format!("query={}", set_thread_resolved_mutation(resolved));
         let thread = format!("thread={thread_id}");
         let args = ["api", "graphql", "-f", &query, "-f", &thread];

@@ -247,7 +247,13 @@ fn test_review_resolve_on_github_refuses_a_review_summary() {
 
     assert_failed_quietly(
         &output,
-        "cannot resolve thread 'PRR_changes_requested': a conversation comment or review summary has no resolved state on GitHub",
+        "cannot resolve thread 'PRR_changes_requested': a general comment or review summary has no resolved state",
+    );
+    assert!(
+        !cli_calls(&sandbox)
+            .iter()
+            .any(|call| call.contains("resolveReviewThread")),
+        "no mutation is sent"
     );
 }
 
@@ -536,6 +542,29 @@ fn test_review_resolve_on_github_resolves_the_review_thread_by_its_node_id() {
             "{expected}: {calls:#?}"
         );
     }
+}
+
+#[test]
+fn test_review_resolve_on_github_takes_a_legacy_thread_node_id() {
+    let sandbox = Sandbox::new(true).unwrap();
+
+    let resolved = stdout_json(&run_review(
+        &sandbox,
+        &["resolve", "2", "--thread", "204"],
+        "",
+        &[],
+    ));
+
+    assert_eq!(
+        resolved,
+        serde_json::json!({"iid": 2, "thread": "204", "resolved": true})
+    );
+    let expected = "gh api graphql -f query=mutation($thread:ID!){resolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}} -f thread=MDIzOlB1bGxSZXF1ZXN0UmV2aWV3VGhyZWFkMjA0OnYy";
+    let calls = cli_calls(&sandbox);
+    assert!(
+        calls.contains(&expected.to_string()),
+        "{expected}: {calls:#?}"
+    );
 }
 
 #[test]

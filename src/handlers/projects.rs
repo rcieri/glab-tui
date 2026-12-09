@@ -5,8 +5,11 @@
 //!   highlighted card: `m` for the `Status` field, `f` through a picker over
 //!   the fields `ProjectBoard::editable_fields` offers. Its Submit runs
 //!   `gh project item-edit` by node id and refetches the board.
-//! * `p` lists the owner's projects (`Event::ProjectListFetched`) into a
-//!   picker, and picking one (`App::pick_project`) refetches the tab.
+//! * `p` opens a loading picker over the owner's projects at once, tagged
+//!   with a request (see the field-value `Selector`'s own routing in
+//!   AGENTS.md); `Event::ProjectListFetched` fills it in place, and a reply
+//!   for a tag the picker no longer holds is dropped. Picking one
+//!   (`App::pick_project`) refetches the tab.
 //! * Card movement keys only act in the board view. In the table view the
 //!   list's own handling takes them.
 
@@ -142,12 +145,14 @@ fn spawn_project_list(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effec
         return;
     };
     let scope = app.scope.clone();
+    let request = app.next_request_tag();
+    app.open_selector(Selector::loading_project_picker(request));
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         let projects = crate::domain::projects::list_projects(&client, &scope)
             .await
             .map_err(|e| e.to_string());
-        let _ = tx.send(Event::ProjectListFetched(projects));
+        let _ = tx.send(Event::ProjectListFetched { request, projects });
     });
 }
 

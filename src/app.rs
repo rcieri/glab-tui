@@ -869,8 +869,23 @@ impl Selector {
         picker
     }
 
-    /// The projects to pick from, the shown one highlighted.
-    pub fn project_picker(rows: Vec<String>, shown_number: Option<u64>) -> Self {
+    /// The project picker `p` opens, still waiting for its list. Tagged
+    /// with the request so a reply for a picker that has since closed or
+    /// been replaced is dropped (`App::apply_project_list`).
+    pub fn loading_project_picker(request: crate::notice::RequestTag) -> Self {
+        let mut picker = Self::single_choice(
+            " Pick Project ".to_string(),
+            Vec::new(),
+            SelectorPurpose::ProjectPick,
+        );
+        picker.is_loading = true;
+        picker.request = Some(request);
+        picker
+    }
+
+    /// Fills a loading project picker with the owner's projects, the shown
+    /// one highlighted.
+    pub fn fill_projects(&mut self, rows: Vec<String>, shown_number: Option<u64>) {
         let cursor = rows
             .iter()
             .position(|row| {
@@ -878,14 +893,10 @@ impl Selector {
                     && crate::domain::projects::number_of_label(row) == shown_number
             })
             .unwrap_or(0);
-        let mut picker = Self::single_choice(
-            " Pick Project ".to_string(),
-            rows,
-            SelectorPurpose::ProjectPick,
-        );
-        picker.cursor_idx = cursor;
-        picker.state.select(Some(cursor));
-        picker
+        self.all_items = rows;
+        self.cursor_idx = cursor;
+        self.state.select(Some(cursor));
+        self.is_loading = false;
     }
 
     /// The fields of the highlighted card the dialog can edit.
@@ -9846,14 +9857,25 @@ impl App {
         self.projects.set_board(board);
     }
 
-    /// Opens the picker over the owner's projects the `p` key asked for.
+    /// Fills the loading picker `p` opened with the owner's projects, or
+    /// shows why it failed. A reply for a request the open picker no
+    /// longer holds the tag of (closed, or replaced by a later `p`) is
+    /// dropped, following the field-value selector's own request routing.
     pub fn apply_project_list(
         &mut self,
+        request: crate::notice::RequestTag,
         projects: Result<Vec<crate::domain::projects::ProjectSummary>, String>,
     ) {
+        if self.selector().and_then(|s| s.request) != Some(request) {
+            return;
+        }
         match projects {
-            Err(error) => self.show_cli_error(format!("Failed to list projects: {error}")),
+            Err(error) => {
+                self.close_selector();
+                self.show_cli_error(format!("Failed to list projects: {error}"));
+            }
             Ok(projects) if projects.is_empty() => {
+                self.close_selector();
                 let owner = crate::domain::projects::owner_of(&self.scope);
                 self.show_error(format!("{owner} has no projects"));
             }
@@ -9867,7 +9889,9 @@ impl App {
                     .iter()
                     .map(crate::domain::projects::ProjectSummary::label)
                     .collect();
-                self.open_selector(Selector::project_picker(rows, shown));
+                if let Some(selector) = self.selector_mut() {
+                    selector.fill_projects(rows, shown);
+                }
             }
         }
     }
@@ -12251,6 +12275,69 @@ diff --git a/VERSION b/VERSION
         assert_eq!(app.toast_notice(), None);
         assert!(app.cached_labels.is_empty());
         assert_eq!(app.project_cache.data.labels, ["persisted"]);
+    }
+
+    fn project_summary(number: u64, title: &str) -> crate::domain::projects::ProjectSummary {
+        crate::domain::projects::ProjectSummary {
+            id: format!("PVT_{number}"),
+            number,
+            title: title.to_string(),
+            url: String::new(),
+            item_count: 1,
+            is_closed: false,
+        }
+    }
+
+    #[test]
+    fn project_list_reply_after_the_picker_closed_is_dropped() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+
+        app.apply_project_list(request, Ok(vec![project_summary(7, "Roadmap")]));
+
+        assert!(app.selector().is_none());
+    }
+
+    #[test]
+    fn project_list_reply_does_not_replace_the_field_picker() {
+        let mut app = App::default();
+        let stale = app.next_request_tag();
+        app.open_selector(Selector::project_field_picker(
+            vec!["Estimate".to_string()],
+            "PVTI_1".to_string(),
+        ));
+
+        app.apply_project_list(stale, Ok(vec![project_summary(7, "Roadmap")]));
+
+        let selector = app.selector().expect("field picker stays open");
+        assert_eq!(
+            selector.purpose,
+            SelectorPurpose::ProjectField {
+                item_id: "PVTI_1".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn project_list_reply_fills_its_loading_picker() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+        app.open_selector(Selector::loading_project_picker(request));
+
+        app.apply_project_list(
+            request,
+            Ok(vec![
+                project_summary(7, "Roadmap"),
+                project_summary(3, "Bugs"),
+            ]),
+        );
+
+        let selector = app.selector().expect("picker stays open");
+        assert!(!selector.is_loading);
+        assert_eq!(
+            selector.all_items,
+            ["#7 Roadmap (1 items)", "#3 Bugs (1 items)"]
+        );
     }
 
     #[test]

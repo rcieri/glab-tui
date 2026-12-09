@@ -155,9 +155,11 @@ pub(crate) fn handle(
     fx: &mut Effects,
 ) -> Option<bool> {
     let tab = app.active_tab;
-    let shared = Action::in_context(KeyContext::Tab(tab))
-        .filter(|action| app.config.keybindings.matches(*action, key_event))
-        .find_map(shared_action)?;
+    let shared = app
+        .config
+        .keybindings
+        .resolve(KeyContext::Tab(tab), key_event)
+        .and_then(shared_action)?;
     if needs_row(tab, shared) && !app.has_cursor_row(tab) {
         return None;
     }
@@ -506,12 +508,14 @@ fn after_cursor_move(app: &mut App, tx: &UnboundedSender<Event>) {
 #[cfg(test)]
 mod tests {
     use super::handle;
+    use crate::app::Modal;
     use crate::effect::Effects;
+    use crate::handlers::tabs::handle_active_tab_key;
     use crate::handlers::tabs::tests::{
         app_with_actionable_row, app_with_empty_list, shared_list_actions,
     };
     use crate::keybinding::KeyPress;
-    use crate::keymap::KeyContext;
+    use crate::keymap::{Action, KeyContext};
     use crate::tab::Tab;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -578,5 +582,26 @@ mod tests {
             );
             assert!(fx.into_vec().is_empty(), "{action:?} spawned a task");
         }
+    }
+
+    #[test]
+    fn a_tab_action_remapped_onto_a_shared_default_key_wins_by_registry_order() {
+        let mut app = app_with_empty_list(Tab::Issues);
+        let _copied = app.record_clipboard();
+        app.config
+            .keybindings
+            .set(Action::IssuesCreateIssue, &["y"]);
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+        let y = KeyPress::from(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+
+        let handled = handle_active_tab_key(&mut app, &y, &tx, &mut fx);
+
+        assert!(handled);
+        assert!(
+            matches!(app.top_modal(), Some(Modal::EditMenu(_))),
+            "create_issue on y opens the creation form"
+        );
+        assert!(app.toast_notice().is_none(), "copy_reference ran on y");
     }
 }

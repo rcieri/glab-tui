@@ -4,9 +4,10 @@
 //! project when none was picked), `project view` (id, title, item count),
 //! `project field-list` and `project item-list`. [`ProjectBoard::parse`]
 //! joins the last three. An item's JSON keys each field value by the field's
-//! name with its first letter lowered (`Story Points` is `story Points`), so
-//! values are re-keyed by field id, which is also what `project item-edit`
-//! takes.
+//! name with its first letter lowered (`Story Points` is `story Points`,
+//! a name starting outside ASCII becomes one U+FFFD per byte of that first
+//! character: see `item_key`), so values are re-keyed by field id, which is
+//! also what `project item-edit` takes.
 //!
 //! * The board's columns are the options of the `Status` field in their own
 //!   order, preceded by `No Status` while an item has none
@@ -360,7 +361,7 @@ impl ProjectItem {
         let values: HashMap<String, FieldValue> = fields
             .iter()
             .filter_map(|field| {
-                let json = value.get(lower_first(&field.name))?;
+                let json = value.get(item_key(&field.name))?;
                 Some((field.id.clone(), FieldValue::from_json(json)?))
             })
             .collect();
@@ -400,12 +401,27 @@ impl ProjectItem {
     }
 }
 
-fn lower_first(name: &str) -> String {
+/// The key `gh project item-list` gives `name`'s values. `camelCase` in gh's
+/// `queries.go` lowercases the first byte, not the first Unicode character:
+/// for a name starting outside ASCII, Go's lowercasing and its JSON encoder
+/// each replace one invalid byte with U+FFFD, so the emitted key has one
+/// U+FFFD per byte of the original first character, not a lowercased one.
+fn item_key(name: &str) -> String {
     let mut chars = name.chars();
-    match chars.next() {
-        Some(first) => first.to_lowercase().chain(chars).collect(),
-        None => String::new(),
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut key = String::with_capacity(name.len());
+    if first.is_ascii() {
+        key.push(first.to_ascii_lowercase());
+    } else {
+        key.extend(std::iter::repeat_n(
+            char::REPLACEMENT_CHARACTER,
+            first.len_utf8(),
+        ));
     }
+    key.push_str(chars.as_str());
+    key
 }
 
 /// One board column: a `Status` option and the indices (into
@@ -947,6 +963,19 @@ mod tests {
         );
         assert_eq!(board.items[0].estimate.as_deref(), Some("5 pts"));
         assert_eq!(board.items[0].title, "x");
+    }
+
+    #[test]
+    fn a_field_name_starting_outside_ascii_is_keyed_by_gh_s_mangled_bytes() {
+        let fields =
+            r#"{"fields":[{"id":"F_ech","name":"\u00c9ch\u00e9ance","type":"ProjectV2Field"}]}"#;
+        let items = r#"{"items":[{"id":"PVTI_1","content":null,"title":"x","\ufffd\ufffdch\u00e9ance":"2026-01-02"}]}"#;
+        let board = ProjectBoard::parse(PROJECT, fields, items).unwrap();
+        let field = &board.fields[0];
+        assert_eq!(
+            board.items[0].value_of(field),
+            Some(&FieldValue::Text("2026-01-02".to_string()))
+        );
     }
 
     #[test]

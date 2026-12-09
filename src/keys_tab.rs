@@ -9,7 +9,10 @@
 //!   both lists, the local keys and the account. A section the host failed to
 //!   list keeps its rows and records its error for the section to show, and
 //!   the tab counts as failed (`TabFetches::fail`), so it is retried on its
-//!   backoff like any failed list.
+//!   backoff like any failed list. Rows are kept only within one scope:
+//!   `reset_on_scope_change` calls `App::clear_account_keys`, because the
+//!   next scope's client may sign in to another account, where `d` would
+//!   delete whatever key carries the same id.
 //!   `spawn_refresh_all_tabs` leaves the tab out, so nothing is read until it
 //!   is opened.
 //! * `KeysTabState::section` is the section the keys act on: the row cursor
@@ -140,6 +143,16 @@ impl App {
             }
         }
         self.update_filter_selection();
+    }
+
+    /// Drops everything the previous client listed (see the module doc).
+    pub(crate) fn clear_account_keys(&mut self) {
+        self.ssh_keys.set_items(Vec::new());
+        self.gpg_keys.set_items(Vec::new());
+        self.keys = KeysTabState {
+            section: self.keys.section,
+            ..KeysTabState::default()
+        };
     }
 
     /// Moves the cursor to the row of a Keys table drawn at `row`, `col`, and
@@ -552,5 +565,26 @@ mod tests {
                 "Failed to copy the fingerprint: the host lists none for GPG key 3AA5C34371567BD2"
             )
         );
+    }
+
+    #[tokio::test]
+    async fn a_scope_switch_leaves_no_key_of_the_previous_account_to_delete() {
+        let mut app = keys_app();
+
+        app.reset_on_scope_change();
+        app.apply_account_keys(AccountKeys {
+            identity: Some(AccountIdentity {
+                host: "github.com".into(),
+                user: "octocat".into(),
+            }),
+            ssh: Err("HTTP 502".into()),
+            gpg: Err("HTTP 502".into()),
+            local_ssh: Vec::new(),
+            local_gpg: Vec::new(),
+        });
+
+        assert_eq!(app.selected_key_target(), None);
+        press(&mut app, 'J');
+        assert_eq!(app.selected_key_target(), None);
     }
 }

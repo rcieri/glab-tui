@@ -5231,6 +5231,7 @@ impl App {
         }
         self.dashboard.reset_for_scope(person);
         self.pipeline_jobs.clear();
+        self.clear_account_keys();
         self.fetching_pipelines.clear();
         self.fetching_related_mrs.clear();
         self.pending_related_mrs_iid = None;

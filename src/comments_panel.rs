@@ -23,6 +23,7 @@ use crate::app::TextBuffer;
 use crate::domain::comments::{CommentTarget, Posting, is_settled, panel_threads};
 use crate::domain::mr::{DiscussionNote, NotePosition};
 use crate::domain::review_threads::{ReviewThread, ThreadAnchor};
+use crate::notice::RequestTag;
 use ratatui::layout::Rect;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +78,9 @@ pub struct PanelGeometry {
 #[derive(Debug)]
 pub struct CommentsPanel {
     pub target: CommentTarget,
+    /// The read whose reply the panel lists: replies to older reads are
+    /// dropped.
+    pub request: Option<RequestTag>,
     pub load: LoadState,
     threads: Vec<ReviewThread>,
     hide_resolved: bool,
@@ -94,6 +98,7 @@ impl CommentsPanel {
     pub fn new(target: CommentTarget) -> Self {
         Self {
             target,
+            request: None,
             load: LoadState::Loading,
             threads: Vec::new(),
             hide_resolved: false,

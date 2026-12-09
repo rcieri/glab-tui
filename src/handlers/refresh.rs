@@ -54,14 +54,7 @@ pub fn handle_refresh(
                     scoped.clone(),
                 );
             }
-            if let Some(panel) = app.comments_panel() {
-                crate::handlers::comments::spawn_fetch(
-                    fx,
-                    client.clone(),
-                    panel.target.clone(),
-                    scoped.clone(),
-                );
-            }
+            crate::handlers::comments::refetch_open_panel(app, fx, tx);
             spawn_fetch_repo_attributes(fx, &client.muted(), &app.scope, scoped);
         }
         return true;

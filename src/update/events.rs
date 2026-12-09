@@ -789,8 +789,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             }
             app.show_cli_error(err_msg);
         }
-        Event::CommentsFetched { target, result } => {
-            handlers::comments::apply_fetched(app, &target, result);
+        Event::CommentsFetched { request, result } => {
+            handlers::comments::apply_fetched(app, request, result);
         }
         Event::CommentPosted { target, result } => {
             handlers::comments::settle_post(app, &target, &result);

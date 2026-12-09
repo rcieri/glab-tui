@@ -81,9 +81,10 @@ pub enum Event {
     },
     DiffFetchFailed(String),
     /// The notes of the issue or MR/PR the comments panel shows, read when
-    /// it opened, on refresh and after each of its posts.
+    /// it opened, on refresh and after each of its posts. `request` is the
+    /// tag the panel stored when it started the read.
     CommentsFetched {
-        target: crate::domain::comments::CommentTarget,
+        request: crate::notice::RequestTag,
         result: Result<Vec<crate::domain::mr::DiscussionNote>, String>,
     },
     /// A comment the comments panel posted on `target` was accepted or

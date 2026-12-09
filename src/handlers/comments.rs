@@ -3,7 +3,10 @@
 //!
 //! The panel never awaits: opening and every refresh queue a fetch whose
 //! `Event::CommentsFetched` goes through the scoped sender, so a reply that
-//! outlives a scope switch is dropped. A resolve runs as one task that
+//! outlives a scope switch is dropped. Each fetch stores a new request tag
+//! on the panel and only the reply carrying the latest one is listed, so an
+//! older read finishing last cannot bring back notes a newer one replaced.
+//! A resolve runs as one task that
 //! reports `Event::CommandCompleted`. A post reports `Event::CommentPosted`
 //! for its conversation instead, and the input row keeps the text, taking
 //! no keys, until then: an accepted post clears it, a failed one leaves it
@@ -16,9 +19,10 @@ use crate::comments_panel::{CommentsPanel, DiffHandoff};
 use crate::domain::client::GitlabClient;
 use crate::domain::comments::{self, CommentEntity, CommentTarget, Posting, is_settled};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
-use crate::event::{CommandOutcome, Event, ScopedSender};
+use crate::event::{CommandOutcome, Event};
 use crate::keybinding::{KeyPress, is_shortcut};
 use crate::keymap::{Action, KeyContext};
+use crate::notice::RequestTag;
 use crossterm::event::{KeyCode, KeyModifiers};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -59,50 +63,47 @@ pub fn open_for_selected_mr(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut
 }
 
 fn open(app: &mut App, target: CommentTarget, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    let Some(client) = app.gitlab_client.clone() else {
+    if app.gitlab_client.is_none() {
         app.show_error("No backend client available to fetch comments".to_string());
         return;
-    };
-    spawn_fetch(fx, client, target.clone(), app.scoped_sender(tx.clone()));
+    }
     app.open_comments_panel(CommentsPanel::new(target));
+    refetch_open_panel(app, fx, tx);
 }
 
-pub fn spawn_fetch(
-    fx: &mut Effects,
-    client: GitlabClient,
-    target: CommentTarget,
-    tx: ScopedSender,
-) {
+pub fn refetch_open_panel(app: &mut App, fx: &mut Effects, tx: &UnboundedSender<Event>) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    if app.comments_panel().is_none() {
+        return;
+    }
+    let request = app.next_request_tag();
+    let scoped = app.scoped_sender(tx.clone());
+    let Some(panel) = app.comments_panel_mut() else {
+        return;
+    };
+    panel.request = Some(request);
+    let target = panel.target.clone();
     fx.spawn(async move {
         let result = comments::list_notes(&client, &target)
             .await
             .map_err(|error| format!("{error:#}"));
-        let _ = tx.send(Event::CommentsFetched { target, result });
+        let _ = scoped.send(Event::CommentsFetched { request, result });
     });
 }
 
-pub fn refetch_open_panel(app: &App, fx: &mut Effects, tx: &UnboundedSender<Event>) {
-    let (Some(panel), Some(client)) = (app.comments_panel(), app.gitlab_client.clone()) else {
-        return;
-    };
-    spawn_fetch(
-        fx,
-        client,
-        panel.target.clone(),
-        app.scoped_sender(tx.clone()),
-    );
-}
-
-/// Lists the fetched notes in the panel they were read for. A reply for a
-/// panel that has since closed or moved to another conversation is dropped.
+/// Lists the fetched notes when they answer the open panel's latest read. A
+/// reply for a panel that has since closed, moved to another conversation or
+/// started a newer read is dropped.
 pub fn apply_fetched(
     app: &mut App,
-    target: &CommentTarget,
+    request: RequestTag,
     result: Result<Vec<crate::domain::mr::DiscussionNote>, String>,
 ) {
     let Some(panel) = app
         .comments_panel_mut()
-        .filter(|panel| panel.target == *target)
+        .filter(|panel| panel.request == Some(request))
     else {
         return;
     };
@@ -556,20 +557,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_refetch_for_another_conversation_is_dropped() {
+    async fn a_reply_the_panel_did_not_ask_for_is_dropped() {
         let mut app = app_with_panel(CommentEntity::MergeRequest);
-        let other = CommentTarget {
-            entity: CommentEntity::MergeRequest,
-            project: "group/repo".to_string(),
-            iid: 7,
-        };
+        let unrequested = app.next_request_tag();
 
-        apply_fetched(&mut app, &other, Err("boom".to_string()));
+        apply_fetched(&mut app, unrequested, Err("boom".to_string()));
 
         assert_eq!(toast(&app), None);
         assert_eq!(
             app.comments_panel().map(|p| p.load.clone()),
             Some(crate::comments_panel::LoadState::Loaded)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_older_read_finishing_last_keeps_the_newer_notes() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        let older = app.next_request_tag();
+        let latest = app.next_request_tag();
+        if let Some(panel) = app.comments_panel_mut() {
+            panel.request = Some(latest);
+        }
+        let notes: Vec<DiscussionNote> = serde_json::from_str(NOTES).expect("notes parse");
+
+        apply_fetched(&mut app, latest, Ok(Vec::new()));
+        apply_fetched(&mut app, older, Ok(notes));
+
+        assert_eq!(
+            app.comments_panel().map(|p| p.visible_threads().count()),
+            Some(0)
         );
     }
 

@@ -355,7 +355,11 @@ pub fn classification_edit(
             }
             Some(epic.clone())
         };
-        edit.epic = Reassign::between(issue.epic.clone(), to);
+        let keeps_current = to.as_ref().map(crate::domain::issues::EpicRef::key)
+            == issue.epic.as_ref().map(crate::domain::issues::EpicRef::key);
+        if !keeps_current {
+            edit.epic = Reassign::between(issue.epic.clone(), to);
+        }
     }
     Ok(edit)
 }
@@ -2989,6 +2993,33 @@ mod tests {
         .unwrap();
 
         assert_eq!(edit.epic.map(|c| c.to), Some(Some(choices[1].clone())));
+    }
+
+    #[test]
+    fn picking_the_current_epic_under_its_group_qualified_line_changes_nothing() {
+        let in_group = |id, group: &str| crate::domain::issues::EpicRef {
+            url: format!("https://gitlab.com/groups/{group}/-/epics/12"),
+            ..epic(id, 12, "Auth")
+        };
+        let choices = [in_group(33, "acme"), in_group(40, "acme/sub")];
+        let mut issue = mk_issue();
+        issue.epic = Some(crate::domain::issues::EpicRef {
+            url: "/groups/acme/sub/-/epics/12".to_string(),
+            ..epic(40, 12, "Auth")
+        });
+        let opened = [("Epic", "&12 Auth")];
+        let now = [("Epic", "acme/sub&12 Auth")];
+
+        let edit = classification_edit(
+            &issue,
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &choices,
+            BackendKind::GitLab,
+        )
+        .unwrap();
+
+        assert_eq!(edit, ClassificationEdit::default());
     }
 
     #[test]

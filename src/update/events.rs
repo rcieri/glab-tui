@@ -479,20 +479,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }
-        Event::EpicsFetched { request, epics } => {
-            let prefix = app.kind().epic_reference_prefix();
-            let lines = match &epics {
-                Ok(epics) => Ok(std::iter::once(crate::entity_editor::NO_VALUE.to_string())
-                    .chain(crate::domain::issues::epic_choice_labels(epics, prefix))
-                    .collect()),
-                Err(error) => Err(error.clone()),
-            };
-            if app.apply_selector_items(request, lines)
-                && let Ok(epics) = epics
-            {
-                app.epic_choices = epics;
-            }
-        }
+        Event::EpicsFetched { request, epics } => app.apply_epic_choices(request, epics),
         Event::RepoAttributesFetched { labels, members } => {
             if !labels.is_empty() {
                 let names: Vec<String> = labels.iter().map(|l| l.name.clone()).collect();

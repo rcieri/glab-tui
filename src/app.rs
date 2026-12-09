@@ -8153,6 +8153,67 @@ impl App {
         true
     }
 
+    /// Fills the open Epic selector with `epics`, plus the epic of the edited
+    /// issue when the fetch left it out (closed, or past the page fetched),
+    /// and keeps the cursor on that epic, so Enter does not remove it. The
+    /// line is found by the epic's key: a line two groups' epics share is
+    /// qualified with the group path and no longer reads like the issue's row.
+    pub fn apply_epic_choices(
+        &mut self,
+        request: crate::notice::RequestTag,
+        epics: Result<Vec<crate::domain::issues::EpicRef>, String>,
+    ) {
+        let prefix = self.kind().epic_reference_prefix();
+        let current = self.edited_issue_epic();
+        let epics = epics.map(|mut epics| {
+            if let Some(current) = &current
+                && !epics.iter().any(|epic| epic.key() == current.key())
+            {
+                epics.insert(0, current.clone());
+            }
+            epics
+        });
+        let labels = epics
+            .as_ref()
+            .map(|epics| crate::domain::issues::epic_choice_labels(epics, prefix))
+            .map_err(Clone::clone);
+        if let (Some(current), Ok(epics), Ok(labels)) = (&current, &epics, &labels)
+            && self.selector().and_then(|s| s.request) == Some(request)
+            && let Some(selector) = self.selector_mut()
+            && selector.selected_items.remove(&current.label(prefix))
+            && let Some(line) = epics
+                .iter()
+                .zip(labels)
+                .find_map(|(epic, label)| (epic.key() == current.key()).then_some(label))
+        {
+            selector.selected_items.insert(line.clone());
+        }
+        let lines = labels.map(|labels| {
+            std::iter::once(crate::entity_editor::NO_VALUE.to_string())
+                .chain(labels)
+                .collect()
+        });
+        if self.apply_selector_items(request, lines)
+            && let Ok(epics) = epics
+        {
+            self.epic_choices = epics;
+        }
+    }
+
+    /// The epic of the listed issue the open edit menu edits.
+    fn edited_issue_epic(&self) -> Option<crate::domain::issues::EpicRef> {
+        let menu = self
+            .edit_menu()
+            .filter(|menu| menu.entity_kind == EditEntityKind::EditIssue)?;
+        let project = if menu.entity_project.is_empty() {
+            self.scope.as_str()
+        } else {
+            menu.entity_project.as_str()
+        };
+        let key = self.issue_key(project, menu.entity_iid)?;
+        self.issues.get(&key)?.epic.clone()
+    }
+
     /// The open selector's options known without a fetch, if any.
     fn cached_selector_items(&self) -> Option<Vec<String>> {
         let cached: Vec<String> = match self.selector()?.purpose {

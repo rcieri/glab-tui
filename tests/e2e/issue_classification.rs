@@ -607,10 +607,10 @@ fn github_edit_menu_clears_the_severity_label_and_the_parent() {
     session
         .wait_for_screen_contains("#7 Login loop", 5000)
         .expect("the selector lists the open issues");
-    session.press_keys(b"\r");
+    session.press_keys(b"k\r");
     session
         .wait_for_screen_without("Select Epic", 5000)
-        .expect("Enter picks no epic");
+        .expect("k moves from the current parent to no epic");
     session.press_keys(b"\x18");
     session
         .wait_for_cli_call("gh issue edit", 5000)

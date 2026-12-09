@@ -190,6 +190,10 @@ pub(crate) fn render_tab_issues(
             epic_sections(&listed, ctx)
         });
         let search_text = crate::domain::issue_query::IssueQuery::parse(&app.search_query).text;
+        let is_checked = |issue: &crate::domain::issues::Issue| {
+            app.selected_issues
+                .contains(&(issue.project_path.clone(), issue.iid))
+        };
         let table = TableContext {
             kind: ctx.kind,
             block: main_block,
@@ -198,10 +202,7 @@ pub(crate) fn render_tab_issues(
             theme,
             icons,
             query: &search_text,
-            is_checked: Some(&|issue: &crate::domain::issues::Issue| {
-                app.selected_issues
-                    .contains(&(issue.project_path.clone(), issue.iid))
-            }),
+            is_checked: Some(&is_checked),
             show_cursor,
             extra: IssueCells {
                 label_colors: &app.label_colors,

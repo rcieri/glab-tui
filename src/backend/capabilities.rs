@@ -15,7 +15,8 @@
 //!   flagged tabs: Pipelines, Runners, Releases, Branches and Environments are
 //!   not fetched.
 //! * In a GitHub org only Pipelines (`LIST_PIPELINES`, enumerating
-//!   `orgs/{org}/repos` then `repos/{repo}/actions/runs` per repo) is listed.
+//!   `orgs/{org}/repos` then `repos/{repo}/actions/runs` per repo) and
+//!   Projects (`LIST_PROJECTS`) are listed.
 //! * Issues, MRs, Jobs, Todos and Terminal take no flag: issues and MRs
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.

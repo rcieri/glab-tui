@@ -259,7 +259,9 @@ pub fn count_wrapped_lines(text: &str, width: usize) -> usize {
         for word in line.split(' ') {
             let word_len = Span::raw(word).width();
             if word.is_empty() {
-                if current_line_len + 1 > width {
+                if first {
+                    first = false;
+                } else if current_line_len + 1 > width {
                     total_lines += 1;
                     current_line_len = 1;
                 } else {
@@ -274,24 +276,15 @@ pub fn count_wrapped_lines(text: &str, width: usize) -> usize {
                 first = false;
             } else {
                 if word_len > width {
-                    if current_line_len + space_needed < width {
-                        let remaining_on_current = width - (current_line_len + space_needed);
-                        let mut remaining_word_len = word_len - remaining_on_current;
+                    if current_line_len > 0 {
                         total_lines += 1;
-                        while remaining_word_len > width {
-                            total_lines += 1;
-                            remaining_word_len -= width;
-                        }
-                        current_line_len = remaining_word_len;
-                    } else {
-                        total_lines += 1;
-                        let mut remaining_word_len = word_len;
-                        while remaining_word_len > width {
-                            total_lines += 1;
-                            remaining_word_len -= width;
-                        }
-                        current_line_len = remaining_word_len;
                     }
+                    let mut remaining_word_len = word_len;
+                    while remaining_word_len > width {
+                        total_lines += 1;
+                        remaining_word_len -= width;
+                    }
+                    current_line_len = remaining_word_len;
                 } else {
                     total_lines += 1;
                     current_line_len = word_len;
@@ -356,6 +349,12 @@ mod tests {
         assert_eq!(test.success, 1);
         assert_eq!(test.total, 2);
         assert_eq!(test.percent, 50);
+    }
+
+    #[test]
+    fn count_wrapped_lines_starts_a_word_longer_than_the_width_on_a_new_row() {
+        let text = format!("{} {}", "a".repeat(42), "b".repeat(47));
+        assert_eq!(count_wrapped_lines(&text, 46), 3);
     }
 
     #[test]

@@ -269,9 +269,8 @@ pub fn handle_mouse_event(
                 return;
             }
 
-            if app.active_tab == crate::tab::Tab::Files
-                && crate::handlers::files::handle_click(app, col, row)
-            {
+            if app.active_tab == crate::tab::Tab::Files {
+                crate::handlers::files::handle_click(app, col, row);
                 return;
             }
 

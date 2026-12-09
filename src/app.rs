@@ -15756,7 +15756,7 @@ index 123456..789012 100644
         use crate::ui::list_tab::ColumnDef;
         let values_with_pr = IssueColumn::Prs.filter_values(&issue_with_pr, BackendKind::GitHub);
         assert!(values_with_pr.contains(&"Has PR".to_string()));
-        assert!(values_with_pr.contains(&"!101".to_string()));
+        assert!(values_with_pr.contains(&"#101".to_string()));
 
         let values_without_pr =
             IssueColumn::Prs.filter_values(&issue_without_pr, BackendKind::GitHub);

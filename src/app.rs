@@ -2383,9 +2383,34 @@ impl DiffView {
             self.file_tree_scroll_offset = previous.file_tree_scroll_offset;
             self.update_active_lines();
         }
-        self.cursor_idx = previous.cursor_idx;
-        self.scroll_offset = previous.scroll_offset;
+        // The previous pane may have shown a whole directory while its
+        // selection already named one file of it, so its cursor index counts
+        // rows this view does not have: the line is found instead.
+        self.cursor_idx = previous
+            .layout_line(previous.cursor_idx)
+            .and_then(|line| self.active_row_of(line))
+            .unwrap_or(0);
+        self.scroll_offset =
+            (previous.scroll_offset + self.cursor_idx).saturating_sub(previous.cursor_idx);
         self.index_active_rows();
+    }
+
+    /// The row of the active layout showing `line`, a line of another view
+    /// of the same diff.
+    fn active_row_of(&self, line: &DiffLine) -> Option<usize> {
+        if self.side_by_side {
+            let shows = |side: &Option<DiffLine>| {
+                side.as_ref()
+                    .is_some_and(|candidate| is_same_diff_line(candidate, line))
+            };
+            self.side_by_side_lines
+                .iter()
+                .position(|row| shows(&row.left) || shows(&row.right))
+        } else {
+            self.lines
+                .iter()
+                .position(|candidate| is_same_diff_line(candidate, line))
+        }
     }
 
     /// Whether every line the draft is anchored to is still in the diff.
@@ -3167,6 +3192,15 @@ fn nth_marker(types: impl Iterator<Item = DiffLineType>, nth: usize) -> Option<u
         .filter(|&(_, line_type)| is_marker(line_type))
         .nth(nth)
         .map(|(i, _)| i)
+}
+
+/// Whether `a` and `b` are the same line of one diff. Hunk headers and meta
+/// lines carry no line numbers, so their text tells them apart.
+fn is_same_diff_line(a: &DiffLine, b: &DiffLine) -> bool {
+    a.file_path == b.file_path
+        && a.old_line_num == b.old_line_num
+        && a.new_line_num == b.new_line_num
+        && a.content == b.content
 }
 
 /// Whether the side-by-side `row` shows the unified content line `unified`.
@@ -12956,6 +12990,40 @@ diff --git a/src/main.rs b/src/main.rs
             (line.file_path.as_str(), line.new_line_num),
             ("src/main.rs", Some(2))
         );
+    }
+
+    #[test]
+    fn a_refetch_keeps_the_cursor_on_its_line_after_it_moved_into_another_file_of_the_selected_directory()
+     {
+        for side_by_side in [false, true] {
+            let mut before = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+            before.selected_visible_idx = before
+                .visible_nodes
+                .iter()
+                .position(|node| node.is_dir)
+                .expect("src/ in tree");
+            before.update_active_lines();
+            before.focus_on_files = false;
+            let main_content = before
+                .lines
+                .iter()
+                .position(|line| line.new_line_num == Some(20))
+                .expect("src/main.rs:20 among the directory's lines");
+            before.move_by(true, main_content, false);
+            before.set_side_by_side(side_by_side);
+            assert_eq!(selected_tree_file(&before), Some("src/main.rs"));
+
+            let mut refetched =
+                DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+            refetched.resume_from(&before);
+
+            let line = refetched.layout_line(refetched.cursor_idx).unwrap();
+            assert_eq!(
+                (line.file_path.as_str(), line.new_line_num),
+                ("src/main.rs", Some(20)),
+                "side by side: {side_by_side}"
+            );
+        }
     }
 
     #[test]

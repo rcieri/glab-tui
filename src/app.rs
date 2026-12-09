@@ -6655,8 +6655,14 @@ impl App {
             return;
         }
         let kind = self.kind();
-        let issue_queue = self.shown_issue_queue();
-        let mr_queue = self.shown_mr_queue();
+        // Resolving a queue reads the Dashboard rows, so only the tab whose
+        // table can show it does.
+        let issue_queue = (tab == Tab::Issues)
+            .then(|| self.shown_issue_queue())
+            .flatten();
+        let mr_queue = (tab == Tab::MergeRequests)
+            .then(|| self.shown_mr_queue())
+            .flatten();
         // The Dashboard previews a queue without the cursor until `Enter`
         // opens its table.
         let previews_queue = self.dashboard.queue_table.is_none();

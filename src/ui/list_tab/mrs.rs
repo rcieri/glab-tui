@@ -416,7 +416,6 @@ impl ColumnDef for MrColumn {
     /// Labels by each label.
     fn search_text(self, row: &MergeRequest, kind: BackendKind) -> Cow<'_, str> {
         match self {
-            Self::Id => Cow::Owned(format!("!{} {}", row.iid, row.iid)),
             Self::State => Cow::Borrowed(match row.state.as_str() {
                 "opened" => "OPEN",
                 "merged" => "MERGED",
@@ -659,4 +658,30 @@ fn muted(text: &str, ctx: &CellContext<'_, MrCells<'_>>) -> Cell<'static> {
         Alignment::Center,
         ctx.theme,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mr(iid: u64) -> MergeRequest {
+        serde_json::from_value(serde_json::json!({
+            "iid": iid, "title": "t", "state": "opened", "updated_at": "",
+            "author": { "username": "u" }, "target_branch": "main", "draft": false
+        }))
+        .expect("merge request fixture")
+    }
+
+    #[test]
+    fn the_id_matches_with_and_without_its_prefix_but_not_doubled_digits() {
+        let row = mr(12);
+        let text = MrColumn::Id.search_text(&row, BackendKind::GitLab);
+        let matches = |query: &str| {
+            fuzzy_matcher::FuzzyMatcher::fuzzy_match(&*crate::app::FUZZY_MATCHER, &text, query)
+                .is_some()
+        };
+        assert!(matches("12"));
+        assert!(matches("!12"));
+        assert!(!matches("1212"));
+    }
 }

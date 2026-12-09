@@ -2596,7 +2596,7 @@ pub(crate) fn focus_or_fetch_issue(
     if app.focus_issue(Some(project), iid) {
         return true;
     }
-    app.issues.reset_cursor();
+    app.issues.clear_cursor();
     crate::fetch::spawn_fetch_issue(fx, client, project, iid, app.scoped_sender(tx.clone()));
     false
 }
@@ -2613,7 +2613,7 @@ pub(crate) fn focus_or_fetch_mr(
     if app.focus_mr(Some(project), iid) {
         return true;
     }
-    app.mrs.reset_cursor();
+    app.mrs.clear_cursor();
     crate::fetch::spawn_fetch_mr(
         fx,
         client,
@@ -4037,9 +4037,43 @@ pub(crate) mod tests {
         let mut fx = Effects::default();
 
         let is_listed = focus_or_fetch_mr(&mut app, &client, "acme/alpha", 9, &tx, &mut fx);
+        app.refresh_list_view(crate::tab::Tab::MergeRequests);
 
         assert!(!is_listed);
         assert_eq!(app.mrs.cursor_pos(), None);
+        assert!(app.mrs.cursor_row().is_none());
+        assert_eq!(fx.into_vec().len(), 1);
+    }
+
+    #[test]
+    fn opening_an_unlisted_issue_clears_the_selection_until_it_is_fetched() {
+        let mut app = App::default();
+        app.scope = crate::scope::Scope::Repository("acme/alpha".to_string());
+        app.issues.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "iid": 1, "title": "t", "state": "opened", "labels": [], "updated_at": "",
+                "author": { "username": "bob" }, "project_path": "acme/alpha"
+            }))
+            .expect("issue fixture"),
+        ]);
+        app.refresh_list_view(crate::tab::Tab::Issues);
+        let client = crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        };
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+
+        let is_listed = focus_or_fetch_issue(&mut app, &client, "acme/alpha", 9, &tx, &mut fx);
+        app.refresh_list_view(crate::tab::Tab::Issues);
+
+        assert!(!is_listed);
+        assert!(app.issues.cursor_row().is_none());
         assert_eq!(fx.into_vec().len(), 1);
     }
 

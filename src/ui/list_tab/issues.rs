@@ -247,7 +247,6 @@ impl ColumnDef for IssueColumn {
     /// with and without `#`, Labels by each label.
     fn search_text(self, row: &Issue, kind: BackendKind) -> Cow<'_, str> {
         match self {
-            Self::Id => Cow::Owned(format!("#{} {}", row.iid, row.iid)),
             Self::State if is_open(row) => Cow::Borrowed("OPEN opened open"),
             Self::State if row.state.eq_ignore_ascii_case("closed") => {
                 Cow::Borrowed("CLOSED closed")
@@ -407,6 +406,20 @@ mod tests {
                 .collect(),
         ));
         issue
+    }
+
+    #[test]
+    fn the_id_matches_with_and_without_its_prefix_but_not_doubled_digits() {
+        let mut row = issue("opened", &[]);
+        row.iid = 12;
+        let text = IssueColumn::Id.search_text(&row, BackendKind::GitLab);
+        let matches = |query: &str| {
+            fuzzy_matcher::FuzzyMatcher::fuzzy_match(&*crate::app::FUZZY_MATCHER, &text, query)
+                .is_some()
+        };
+        assert!(matches("12"));
+        assert!(matches("#12"));
+        assert!(!matches("1212"));
     }
 
     #[test]

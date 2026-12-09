@@ -124,9 +124,44 @@ impl ColumnDef for ProjectItemColumn {
                     .as_deref()
                     .and_then(|estimate| estimate.split_whitespace().next())
                     .and_then(|number| number.parse::<f64>().ok())
-                    .map_or(u64::MAX, |number| (number * ESTIMATE_SORT_SCALE) as u64),
+                    .map_or(u64::MAX, |number| {
+                        (number * ESTIMATE_SORT_SCALE).round() as u64
+                    }),
             ),
             _ => SortKey::Text(self.text(row, kind).into_owned()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::projects::ProjectBoard;
+
+    fn estimate_item(estimate: &str) -> ProjectItem {
+        let fields = r#"{"fields":[{"id":"F_e","name":"Estimate","type":"ProjectV2Field"}]}"#;
+        let items = format!(
+            r#"{{"items":[{{"id":"PVTI_1","content":null,"title":"x","estimate":{estimate}}}]}}"#
+        );
+        ProjectBoard::parse(
+            r#"{"id":"PVT_1","number":1,"title":"p","shortDescription":"","url":"","items":{"totalCount":0}}"#,
+            fields,
+            &items,
+        )
+        .unwrap()
+        .items
+        .remove(0)
+    }
+
+    #[test]
+    fn close_estimates_do_not_collide_on_the_sort_key() {
+        let low = estimate_item("0.28");
+        let high = estimate_item("0.29");
+        let low_key = ProjectItemColumn::Estimate.sort_key(&low, BackendKind::GitHub);
+        let high_key = ProjectItemColumn::Estimate.sort_key(&high, BackendKind::GitHub);
+        assert!(
+            low_key < high_key,
+            "{low_key:?} should sort before {high_key:?}"
+        );
     }
 }

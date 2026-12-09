@@ -670,6 +670,44 @@ fn github_edit_menu_clears_the_issue_type() {
 }
 
 #[test]
+fn github_edit_menu_clearing_a_native_type_takes_off_the_type_label_too() {
+    let mut session = github_issues(&[]);
+    session.press_keys(b"jjj");
+
+    session.press_keys(b"T");
+    session
+        .wait_for_screen_contains("Edit Issue #10", 5000)
+        .expect("T opens the edit menu");
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("Feature", 5000)
+        .expect("the selector lists the repository's Issue Types");
+    session.press_keys(b"jjj\r");
+    session
+        .wait_for_screen_without("Select Type", 5000)
+        .expect("Enter picks no type");
+    session.press_keys(b"\x18");
+    session
+        .wait_for_cli_call("gh issue edit", 5000)
+        .expect("the edit menu submits");
+
+    assert_eq!(
+        calls_starting_with(&session, "gh", &["issue", "edit"]),
+        [args(&[
+            "gh",
+            "issue",
+            "edit",
+            "10",
+            "-R",
+            "test-owner/test-repo",
+            "--remove-type",
+            "--remove-label",
+            "type::task"
+        ])]
+    );
+}
+
+#[test]
 fn github_repository_without_issue_types_keeps_the_type_in_a_label() {
     let mut session = github_issues(&[("TEST_GH_NO_ISSUE_TYPES", "1")]);
     session.press_keys(b"jj");

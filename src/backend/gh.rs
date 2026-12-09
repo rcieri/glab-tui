@@ -2544,19 +2544,20 @@ impl IssueOps for GhBackend {
         }
         let mut scoped_labels = Vec::new();
         if let Some(change) = &update.issue_type {
+            let on_issue = update
+                .current_labels
+                .iter()
+                .map(String::as_str)
+                .filter(|label| is_type_label(label));
             if self.repository_has_issue_types(project).await? {
                 match &change.to {
                     Some(issue_type) => args.extend(["--type".into(), issue_type.name().into()]),
                     None => args.push("--remove-type".into()),
                 }
+                args.extend(label_swap_args(on_issue, None));
             } else {
                 scoped_labels.extend(change.to.iter().map(IssueType::label_name));
                 let from = change.from.as_ref().map(IssueType::label_name);
-                let on_issue = update
-                    .current_labels
-                    .iter()
-                    .map(String::as_str)
-                    .filter(|label| is_type_label(label));
                 args.extend(label_swap_args(
                     from.as_deref().into_iter().chain(on_issue),
                     change.to.as_ref().map(IssueType::label_name),

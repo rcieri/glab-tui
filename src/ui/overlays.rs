@@ -1074,6 +1074,8 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
 
     let active_categories: &[&str] = if app.submit_dialog().is_some() {
         &["Confirm Dialog"]
+    } else if app.comments_panel().is_some() {
+        &["Global & Nav", "Comments Panel"]
     } else if app.diff_view().is_some() {
         &["Diff View", CUSTOM_COMMANDS_CATEGORY]
     } else if app.edit_menu().is_some() {
@@ -1645,6 +1647,34 @@ command = "true"
         assert!(text.contains(Action::GlobalSearch.spec().label), "{text:?}");
         assert!(
             text.contains(Action::JobsTraceSearch.spec().label),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn render_help_over_the_comments_panel_lists_its_actions() {
+        let backend = TestBackend::new(160, 80);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.open_comments_panel(crate::comments_panel::CommentsPanel::new(
+            crate::domain::comments::CommentTarget {
+                entity: crate::domain::comments::CommentEntity::Issue,
+                project: "group/repo".to_string(),
+                iid: 7,
+            },
+        ));
+        app.open_help();
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| render_help(f, ctx, &mut app, f.area()))
+            .unwrap();
+
+        let text = buffer_text(&terminal);
+        assert!(
+            text.contains(Action::CommentsClose.spec().label),
             "{text:?}"
         );
     }

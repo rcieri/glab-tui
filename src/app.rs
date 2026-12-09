@@ -6901,7 +6901,7 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
-            Tab::Packages => packages.rows.refresh(inputs),
+            Tab::Packages => packages.refresh(inputs),
             _ => {}
         }
     }

@@ -21,6 +21,7 @@ use ratatui::widgets::Cell;
 
 use super::{
     CellContext, ColumnDef, Expansion, ListNavigation, ListTab, Row, SortKey, TableContext,
+    ViewInputs,
 };
 use crate::backend::BackendKind;
 use crate::domain::packages::{FilesStatus, Package, PackageFile, PackageKey, PackageVersion};
@@ -402,6 +403,22 @@ impl PackageList {
         });
     }
 
+    /// Rebuilds the view. A rebuild that moves the cursor off its package
+    /// (a search or filter hiding it) lands on the new package's own row, so
+    /// coming back to the first package does not pick up its old line.
+    pub fn refresh(&mut self, inputs: ViewInputs) {
+        self.rows.refresh(inputs);
+        let left_its_package = self.cursor.as_ref().is_some_and(|cursor| {
+            !self
+                .rows
+                .cursor_row()
+                .is_some_and(|package| package.has_key(&cursor.package))
+        });
+        if left_its_package {
+            self.place_cursor(0);
+        }
+    }
+
     pub fn selected_line(&self) -> Option<SelectedLine<'_>> {
         let package = self.rows.cursor_row()?;
         let line = self.cursor_line();
@@ -727,7 +744,6 @@ impl ListNavigation for PackageList {
 mod tests {
     use super::*;
     use crate::domain::packages::{PackageKind, PackageSource};
-    use crate::ui::list_tab::ViewInputs;
 
     fn version(name: &str, files: &[(&str, u64)]) -> PackageVersion {
         PackageVersion {
@@ -779,7 +795,7 @@ mod tests {
     fn list(packages: Vec<Package>) -> PackageList {
         let mut list = PackageList::default();
         list.set_items(packages);
-        list.rows.refresh(sorted_by_name(""));
+        list.refresh(sorted_by_name(""));
         list
     }
 
@@ -1002,10 +1018,35 @@ mod tests {
 
         list.reset_for_scope();
         list.set_items(vec![package("tool", versions(17, 16, "2"))]);
-        list.rows.refresh(sorted_by_name(""));
+        list.refresh(sorted_by_name(""));
 
         assert_eq!(describe(&list), "package tool");
         assert!(!list.is_open(&(PackageKind::Generic, "tool".to_string())));
+    }
+
+    #[test]
+    fn a_search_that_moves_the_cursor_away_and_back_lands_on_the_package_row() {
+        let mut list = two_packages();
+        list.toggle_expanded();
+        list.next();
+        assert_eq!(describe(&list), "version 1.3 a.tgz");
+
+        list.refresh(sorted_by_name("beta"));
+        assert_eq!(describe(&list), "package beta");
+        list.refresh(sorted_by_name("alpha"));
+
+        assert_eq!(describe(&list), "package alpha");
+    }
+
+    #[test]
+    fn a_refresh_that_keeps_the_package_keeps_the_cursor_on_its_version() {
+        let mut list = two_packages();
+        list.toggle_expanded();
+        list.next();
+
+        list.refresh(sorted_by_name("a"));
+
+        assert_eq!(describe(&list), "version 1.3 a.tgz");
     }
 
     #[test]

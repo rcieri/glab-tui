@@ -580,12 +580,13 @@ impl<C: ColumnDef> ListTab<C> {
             .collect()
     }
 
-    fn move_cursor_to(&mut self, pos: usize) {
+    fn move_cursor_to(&mut self, pos: usize) -> bool {
         let Some(&idx) = self.view.get(pos) else {
-            return;
+            return false;
         };
         self.cursor = Some(self.items[idx].key());
         self.cursor_pos = Some(pos);
+        true
     }
 
     /// Distinct column-filter values over every row, not just the view, so
@@ -847,8 +848,9 @@ pub trait ListNavigation {
     fn previous(&mut self);
     fn first(&mut self);
     fn last(&mut self);
-    /// Select the row drawn `row` lines below the first visible one.
-    fn select_visible_row(&mut self, row: usize);
+    /// Select the row drawn `row` lines below the first visible one. False
+    /// when no row is drawn there, leaving the cursor where it was.
+    fn select_visible_row(&mut self, row: usize) -> bool;
     /// Move one row without wrapping.
     fn step(&mut self, down: bool);
     /// Move `rows` rows without wrapping.
@@ -893,8 +895,8 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
         }
     }
 
-    fn select_visible_row(&mut self, row: usize) {
-        self.move_cursor_to(self.table_state.offset() + row);
+    fn select_visible_row(&mut self, row: usize) -> bool {
+        self.move_cursor_to(self.table_state.offset() + row)
     }
 
     fn step(&mut self, down: bool) {

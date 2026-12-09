@@ -216,7 +216,11 @@ impl FilesTab {
     }
 
     pub fn focused_list_mut(&mut self) -> &mut dyn ListNavigation {
-        match self.focus {
+        self.list_mut(self.focus)
+    }
+
+    pub fn list_mut(&mut self, section: FilesSection) -> &mut dyn ListNavigation {
+        match section {
             FilesSection::SecureFiles => &mut self.secure_files,
             FilesSection::Artifacts => &mut self.artifacts,
         }

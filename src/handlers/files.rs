@@ -67,15 +67,17 @@ pub fn handle_key(
 }
 
 /// A click on a table row of the Files tab focuses that table and moves its
-/// cursor there. False when the click hit no row.
+/// cursor there. False when the click hit no drawn row, which leaves the
+/// focus alone so the keys keep acting on the row the user sees highlighted.
 pub fn handle_click(app: &mut App, column: u16, row: u16) -> bool {
     let Some((section, row_index)) = app.files.layout.row_at(column, row) else {
         return false;
     };
-    app.files.focus = section;
-    if let Some(list) = app.list_navigation_mut(Tab::Files) {
-        list.select_visible_row(row_index);
+    app.sync_list_views();
+    if !app.files.list_mut(section).select_visible_row(row_index) {
+        return false;
     }
+    app.files.focus = section;
     true
 }
 
@@ -325,7 +327,7 @@ pub fn apply_fetched(
 mod tests {
     use super::*;
     use crate::domain::files::{Artifact, ArtifactPipeline, DownloadState};
-    use crate::files_tab::FilesSection;
+    use crate::files_tab::{FilesLayout, FilesSection};
     use crate::keybinding::binding_key_event;
 
     fn press(binding: &str) -> KeyPress {
@@ -482,6 +484,35 @@ mod tests {
 
         assert!(fx.into_vec().is_empty());
         assert_eq!(app.files.artifacts.items()[0].download, None);
+    }
+
+    #[test]
+    fn a_click_moves_the_focus_only_onto_a_drawn_row() {
+        let mut app = app_with_two_secure_files();
+        app.files.set_artifacts(PipelineArtifacts {
+            pipeline: Some(pipeline()),
+            artifacts: vec![artifact(1, None)],
+        });
+        app.sync_list_views();
+        app.files.layout = FilesLayout {
+            secure_files: ratatui::layout::Rect::new(0, 2, 40, 4),
+            artifacts: ratatui::layout::Rect::new(0, 8, 40, 10),
+        };
+
+        assert!(
+            !handle_click(&mut app, 5, 14),
+            "blank space below the artifact"
+        );
+        assert_eq!(app.files.focus, FilesSection::SecureFiles);
+        assert_eq!(
+            app.files
+                .highlighted_request()
+                .map(|request| request.name().to_string()),
+            Some("a.pem".to_string())
+        );
+
+        assert!(handle_click(&mut app, 5, 9), "the artifact's row");
+        assert_eq!(app.files.focus, FilesSection::Artifacts);
     }
 
     #[test]

@@ -156,8 +156,9 @@ impl CliRunner {
         target: &Path,
         max_stdout_bytes: u64,
     ) -> Result<SavedOutput> {
+        let target = std::env::current_dir()?.join(target);
         super::rate_limit::execute_with_retry(|| {
-            self.run_to_file_once(args, desc, target, max_stdout_bytes)
+            self.run_to_file_once(args, desc, &target, max_stdout_bytes)
         })
         .await
     }

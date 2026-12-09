@@ -10,7 +10,9 @@ use crate::domain::review_threads::{ReviewThread, ThreadAnchor};
 use crate::keymap::Action;
 use crate::ui::compaction::{self, MIN_PREVIEW_COLUMNS};
 use crate::ui::render_ctx::RenderCtx;
-use crate::utils::format::{displayable, sanitize_untrusted, time_ago};
+use crate::utils::format::{
+    displayable, prefix_within, sanitize_untrusted, suffix_within, time_ago,
+};
 use crate::utils::markdown::render_markdown;
 use ratatui::{
     Frame,
@@ -378,21 +380,15 @@ fn typed_spans(compose: &Compose, ctx: &RenderCtx<'_>, columns: usize) -> Vec<Sp
         .split_at(compose.buffer.cursor_byte_offset());
     let (head, tail) = (displayable(raw_head), displayable(raw_tail));
     let room = columns.saturating_sub(1);
-    let head: String = {
-        let kept: Vec<char> = head.chars().rev().take(room).collect();
-        kept.into_iter().rev().collect()
-    };
-    let tail: String = tail
-        .chars()
-        .take(room.saturating_sub(head.chars().count()))
-        .collect();
+    let head = suffix_within(&head, room);
+    let tail = prefix_within(&tail, room.saturating_sub(Span::raw(head).width()));
     vec![
-        Span::styled(head, text_style),
+        Span::styled(head.to_string(), text_style),
         Span::styled(
             ctx.icons.input_cursor.clone(),
             Style::default().fg(ctx.theme.border_focused),
         ),
-        Span::styled(tail, text_style),
+        Span::styled(tail.to_string(), text_style),
     ]
 }
 
@@ -777,5 +773,37 @@ mod tests {
             .collect();
 
         assert_eq!(text, "› €_€");
+    }
+
+    fn typed(value: &str, lefts: usize, columns: usize) -> (String, String) {
+        let (icons, theme) = ascii_ctx();
+        let ctx = RenderCtx {
+            theme,
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+        let mut panel = panel(NOTES);
+        panel.begin_reply();
+        let compose = panel.compose.as_mut().expect("compose open");
+        compose.buffer.set_value(value.to_string());
+        for _ in 0..lefts {
+            compose.buffer.move_cursor_left();
+        }
+        let spans = typed_spans(compose, &ctx, columns);
+        (spans[0].content.to_string(), spans[2].content.to_string())
+    }
+
+    #[test]
+    fn typing_wide_characters_keeps_the_row_within_its_columns() {
+        let (head, tail) = typed(&"日".repeat(9), 0, 10);
+        assert_eq!(head, "日".repeat(4));
+        assert_eq!(tail, "");
+    }
+
+    #[test]
+    fn a_cursor_inside_wide_text_bounds_the_tail_by_cells() {
+        let (head, tail) = typed(&"日".repeat(9), 4, 13);
+        assert_eq!(head, "日".repeat(5));
+        assert_eq!(tail, "日");
     }
 }

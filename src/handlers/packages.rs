@@ -8,6 +8,8 @@
 //! and only one runs at a time. Delete goes through the confirmation dialog
 //! (`confirm_delete_version`) like every destructive action.
 
+use std::path::Path;
+
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::{App, ConfirmAction, SubmitDialog, Tab};
@@ -168,27 +170,37 @@ fn download(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     let Some(client) = app.gitlab_client.clone() else {
         return;
     };
-    app.package_download = Some(PackageDownloadStatus::new(format!(
-        "{} {}",
-        plan.package.name, plan.version.name
-    )));
+    // Taken now: switching repositories moves the working directory, and
+    // every file of the download belongs where it started.
+    let destination = match std::env::current_dir() {
+        Ok(directory) => directory,
+        Err(error) => {
+            app.show_error(format!("Failed to read the working directory: {error}"));
+            return;
+        }
+    };
+    app.package_download = Some(PackageDownloadStatus::new(
+        format!("{} {}", plan.package.name, plan.version.name),
+        destination.clone(),
+    ));
     let project = app.scope.as_str().to_string();
     let tx = tx.clone();
     fx.spawn(async move {
-        let finished = run_download(&client, &project, plan, &tx).await;
+        let finished = run_download(&client, &project, plan, &destination, &tx).await;
         let _ = tx.send(Event::PackageDownload(PackageDownloadEvent::Finished(
             finished,
         )));
     });
 }
 
-/// Saves the planned files one after the other in the working directory and
-/// names the ones it saved. Files shown but not listed since the last refresh
-/// are listed again first, since a version can have gained files meanwhile.
+/// Saves the planned files one after the other in `destination` and names
+/// the ones it saved. Files shown but not listed since the last refresh are
+/// listed again first, since a version can have gained files meanwhile.
 async fn run_download(
     client: &GitlabClient,
     project: &str,
     plan: DownloadPlan,
+    destination: &Path,
     tx: &UnboundedSender<Event>,
 ) -> Result<Vec<String>, String> {
     let files = match (&plan.only_file, plan.version.files_status) {
@@ -219,16 +231,23 @@ async fn run_download(
             index: position + 1,
             name: file.name.clone(),
         }));
-        packages::download_package_file(client, project, &plan.package, &plan.version, file)
-            .await
-            .map_err(|error| {
-                let failure = format!("Failed to download {}: {error}", file.name);
-                if saved.is_empty() {
-                    failure
-                } else {
-                    format!("{failure} (already saved: {})", saved.join(", "))
-                }
-            })?;
+        packages::download_package_file(
+            client,
+            project,
+            &plan.package,
+            &plan.version,
+            file,
+            destination,
+        )
+        .await
+        .map_err(|error| {
+            let failure = format!("Failed to download {}: {error}", file.name);
+            if saved.is_empty() {
+                failure
+            } else {
+                format!("{failure} (already saved: {})", saved.join(", "))
+            }
+        })?;
         saved.push(file.name.clone());
     }
     Ok(saved)
@@ -294,10 +313,13 @@ pub fn spawn_delete_version(
 pub fn apply_download_event(app: &mut App, event: PackageDownloadEvent) {
     match event {
         PackageDownloadEvent::Finished(Ok(saved)) => {
-            app.package_download = None;
+            let Some(status) = app.package_download.take() else {
+                return;
+            };
             app.show_notice(format!(
-                "Downloaded {} to the working directory",
-                saved.join(", ")
+                "Downloaded {} to {}",
+                saved.join(", "),
+                status.destination().display()
             ));
         }
         PackageDownloadEvent::Finished(Err(error)) => {
@@ -503,9 +525,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn finished_download_reports_what_it_saved_and_clears_the_status() {
+    async fn finished_download_reports_what_it_saved_where_and_clears_the_status() {
         let mut app = App::default();
-        app.package_download = Some(PackageDownloadStatus::new("glab-tui 0.9.3".to_string()));
+        app.package_download = Some(PackageDownloadStatus::new(
+            "glab-tui 0.9.3".to_string(),
+            "/work/acme".into(),
+        ));
 
         apply_download_event(
             &mut app,
@@ -515,14 +540,17 @@ mod tests {
         assert_eq!(app.package_download, None);
         assert_eq!(
             app.header_notice().map(Notice::text),
-            Some("Downloaded a.tgz, b.tgz to the working directory")
+            Some("Downloaded a.tgz, b.tgz to /work/acme")
         );
     }
 
     #[tokio::test]
     async fn failed_download_clears_the_status_and_raises_the_error() {
         let mut app = App::default();
-        app.package_download = Some(PackageDownloadStatus::new("glab-tui 0.9.3".to_string()));
+        app.package_download = Some(PackageDownloadStatus::new(
+            "glab-tui 0.9.3".to_string(),
+            "/work/acme".into(),
+        ));
 
         apply_download_event(
             &mut app,

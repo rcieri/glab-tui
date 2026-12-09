@@ -685,10 +685,11 @@ pub async fn download_package_file(
     package: &Package,
     version: &PackageVersion,
     file: &PackageFile,
+    destination: &std::path::Path,
 ) -> Result<()> {
     client
         .backend
-        .download_package_file(project, package, version, file)
+        .download_package_file(project, package, version, file, destination)
         .await
 }
 

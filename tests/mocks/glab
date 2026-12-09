@@ -299,9 +299,18 @@ EOF
         unhandled "$@"
     fi
 elif [[ "$*" == "packages download "* ]]; then
-    # Saves the file named by --filename in the working directory, as glab does.
-    filename=$(sed -n 's/.* --filename \([^ ]*\).*/\1/p' <<< "$*")
-    echo "mock package file" > "$filename"
+    # Saves the file named by --filename in the --path directory, or in the
+    # working directory without one, as glab does.
+    args=("$@")
+    filename=""
+    directory=""
+    for ((i = 0; i < ${#args[@]}; i++)); do
+        case "${args[i]}" in
+            --filename) filename=${args[i + 1]} ;;
+            --path) directory=${args[i + 1]} ;;
+        esac
+    done
+    echo "mock package file" > "${directory}${filename}"
 elif [[ "$*" == *"ci list"* && "$*" == *"--ref refs/merge-requests/"* ]]; then
     # Newer than every pipelines.json id, so the Jobs tab must pick it.
     echo '[{"id": 99999, "status": "success", "ref": "refs/merge-requests/2/head"}]'

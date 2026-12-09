@@ -303,7 +303,7 @@ fn gitlab_download_saves_every_file_of_the_version_in_the_working_directory() {
     session.press_keys(b"D");
 
     session
-        .wait_for_screen_contains("to the working directory", 15000)
+        .wait_for_screen_contains("Downloaded glab-tui-x86_64-linux.tar.gz", 15000)
         .expect("the header reports the finished download");
     let calls = session.get_cli_calls();
     for file in [
@@ -311,7 +311,7 @@ fn gitlab_download_saves_every_file_of_the_version_in_the_working_directory() {
         "glab-tui-aarch64-darwin.tar.gz",
     ] {
         let call = format!(
-            "glab packages download -R test-owner/test-repo --name glab-tui --version 0.9.3 --filename {file}"
+            "glab packages download -R test-owner/test-repo --name glab-tui --version 0.9.3 --filename {file} --path "
         );
         assert!(calls.contains(&call), "missing {call}:\n{calls}");
         assert!(

@@ -3813,16 +3813,26 @@ impl PackageOps for GlabBackend {
         package: &Package,
         version: &PackageVersion,
         file: &PackageFile,
+        destination: &std::path::Path,
     ) -> Result<()> {
         if !package.is_generic() {
             anyhow::bail!("glab downloads generic packages only");
         }
         if !is_plain_file_name(&file.name) {
             anyhow::bail!(
-                "refusing to save package file {:?}: not a plain file name in the working directory",
+                "refusing to save package file {:?}: not a plain file name in the download directory",
                 file.name
             );
         }
+        let directory = destination.to_str().ok_or_else(|| {
+            anyhow::anyhow!(
+                "the download directory {} is not valid UTF-8",
+                destination.display()
+            )
+        })?;
+        // A trailing separator makes `--path` a directory the file keeps its
+        // name in.
+        let directory = format!("{directory}{}", std::path::MAIN_SEPARATOR);
         // The subcommand streams the file to disk, while `raw_api` collects
         // the reply as text in memory.
         self.cli
@@ -3838,6 +3848,8 @@ impl PackageOps for GlabBackend {
                     &version.name,
                     "--filename",
                     &file.name,
+                    "--path",
+                    &directory,
                 ],
                 "DOWNLOADING PACKAGE FILE",
             )

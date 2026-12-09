@@ -888,14 +888,15 @@ pub trait PackageOps: Send + Sync {
         package: &Package,
         version: &PackageVersion,
     ) -> Result<()>;
-    /// Saves one file of a generic package version in the working directory.
-    /// Needs `Capabilities::DOWNLOAD_PACKAGES`.
+    /// Saves one file of a generic package version in `destination`, a
+    /// directory. Needs `Capabilities::DOWNLOAD_PACKAGES`.
     async fn download_package_file(
         &self,
         project: &str,
         package: &Package,
         version: &PackageVersion,
         file: &PackageFile,
+        destination: &std::path::Path,
     ) -> Result<()>;
 }
 

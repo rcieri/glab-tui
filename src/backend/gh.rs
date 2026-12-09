@@ -4757,6 +4757,7 @@ impl PackageOps for GhBackend {
         _package: &Package,
         _version: &PackageVersion,
         _file: &PackageFile,
+        _destination: &std::path::Path,
     ) -> Result<()> {
         anyhow::bail!("GitHub's package API has no file download")
     }

@@ -6,6 +6,8 @@
 //! steps the status as the task lists the files (`Listed`) and starts each one
 //! (`Saving`), and `Finished` drops it and reports the outcome as a notice.
 
+use std::path::{Path, PathBuf};
+
 use crate::config::Icons;
 use crate::event::PackageDownloadEvent;
 use crate::utils::format::sanitize_untrusted;
@@ -17,17 +19,24 @@ const MAX_BAR_CELLS: usize = 10;
 pub struct PackageDownloadStatus {
     /// What is being downloaded, until a file is named.
     label: String,
+    /// The directory the files are saved in.
+    destination: PathBuf,
     total: Option<usize>,
     saving: Option<(usize, String)>,
 }
 
 impl PackageDownloadStatus {
-    pub fn new(label: String) -> Self {
+    pub fn new(label: String, destination: PathBuf) -> Self {
         Self {
             label,
+            destination,
             total: None,
             saving: None,
         }
+    }
+
+    pub fn destination(&self) -> &Path {
+        &self.destination
     }
 
     /// Steps the status for `event`, which is not `Finished`.
@@ -70,7 +79,7 @@ mod tests {
 
     #[test]
     fn status_names_the_package_until_a_file_is_being_saved() {
-        let status = PackageDownloadStatus::new("glab-tui 0.9.3".to_string());
+        let status = PackageDownloadStatus::new("glab-tui 0.9.3".to_string(), PathBuf::new());
 
         assert_eq!(
             status.status_line(&IconSet::Ascii.icons()),
@@ -80,7 +89,7 @@ mod tests {
 
     #[test]
     fn status_counts_the_files_saved_in_a_bar() {
-        let mut status = PackageDownloadStatus::new("glab-tui 0.9.3".to_string());
+        let mut status = PackageDownloadStatus::new("glab-tui 0.9.3".to_string(), PathBuf::new());
         status.apply(&PackageDownloadEvent::Listed { total: 4 });
         status.apply(&PackageDownloadEvent::Saving {
             index: 3,
@@ -95,7 +104,7 @@ mod tests {
 
     #[test]
     fn status_drops_the_bar_for_a_long_file_list() {
-        let mut status = PackageDownloadStatus::new("x".to_string());
+        let mut status = PackageDownloadStatus::new("x".to_string(), PathBuf::new());
         status.apply(&PackageDownloadEvent::Listed { total: 25 });
         status.apply(&PackageDownloadEvent::Saving {
             index: 7,
@@ -110,7 +119,7 @@ mod tests {
 
     #[test]
     fn status_strips_escape_sequences_from_the_file_name() {
-        let mut status = PackageDownloadStatus::new("x".to_string());
+        let mut status = PackageDownloadStatus::new("x".to_string(), PathBuf::new());
         status.apply(&PackageDownloadEvent::Saving {
             index: 1,
             name: "a\u{1b}[31m.tgz".to_string(),

@@ -48,7 +48,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Review summary note | `glab mr note create <iid> -R <repo> -m <body>` |
 | Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
 | Resolve/reopen review thread | `glab mr note resolve\|reopen <iid> <discussion-id> -R <repo>` |
-| Download a generic package file (`D`) | `glab packages download -R <repo> --name <package> --version <version> --filename <file>`, one file after the other. The subcommand streams the file into the working directory, while `raw_api` collects the reply as text |
+| Download a generic package file (`D`) | `glab packages download -R <repo> --name <package> --version <version> --filename <file> --path <dir>/`, one file after the other. `<dir>` is the working directory when `D` was pressed, so a repository switch during the download does not split its files. The subcommand streams the file to disk, while `raw_api` collects the reply as text |
 
 ### Data Fetching — Raw API
 

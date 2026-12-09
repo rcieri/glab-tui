@@ -747,18 +747,15 @@ fn run_submit_action(
             };
             let tx = app.scoped_sender(tx);
             fx.spawn(async move {
-                let result = crate::domain::projects::edit_item(&client, &edit).await;
-                let _ = tx.send(Event::CommandCompleted(
-                    crate::tab::Tab::Projects,
-                    result
-                        .map_err(|e| {
-                            format!(
-                                "Failed to set {} of {}: {e}",
-                                field_edit.field.name, field_edit.item_label
-                            )
-                        })
-                        .map(|()| CommandOutcome::Mutated),
-                ));
+                let result = crate::domain::projects::edit_item(&client, &edit)
+                    .await
+                    .map_err(|e| {
+                        format!(
+                            "Failed to set {} of {}: {e}",
+                            field_edit.field.name, field_edit.item_label
+                        )
+                    });
+                send_project_edit_outcome(&tx, result);
             });
         }
         crate::app::ConfirmAction::RollbackDeployment {
@@ -811,5 +808,55 @@ fn run_submit_action(
                 }
             });
         }
+    }
+}
+
+/// A failed edit reaches the user whatever scope is open by then. A
+/// successful one refetches the Projects tab, so it only lands in the scope
+/// that made it.
+fn send_project_edit_outcome(tx: &crate::event::ScopedSender, result: Result<(), String>) {
+    let projects = crate::tab::Tab::Projects;
+    let _ = match result {
+        Ok(()) => tx.send(Event::CommandCompleted(
+            projects,
+            Ok(CommandOutcome::Mutated),
+        )),
+        Err(error) => tx.send_unscoped(Event::CommandCompleted(projects, Err(error))),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{ScopeGeneration, ScopedSender};
+    use crate::tab::Tab;
+
+    fn delivered_after_a_scope_switch(result: Result<(), String>) -> Vec<Event> {
+        let (raw_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        send_project_edit_outcome(
+            &ScopedSender::new(raw_tx, ScopeGeneration::default()),
+            result,
+        );
+        let after_switch = ScopeGeneration::default().next();
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| event.for_scope(after_switch))
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_project_edit_still_reports_after_a_scope_switch() {
+        match delivered_after_a_scope_switch(Err("Failed to set Estimate of #1 A: offline".into()))
+            .as_slice()
+        {
+            [Event::CommandCompleted(Tab::Projects, Err(message))] => {
+                assert_eq!(message, "Failed to set Estimate of #1 A: offline");
+            }
+            other => panic!("unexpected events {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_successful_project_edit_does_not_refetch_the_scope_switched_to() {
+        assert!(delivered_after_a_scope_switch(Ok(())).is_empty());
     }
 }

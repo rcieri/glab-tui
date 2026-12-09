@@ -452,8 +452,13 @@ fn gitlab_group_lists_group_variables_and_refuses_to_pick_between_scopes() {
         "a delete was offered for a variable glab cannot pick:\n{}",
         session.emulator.get_text()
     );
+    let read = [
+        "glab",
+        "api",
+        "groups/test-group/variables/GROUP_SIGNING_KEY",
+    ];
     assert!(
-        !session.get_cli_calls().contains("variable get"),
+        !has_call(&session, &read),
         "the value of a refused variable was read:\n{}",
         session.get_cli_calls()
     );

@@ -142,7 +142,13 @@ pub enum Event {
     },
     MilestonesFetched(Vec<crate::domain::milestones::Milestone>),
     MilestoneIssuesFetched(u64, Vec<crate::domain::issues::Issue>),
-    JobTraceFetched(u64, Result<crate::domain::job_trace::JobTrace, String>),
+    /// A job's whole log, read as log fetch `request` (the
+    /// `App::job_trace_request` it started as).
+    JobTraceFetched {
+        job_id: u64,
+        request: u64,
+        result: Result<crate::domain::job_trace::JobTrace, String>,
+    },
     /// What a followed job log gained since it was last read.
     JobTraceFollowed(u64, Result<crate::domain::job_trace::TraceUpdate, String>),
     /// The newest pipeline of the checked-out branch, sent ahead of its jobs

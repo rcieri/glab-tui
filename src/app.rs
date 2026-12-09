@@ -4480,6 +4480,10 @@ pub struct App {
     /// Job whose log fetch is in flight. Its reply opens the log only while
     /// this still names it, so dismissing the log abandons the fetch.
     pub fetching_job_trace: Option<u64>,
+    /// The newest log fetch started. Only its reply may open the log: an
+    /// older fetch of the same job can still be in flight after `Esc`
+    /// dismissed it and the log was asked for again.
+    pub job_trace_request: u64,
     /// The pipeline opening in flight on the Jobs tab, until its reply is
     /// applied. See `waits_for_pipeline_opening`.
     pub opening_pipeline: Option<OpeningPipeline>,
@@ -4687,6 +4691,7 @@ impl App {
             column_order: std::collections::HashMap::new(),
             detail_scroll_to_bottom: false,
             fetching_job_trace: None,
+            job_trace_request: 0,
             opening_pipeline: None,
             pending_job_trace_editor: None,
             pending_deployment_log: None,

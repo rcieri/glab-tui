@@ -1700,21 +1700,22 @@ mod tests {
         app.fetching_job_trace = Some(71);
         app.active_tab = Tab::Pipelines;
 
-        update(&mut app, fetched_log(71));
+        update(&mut app, fetched_log(71, 0));
 
         assert!(app.job_trace.is_none());
         assert!(!app.details_zoomed);
         assert_eq!(app.fetching_job_trace, None);
     }
 
-    fn fetched_log(job_id: u64) -> Event {
-        Event::JobTraceFetched(
+    fn fetched_log(job_id: u64, request: u64) -> Event {
+        Event::JobTraceFetched {
             job_id,
-            Ok(crate::domain::job_trace::JobTrace::from_read(
+            request,
+            result: Ok(crate::domain::job_trace::JobTrace::from_read(
                 b"line 1\n",
                 false,
             )),
-        )
+        }
     }
 
     #[test]
@@ -1726,7 +1727,7 @@ mod tests {
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(app.fetching_job_trace, Some(71));
         update(&mut app, press(KeyCode::Char('i'), KeyModifiers::NONE));
-        update(&mut app, fetched_log(71));
+        update(&mut app, fetched_log(71, 1));
 
         assert!(!app.detail_visible);
         assert!(!app.details_zoomed);
@@ -1734,7 +1735,7 @@ mod tests {
 
         update(&mut app, press(KeyCode::Char('i'), KeyModifiers::NONE));
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
-        update(&mut app, fetched_log(71));
+        update(&mut app, fetched_log(71, 2));
 
         assert!(app.job_trace.is_some(), "a later open still shows the log");
     }
@@ -1747,7 +1748,7 @@ mod tests {
 
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
-        update(&mut app, fetched_log(71));
+        update(&mut app, fetched_log(71, 1));
 
         assert_eq!(app.active_tab, Tab::Jobs);
         assert!(app.job_trace.is_none());
@@ -1765,7 +1766,7 @@ mod tests {
         update(&mut app, press(KeyCode::Char('k'), KeyModifiers::NONE));
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
-        update(&mut app, fetched_log(71));
+        update(&mut app, fetched_log(71, 1));
 
         assert!(
             app.job_trace.is_none(),
@@ -1773,7 +1774,29 @@ mod tests {
         );
         assert_eq!(app.fetching_job_trace, Some(70));
 
-        update(&mut app, fetched_log(70));
+        update(&mut app, fetched_log(70, 2));
+
+        assert!(app.job_trace.is_some());
+    }
+
+    #[test]
+    fn a_log_reply_from_before_esc_does_not_replace_the_log_asked_again() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.detail_visible = true;
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(
+            &mut app,
+            Event::JobTraceFetched {
+                job_id: 71,
+                request: 1,
+                result: Err("first request failed".to_string()),
+            },
+        );
+        update(&mut app, fetched_log(71, 2));
 
         assert!(app.job_trace.is_some());
     }

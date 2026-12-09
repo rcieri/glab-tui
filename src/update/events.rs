@@ -112,8 +112,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 app.close_job_trace();
             }
         }
-        Event::JobTraceFetched(job_id, _) if app.fetching_job_trace != Some(job_id) => {}
-        Event::JobTraceFetched(job_id, result) => {
+        Event::JobTraceFetched {
+            job_id, request, ..
+        } if app.fetching_job_trace != Some(job_id) || request != app.job_trace_request => {}
+        Event::JobTraceFetched { job_id, result, .. } => {
             app.fetching_job_trace = None;
             let opens_editor = app.pending_job_trace_editor == Some(job_id);
             if opens_editor {

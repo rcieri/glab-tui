@@ -314,12 +314,15 @@ pub(crate) fn spawn_job_trace_fetch(
     let project_context = app.project_path_for_jobs();
     let tx = app.scoped_sender(tx.clone());
     app.fetching_job_trace = Some(job_id);
+    app.job_trace_request += 1;
+    let request = app.job_trace_request;
     fx.spawn(async move {
         let res = crate::domain::pipelines::get_job_trace(&client, &project_context, job_id).await;
-        let _ = tx.send(Event::JobTraceFetched(
+        let _ = tx.send(Event::JobTraceFetched {
             job_id,
-            res.map_err(|e| e.to_string()),
-        ));
+            request,
+            result: res.map_err(|e| e.to_string()),
+        });
     });
     true
 }

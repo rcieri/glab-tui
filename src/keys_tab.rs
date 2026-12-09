@@ -536,4 +536,21 @@ mod tests {
             crate::app::ConfirmAction::DeleteKey(KeyTarget::Ssh(key)) if key.title == "other"
         ));
     }
+
+    #[tokio::test]
+    async fn copy_refuses_a_key_the_host_lists_without_a_fingerprint() {
+        let mut app = keys_app();
+        let copied = app.record_clipboard();
+
+        press(&mut app, 'J');
+        press(&mut app, 'y');
+
+        assert_eq!(*copied.borrow(), None);
+        assert_eq!(
+            app.toast_notice().map(|notice| notice.text()),
+            Some(
+                "Failed to copy the fingerprint: the host lists none for GPG key 3AA5C34371567BD2"
+            )
+        );
+    }
 }

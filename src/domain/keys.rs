@@ -875,6 +875,14 @@ impl KeyTarget {
             Self::Gpg(key) => key.identity(),
         }
     }
+
+    /// The fingerprint, when the server row has one.
+    pub fn fingerprint(&self) -> Option<&str> {
+        match self {
+            Self::Ssh(key) => Some(key.fingerprint.as_str()).filter(|f| !f.is_empty()),
+            Self::Gpg(key) => key.fingerprint.as_deref(),
+        }
+    }
 }
 
 /// An identifier of a server key and what it is ("Fingerprint", "Key ID"),

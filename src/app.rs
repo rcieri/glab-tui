@@ -5152,11 +5152,17 @@ impl App {
     }
 
     pub fn copy_selected_key_fingerprint(&mut self) -> anyhow::Result<()> {
-        let fingerprint = self
+        let target = self
             .selected_key_target()
-            .map(|target| target.identity().value)
             .ok_or_else(|| anyhow::anyhow!("No key selected"))?;
-        self.clipboard.set_text(fingerprint)?;
+        let fingerprint = target.fingerprint().ok_or_else(|| {
+            anyhow::anyhow!(
+                "the host lists none for {} {}",
+                target.kind_label(),
+                target.name()
+            )
+        })?;
+        self.clipboard.set_text(fingerprint.to_string())?;
         Ok(())
     }
 

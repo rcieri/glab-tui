@@ -5212,6 +5212,9 @@ impl App {
         self.fetching_job_tail = None;
         self.job_tail_candidate = None;
         self.branch_pipeline = None;
+        self.jobs.set_items(Vec::new());
+        self.jobs.reset_cursor();
+        self.selected_jobs.clear();
         self.pending_issue_select = None;
         self.pending_mr_select = None;
         self.pending_pipeline_select = None;
@@ -9578,6 +9581,27 @@ mod tests {
 
         assert!(!app.job_trace_follow);
         assert!(!app.job_trace_poll_in_flight);
+    }
+
+    #[test]
+    fn reset_on_scope_change_drops_the_previous_repositorys_jobs() {
+        let mut app = App::default();
+        app.jobs.set_items(vec![staged_job(1, "test", "running")]);
+        app.jobs.select(&1);
+        app.selected_jobs.insert(1);
+
+        app.reset_on_scope_change();
+
+        assert!(app.jobs.items().is_empty());
+        assert!(app.jobs.cursor_row().is_none());
+        assert!(app.selected_jobs.is_empty());
+    }
+
+    fn staged_job(id: u64, stage: &str, status: &str) -> crate::domain::pipelines::Job {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "status": status, "stage": stage, "name": format!("job-{id}")
+        }))
+        .expect("job fixture")
     }
 
     #[tokio::test]

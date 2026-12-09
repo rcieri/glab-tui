@@ -46,8 +46,9 @@ fn selected_thread(app: &App, kind: ThreadKind) -> Option<(u64, String, Option<b
 }
 
 /// Runs a confirmed dialog against `project`, the project it was opened
-/// for. The tab's list is refetched once the calls succeed, which brings the
-/// new lock state into the row.
+/// for. The tab's list is refetched afterwards, which brings the new lock
+/// state into the row. A failure refetches it too: the lock may have landed
+/// before the closing comment or the close failed.
 pub fn run(
     app: &mut App,
     lock: ThreadLock,
@@ -58,6 +59,7 @@ pub fn run(
     let Some(client) = app.gitlab_client.clone() else {
         return;
     };
+    let tx = app.scoped_sender(tx);
     let tab = match lock.kind {
         ThreadKind::Issue => Tab::Issues,
         ThreadKind::MergeRequest => Tab::MergeRequests,
@@ -78,10 +80,14 @@ pub fn run(
             }
         }
         .await;
-        let _ = tx.send(Event::CommandCompleted(
+        let failed = result.is_err();
+        let _ = tx.send_unscoped(Event::CommandCompleted(
             tab,
             CommandOutcome::mutation(result),
         ));
+        if failed {
+            let _ = tx.send(Event::RefreshAfterMutation(tab));
+        }
     });
 }
 

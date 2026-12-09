@@ -221,6 +221,34 @@ fn gitlab_lock_of_a_merge_request_also_closes_it_when_asked() {
 }
 
 #[test]
+fn gitlab_lock_whose_close_fails_still_refetches_the_locked_merge_request() {
+    let mut session = open_lock_dialog(
+        false,
+        true,
+        &[("TEST_GLAB_FAIL_MATCH", "mr close")],
+        "Feature: Add pagination support",
+        "Lock !2",
+    );
+    session.press_keys(b"\t ");
+    session
+        .wait_for_screen_contains("+ Also close the MR", 5000)
+        .expect("the close option is ticked");
+    session.press_keys(b"\t");
+
+    assert_eq!(
+        confirmed_calls(
+            &mut session,
+            "glab mr close",
+            &["glab mr update", "glab mr close"]
+        ),
+        [
+            format!("glab mr update 2 --lock-discussion -R {REPO}"),
+            format!("glab mr close 2 -R {REPO}"),
+        ]
+    );
+}
+
+#[test]
 fn gitlab_dialog_reads_unlock_for_a_locked_issue_and_unlocks_it() {
     let mut session = open_lock_dialog(
         false,

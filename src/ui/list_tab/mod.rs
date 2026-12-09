@@ -792,7 +792,7 @@ fn build_view<C: ColumnDef>(
                 .all(|(col, selected)| col.matches_filter(row, selected, spec.kind))
         })
         .collect();
-    if spec.sort.is_none() && !query.is_empty() {
+    if !query.is_empty() {
         scored.sort_by_key(|a| std::cmp::Reverse(a.1));
     }
     let mut view: Vec<usize> = scored.into_iter().map(|(idx, _)| idx).collect();
@@ -1033,6 +1033,18 @@ mod tests {
 
     fn cursor_tag(list: &ListTab<ReleaseColumn>) -> Option<&str> {
         list.cursor_row().map(|r| r.tag_name.as_str())
+    }
+
+    #[test]
+    fn a_sort_keeps_the_better_search_match_first_among_equal_keys() {
+        let mut list = releases(serde_json::json!([
+            {"name": "a-b", "tag_name": "v1", "released_at": "", "author_name": "bob"},
+            {"name": "ab", "tag_name": "v2", "released_at": "", "author_name": "bob"}
+        ]));
+
+        list.refresh(inputs("ab", None, Some(("Author", true))));
+
+        assert_eq!(view_tags(&list), ["v2", "v1"]);
     }
 
     #[test]

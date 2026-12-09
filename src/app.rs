@@ -587,20 +587,21 @@ impl Selector {
         picker
     }
 
-    /// Fills a loading project picker with the owner's projects, the shown
-    /// one highlighted.
+    /// Fills a loading project picker with the owner's projects. The cursor
+    /// lands on the shown project among the rows a search typed while
+    /// loading leaves, else on the first of them.
     pub fn fill_projects(&mut self, rows: Vec<String>, shown_number: Option<u64>) {
-        let cursor = rows
-            .iter()
-            .position(|row| {
-                shown_number.is_some()
-                    && crate::domain::projects::number_of_label(row) == shown_number
+        self.all_items = rows;
+        self.is_loading = false;
+        let cursor = shown_number
+            .and_then(|shown| {
+                self.get_filtered_items()
+                    .iter()
+                    .position(|row| crate::domain::projects::number_of_label(row) == Some(shown))
             })
             .unwrap_or(0);
-        self.all_items = rows;
         self.cursor_idx = cursor;
         self.state.select(Some(cursor));
-        self.is_loading = false;
     }
 
     /// The fields of the highlighted card the dialog can edit.
@@ -11393,6 +11394,34 @@ diff --git a/VERSION b/VERSION
             selector.all_items,
             ["#7 Roadmap (1 items)", "#3 Bugs (1 items)"]
         );
+    }
+
+    #[test]
+    fn project_list_reply_puts_the_cursor_inside_a_search_typed_while_loading() {
+        let mut selector = Selector::loading_project_picker(App::default().next_request_tag());
+        selector.search_query = "Roadmap".to_string();
+
+        selector.fill_projects(
+            vec!["#7 Roadmap (1 items)".into(), "#3 Bugs (1 items)".into()],
+            Some(3),
+        );
+
+        assert_eq!(selector.get_filtered_items(), ["#7 Roadmap (1 items)"]);
+        assert_eq!(selector.cursor_idx, 0);
+    }
+
+    #[test]
+    fn project_list_reply_highlights_the_shown_project_among_the_searched_rows() {
+        let mut selector = Selector::loading_project_picker(App::default().next_request_tag());
+        selector.search_query = "#".to_string();
+
+        selector.fill_projects(
+            vec!["#7 Roadmap (1 items)".into(), "#3 Bugs (1 items)".into()],
+            Some(3),
+        );
+
+        let filtered = selector.get_filtered_items();
+        assert_eq!(filtered[selector.cursor_idx], "#3 Bugs (1 items)");
     }
 
     #[test]

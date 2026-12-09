@@ -3290,25 +3290,25 @@ impl KeyOps for GlabBackend {
     }
 
     async fn list_ssh_keys(&self) -> Result<Vec<SshKey>> {
-        let endpoint = format!("user/keys?per_page={GITLAB_MAX_PER_PAGE}");
-        let raw = self
-            .cli
-            .raw_api(&endpoint, "GET", None, "Fetching SSH Keys")
-            .await?;
-        Ok(parse_gitlab_ssh_keys(&raw)?)
+        self.cli
+            .raw_api_all_pages("user/keys", "Fetching SSH Keys", parse_gitlab_ssh_keys)
+            .await
     }
 
     /// GitLab lists only each GPG key's armored text, so the local `gpg`
     /// reads the key id, fingerprint, emails and dates out of it. Without
     /// `gpg` the rows keep the server's id.
     async fn list_gpg_keys(&self) -> Result<Vec<GpgKey>> {
-        let endpoint = format!("user/gpg_keys?per_page={GITLAB_MAX_PER_PAGE}");
-        let raw = self
+        let entries = self
             .cli
-            .raw_api(&endpoint, "GET", None, "Fetching GPG Keys")
+            .raw_api_all_pages(
+                "user/gpg_keys",
+                "Fetching GPG Keys",
+                parse_gitlab_gpg_entries,
+            )
             .await?;
-        let mut keys = Vec::new();
-        for entry in parse_gitlab_gpg_entries(&raw)? {
+        let mut keys = Vec::with_capacity(entries.len());
+        for entry in entries {
             let info = super::local_keys::describe_armored_key(&self.cli, &entry.key).await;
             keys.push(entry.into_key(info));
         }

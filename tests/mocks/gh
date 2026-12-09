@@ -282,15 +282,28 @@ if [[ "$*" == "api user" ]]; then
     echo '{"login": "octocat", "html_url": "https://github.com/octocat"}'
     exit 0
 fi
-if [[ "$*" == "api user/keys?per_page=100" ]]; then
+if [[ "$*" == "api user/keys?per_page=100&page=1" ]]; then
     cat "$FIXTURES_DIR/gh_ssh_keys.json"
     exit 0
 fi
-if [[ "$*" == "api user/ssh_signing_keys?per_page=100" ]]; then
+if [[ "$*" == "api user/ssh_signing_keys?per_page=100&page=1" ]]; then
     cat "$FIXTURES_DIR/gh_ssh_signing_keys.json"
     exit 0
 fi
-if [[ "$*" == "api user/gpg_keys?per_page=100" ]]; then
+# With TEST_GH_FULL_GPG_PAGE set, the first page is a full one of generated
+# keys and the fixture's key comes on the second, so a test sees whether
+# every page is read.
+if [[ "$*" == "api user/gpg_keys?per_page=100&page=1" && -n "$TEST_GH_FULL_GPG_PAGE" ]]; then
+    printf '['
+    for i in $(seq 1 100); do
+        [[ $i -gt 1 ]] && printf ','
+        printf '{"id": %d, "name": null, "primary_key_id": null, "key_id": "%016X", "public_key": "xsBNBGXj", "emails": [], "subkeys": [], "can_sign": true, "can_encrypt_comms": true, "can_encrypt_storage": true, "can_certify": true, "created_at": "2024-03-01T00:00:00Z", "expires_at": null, "revoked": false, "raw_key": "-----BEGIN PGP PUBLIC KEY BLOCK-----\\n-----END PGP PUBLIC KEY BLOCK-----\\n"}' "$i" "$i"
+    done
+    printf ']'
+    exit 0
+fi
+if [[ "$*" == "api user/gpg_keys?per_page=100&page=1" \
+    || ( "$*" == "api user/gpg_keys?per_page=100&page=2" && -n "$TEST_GH_FULL_GPG_PAGE" ) ]]; then
     cat "$FIXTURES_DIR/gh_gpg_keys.json"
     exit 0
 fi

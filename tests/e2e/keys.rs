@@ -38,6 +38,10 @@ fn wait_for_all(session: &mut TestSession, needles: &[&str]) {
 }
 
 fn keys_session(is_github: bool) -> TestSession {
+    keys_session_with_env(is_github, &[])
+}
+
+fn keys_session_with_env(is_github: bool, env: &[(&str, &str)]) -> TestSession {
     let sandbox = Sandbox::new(is_github).unwrap();
     let ssh_dir = sandbox.home_dir.join(".ssh");
     std::fs::create_dir_all(&ssh_dir).unwrap();
@@ -48,12 +52,22 @@ fn keys_session(is_github: bool) -> TestSession {
         "-----BEGIN OPENSSH PRIVATE KEY-----\n",
     )
     .unwrap();
-    let mut session = TestSession::launch_with_args(sandbox, 44, 200, &["--tab", "keys"], &[]);
+    let mut session = TestSession::launch_with_args(sandbox, 44, 200, &["--tab", "keys"], env);
     wait_for_all(
         &mut session,
         &["home-desktop", "ci-", LOCAL_LINE, "valid", "Enter show key"],
     );
     session
+}
+
+#[test]
+fn github_reads_every_page_of_a_long_key_list() {
+    let mut session = keys_session_with_env(true, &[("TEST_GH_FULL_GPG_PAGE", "1")]);
+
+    wait_for_all(&mut session, &["GPG keys 101"]);
+    session
+        .wait_for_cli_call("gh api user/gpg_keys?per_page=100&page=2\n", 10_000)
+        .expect("a full first page is followed by the next one");
 }
 
 fn line_with<'a>(screen: &'a str, needle: &str) -> &'a str {

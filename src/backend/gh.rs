@@ -4197,30 +4197,28 @@ impl KeyOps for GhBackend {
     }
 
     async fn list_ssh_keys(&self) -> Result<Vec<SshKey>> {
-        let (auth, signing) = tokio::try_join!(
+        let (mut keys, signing) = tokio::try_join!(
             self.cli
-                .raw_api("user/keys?per_page=100", "GET", None, "Fetching SSH Keys"),
-            self.cli.raw_api(
-                "user/ssh_signing_keys?per_page=100",
-                "GET",
-                None,
-                "Fetching SSH Signing Keys"
+                .raw_api_all_pages("user/keys", "Fetching SSH Keys", |raw| {
+                    parse_github_ssh_keys(raw, SshKeyUsage::Auth)
+                }),
+            self.cli.raw_api_all_pages(
+                "user/ssh_signing_keys",
+                "Fetching SSH Signing Keys",
+                |raw| parse_github_ssh_keys(raw, SshKeyUsage::Signing)
             ),
         )?;
-        Ok(parse_github_ssh_keys(&auth, &signing)?)
+        keys.extend(signing);
+        Ok(keys)
     }
 
     async fn list_gpg_keys(&self) -> Result<Vec<GpgKey>> {
-        let raw = self
-            .cli
-            .raw_api(
-                "user/gpg_keys?per_page=100",
-                "GET",
-                None,
-                "Fetching GPG Keys",
-            )
-            .await?;
-        Ok(parse_github_gpg_keys(&raw, chrono::Utc::now())?)
+        let now = chrono::Utc::now();
+        self.cli
+            .raw_api_all_pages("user/gpg_keys", "Fetching GPG Keys", |raw| {
+                parse_github_gpg_keys(raw, now)
+            })
+            .await
     }
 
     async fn add_ssh_key(&self, key_file: &Path, title: &str) -> Result<()> {

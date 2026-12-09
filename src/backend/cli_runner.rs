@@ -6,7 +6,8 @@
 //! * `run` / `run_capped` (bounded stdout) and `run_concurrent` (indexed
 //!   parallel requests) read output through `bounded_output::output_bounded`.
 //! * `raw_api` (`<program> api [-X <method>] [--input -] <endpoint>`) runs
-//!   through `subprocess::output`.
+//!   through `subprocess::output`. `raw_api_all_pages` reads a listing with
+//!   it page by page, until a page comes back short.
 //! * `open_url` runs `git web--browse` (logged, no timeout or rate-limit slot).
 //! * `open_with_cli` has the CLI open a page itself, with the backend's web
 //!   flag (`-w` for glab, `--web` for gh).
@@ -22,6 +23,9 @@ use super::bounded_output::{CapturedStdout, output_bounded};
 use super::logged_command::{ChildOutput, CommandFailed, LoggedCommand};
 use crate::command_log::{Invocation, Program};
 use crate::event::Event;
+
+/// The largest `per_page` GitHub and GitLab accept.
+const API_MAX_PER_PAGE: usize = 100;
 
 #[derive(Clone, Debug)]
 pub struct CliRunner {
@@ -204,6 +208,29 @@ impl CliRunner {
     ) -> Result<String> {
         super::rate_limit::execute_with_retry(|| self.raw_api_once(endpoint, method, body, desc))
             .await
+    }
+
+    /// Every row of the listing at `path` (an endpoint without a query
+    /// string), each page parsed by `parse`. Pages are read until one holds
+    /// fewer than `API_MAX_PER_PAGE` rows, so a long list is never cut at the
+    /// first page.
+    pub(crate) async fn raw_api_all_pages<T>(
+        &self,
+        path: &str,
+        desc: &str,
+        parse: impl Fn(&str) -> serde_json::Result<Vec<T>>,
+    ) -> Result<Vec<T>> {
+        let mut rows = Vec::new();
+        for page in 1.. {
+            let endpoint = format!("{path}?per_page={API_MAX_PER_PAGE}&page={page}");
+            let batch = parse(&self.raw_api(&endpoint, "GET", None, desc).await?)?;
+            let is_last_page = batch.len() < API_MAX_PER_PAGE;
+            rows.extend(batch);
+            if is_last_page {
+                break;
+            }
+        }
+        Ok(rows)
     }
 
     async fn raw_api_once(

@@ -132,9 +132,9 @@ if [[ "$*" == *"api"* ]]; then
     fi
     if [[ "$*" == "api user" ]]; then
         echo '{"username": "test-user", "web_url": "https://gitlab.com/test-user"}'
-    elif [[ "$*" == "api user/keys?per_page=100" ]]; then
+    elif [[ "$*" == "api user/keys?per_page=100&page=1" ]]; then
         cat "$FIXTURES_DIR/ssh_keys.json"
-    elif [[ "$*" == "api user/gpg_keys?per_page=100" ]]; then
+    elif [[ "$*" == "api user/gpg_keys?per_page=100&page=1" ]]; then
         cat "$FIXTURES_DIR/gpg_keys.json"
     elif [[ "$*" == "api -X DELETE user/keys/"* || "$*" == "api -X DELETE user/gpg_keys/"* ]]; then
         :

@@ -319,12 +319,13 @@ struct GithubSshKey {
     created_at: Option<String>,
 }
 
-/// GitHub's `user/keys` (authentication) and `user/ssh_signing_keys` replies.
-pub fn parse_github_ssh_keys(auth: &str, signing: &str) -> serde_json::Result<Vec<SshKey>> {
-    let mut keys = Vec::new();
-    for (raw, usage) in [(auth, SshKeyUsage::Auth), (signing, SshKeyUsage::Signing)] {
-        let listed: Vec<GithubSshKey> = serde_json::from_str(raw)?;
-        keys.extend(listed.into_iter().map(|key| {
+/// One page of GitHub's `user/keys` (`SshKeyUsage::Auth`) or
+/// `user/ssh_signing_keys` (`SshKeyUsage::Signing`) reply.
+pub fn parse_github_ssh_keys(raw: &str, usage: SshKeyUsage) -> serde_json::Result<Vec<SshKey>> {
+    let listed: Vec<GithubSshKey> = serde_json::from_str(raw)?;
+    Ok(listed
+        .into_iter()
+        .map(|key| {
             ssh_key(
                 key.id,
                 key.title,
@@ -333,9 +334,8 @@ pub fn parse_github_ssh_keys(auth: &str, signing: &str) -> serde_json::Result<Ve
                 None,
                 timestamp(key.created_at.as_deref()),
             )
-        }));
-    }
-    Ok(keys)
+        })
+        .collect())
 }
 
 #[derive(Debug, Deserialize)]
@@ -1034,11 +1034,11 @@ mod tests {
 
     #[test]
     fn github_authentication_and_signing_keys_stay_separate_rows() {
-        let auth = serde_json::json!([{"id": 5, "title": "home", "key": ED25519_LINE}]).to_string();
-        let signing =
+        let listed =
             serde_json::json!([{"id": 5, "title": "home", "key": ED25519_LINE}]).to_string();
 
-        let keys = parse_github_ssh_keys(&auth, &signing).unwrap();
+        let mut keys = parse_github_ssh_keys(&listed, SshKeyUsage::Auth).unwrap();
+        keys.extend(parse_github_ssh_keys(&listed, SshKeyUsage::Signing).unwrap());
 
         let rows: Vec<_> = keys.iter().map(SshKey::row_key).collect();
         assert_eq!(rows, [(SshKeyUsage::Auth, 5), (SshKeyUsage::Signing, 5)]);

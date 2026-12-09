@@ -22,7 +22,7 @@
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app::{App, PendingVariableEdit, Tab};
+use crate::app::{App, PendingVariableEdit};
 use crate::backend::Capabilities;
 use crate::domain::variables::{self, Variable, Visibility};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
@@ -31,6 +31,7 @@ use crate::form::FormAction;
 use crate::keybinding::KeyPress;
 use crate::keymap::{Action, KeyContext};
 use crate::secret::SecretText;
+use crate::tab::Tab;
 use crate::variable_form::VariableForm;
 
 /// Keys on the Variables tab. Returns whether the key was taken.

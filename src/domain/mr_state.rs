@@ -369,9 +369,8 @@ pub fn mergeable_cell(state: Option<&MergeabilityState>, icons: &Icons) -> (Stri
     (text, tone)
 }
 
-/// Sort ordinal: most-blocking first, unknown last. The caller (`App::mr_sort_value`)
-/// stringifies this via `.to_string()` before handing it to the table's sort
-/// comparator, whose `u64` fast path then orders rows by state rather than
+/// Sort ordinal: most-blocking first, unknown last. `MrColumn::sort_key` hands
+/// it to the table as a `SortKey::Number`, so rows sort by state rather than
 /// alphabetically by label.
 pub fn approval_sort_key(state: Option<&ApprovalState>) -> u8 {
     match approval_tone(state, false) {

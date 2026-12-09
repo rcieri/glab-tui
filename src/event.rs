@@ -65,7 +65,7 @@ pub enum Event {
     },
     /// A tab's list refresh failed. Only list refreshes send it: over cached
     /// rows the handler shows the offline badge and drops the message.
-    FetchFailed(crate::app::Tab, String),
+    FetchFailed(crate::tab::Tab, String),
     /// The view is built off the event loop: parsing and highlighting a large
     /// diff takes seconds. `comments` fails on its own, leaving the diff
     /// viewable.
@@ -106,7 +106,7 @@ pub enum Event {
     },
     JobsTabFetched(u64, Vec<crate::domain::pipelines::Job>),
     CommandStarted(String),
-    CommandCompleted(crate::app::Tab, Result<CommandOutcome, String>),
+    CommandCompleted(crate::tab::Tab, Result<CommandOutcome, String>),
     /// Non-error feedback from a background task, shown in the header bar.
     Notice(String),
     /// Checking an MR/PR head out in `worktree` finished: the notice to show,
@@ -213,7 +213,7 @@ pub enum Event {
         result: Result<crate::domain::mr::MergeMethods, String>,
     },
     /// A pipeline mutation on `Tab` is done: refetch its list.
-    RefreshAfterMutation(crate::app::Tab),
+    RefreshAfterMutation(crate::tab::Tab),
     /// An optimistic pipeline retry/cancel failed; restore the row's prior status.
     PipelineStatusRevert {
         pipeline_id: u64,
@@ -231,7 +231,7 @@ pub enum Event {
     /// `update` applies `reply` only while `request` is the tab's current
     /// request. Built only by `TabSender`.
     TabReply {
-        tab: crate::app::Tab,
+        tab: crate::tab::Tab,
         request: crate::tab_fetches::RequestId,
         reply: Box<Event>,
     },
@@ -326,14 +326,14 @@ impl ScopedSender {
 #[derive(Clone, Debug)]
 pub struct TabSender {
     scoped: ScopedSender,
-    tab: crate::app::Tab,
+    tab: crate::tab::Tab,
     request: crate::tab_fetches::RequestId,
 }
 
 impl TabSender {
     pub(crate) fn new(
         scoped: ScopedSender,
-        tab: crate::app::Tab,
+        tab: crate::tab::Tab,
         request: crate::tab_fetches::RequestId,
     ) -> Self {
         Self {
@@ -343,7 +343,7 @@ impl TabSender {
         }
     }
 
-    pub fn tab(&self) -> crate::app::Tab {
+    pub fn tab(&self) -> crate::tab::Tab {
         self.tab
     }
 
@@ -473,13 +473,13 @@ mod tests {
         let current = ScopeGeneration::default().next();
         ScopedSender::new(tx, current)
             .send(Event::FetchFailed(
-                crate::app::Tab::Issues,
+                crate::tab::Tab::Issues,
                 "boom".to_string(),
             ))
             .expect("receiver is open");
 
         match received(&mut rx, current) {
-            Some(Event::FetchFailed(crate::app::Tab::Issues, message)) => {
+            Some(Event::FetchFailed(crate::tab::Tab::Issues, message)) => {
                 assert_eq!(message, "boom")
             }
             other => panic!("expected the unwrapped FetchFailed, got {other:?}"),

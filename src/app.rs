@@ -8692,7 +8692,7 @@ impl App {
             purpose,
             SelectorPurpose::Field(SelectorField::IssueType | SelectorField::Epic)
         ) && let Some(current) = selector
-            .all_items
+            .get_filtered_items()
             .iter()
             .position(|item| selector.selected_items.contains(item))
         {
@@ -11973,6 +11973,32 @@ diff --git a/VERSION b/VERSION
         assert!(selector.is_loading);
         assert!(selector.all_items.is_empty());
         assert!(app.cached_labels.is_empty());
+    }
+
+    #[test]
+    fn types_arriving_under_a_search_highlight_the_current_type_among_the_matches() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+        app.open_selector(Selector {
+            purpose: SelectorPurpose::Field(SelectorField::IssueType),
+            multi_select: false,
+            selected_items: ["task".to_string()].into(),
+            search_query: "task".to_string(),
+            ..loading_labels_selector(request)
+        });
+
+        app.apply_selector_items(
+            request,
+            Ok(["issue", "incident", "task", "test_case", "--"]
+                .map(String::from)
+                .to_vec()),
+        );
+
+        let selector = app.selector().expect("selector stays open");
+        assert_eq!(
+            selector.get_filtered_items().get(selector.cursor_idx),
+            Some(&"task".to_string())
+        );
     }
 
     #[test]

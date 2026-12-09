@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!tests/api-descriptions/**"
+  path_instructions:
+    - path: "src/{update,handlers}/**/*.rs"
+      instructions: |
+        update and the key handlers run synchronously on the event loop: flag tokio::spawn, std::thread::spawn or .await on that path. Background work is queued on Effects (fx.spawn, fx.spawn_cancellable, fx.spawn_thread, fx.suspend) and only run_effects in src/main.rs executes it. Code already running inside a queued task or thread, and #[cfg(test)] code, may await and spawn.
+chat:
+  auto_reply: true

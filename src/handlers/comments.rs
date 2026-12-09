@@ -14,7 +14,7 @@
 //! successful mutation, so what the forge accepted is what the panel then
 //! lists.
 
-use crate::app::{App, Modal, Tab};
+use crate::app::{App, Modal};
 use crate::comments_panel::{CommentsPanel, DiffHandoff};
 use crate::domain::client::GitlabClient;
 use crate::domain::comments::{self, CommentEntity, CommentTarget, Posting, is_settled};
@@ -23,6 +23,7 @@ use crate::event::{CommandOutcome, Event};
 use crate::keybinding::{KeyPress, is_shortcut};
 use crate::keymap::{Action, KeyContext};
 use crate::notice::RequestTag;
+use crate::tab::Tab;
 use crossterm::event::{KeyCode, KeyModifiers};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -36,10 +37,7 @@ const NO_THREAD_SELECTED: &str = "No thread selected. Press n to start a new com
 const NO_CLIENT_TO_POST: &str = "No backend client available to post the comment";
 
 pub fn open_for_selected_issue(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    let Some(index) = app.issues.state.selected() else {
-        return;
-    };
-    let Some(issue) = app.filtered_issues().get(index).copied() else {
+    let Some(issue) = app.issues.cursor_row() else {
         return;
     };
     let target = CommentTarget {

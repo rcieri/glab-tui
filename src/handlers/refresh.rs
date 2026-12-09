@@ -34,7 +34,7 @@ pub fn handle_refresh(
             let scoped = app.scoped_sender(tx.clone());
             let shown_tab = app.shown_tab();
             if !app.tab_fetches.is_loading(shown_tab) {
-                if shown_tab == crate::app::Tab::Milestones {
+                if shown_tab == crate::tab::Tab::Milestones {
                     app.milestone_prefetch = None;
                 }
                 spawn_refresh_shown_tab(
@@ -69,7 +69,7 @@ pub fn change_page_size(app: &mut App, size: usize, tx: &UnboundedSender<Event>,
     let opening = app.change_page_size(size);
     let shown_tab = app.shown_tab();
     if let Some(client) = app.gitlab_client.clone()
-        && !(opening.is_some() && shown_tab == crate::app::Tab::Jobs)
+        && !(opening.is_some() && shown_tab == crate::tab::Tab::Jobs)
     {
         spawn_refresh_shown_tab(
             fx,

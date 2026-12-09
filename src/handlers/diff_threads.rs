@@ -84,7 +84,8 @@ pub(crate) struct ResolutionRequest {
 /// Flips the thread in `App::current_comments` right away, then asks the
 /// forge. A failed call puts the thread back; an accepted one refetches the
 /// diff and its comments. Refused with a notice while the thread's previous
-/// request is in flight.
+/// request is in flight, and when the thread already is in the asked state,
+/// since a failure then puts back the state it never had.
 pub(crate) fn request_resolution(
     app: &mut App,
     request: ResolutionRequest,
@@ -101,11 +102,19 @@ pub(crate) fn request_resolution(
         resolution_id,
         resolved,
     } = request;
-    if !app.resolving_threads.insert(discussion_id.clone()) {
+    if app.resolving_threads.contains(&discussion_id) {
         app.show_notice("Thread is still being updated.");
         return;
     }
-    set_resolved(&mut app.current_comments, &discussion_id, resolved);
+    if !set_resolved(&mut app.current_comments, &discussion_id, resolved) {
+        app.show_notice(if resolved {
+            "Thread is already resolved."
+        } else {
+            "Thread is not resolved."
+        });
+        return;
+    }
+    app.resolving_threads.insert(discussion_id.clone());
     app.refresh_diff_threads();
     let verb = if resolved { "Resolving" } else { "Reopening" };
     let _ = tx.send(Event::CommandStarted(format!("{verb} thread MR #{mr_iid}")));
@@ -357,5 +366,46 @@ diff --git a/b.rs b/b.rs
         };
         assert_eq!(position(&refetched), position(&before));
         assert_ne!(position(&changed), position(&before));
+    }
+
+    fn app_with_threads_and_client() -> App {
+        let mut app = app_with_threads();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app
+    }
+
+    #[test]
+    fn a_request_for_the_state_the_thread_already_has_is_refused_so_no_failure_can_flip_it() {
+        let mut app = app_with_threads_and_client();
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+
+        request_resolution(
+            &mut app,
+            ResolutionRequest {
+                project: "acme/widget".to_string(),
+                mr_iid: 7,
+                discussion_id: "b".to_string(),
+                resolution_id: "b".to_string(),
+                resolved: true,
+            },
+            &tx,
+            &mut fx,
+        );
+
+        assert!(fx.into_vec().is_empty(), "no call goes to the forge");
+        assert!(app.resolving_threads.is_empty());
+        assert_eq!(
+            app.header_notice().map(|n| n.text().to_string()).as_deref(),
+            Some("Thread is already resolved.")
+        );
     }
 }

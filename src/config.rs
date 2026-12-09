@@ -1059,7 +1059,7 @@ pub const PANE_KEYS: [&str; 11] = [
 ];
 
 /// The top-level keys `save_layout` writes.
-const SAVED_KEYS: [&str; 14] = [
+const SAVED_KEYS: [&str; 15] = [
     "theme_preset",
     "page_size",
     "prefetch_tabs",
@@ -1074,6 +1074,7 @@ const SAVED_KEYS: [&str; 14] = [
     PANE_KEYS[7],
     PANE_KEYS[8],
     PANE_KEYS[9],
+    PANE_KEYS[10],
 ];
 
 /// For each value `repo_local` sets, puts back in `written` what `global`
@@ -2533,6 +2534,32 @@ page_size = 250
             "page_size = 50\nprefetch_tabs = true\n[layout]\npreview = \"bottom\"\n",
         )
         .unwrap();
+        assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn saving_globally_leaves_out_repo_local_snippets_settings() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir(repo.join(".glab-tui")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &repo.join(".glab-tui").join("config.toml"),
+            "[snippets]\ngroup_ascending = false\n",
+        )
+        .unwrap();
+        private_fs::write(&Config::config_path(), "page_size = 50\n").unwrap();
+
+        let mut config = Config::load();
+        assert!(!config.snippets.group_ascending);
+        config.prefetch_tabs = true;
+        config.save_layout(SaveMenu::Global).unwrap();
+
+        let written: toml::Table =
+            toml::from_str(&std::fs::read_to_string(Config::config_path()).unwrap()).unwrap();
+        let expected: toml::Table =
+            toml::from_str("page_size = 50\nprefetch_tabs = true\n").unwrap();
         assert_eq!(written, expected);
     }
 

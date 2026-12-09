@@ -4266,9 +4266,11 @@ impl SubmitDialog {
             );
         }
         groups.push(
-            Group::new(GroupKind::LineInput(LineInput::new(String::new(), None)))
-                .with_id(Self::LOCK_COMMENT)
-                .with_label("Closing comment (optional)"),
+            Group::new(GroupKind::LineInput(
+                LineInput::new(String::new(), None).wrapped(),
+            ))
+            .with_id(Self::LOCK_COMMENT)
+            .with_label("Closing comment (optional)"),
         );
         let who = if app.is_github() {
             "collaborators"
@@ -10660,8 +10662,9 @@ mod tests {
     #[test]
     fn a_lock_dialog_offers_close_for_an_issue_an_organization_search_lists_as_open() {
         let mut app = app_with_issue(true, Some(false));
-        app.issues
-            .update(&(String::new(), 7), |issue| issue.state = "open".to_string());
+        app.issues.update(&(String::new(), 7), |issue| {
+            issue.state = "open".to_string()
+        });
 
         let dialog = lock_dialog(&app);
 
@@ -10733,6 +10736,32 @@ mod tests {
                     comment: Some("done".to_string()),
                 },
                 also_close: true,
+            })
+        );
+    }
+
+    #[test]
+    fn the_lock_dialog_sends_every_line_of_a_closing_comment_written_in_the_editor() {
+        let mut dialog = lock_dialog(&app_with_issue(false, None));
+        let path = dialog
+            .form
+            .path_of(SubmitDialog::LOCK_COMMENT)
+            .expect("a comment field");
+
+        dialog
+            .form
+            .apply_editor_text(path, "Locking this.\n\nMove to #12.\n");
+
+        assert_eq!(
+            dialog.thread_lock(),
+            Some(ThreadLock {
+                kind: ThreadKind::Issue,
+                iid: 7,
+                change: LockChange::Lock {
+                    reason: None,
+                    comment: Some("Locking this.\n\nMove to #12.".to_string()),
+                },
+                also_close: false,
             })
         );
     }

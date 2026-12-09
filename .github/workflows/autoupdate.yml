@@ -30,6 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BASE_BRANCH: ${{ github.ref_name }}
+        shell: bash
         run: |
           gh pr list --repo "$GITHUB_REPOSITORY" --base "$BASE_BRANCH" --state open --limit 100 \
             --json number,isDraft,autoMergeRequest,labels \

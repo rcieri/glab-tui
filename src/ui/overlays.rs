@@ -1,9 +1,10 @@
 use super::form::{Backdrop, Extent, FormFrame, FormSize, render_form};
 use super::helpers::highlight_fuzzy_match;
+use crate::app::App;
 use crate::app::SaveMenu;
-use crate::app::{App, Tab};
 use crate::config::Icons;
 use crate::keymap::{Action, KeyContext, Keymap};
+use crate::tab::Tab;
 use crate::ui::render_ctx::RenderCtx;
 use crate::utils::format::sanitize_untrusted;
 use ratatui::{
@@ -430,12 +431,20 @@ fn selector_hints(selector: &crate::app::Selector, keys: &Keymap) -> String {
     };
     let toggle = first(Action::SelectorToggle).filter(|_| selector.multi_select);
     let filter = first(Action::SelectorFilter).filter(|_| selector.purpose.has_filter_bar());
+    let edits_presets = matches!(
+        selector.purpose,
+        crate::app::SelectorPurpose::FilterPresets { .. }
+    );
+    let delete = first(Action::SelectorDelete).filter(|_| edits_presets);
+    let rename = first(Action::SelectorRename).filter(|_| edits_presets);
     [
         first(Action::SelectorConfirm).map(|key| format!("{key} {confirm}")),
         first(Action::SelectorClose).map(|key| format!("{key} close")),
         movement.map(|keys| format!("{keys} move")),
         toggle.map(|key| format!("{key} select")),
         filter.map(|key| format!("{key} filter")),
+        rename.map(|key| format!("{key} rename")),
+        delete.map(|key| format!("{key} delete")),
     ]
     .into_iter()
     .flatten()
@@ -837,7 +846,8 @@ fn submit_dialog_icon<'a>(action: &crate::app::ConfirmAction, icons: &'a Icons) 
         | ConfirmAction::DeleteBranch(_)
         | ConfirmAction::BulkDeleteBranches(_)
         | ConfirmAction::DeleteIssue(_)
-        | ConfirmAction::DeleteMr(_) => &icons.action_delete,
+        | ConfirmAction::DeleteMr(_)
+        | ConfirmAction::DeleteFilterPreset { .. } => &icons.action_delete,
         ConfirmAction::CloseIssue(_)
         | ConfirmAction::CloseMr(_)
         | ConfirmAction::CloseMilestone(_)
@@ -1706,8 +1716,9 @@ command = "true"
         use crate::domain::mr::{MergeMethod, MergeMethods};
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut app = App::default();
-        app.mrs.items =
-            serde_json::from_str(include_str!("../../tests/fixtures/mrs.json")).unwrap();
+        app.mrs.set_items(
+            serde_json::from_str(include_str!("../../tests/fixtures/mrs.json")).unwrap(),
+        );
         app.merge_methods.insert(
             app.scope.as_str().to_string(),
             MergeMethods::new(&[MergeMethod::Merge, MergeMethod::Squash], None).unwrap(),

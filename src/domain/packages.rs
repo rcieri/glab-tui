@@ -579,7 +579,8 @@ struct GitHubDockerMetadata {
 }
 
 /// A GitHub package's versions, newest first. A container version is named by
-/// its first tag, and by its digest when it has none.
+/// its `latest` tag when it carries one, so `Package::latest_version` finds
+/// it, else by its first tag, and by its digest when it has none.
 pub fn parse_github_package_versions(raw: &str) -> Result<Vec<PackageVersion>> {
     let versions: Vec<GitHubPackageVersion> =
         serde_json::from_str(raw).context("parsing the package versions")?;
@@ -587,8 +588,8 @@ pub fn parse_github_package_versions(raw: &str) -> Result<Vec<PackageVersion>> {
         .into_iter()
         .map(|version| {
             let tag = version.metadata.and_then(|metadata| {
-                let container = metadata.container.and_then(|c| c.tags.into_iter().next());
-                container.or_else(|| metadata.docker.and_then(|d| d.tag.into_iter().next()))
+                let container = metadata.container.and_then(|c| preferred_tag(c.tags));
+                container.or_else(|| metadata.docker.and_then(|d| preferred_tag(d.tag)))
             });
             PackageVersion::new(
                 Some(version.id),
@@ -599,6 +600,13 @@ pub fn parse_github_package_versions(raw: &str) -> Result<Vec<PackageVersion>> {
         .collect();
     versions.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(versions)
+}
+
+fn preferred_tag(tags: Vec<String>) -> Option<String> {
+    if tags.iter().any(|tag| tag == LATEST_TAG) {
+        return Some(LATEST_TAG.to_string());
+    }
+    tags.into_iter().next()
 }
 
 #[derive(Deserialize)]
@@ -804,22 +812,32 @@ mod tests {
     }
 
     #[test]
-    fn github_container_version_is_named_by_its_first_tag_else_its_digest() {
+    fn github_container_version_is_named_by_its_latest_tag_else_its_first_else_its_digest() {
         let versions = parse_github_package_versions(
             r#"[
               {"id": 10, "name": "sha256:aaa", "created_at": "2026-11-01T00:00:00Z",
                "metadata": {"package_type": "container", "container": {"tags": []}}},
               {"id": 11, "name": "sha256:bbb", "created_at": "2026-11-02T00:00:00Z",
                "metadata": {"package_type": "container", "container": {"tags": ["v2", "latest"]}}},
+              {"id": 13, "name": "sha256:ccc", "created_at": "2026-11-03T00:00:00Z",
+               "metadata": {"package_type": "container", "container": {"tags": ["v3", "stable"]}}},
               {"id": 12, "name": "1.0.0", "created_at": "2026-10-01T00:00:00Z"}
             ]"#,
         )
         .expect("version fixture");
 
         let names: Vec<&str> = versions.iter().map(|v| v.name.as_str()).collect();
-        assert_eq!(names, vec!["v2", "sha256:aaa", "1.0.0"]);
-        assert_eq!(versions[0].id, Some(11));
-        assert!(versions[1].is_untagged_digest());
+        assert_eq!(names, vec!["v3", "latest", "sha256:aaa", "1.0.0"]);
+        assert_eq!(versions[1].id, Some(11));
+        assert!(versions[2].is_untagged_digest());
+
+        let mut image = package(PackageKind::Container, "image");
+        image.versions = versions;
+        assert_eq!(
+            image.latest_version().map(|v| (v.id, v.name.as_str())),
+            Some((Some(11), "latest")),
+            "the digest tagged latest is the latest version, though a newer one exists"
+        );
     }
 
     #[test]

@@ -94,7 +94,7 @@ fn toggle_source(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     app.snippets.reset_cursor();
     app.snippet_viewer = None;
     app.detail_scroll = 0;
-    let sender = app.start_tab_fetch(crate::app::Tab::Snippets, tx.clone());
+    let sender = app.start_tab_fetch(crate::tab::Tab::Snippets, tx.clone());
     crate::fetch::spawn_refresh_active_tab(
         fx,
         &client,
@@ -156,7 +156,7 @@ pub fn push_edit(
         let result =
             crate::domain::snippets::update_snippet_file(&client, &snippet, &file, &text).await;
         let _ = tx.send(Event::CommandCompleted(
-            crate::app::Tab::Snippets,
+            crate::tab::Tab::Snippets,
             CommandOutcome::mutation(result),
         ));
     });
@@ -211,7 +211,7 @@ pub fn create_from_title(
     fx.spawn(async move {
         let result = crate::domain::snippets::create_snippet(&client, &scope, source, &new).await;
         let _ = tx.send(Event::CommandCompleted(
-            crate::app::Tab::Snippets,
+            crate::tab::Tab::Snippets,
             CommandOutcome::mutation(result),
         ));
     });
@@ -229,7 +229,7 @@ fn open_in_browser(app: &mut App, snippet: Snippet, tx: &UnboundedSender<Event>,
             })
             .await;
         let _ = tx.send(Event::CommandCompleted(
-            crate::app::Tab::Snippets,
+            crate::tab::Tab::Snippets,
             CommandOutcome::read_only(result),
         ));
     });
@@ -299,7 +299,7 @@ pub fn set_visibility(
         let result =
             crate::domain::snippets::set_snippet_visibility(&client, &snippet, visibility).await;
         let _ = tx.send(Event::CommandCompleted(
-            crate::app::Tab::Snippets,
+            crate::tab::Tab::Snippets,
             CommandOutcome::mutation(result),
         ));
     });
@@ -331,7 +331,7 @@ pub fn delete(app: &mut App, snippet: Snippet, tx: &UnboundedSender<Event>, fx: 
     fx.spawn(async move {
         let result = crate::domain::snippets::delete_snippet(&client, &snippet).await;
         let _ = tx.send(Event::CommandCompleted(
-            crate::app::Tab::Snippets,
+            crate::tab::Tab::Snippets,
             CommandOutcome::mutation(result),
         ));
     });

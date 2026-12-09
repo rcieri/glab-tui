@@ -26,6 +26,7 @@ pub mod review_submit;
 pub mod scope;
 pub mod snippet_viewer;
 pub mod syntax;
+pub mod tab;
 pub mod tab_fetches;
 pub mod templates;
 pub mod terminal_appearance;

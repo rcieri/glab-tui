@@ -2,10 +2,10 @@
 //! `[[custom_keybindings.<pane>]]`, following gh-dash's keybinding model and
 //! template argument names so its examples port unchanged.
 
-use crate::app::Tab;
 use crate::config::{Config, CustomKeybinding};
 use crate::keybinding::{KeyPress, binding_key_event, keybinding_matches};
 use crate::keymap::{Action, DIFF_VIEW_GLOBAL_ACTIONS, KeyContext, tab_table};
+use crate::tab::Tab;
 
 /// Characters a POSIX shell, bash or zsh acts on in an unquoted word: quoting,
 /// substitution, separators, redirection, globbing, brace and tilde expansion,

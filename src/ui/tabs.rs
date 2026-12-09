@@ -1,10 +1,13 @@
-use crate::app::{App, EntityDocument, InspectorContent, Tab};
+use crate::app::{App, EntityDocument, InspectorContent};
 use crate::command_log::StatusFilter;
-use crate::ui::helpers::sort_header_label;
+use crate::tab::Tab;
+use crate::ui::list_tab::TableContext;
 use crate::ui::list_tab::issues::IssueCells;
-use crate::ui::list_tab::{TableContext, col_w};
+use crate::ui::list_tab::milestones::MilestoneCells;
+use crate::ui::list_tab::mrs::MrCells;
+use crate::ui::list_tab::pipelines::PipelineCells;
 use crate::ui::render_ctx::RenderCtx;
-use crate::utils::format::{format_ref, sanitize_untrusted, time_ago, truncate};
+use crate::utils::format::{sanitize_untrusted, time_ago};
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Rect},
@@ -160,7 +163,7 @@ pub(crate) fn render_tab_issues(
                 extra: IssueCells {
                     label_colors: &app.label_colors,
                     fetching_related_mrs: &app.fetching_related_mrs,
-                    mrs: &app.mrs.items,
+                    mrs: app.mrs.items(),
                 },
             },
         );
@@ -192,7 +195,7 @@ pub(crate) fn render_tab_merge_requests(
         return;
     }
     let icons = ctx.icons;
-    if app.mrs.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+    if app.mrs.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading {}...",
@@ -216,709 +219,58 @@ pub(crate) fn render_tab_merge_requests(
             detail_rect,
         );
     } else {
-        let mut filtered_mrs = App::filtered_mrs_list(
-            &app.mrs.items,
-            &app.search_query,
-            &app.enabled_columns,
-            app.group_ascending
-                .get(&Tab::MergeRequests)
-                .copied()
-                .unwrap_or(true),
-            app.group_by_column
-                .get(&Tab::MergeRequests)
-                .unwrap_or(&None),
-        );
-        App::apply_column_filters(
-            &mut filtered_mrs,
-            &app.column_filters,
-            Tab::MergeRequests,
-            App::mr_filter_values,
-        );
-        app.retain_queue_mrs(app.shown_queue(), &mut filtered_mrs);
-
-        let permutation = app.column_permutation(Tab::MergeRequests);
-        let shown = app.shown_columns(Tab::MergeRequests);
-        let rows = filtered_mrs.iter().enumerate().map(|(idx, m)| {
-            let is_selected = app.mrs.state.selected() == Some(idx);
-            let is_checked = app.selected_mrs.contains(&(m.project_path.clone(), m.iid));
-            let (prefix, clean_title) = crate::utils::format::parse_mr_title_prefix(&m.title);
-
-            let (state_text, state_style) = if m.state == "opened" {
-                (
-                    format!("{} OPEN", icons.state_open),
-                    Style::default()
-                        .fg(theme.green)
-                        .bg(if is_selected {
-                            theme.highlight_bg
-                        } else {
-                            theme.green_bg
-                        })
-                        .add_modifier(Modifier::BOLD),
-                )
-            } else if m.state == "merged" {
-                (
-                    format!("{} MERGED", icons.state_merged),
-                    Style::default()
-                        .fg(theme.purple)
-                        .bg(if is_selected {
-                            theme.highlight_bg
-                        } else {
-                            theme.purple_bg
-                        })
-                        .add_modifier(Modifier::BOLD),
-                )
-            } else {
-                (
-                    format!("{} CLOSED", icons.state_closed),
-                    Style::default()
-                        .fg(theme.red)
-                        .bg(if is_selected {
-                            theme.highlight_bg
-                        } else {
-                            theme.red_bg
-                        })
-                        .add_modifier(Modifier::BOLD),
-                )
-            };
-
-            let (status_styled, status_style) = if m.draft {
-                (
-                    format!("{} DRAFT", icons.status_draft),
-                    Style::default()
-                        .fg(theme.yellow)
-                        .bg(if is_selected {
-                            theme.highlight_bg
-                        } else {
-                            theme.yellow_bg
-                        })
-                        .add_modifier(Modifier::BOLD),
-                )
-            } else {
-                let upper = prefix.to_uppercase();
-                if upper == "WIP" || upper == "DRAFT" {
-                    (
-                        format!("{} DRAFT", icons.status_draft),
-                        Style::default()
-                            .fg(theme.yellow)
-                            .bg(if is_selected {
-                                theme.highlight_bg
-                            } else {
-                                theme.yellow_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                    )
-                } else {
-                    (
-                        format!("{} READY", icons.approval_approved),
-                        Style::default()
-                            .fg(theme.green)
-                            .bg(if is_selected {
-                                theme.highlight_bg
-                            } else {
-                                theme.green_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                    )
-                }
-            };
-
-            let status_styled = format!(
-                "{}{}",
-                status_styled,
-                crate::domain::mr_state::status_flags(m.blocking_discussions_resolved, ctx.icons)
-            );
-
-            let mut cells = Vec::new();
-            if app.scope.is_group() && shown.contains("Project") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&m.project_path, 35),
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.badge_group_bg),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("ID") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &format!("!{}", m.iid),
-                    &app.search_query,
-                    is_selected,
-                    false,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("State") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &state_text,
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    state_style,
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Status") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &status_styled,
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    status_style,
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Mergeable") {
-                let (text, tone) =
-                    crate::domain::mr_state::mergeable_cell(m.mergeability.as_ref(), ctx.icons);
-                let style = {
-                    let t = &theme;
-                    match tone {
-                        crate::domain::mr_state::MergeTone::Conflict => Style::default()
-                            .fg(t.red)
-                            .bg(if is_selected {
-                                t.highlight_bg
-                            } else {
-                                t.red_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        crate::domain::mr_state::MergeTone::Rebase => Style::default()
-                            .fg(t.yellow)
-                            .bg(if is_selected {
-                                t.highlight_bg
-                            } else {
-                                t.yellow_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        crate::domain::mr_state::MergeTone::Clean => Style::default()
-                            .fg(t.green)
-                            .bg(if is_selected {
-                                t.highlight_bg
-                            } else {
-                                t.green_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        crate::domain::mr_state::MergeTone::Computing => Style::default()
-                            .fg(t.blue)
-                            .bg(if is_selected {
-                                t.highlight_bg
-                            } else {
-                                t.blue_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        _ => Style::default().fg(t.text_muted),
-                    }
-                };
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &text,
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    style,
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Approval") {
-                let (text, tone) = crate::domain::mr_state::approval_cell(
-                    m.approval.as_ref(),
-                    ctx.kind.is_github(),
-                    ctx.icons,
-                );
-                let style = {
-                    let t = &theme;
-                    match tone {
-                        crate::domain::mr_state::ApprovalTone::ChangesRequested => Style::default()
-                            .fg(t.red)
-                            .bg(if is_selected {
-                                t.highlight_bg
-                            } else {
-                                t.red_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        crate::domain::mr_state::ApprovalTone::AwaitingYou => Style::default()
-                            .fg(t.yellow)
-                            .bg(if is_selected {
-                                t.highlight_bg
-                            } else {
-                                t.yellow_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        crate::domain::mr_state::ApprovalTone::Approved => Style::default()
-                            .fg(t.green)
-                            .bg(if is_selected {
-                                t.highlight_bg
-                            } else {
-                                t.green_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        crate::domain::mr_state::ApprovalTone::Pending => Style::default()
-                            .fg(t.yellow)
-                            .bg(if is_selected {
-                                t.highlight_bg
-                            } else {
-                                t.yellow_bg
-                            })
-                            .add_modifier(Modifier::BOLD),
-                        _ => Style::default().fg(t.text_muted),
-                    }
-                };
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &text,
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    style,
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Title") {
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&clean_title, 100),
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Assignees") {
-                let assignees_str = if m.assignees.is_empty() {
-                    "—".to_string()
-                } else {
-                    m.assignees
-                        .iter()
-                        .map(|a| format!("@{}", a.username))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&assignees_str, 20),
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.blue),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Reviewers") {
-                let reviewers_str = if m.reviewers.is_empty() {
-                    "—".to_string()
-                } else {
-                    m.reviewers
-                        .iter()
-                        .map(|r| format!("@{}", r.username))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&reviewers_str, 20),
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.blue),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Workflow") {
-                let text = crate::domain::mr_state::workflow_cell(m.workflow, ctx.icons);
-                let (color, bg_color) = {
-                    let t = &theme;
-                    match m.workflow {
-                        Some(crate::domain::mr_state::WorkflowStatus::ReturnedToYou) => {
-                            (t.red, Some(t.red_bg))
-                        }
-                        Some(crate::domain::mr_state::WorkflowStatus::ReviewRequested) => {
-                            (t.yellow, Some(t.yellow_bg))
-                        }
-                        Some(crate::domain::mr_state::WorkflowStatus::YourMergeRequest) => {
-                            (t.blue, Some(t.blue_bg))
-                        }
-                        Some(crate::domain::mr_state::WorkflowStatus::ApprovedByYou) => {
-                            (t.green, Some(t.green_bg))
-                        }
-                        _ => (t.text_muted, None),
-                    }
-                };
-                let mut wf_style = Style::default().fg(color);
-                if let Some(bg) = bg_color {
-                    let t = &theme;
-                    wf_style = wf_style
-                        .bg(if is_selected { t.highlight_bg } else { bg })
-                        .add_modifier(Modifier::BOLD);
-                }
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &text,
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    wf_style,
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Labels") {
-                cells.push(super::helpers::render_labels_cell(
-                    &m.labels,
-                    &app.label_colors,
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    24,
-                    &ctx.theme,
-                ));
-            }
-            let is_github = ctx.kind.is_github();
-            if shown.contains(if is_github { "Action" } else { "Pipeline" }) {
-                let resolved_pipe = m.head_pipeline.as_ref().or_else(|| {
-                    if is_github {
-                        app.pipelines
-                            .items
-                            .iter()
-                            .find(|p| p.ref_branch() == m.source_branch)
-                    } else {
-                        None
-                    }
-                });
-                if let Some(pipe) = resolved_pipe {
-                    let stages_dots = if let Some(jobs) = app.pipeline_jobs.get(&pipe.id()) {
-                        super::helpers::get_stages_dots(jobs, ctx.icons)
-                    } else if app.fetching_pipelines.contains(&pipe.id()) {
-                        icons.label_loading.clone()
-                    } else {
-                        String::new()
-                    };
-
-                    if stages_dots.is_empty() {
-                        let (pipe_text, pipe_color, pipe_bg) =
-                            super::helpers::pipeline_status_badge(pipe.status(), icons, theme);
-                        let bg = if is_selected {
-                            theme.highlight_bg
-                        } else {
-                            pipe_bg
-                        };
-                        cells.push(super::helpers::render_fuzzy_cell(
-                            &pipe_text,
-                            &app.search_query,
-                            is_selected,
-                            is_checked,
-                            Style::default()
-                                .fg(pipe_color)
-                                .bg(bg)
-                                .add_modifier(Modifier::BOLD),
-                            Alignment::Center,
-                            &ctx.theme,
-                        ));
-                    } else {
-                        cells.push(super::helpers::render_fuzzy_cell(
-                            &stages_dots,
-                            &app.search_query,
-                            is_selected,
-                            is_checked,
-                            Style::default().fg(theme.text_normal),
-                            Alignment::Left,
-                            &ctx.theme,
-                        ));
-                    }
-                } else {
-                    cells.push(super::helpers::render_fuzzy_cell(
-                        "—",
-                        &app.search_query,
-                        is_selected,
-                        is_checked,
-                        Style::default().fg(theme.text_muted),
-                        Alignment::Center,
-                        &ctx.theme,
-                    ));
-                }
-            }
-            if shown.contains("Stack") {
-                let stack_str = if let Some(ref s) = m.stack {
-                    format!("#{} {}/{}", s.number, s.position, s.size)
-                } else {
-                    "—".to_string()
-                };
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &stack_str,
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    if m.stack.is_some() {
-                        Style::default().fg(theme.purple)
-                    } else {
-                        Style::default().fg(theme.text_muted)
-                    },
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Milestone") {
-                let mr_milestone_str = m
-                    .milestone
-                    .as_ref()
-                    .map(|ms| ms.title.clone())
-                    .unwrap_or_else(|| "—".to_string());
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&mr_milestone_str, 18),
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.yellow),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            let show_closes = shown.contains("Closes");
-            if show_closes {
-                let linked_str = match &m.related_issues {
-                    None if app.fetching_mr_related_issues.contains(&m.iid) => "…".to_string(),
-                    None => "--".to_string(),
-                    Some(crate::domain::mr::RelatedIssuesState::Empty) => "--".to_string(),
-                    Some(crate::domain::mr::RelatedIssuesState::Failed(_)) => "!".to_string(),
-                    Some(crate::domain::mr::RelatedIssuesState::Items(items)) => {
-                        if items.is_empty() {
-                            "--".to_string()
-                        } else {
-                            let mut parts = Vec::new();
-                            for r in items.iter().take(2) {
-                                let st = if !r.state.is_empty() {
-                                    r.state.as_str()
-                                } else {
-                                    app.issues
-                                        .items()
-                                        .iter()
-                                        .find(|i| i.iid == r.iid)
-                                        .map(|i| i.state.as_str())
-                                        .unwrap_or("")
-                                };
-                                let sym = match st {
-                                    "opened" | "open" => &icons.state_open,
-                                    "closed" | "close" => &icons.state_closed,
-                                    _ => "",
-                                };
-                                if sym.is_empty() {
-                                    parts.push(format!("#{}", r.iid));
-                                } else {
-                                    parts.push(format!("#{} {}", r.iid, sym));
-                                }
-                            }
-                            if items.len() > 2 {
-                                parts.push(format!("+{}", items.len() - 2));
-                            }
-                            parts.join(", ")
-                        }
-                    }
-                };
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&linked_str, 16),
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.blue),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Author") {
-                let author_str = format!("@{}", m.author.username);
-                cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&author_str, 15),
-                    &app.search_query,
-                    is_selected,
-                    is_checked,
-                    Style::default().fg(theme.blue),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            let row_style = if is_selected {
-                Style::default().bg(theme.highlight_bg)
-            } else {
-                Style::default()
-            };
-            let bar_cell = Cell::from(ratatui::text::Span::styled(
-                " ",
-                if is_checked {
-                    Style::default().bg(theme.checked_bg)
-                } else {
-                    Style::default()
+        // On the Dashboard the table previews the selected queue row, with no
+        // MR/PR highlighted until `Enter` opens the queue.
+        let show_cursor = app.active_tab != Tab::Dashboard;
+        app.mrs.render(
+            f,
+            content_area,
+            TableContext {
+                kind: ctx.kind,
+                block: main_block,
+                header_style,
+                highlight_style: ctx.highlight_style(),
+                theme,
+                icons,
+                query: &app.search_query,
+                is_checked: Some(&|mr| {
+                    app.selected_mrs
+                        .contains(&(mr.project_path.clone(), mr.iid))
+                }),
+                show_cursor,
+                extra: MrCells {
+                    label_colors: &app.label_colors,
+                    pipelines: app.pipelines.items(),
+                    pipeline_jobs: &app.pipeline_jobs,
+                    fetching_pipelines: &app.fetching_pipelines,
+                    fetching_related_issues: &app.fetching_mr_related_issues,
+                    issues: app.issues.items(),
                 },
-            ));
-            let mut cells = crate::column_order::permute(cells, &permutation);
-            cells.insert(0, bar_cell);
-            Row::new(cells).style(row_style).height(1)
-        });
-
-        let mut header_cells = Vec::new();
-        let mut widths = Vec::new();
-
-        header_cells.push(Cell::from(""));
-        widths.push(Constraint::Length(1));
-
-        let sort = app.sort_for(Tab::MergeRequests);
-        let header_line = |name: &str| Line::from(sort_header_label(name, sort, icons));
-        let header = |name: &str| Cell::from(header_line(name));
-
-        if app.scope.is_group() && shown.contains("Project") {
-            header_cells.push(header("Project"));
-            widths.push(col_w(content_area.width, 30));
-        }
-
-        if shown.contains("ID") {
-            header_cells.push(header("ID"));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("State") {
-            header_cells.push(Cell::from(
-                header_line("State").alignment(Alignment::Center),
-            ));
-            widths.push(Constraint::Length(10));
-        }
-        if shown.contains("Status") {
-            header_cells.push(Cell::from(
-                header_line("Status").alignment(Alignment::Center),
-            ));
-            widths.push(Constraint::Length(12));
-        }
-        if shown.contains("Mergeable") {
-            header_cells.push(Cell::from(
-                header_line("Mergeable").alignment(Alignment::Center),
-            ));
-            widths.push(col_w(content_area.width, 13));
-        }
-        if shown.contains("Approval") {
-            header_cells.push(Cell::from(
-                header_line("Approval").alignment(Alignment::Center),
-            ));
-            widths.push(col_w(content_area.width, 12));
-        }
-        if shown.contains("Title") {
-            header_cells.push(header("Title"));
-            widths.push(Constraint::Fill(1));
-        }
-        if shown.contains("Assignees") {
-            header_cells.push(header("Assignees"));
-            widths.push(col_w(content_area.width, 22));
-        }
-        if shown.contains("Reviewers") {
-            header_cells.push(header("Reviewers"));
-            widths.push(col_w(content_area.width, 22));
-        }
-        if shown.contains("Workflow") {
-            header_cells.push(Cell::from(
-                header_line("Workflow").alignment(Alignment::Center),
-            ));
-            widths.push(col_w(content_area.width, 13));
-        }
-        if shown.contains("Labels") {
-            header_cells.push(header("Labels"));
-            widths.push(col_w(content_area.width, 26));
-        }
-        let is_github = ctx.kind.is_github();
-        if shown.contains(if is_github { "Action" } else { "Pipeline" }) {
-            header_cells.push(Cell::from(
-                header_line(if is_github { "Action" } else { "Pipeline" })
-                    .alignment(Alignment::Center),
-            ));
-            widths.push(Constraint::Length(12));
-        }
-        if shown.contains("Stack") {
-            header_cells.push(Cell::from(
-                header_line("Stack").alignment(Alignment::Center),
-            ));
-            widths.push(col_w(content_area.width, 14));
-        }
-        if shown.contains("Milestone") {
-            header_cells.push(header("Milestone"));
-            widths.push(col_w(content_area.width, 18));
-        }
-        if shown.contains("Closes") {
-            header_cells.push(header("Closes"));
-            widths.push(col_w(content_area.width, 16));
-        }
-        if shown.contains("Author") {
-            header_cells.push(header("Author"));
-            widths.push(col_w(content_area.width, 18));
-        }
-
-        let header_cells = crate::column_order::permute_after(header_cells, 1, &permutation);
-        let widths = crate::column_order::permute_after(widths, 1, &permutation);
-
-        let table = Table::new(rows, widths)
-            .header(Row::new(header_cells).style(header_style).height(1))
-            .block(main_block)
-            .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", icons.highlight_arrow));
-
-        f.render_stateful_widget(table, content_area, &mut app.mrs.state);
-
-        let preview_block = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(theme.border))
-            .title(format!(" {} Preview ", icons.label_details))
-            .title_style(
-                Style::default()
-                    .fg(theme.text_muted)
-                    .add_modifier(Modifier::BOLD),
-            );
-        if let Some(selected) = app.mrs.state.selected() {
-            if let Some(mr) = filtered_mrs.get(selected) {
-                let is_github = ctx.kind.is_github();
-                let unresolved_threads = if is_github {
-                    None
-                } else if app.diff_view().map(|d| d.mr_iid) == Some(mr.iid) {
-                    Some(
-                        app.current_comments
-                            .iter()
-                            .filter(|c| {
-                                c.resolvable.unwrap_or(false) && !c.resolved.unwrap_or(false)
-                            })
-                            .count(),
-                    )
-                } else {
-                    None
-                };
-
-                let fetching_issues = app.fetching_mr_related_issues.contains(&mr.iid);
-                let doc = crate::entity_editor::build_mr_document(
-                    mr,
-                    is_github,
-                    unresolved_threads,
-                    fetching_issues,
-                    ctx.icons,
-                );
-                let max_detail_scroll = super::inspector::render_entity_inspector(
-                    f,
-                    ctx,
-                    &doc,
-                    detail_rect,
-                    super::inspector::InspectorMode::ReadOnly {
-                        scroll: app.detail_scroll,
-                        title_suffix: "",
-                    },
-                    &app.label_colors,
-                );
-                settle_detail_scroll(app, max_detail_scroll);
+            },
+        );
+        let doc = app.mrs.cursor_row().filter(|_| show_cursor).map(|mr| {
+            let is_github = ctx.kind.is_github();
+            let unresolved_threads = if is_github {
+                None
+            } else if app.diff_view().map(|d| d.mr_iid) == Some(mr.iid) {
+                Some(
+                    app.current_comments
+                        .iter()
+                        .filter(|c| c.resolvable.unwrap_or(false) && !c.resolved.unwrap_or(false))
+                        .count(),
+                )
             } else {
-                f.render_widget(Paragraph::new("").block(preview_block), detail_rect);
-            }
-        } else {
-            f.render_widget(
-                Paragraph::new("Select an item to view preview...")
-                    .block(preview_block)
-                    .style(Style::default().fg(theme.text_muted)),
-                detail_rect,
-            );
-        }
+                None
+            };
+            crate::entity_editor::build_mr_document(
+                mr,
+                is_github,
+                unresolved_threads,
+                app.fetching_mr_related_issues.contains(&mr.iid),
+                ctx.icons,
+            )
+        });
+        render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_details);
     }
 }
 pub(crate) fn render_tab_pipelines(
@@ -942,7 +294,7 @@ pub(crate) fn render_tab_pipelines(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.pipelines.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+    if app.pipelines.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(if is_github {
                 format!("\n\n {} Loading actions...", icons.label_loading)
@@ -970,28 +322,9 @@ pub(crate) fn render_tab_pipelines(
             detail_rect,
         );
     } else {
-        let default_set = std::collections::HashSet::new();
-        let enabled_cols = app
-            .enabled_columns
-            .get(&Tab::Pipelines)
-            .unwrap_or(&default_set);
-        let mut filtered_pipelines = App::filter_pipelines_list(
-            &app.pipelines.items,
-            &app.search_query,
-            &app.pipeline_jobs,
-            enabled_cols,
-        );
-        App::apply_column_filters(
-            &mut filtered_pipelines,
-            &app.column_filters,
-            Tab::Pipelines,
-            App::pipeline_filter_values,
-        );
-
-        // Triggers that have not spawned a pipeline are appended as render-only
-        // rows. They never enter `pipelines.items`, so nothing keyed by
-        // pipeline id can see them, and the cursor — bounded by `items.len()` —
-        // cannot land on them.
+        // Triggers that have not spawned a pipeline are drawn under the
+        // view. They never enter the list, so nothing keyed by pipeline id
+        // can see them and the cursor cannot land on them.
         let pending_rows: Vec<crate::domain::pipelines::Pipeline> = app
             .pending_triggers
             .iter()
@@ -1013,289 +346,30 @@ pub(crate) fn render_tab_pipelines(
                 commit: None,
             })
             .collect();
-        filtered_pipelines.extend(pending_rows.iter());
-
-        let permutation = app.column_permutation(Tab::Pipelines);
-        let shown = app.shown_columns(Tab::Pipelines);
-        let rows = filtered_pipelines.iter().enumerate().map(|(idx, p)| {
-            let is_row_highlighted = app.pipelines.state.selected() == Some(idx);
-            let (status_text, status_color, bg_color) =
-                super::helpers::pipeline_status_badge(p.status(), icons, theme);
-            let stages_dots = if let Some(jobs) = app.pipeline_jobs.get(&p.id()) {
-                super::helpers::get_stages_dots(jobs, ctx.icons)
-            } else {
-                icons.label_loading.clone()
-            };
-            let is_checked = app.selected_pipelines.contains(&p.id());
-            let status_bg = if is_row_highlighted {
-                theme.highlight_bg
-            } else {
-                bg_color
-            };
-            let mut row_cells = Vec::new();
-            if app.scope.is_group() && shown.contains("Project") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&p.project_path, 35),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.badge_group_bg),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("ID") {
-                // A trigger that has not spawned has no pipeline to identify.
-                let id_text = if p.id() == 0 {
-                    "—".to_string()
-                } else {
-                    format!("#{}", p.id())
-                };
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &id_text,
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Status") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &status_text,
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default()
-                        .fg(status_color)
-                        .bg(status_bg)
-                        .add_modifier(Modifier::BOLD),
-                    Alignment::Center,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Stages") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &stages_dots,
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Source") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(p.source().unwrap_or_default(), 18),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_muted),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Name") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(p.name(), 30),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Event") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(p.event(), 15),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("SHA") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(p.head_sha(), 8),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_muted),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Actor") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(p.actor_login(), 20),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.text_normal),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            if shown.contains("Created") {
-                let created_str = p.created_at().map(time_ago).unwrap_or_default();
-                row_cells.push(Cell::from(Span::styled(
-                    truncate(&created_str, 15),
-                    Style::default().fg(theme.yellow),
-                )));
-            }
-            if shown.contains("Duration") {
-                let duration = p
-                    .duration_seconds()
-                    .map(|d| format!("{}m {}s", d / 60, d % 60))
-                    .unwrap_or_else(|| "-".to_string());
-                row_cells.push(Cell::from(Span::styled(
-                    duration,
-                    Style::default().fg(theme.text_normal),
-                )));
-            }
-            if shown.contains("Ref") {
-                row_cells.push(super::helpers::render_fuzzy_cell(
-                    &truncate(&format_ref(p.ref_branch()), 100),
-                    &app.search_query,
-                    is_row_highlighted,
-                    is_checked,
-                    Style::default().fg(theme.purple),
-                    Alignment::Left,
-                    &ctx.theme,
-                ));
-            }
-            let row_style = if is_row_highlighted {
-                Style::default().bg(theme.highlight_bg)
-            } else {
-                Style::default()
-            };
-            let bar_cell = Cell::from(ratatui::text::Span::styled(
-                " ",
-                if is_checked {
-                    Style::default().bg(theme.checked_bg)
-                } else {
-                    Style::default()
+        app.pipelines.render_with_trailing_rows(
+            f,
+            content_area,
+            TableContext {
+                kind: ctx.kind,
+                block: main_block,
+                header_style,
+                highlight_style: ctx.highlight_style(),
+                theme,
+                icons,
+                query: &app.search_query,
+                is_checked: Some(&|p| app.selected_pipelines.contains(&p.id())),
+                show_cursor: true,
+                extra: PipelineCells {
+                    pipeline_jobs: &app.pipeline_jobs,
                 },
-            ));
-            let mut row_cells = crate::column_order::permute(row_cells, &permutation);
-            row_cells.insert(0, bar_cell);
-            Row::new(row_cells).style(row_style).height(1)
+            },
+            &pending_rows,
+        );
+        let doc = app.pipelines.cursor_row().map(|p| {
+            let jobs = app.pipeline_jobs.get(&p.id()).cloned().unwrap_or_default();
+            crate::entity_editor::build_pipeline_document(p, &jobs, is_github)
         });
-
-        let mut header_cells = Vec::new();
-        let mut widths = Vec::new();
-
-        header_cells.push(Cell::from(""));
-        widths.push(Constraint::Length(1));
-
-        let sort = app.sort_for(Tab::Pipelines);
-        let header_line = |name: &str| Line::from(sort_header_label(name, sort, icons));
-        let header = |name: &str| Cell::from(header_line(name));
-
-        if app.scope.is_group() && shown.contains("Project") {
-            header_cells.push(header("Project"));
-            widths.push(col_w(content_area.width, 30));
-        }
-
-        if shown.contains("ID") {
-            header_cells.push(header("ID"));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("Status") {
-            header_cells.push(Cell::from(
-                header_line("Status").alignment(Alignment::Center),
-            ));
-            widths.push(Constraint::Length(12));
-        }
-        if shown.contains("Stages") {
-            header_cells.push(header("Stages"));
-            widths.push(Constraint::Length(14));
-        }
-        if shown.contains("Source") {
-            header_cells.push(header("Source"));
-            widths.push(Constraint::Length(16));
-        }
-        if shown.contains("Name") {
-            header_cells.push(header("Name"));
-            widths.push(Constraint::Length(22));
-        }
-        if shown.contains("Event") {
-            header_cells.push(header("Event"));
-            widths.push(Constraint::Length(14));
-        }
-        if shown.contains("SHA") {
-            header_cells.push(header("SHA"));
-            widths.push(Constraint::Length(8));
-        }
-        if shown.contains("Actor") {
-            header_cells.push(header("Actor"));
-            widths.push(Constraint::Length(18));
-        }
-        if shown.contains("Created") {
-            header_cells.push(header("Created"));
-            widths.push(Constraint::Length(15));
-        }
-        if shown.contains("Duration") {
-            header_cells.push(header("Duration"));
-            widths.push(Constraint::Length(14));
-        }
-        if shown.contains("Ref") {
-            header_cells.push(header("Ref"));
-            widths.push(Constraint::Fill(1));
-        }
-
-        let header_cells = crate::column_order::permute_after(header_cells, 1, &permutation);
-        let widths = crate::column_order::permute_after(widths, 1, &permutation);
-
-        let table = Table::new(rows, widths)
-            .header(Row::new(header_cells).style(header_style).height(1))
-            .block(main_block)
-            .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", icons.highlight_arrow));
-
-        f.render_stateful_widget(table, content_area, &mut app.pipelines.state);
-
-        let preview_block = Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" {} Preview ", icons.label_details))
-            .title_style(
-                Style::default()
-                    .fg(theme.text_muted)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .border_style(Style::default().fg(theme.border));
-        if let Some(selected) = app.pipelines.state.selected() {
-            if let Some(p) = filtered_pipelines.get(selected) {
-                let jobs = app.pipeline_jobs.get(&p.id()).cloned().unwrap_or_default();
-                let doc = crate::entity_editor::build_pipeline_document(p, &jobs, is_github);
-                let max_detail_scroll = super::inspector::render_entity_inspector(
-                    f,
-                    ctx,
-                    &doc,
-                    detail_rect,
-                    super::inspector::InspectorMode::ReadOnly {
-                        scroll: app.detail_scroll,
-                        title_suffix: "",
-                    },
-                    &app.label_colors,
-                );
-                settle_detail_scroll(app, max_detail_scroll);
-            } else {
-                f.render_widget(Paragraph::new("").block(preview_block), detail_rect);
-            }
-        } else {
-            f.render_widget(
-                Paragraph::new("Select an item to view preview...")
-                    .block(preview_block)
-                    .style(Style::default().fg(theme.text_muted)),
-                detail_rect,
-            );
-        }
+        render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_details);
     }
 }
 pub(crate) fn render_tab_jobs(
@@ -1772,7 +846,7 @@ pub(crate) fn render_tab_milestones(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.milestones.items.is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+    if app.milestones.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
         f.render_widget(
             Paragraph::new(format!(
                 "\n\n {} Loading milestones...",
@@ -1795,214 +869,37 @@ pub(crate) fn render_tab_milestones(
             detail_rect,
         );
     } else {
-        let mut filtered_milestones = App::filtered_milestones_list(
-            &app.milestones.items,
-            &app.search_query,
-            &app.enabled_columns,
-            app.group_ascending
-                .get(&Tab::Milestones)
-                .copied()
-                .unwrap_or(true),
-            app.group_by_column.get(&Tab::Milestones).unwrap_or(&None),
-            &app.milestone_issues_cache,
-            &app.milestone_progress_cache,
+        app.milestones.render(
+            f,
+            content_area,
+            TableContext {
+                kind: ctx.kind,
+                block: main_block,
+                header_style,
+                highlight_style: ctx.highlight_style(),
+                theme,
+                icons,
+                query: &app.search_query,
+                is_checked: None,
+                show_cursor: true,
+                extra: MilestoneCells {
+                    progress: &app.milestone_progress_cache,
+                    issues: &app.milestone_issues_cache,
+                    selected: app.selected_milestone_iid,
+                },
+            },
         );
-        App::apply_column_filters(
-            &mut filtered_milestones,
-            &app.column_filters,
-            Tab::Milestones,
-            App::milestone_filter_values,
-        );
-
-        let mut header_cells = Vec::new();
-        let mut widths = Vec::new();
-        let cols = app.ordered_columns(Tab::Milestones);
-        let shown = app.shown_columns(Tab::Milestones);
-        let sort = app.sort_for(Tab::Milestones);
-        for col in &cols {
-            if shown.contains(col) {
-                header_cells.push(Cell::from(sort_header_label(col, sort, icons)));
-                match *col {
-                    "ID" => widths.push(Constraint::Length(8)),
-                    "Title" => widths.push(Constraint::Fill(1)),
-                    "State" => widths.push(Constraint::Length(10)),
-                    "Start Date" => widths.push(Constraint::Length(20)),
-                    "Due Date" => widths.push(Constraint::Length(20)),
-                    "Progress" => widths.push(Constraint::Length(18)),
-                    _ => widths.push(Constraint::Fill(1)),
-                }
-            }
-        }
-
-        let rows = filtered_milestones.iter().enumerate().map(|(idx, m)| {
-            let mut cells = Vec::new();
-            let is_selected = app.milestones.state.selected() == Some(idx);
-            for col in &cols {
-                if shown.contains(col) {
-                    match *col {
-                        "ID" => {
-                            cells.push(super::helpers::render_fuzzy_cell(
-                                &format!("%{}", m.iid),
-                                &app.search_query,
-                                is_selected,
-                                false,
-                                Style::default().fg(theme.text_normal),
-                                Alignment::Left,
-                                &ctx.theme,
-                            ));
-                        }
-                        "Title" => {
-                            cells.push(super::helpers::render_fuzzy_cell(
-                                &m.title,
-                                &app.search_query,
-                                is_selected,
-                                false,
-                                Style::default()
-                                    .fg(theme.text_normal)
-                                    .add_modifier(Modifier::BOLD),
-                                Alignment::Left,
-                                &ctx.theme,
-                            ));
-                        }
-                        "State" => {
-                            let (state_text, state_style) =
-                                if crate::app::milestone_state_display(&m.state) == "ACTIVE" {
-                                    (
-                                        "ACTIVE",
-                                        Style::default()
-                                            .fg(theme.green)
-                                            .bg(if is_selected {
-                                                theme.highlight_bg
-                                            } else {
-                                                theme.green_bg
-                                            })
-                                            .add_modifier(Modifier::BOLD),
-                                    )
-                                } else {
-                                    (
-                                        "CLOSED",
-                                        Style::default()
-                                            .fg(theme.red)
-                                            .bg(if is_selected {
-                                                theme.highlight_bg
-                                            } else {
-                                                theme.red_bg
-                                            })
-                                            .add_modifier(Modifier::BOLD),
-                                    )
-                                };
-                            cells.push(
-                                Cell::from(Line::from(state_text).alignment(Alignment::Center))
-                                    .style(state_style),
-                            );
-                        }
-
-                        "Start Date" => {
-                            let val = m.start_date.clone().unwrap_or_else(|| "N/A".to_string());
-                            cells.push(super::helpers::render_fuzzy_cell(
-                                &val,
-                                &app.search_query,
-                                is_selected,
-                                false,
-                                Style::default().fg(theme.blue),
-                                Alignment::Left,
-                                &ctx.theme,
-                            ));
-                        }
-                        "Due Date" => {
-                            let val = m.due_date.clone().unwrap_or_else(|| "N/A".to_string());
-                            cells.push(super::helpers::render_fuzzy_cell(
-                                &val,
-                                &app.search_query,
-                                is_selected,
-                                false,
-                                Style::default().fg(theme.yellow),
-                                Alignment::Left,
-                                &ctx.theme,
-                            ));
-                        }
-                        "Progress" => {
-                            // Never refetch: the bar must show whatever we
-                            // already have, even if stale. If neither cache has
-                            // data, render a dash.
-                            let (bar_text, color) =
-                                if let Some((closed, total)) = app.milestone_progress(m.iid) {
-                                    super::helpers::progress_bar(closed, total, theme, ctx.icons)
-                                } else if app.selected_milestone_iid == Some(m.iid)
-                                    && !app.milestone_issues_cache.contains_key(&m.iid)
-                                {
-                                    ("Loading...".to_string(), theme.text_muted)
-                                } else {
-                                    ("-".to_string(), theme.text_muted)
-                                };
-                            cells.push(Cell::from(bar_text).style(Style::default().fg(color)));
-                        }
-                        _ => {
-                            cells.push(Cell::from(String::new()));
-                        }
-                    }
-                }
-            }
-            let row_style = if is_selected {
-                Style::default().bg(theme.highlight_bg)
-            } else {
-                Style::default()
-            };
-            Row::new(cells).style(row_style).height(1)
-        });
-
-        if widths.is_empty() {
-            widths.push(Constraint::Min(0));
-        }
-
-        let table = Table::new(rows, widths)
-            .header(Row::new(header_cells).style(header_style).height(1))
-            .block(main_block)
-            .row_highlight_style(Style::default())
-            .highlight_symbol(format!(" {} ", icons.highlight_arrow));
-
-        f.render_stateful_widget(table, content_area, &mut app.milestones.state);
-
-        let preview_block = Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" {} Preview ", icons.label_milestone))
-            .title_style(
-                Style::default()
-                    .fg(theme.text_muted)
-                    .add_modifier(Modifier::BOLD),
+        let doc = app.milestones.cursor_row().map(|m| {
+            let issues = app.milestone_issues(m.iid);
+            let progress = app.milestone_progress_cache.get(&m.iid).copied();
+            crate::entity_editor::build_milestone_document(
+                m,
+                issues,
+                progress,
+                ctx.kind.is_github(),
             )
-            .border_style(Style::default().fg(theme.border));
-
-        if let Some(selected_idx) = app.milestones.state.selected() {
-            if let Some(m) = filtered_milestones.get(selected_idx) {
-                let is_github = ctx.kind.is_github();
-                let issues = app.milestone_issues(m.iid);
-                let progress = app.milestone_progress_cache.get(&m.iid).copied();
-                let doc =
-                    crate::entity_editor::build_milestone_document(m, issues, progress, is_github);
-                let max_detail_scroll = super::inspector::render_entity_inspector(
-                    f,
-                    ctx,
-                    &doc,
-                    detail_rect,
-                    super::inspector::InspectorMode::ReadOnly {
-                        scroll: app.detail_scroll,
-                        title_suffix: "",
-                    },
-                    &app.label_colors,
-                );
-                settle_detail_scroll(app, max_detail_scroll);
-            } else {
-                f.render_widget(Paragraph::new("").block(preview_block), detail_rect);
-            }
-        } else {
-            f.render_widget(
-                Paragraph::new("Select an item to view preview...")
-                    .block(preview_block)
-                    .style(Style::default().fg(theme.text_muted)),
-                detail_rect,
-            );
-        }
+        });
+        render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_milestone);
     }
 }
 pub(crate) fn render_tab_branches(
@@ -2505,7 +1402,7 @@ mod tests {
             project_path: String::new(),
             related_mrs: None,
         }]);
-        app.refresh_list_view(crate::app::Tab::Issues);
+        app.refresh_list_view(crate::tab::Tab::Issues);
         app.detail_scroll = 999;
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -2600,7 +1497,7 @@ mod tests {
         let backend = TestBackend::new(160, 80);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             id: 0,
             iid: 7,
             title: "v1.0".to_string(),
@@ -2611,10 +1508,10 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
-        }];
+        }]);
         // 3 closed of 5 total — the case that triggered the panic.
         app.milestone_progress_cache.insert(7, (3, 5));
-        app.milestones.state.select(Some(0));
+        app.refresh_list_view(Tab::Milestones);
         app.active_tab = Tab::Milestones;
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -2644,7 +1541,7 @@ mod tests {
         let backend = TestBackend::new(160, 80);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             id: 0,
             iid: 9,
             title: "v2.0".to_string(),
@@ -2655,9 +1552,9 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
-        }];
+        }]);
         app.milestone_progress_cache.insert(9, (4, 4));
-        app.milestones.state.select(Some(0));
+        app.refresh_list_view(Tab::Milestones);
         app.active_tab = Tab::Milestones;
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -2685,7 +1582,7 @@ mod tests {
         let backend = TestBackend::new(160, 80);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             id: 0,
             iid: 5,
             title: "v0.5".to_string(),
@@ -2696,8 +1593,8 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
-        }];
-        app.milestones.state.select(Some(0));
+        }]);
+        app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(5);
         app.milestone_issues_cache.insert(5, vec![]);
         app.milestone_progress_cache.insert(5, (0, 0));
@@ -2732,7 +1629,7 @@ mod tests {
         let backend = TestBackend::new(160, 80);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             id: 0,
             iid: 6,
             title: "v0.6".to_string(),
@@ -2743,8 +1640,8 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
-        }];
-        app.milestones.state.select(Some(0));
+        }]);
+        app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(6);
         app.active_tab = Tab::Milestones;
 
@@ -2800,15 +1697,17 @@ mod tests {
                 }
             })
         };
-        app.mrs.items = serde_json::from_value(serde_json::json!([
-            mr(1, "fetching", 10, "success"),
-            mr(2, "idle", 20, "success"),
-            mr(3, "manual", 30, "manual"),
-            mr(4, "scheduled", 40, "scheduled")
-        ]))
-        .unwrap();
-        app.mrs.state.select(Some(0));
+        app.mrs.set_items(
+            serde_json::from_value(serde_json::json!([
+                mr(1, "fetching", 10, "success"),
+                mr(2, "idle", 20, "success"),
+                mr(3, "manual", 30, "manual"),
+                mr(4, "scheduled", 40, "scheduled")
+            ]))
+            .unwrap(),
+        );
         app.fetching_pipelines.insert(10);
+        app.sync_list_views();
 
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -2890,19 +1789,23 @@ mod tests {
                 Tab::Pipelines,
                 ["ID", "Status", "Ref"].map(String::from).into(),
             );
-            app.mrs.items = serde_json::from_value(serde_json::json!([{
-                "iid": 1, "title": title, "state": "opened", "updated_at": "",
-                "author": { "username": "u1" }, "target_branch": "main", "draft": false,
-                "head_pipeline": {
-                    "id": 10, "status": status,
-                    "ref": "refs/merge-requests/1/head", "updated_at": ""
-                }
-            }]))
-            .unwrap();
-            app.pipelines.items = serde_json::from_value(serde_json::json!([
-                { "id": 10, "status": status, "ref": title, "updated_at": "" }
-            ]))
-            .unwrap();
+            app.mrs.set_items(
+                serde_json::from_value(serde_json::json!([{
+                    "iid": 1, "title": title, "state": "opened", "updated_at": "",
+                    "author": { "username": "u1" }, "target_branch": "main", "draft": false,
+                    "head_pipeline": {
+                        "id": 10, "status": status,
+                        "ref": "refs/merge-requests/1/head", "updated_at": ""
+                    }
+                }]))
+                .unwrap(),
+            );
+            app.pipelines.set_items(
+                serde_json::from_value(serde_json::json!([
+                    { "id": 10, "status": status, "ref": title, "updated_at": "" }
+                ]))
+                .unwrap(),
+            );
 
             let mut words = Vec::new();
             for (tab, render) in [
@@ -2910,6 +1813,7 @@ mod tests {
                 (Tab::Pipelines, render_tab_pipelines),
             ] {
                 app.active_tab = tab;
+                app.sync_list_views();
                 let mut terminal = Terminal::new(TestBackend::new(160, 20)).unwrap();
                 let icons = std::sync::Arc::clone(&app.icons);
                 let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -3038,7 +1942,7 @@ mod tests {
             project_path: "owner/repo".to_string(),
             related_mrs: None,
         }]);
-        app.refresh_list_view(crate::app::Tab::Issues);
+        app.refresh_list_view(crate::tab::Tab::Issues);
         app.selected_issues.insert(("owner/repo".to_string(), 1));
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -3525,18 +2429,22 @@ mod tests {
                         );
                     }
                     Tab::MergeRequests => {
-                        app.mrs.items = serde_json::from_value(serde_json::json!([{
-                            "iid": 1, "title": CELL, "state": "opened", "updated_at": "",
-                            "author": { "username": "u1" }, "target_branch": "main",
-                            "draft": false
-                        }]))
-                        .unwrap();
+                        app.mrs.set_items(
+                            serde_json::from_value(serde_json::json!([{
+                                "iid": 1, "title": CELL, "state": "opened", "updated_at": "",
+                                "author": { "username": "u1" }, "target_branch": "main",
+                                "draft": false
+                            }]))
+                            .unwrap(),
+                        );
                     }
                     Tab::Pipelines => {
-                        app.pipelines.items = serde_json::from_value(serde_json::json!([
-                            { "id": 1, "status": "success", "ref": CELL, "updated_at": "" }
-                        ]))
-                        .unwrap();
+                        app.pipelines.set_items(
+                            serde_json::from_value(serde_json::json!([
+                                { "id": 1, "status": "success", "ref": CELL, "updated_at": "" }
+                            ]))
+                            .unwrap(),
+                        );
                     }
                     Tab::Jobs => {
                         app.jobs.set_items(
@@ -3554,10 +2462,11 @@ mod tests {
                             }]);
                     }
                     Tab::Milestones => {
-                        app.milestones.items = vec![crate::domain::milestones::Milestone {
-                            title: CELL.to_string(),
-                            ..Default::default()
-                        }];
+                        app.milestones
+                            .set_items(vec![crate::domain::milestones::Milestone {
+                                title: CELL.to_string(),
+                                ..Default::default()
+                            }]);
                     }
                     _ => unreachable!("{tab:?} has no renderer in this test"),
                 }

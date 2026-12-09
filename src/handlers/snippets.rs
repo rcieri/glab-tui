@@ -78,7 +78,7 @@ fn page(app: &mut App, steps: isize, tx: &UnboundedSender<Event>, fx: &mut Effec
     let Some(viewer) = app.snippet_viewer.as_mut() else {
         return;
     };
-    if viewer.page(steps).is_none() {
+    if viewer.page(steps, &mut app.snippet_reads).is_none() {
         return;
     }
     app.detail_scroll = 0;

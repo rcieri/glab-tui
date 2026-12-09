@@ -9,10 +9,12 @@
 //! * A read goes through `fetch::read_viewed_snippet_file`, which highlights
 //!   the file on a blocking thread ([`LoadedSnippetFile::new`]) and replies
 //!   with `Event::SnippetFileFetched`. Every read takes a new request number
-//!   from [`SnippetViewer::start_read`], and [`SnippetViewer::apply`] drops a
-//!   reply for another snippet or file, or for a read a later one replaced,
-//!   so a slow read never lands under a row the cursor left, nor over the
-//!   newer text of the same file.
+//!   from [`SnippetReadNumbers`] (`App::snippet_reads`), which numbers the
+//!   reads of every viewer of the session, and [`SnippetViewer::apply`] drops
+//!   a reply for another snippet or file, or for a read a later one
+//!   replaced, so a slow read never lands under a row the cursor left, nor
+//!   over the newer text of the same file, even once the cursor came back to
+//!   that snippet and a new viewer reads it again.
 //! * The panel draws [`SnippetViewer::document`]: numbered lines colored by
 //!   [`crate::syntax`] tokens, resolved against the theme per frame, so a
 //!   theme change recolors an open preview. Only the first
@@ -177,6 +179,19 @@ pub struct SnippetViewer {
     request: u64,
 }
 
+/// Numbers the snippet file reads of the session. A viewer is replaced each
+/// time the highlight moves to another snippet, and its reads keep running,
+/// so numbers kept per viewer would repeat when the cursor comes back.
+#[derive(Debug, Default)]
+pub struct SnippetReadNumbers(u64);
+
+impl SnippetReadNumbers {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(1);
+        self.0
+    }
+}
+
 impl SnippetViewer {
     /// How long a highlighted snippet stays highlighted before its first file
     /// is read.
@@ -230,8 +245,8 @@ impl SnippetViewer {
 
     /// Starts a read of the current file and returns its request number, the
     /// only one [`Self::apply`] takes a reply for.
-    pub fn start_read(&mut self) -> u64 {
-        self.request = self.request.wrapping_add(1);
+    pub fn start_read(&mut self, numbers: &mut SnippetReadNumbers) -> u64 {
+        self.request = numbers.next();
         self.body = FileBody::Loading;
         self.request
     }
@@ -243,7 +258,7 @@ impl SnippetViewer {
 
     /// Moves `steps` files on (back when negative) without wrapping, and
     /// starts loading the new file. `None` at either end.
-    pub fn page(&mut self, steps: isize) -> Option<usize> {
+    pub fn page(&mut self, steps: isize, numbers: &mut SnippetReadNumbers) -> Option<usize> {
         let last = self.file_count.checked_sub(1)?;
         let target = self
             .file_index
@@ -253,7 +268,7 @@ impl SnippetViewer {
             return None;
         }
         self.file_index = target;
-        self.start_read();
+        self.start_read(numbers);
         Some(target)
     }
 
@@ -287,7 +302,11 @@ impl SnippetViewer {
     /// snippet to its new row, forgets a snippet that left the list, and
     /// reads the file again when the snippet changed. Returns whether a read
     /// should start now.
-    pub fn apply_listing(viewer: &mut Option<Self>, snippets: &[Snippet]) -> bool {
+    pub fn apply_listing(
+        viewer: &mut Option<Self>,
+        snippets: &[Snippet],
+        numbers: &mut SnippetReadNumbers,
+    ) -> bool {
         let Some(current) = viewer else {
             return false;
         };
@@ -305,7 +324,7 @@ impl SnippetViewer {
             current.file_index = 0;
         }
         if is_changed && current.body != FileBody::Waiting {
-            current.start_read();
+            current.start_read(numbers);
             return true;
         }
         false
@@ -415,7 +434,7 @@ mod tests {
     }
 
     fn loaded(viewer: &mut SnippetViewer, index: usize, text: &str) {
-        let request = viewer.start_read();
+        let request = viewer.start_read(&mut SnippetReadNumbers::default());
         let content = SnippetFileContent {
             files: vec!["merge_args.rs".to_string(), "test.rs".to_string()],
             index,
@@ -429,18 +448,19 @@ mod tests {
     #[test]
     fn paging_stops_at_the_first_and_last_file() {
         let mut viewer = SnippetViewer::open(&two_file_snippet("t1"));
+        let mut numbers = SnippetReadNumbers::default();
 
-        assert_eq!(viewer.page(-1), None);
-        assert_eq!(viewer.page(1), Some(1));
-        assert_eq!(viewer.page(1), None);
-        assert_eq!(viewer.page(-1), Some(0));
+        assert_eq!(viewer.page(-1, &mut numbers), None);
+        assert_eq!(viewer.page(1, &mut numbers), Some(1));
+        assert_eq!(viewer.page(1, &mut numbers), None);
+        assert_eq!(viewer.page(-1, &mut numbers), Some(0));
         assert_eq!(viewer.file_index(), 0);
     }
 
     #[test]
     fn a_reply_for_another_file_or_snippet_is_dropped() {
         let mut viewer = SnippetViewer::open(&two_file_snippet("t1"));
-        let request = viewer.start_read();
+        let request = viewer.start_read(&mut SnippetReadNumbers::default());
         let file = || LoadedSnippetFile::new("a.rs", "fn a() {}".to_string());
         let read_of = |file| ReadFile {
             files: Vec::new(),
@@ -460,23 +480,26 @@ mod tests {
         viewer.opened_at = Instant::now() - SnippetViewer::DEBOUNCE;
         assert!(viewer.is_due());
 
-        viewer.start_read();
+        viewer.start_read(&mut SnippetReadNumbers::default());
         assert!(!viewer.is_due());
     }
 
     #[test]
     fn a_listing_with_a_newer_update_starts_the_read_again() {
         let mut viewer = Some(SnippetViewer::open(&two_file_snippet("t1")));
+        let mut numbers = SnippetReadNumbers::default();
         loaded(viewer.as_mut().unwrap(), 0, "fn a() {}");
 
-        let unchanged = SnippetViewer::apply_listing(&mut viewer, &[two_file_snippet("t1")]);
+        let unchanged =
+            SnippetViewer::apply_listing(&mut viewer, &[two_file_snippet("t1")], &mut numbers);
         assert!(!unchanged);
         assert!(matches!(
             viewer.as_ref().unwrap().body(),
             FileBody::Loaded(_)
         ));
 
-        let changed = SnippetViewer::apply_listing(&mut viewer, &[two_file_snippet("t2")]);
+        let changed =
+            SnippetViewer::apply_listing(&mut viewer, &[two_file_snippet("t2")], &mut numbers);
         assert!(changed);
         assert_eq!(viewer.as_ref().unwrap().body(), &FileBody::Loading);
     }
@@ -484,7 +507,8 @@ mod tests {
     #[test]
     fn a_read_replaced_by_a_listing_refresh_cannot_land_over_the_newer_one() {
         let mut viewer = Some(SnippetViewer::open(&two_file_snippet("t1")));
-        let first = viewer.as_mut().unwrap().start_read();
+        let mut numbers = SnippetReadNumbers::default();
+        let first = viewer.as_mut().unwrap().start_read(&mut numbers);
         let read = |text: &str| {
             prepare_read(SnippetFileContent {
                 files: vec!["merge_args.rs".to_string(), "test.rs".to_string()],
@@ -497,7 +521,8 @@ mod tests {
 
         assert!(SnippetViewer::apply_listing(
             &mut viewer,
-            &[two_file_snippet("t2")]
+            &[two_file_snippet("t2")],
+            &mut numbers
         ));
         let viewer = viewer.as_mut().unwrap();
         let second = viewer.request();
@@ -509,10 +534,34 @@ mod tests {
     }
 
     #[test]
+    fn a_read_of_a_viewer_the_cursor_left_cannot_land_in_the_next_viewer_of_that_snippet() {
+        let mut numbers = SnippetReadNumbers::default();
+        let mut left = SnippetViewer::open(&two_file_snippet("t1"));
+        let left_read = left.start_read(&mut numbers);
+        let read = |text: &str| {
+            prepare_read(SnippetFileContent {
+                files: vec!["merge_args.rs".to_string(), "test.rs".to_string()],
+                index: 0,
+                text: text.to_string(),
+                is_truncated: false,
+                is_lossy: false,
+            })
+        };
+
+        let mut returned_to = SnippetViewer::open(&two_file_snippet("t1"));
+        let current_read = returned_to.start_read(&mut numbers);
+
+        assert!(!returned_to.apply(left_read, "2231", 0, Ok(read("fn old() {}"))));
+        assert_eq!(returned_to.body(), &FileBody::Loading);
+        assert!(returned_to.apply(current_read, "2231", 0, Ok(read("fn new() {}"))));
+        assert_eq!(returned_to.loaded_text(), Some("fn new() {}"));
+    }
+
+    #[test]
     fn a_snippet_that_left_the_listing_closes_the_viewer() {
         let mut viewer = Some(SnippetViewer::open(&two_file_snippet("t1")));
 
-        SnippetViewer::apply_listing(&mut viewer, &[]);
+        SnippetViewer::apply_listing(&mut viewer, &[], &mut SnippetReadNumbers::default());
 
         assert!(viewer.is_none());
     }
@@ -520,7 +569,7 @@ mod tests {
     #[test]
     fn a_truncated_file_is_never_offered_to_the_editor() {
         let mut viewer = SnippetViewer::open(&two_file_snippet("t1"));
-        let request = viewer.start_read();
+        let request = viewer.start_read(&mut SnippetReadNumbers::default());
         let content = SnippetFileContent {
             files: vec!["merge_args.rs".to_string(), "test.rs".to_string()],
             index: 0,
@@ -539,7 +588,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_utf8_is_never_offered_to_the_editor() {
         let mut viewer = SnippetViewer::open(&two_file_snippet("t1"));
-        let request = viewer.start_read();
+        let request = viewer.start_read(&mut SnippetReadNumbers::default());
         let content = SnippetFileContent::read(
             vec!["merge_args.rs".to_string(), "test.rs".to_string()],
             0,

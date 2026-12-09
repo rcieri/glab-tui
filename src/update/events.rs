@@ -490,6 +490,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let reads_again = crate::snippet_viewer::SnippetViewer::apply_listing(
                 &mut app.snippet_viewer,
                 &snippets,
+                &mut app.snippet_reads,
             );
             app.snippets.set_items(snippets);
             app.update_filter_selection();

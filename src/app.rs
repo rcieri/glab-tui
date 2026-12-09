@@ -4859,6 +4859,8 @@ pub struct App {
     pub snippet_source: crate::domain::snippets::SnippetSource,
     /// The preview of the highlighted snippet; see `snippet_viewer`.
     pub snippet_viewer: Option<crate::snippet_viewer::SnippetViewer>,
+    /// Numbers every snippet file read of the session, across viewers.
+    pub snippet_reads: crate::snippet_viewer::SnippetReadNumbers,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
     pub group_list_state: ratatui::widgets::ListState,
@@ -5035,6 +5037,7 @@ impl App {
             snippets: ListTab::default(),
             snippet_source: crate::domain::snippets::SnippetSource::default(),
             snippet_viewer: None,
+            snippet_reads: crate::snippet_viewer::SnippetReadNumbers::default(),
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
             group_list_state: ratatui::widgets::ListState::default(),

@@ -1216,7 +1216,7 @@ pub fn dispatch_due_snippet_read(
     let Some(viewer) = app.snippet_viewer.as_mut().filter(|viewer| viewer.is_due()) else {
         return;
     };
-    viewer.start_read();
+    viewer.start_read(&mut app.snippet_reads);
     read_viewed_snippet_file(fx, app, tx);
 }
 

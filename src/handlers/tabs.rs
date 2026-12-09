@@ -2,6 +2,7 @@ use crate::app::App;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event, ScopedSender};
 use crate::git_helpers::{get_default_branch, slugify};
+use crate::handlers::list_actions::{self, CursorMove};
 use crate::keybinding::KeyPress;
 use crate::keymap::{Action, KeyContext};
 use crate::tab::Tab;
@@ -44,14 +45,6 @@ fn spawn_open_diff(
             };
         let _ = tx.send(event);
     });
-}
-
-fn show_selected_all_notice(app: &mut App, added: usize) {
-    if added == 0 {
-        return;
-    }
-    let plural = if added == 1 { "" } else { "s" };
-    app.show_notice(format!("Selected all {added} item{plural}"));
 }
 
 pub(crate) fn open_create_mr_form(
@@ -156,14 +149,6 @@ pub(crate) fn flip_pipeline_statuses(
             (id, previous)
         })
         .collect()
-}
-
-/// Closes the open log after a Jobs navigation key, so it never stays under
-/// another job.
-fn close_log_left_behind(app: &mut App) {
-    if app.active_tab == crate::tab::Tab::Jobs {
-        app.close_job_trace();
-    }
 }
 
 pub(crate) fn flip_job_statuses(app: &mut App, ids: &[u64], status: &str) -> Vec<OptimisticRow> {
@@ -394,36 +379,10 @@ fn handle_environments_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) -> bool {
-    if handle_focused_deployments_key(app, key_event) {
-        return true;
-    }
     let Some(environment) = app.environments.cursor_row().cloned() else {
         return false;
     };
     if app
-        .config
-        .keybindings
-        .matches(Action::EnvironmentsOpenInBrowser, key_event)
-    {
-        let project_path = app.scope.as_str().to_string();
-        let client = app.gitlab_client.clone();
-        let tx = tx.clone();
-        fx.spawn(async move {
-            let Some(client) = client else {
-                return;
-            };
-            let result = client
-                .open_in_browser(crate::backend::WebTarget::Environment {
-                    project: &project_path,
-                    name: &environment.name,
-                })
-                .await;
-            let _ = tx.send(Event::CommandCompleted(
-                crate::tab::Tab::Environments,
-                CommandOutcome::read_only(result),
-            ));
-        });
-    } else if app
         .config
         .keybindings
         .matches(Action::EnvironmentsViewDeployments, key_event)
@@ -437,14 +396,6 @@ fn handle_environments_key(
     } else if app.is_deployments_focus_key(key_event) {
         if let Some(shown) = app.environment_deployments.as_mut() {
             shown.is_focused = !shown.is_focused;
-        }
-    } else if app
-        .config
-        .keybindings
-        .matches(Action::EnvironmentsCopyUrl, key_event)
-    {
-        if let Err(error) = app.copy_selected_environment_url() {
-            app.show_error(format!("Failed to copy environment URL: {error}"));
         }
     } else if app
         .config
@@ -743,57 +694,6 @@ fn apply_page_scroll(app: &mut App, key_event: &KeyPress) -> bool {
     false
 }
 
-/// Moves the list selection by half a page for the half-page bindings while
-/// the detail pane is hidden. A visible pane takes these keys first (see
-/// `apply_page_scroll`). Returns true if a binding matched.
-fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSender<Event>) -> bool {
-    if app.detail_visible || app.details_zoomed {
-        return false;
-    }
-    let down = if app
-        .config
-        .keybindings
-        .matches(Action::GlobalScrollHalfPageDown, key_event)
-    {
-        true
-    } else if app
-        .config
-        .keybindings
-        .matches(Action::GlobalScrollHalfPageUp, key_event)
-    {
-        false
-    } else {
-        return false;
-    };
-    let Some(rect) = app.table_area() else {
-        return false;
-    };
-    // The table loses four rows to its borders, header and header gap.
-    let rows = (rect.height.saturating_sub(4) / 2).max(1) as usize;
-    if let Some(list) = app.list_navigation_mut(app.active_tab) {
-        list.move_by(down, rows);
-        close_log_left_behind(app);
-    } else if app.active_tab == crate::tab::Tab::Terminal {
-        // The terminal log counts its scroll up from the newest line.
-        app.terminal_scroll = if down {
-            app.terminal_scroll.saturating_sub(rows)
-        } else {
-            app.terminal_scroll.saturating_add(rows)
-        };
-    }
-    app.detail_scroll = 0;
-    if app.select_mode {
-        app.update_visual_selection();
-    }
-    if app.active_tab == crate::tab::Tab::Issues {
-        maybe_fetch_related_mrs(app, tx);
-    }
-    if app.active_tab == crate::tab::Tab::MergeRequests {
-        maybe_fetch_mr_related_issues(app, tx);
-    }
-    true
-}
-
 pub fn handle_active_tab_key(
     app: &mut App,
     key_event: &KeyPress,
@@ -809,6 +709,14 @@ pub fn handle_active_tab_key(
         .find(|a| a.is_destructive() && app.config.keybindings.matches(*a, key_event))
     {
         crate::handlers::confirm::confirmation(app, action);
+        return true;
+    }
+    if app.active_tab == crate::tab::Tab::Environments
+        && handle_focused_deployments_key(app, key_event)
+    {
+        return true;
+    }
+    if list_actions::handle(app, key_event, tx, fx) {
         return true;
     }
     let mut handled = true;
@@ -1022,46 +930,6 @@ pub fn handle_active_tab_key(
             _ if app
                 .config
                 .keybindings
-                .matches(Action::IssuesCopyReference, key_event) =>
-            {
-                if let Err(error) = app.copy_selected_issue_reference() {
-                    app.show_error(format!("Failed to copy issue reference: {error}"));
-                }
-            }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::IssuesOpenInBrowser, key_event) =>
-            {
-                if let Some(issue) = app.issues.cursor_row() {
-                    let Some(client) = app.gitlab_client.clone() else {
-                        return false;
-                    };
-                    let project_path = if !issue.project_path.is_empty() {
-                        issue.project_path.clone()
-                    } else {
-                        app.scope.as_str().to_string()
-                    };
-                    let iid_str = issue.iid.to_string();
-                    let tx2 = tx.clone();
-                    fx.spawn(async move {
-                        let result = client
-                            .open_in_browser(crate::backend::WebTarget::View {
-                                project: &project_path,
-                                entity: crate::backend::ViewEntity::Issue,
-                                id: &iid_str,
-                            })
-                            .await;
-                        let _ = tx2.send(Event::CommandCompleted(
-                            crate::tab::Tab::Issues,
-                            CommandOutcome::read_only(result),
-                        ));
-                    });
-                }
-            }
-            _ if app
-                .config
-                .keybindings
                 .matches(Action::IssuesSelectIssue, key_event) =>
             {
                 if let Some(i) = app.issues.cursor_row() {
@@ -1084,21 +952,6 @@ pub fn handle_active_tab_key(
                 {
                     app.drill_into(issue.project_path.clone());
                 }
-            }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::IssuesSelectionToggle, key_event) =>
-            {
-                app.toggle_select_mode();
-            }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::IssuesSelectAll, key_event) =>
-            {
-                let added = app.select_all_filtered();
-                show_selected_all_notice(app, added);
             }
             _ if app
                 .config
@@ -1208,19 +1061,6 @@ pub fn handle_active_tab_key(
                 {
                     app.drill_into(mr.project_path.clone());
                 }
-            } else if app
-                .config
-                .keybindings
-                .matches(Action::MrsSelectionToggle, key_event)
-            {
-                app.toggle_select_mode();
-            } else if app
-                .config
-                .keybindings
-                .matches(Action::MrsSelectAll, key_event)
-            {
-                let added = app.select_all_filtered();
-                show_selected_all_notice(app, added);
             } else if app
                 .config
                 .keybindings
@@ -1421,35 +1261,6 @@ pub fn handle_active_tab_key(
                     _ if app
                         .config
                         .keybindings
-                        .matches(Action::MrsOpenInBrowser, key_event) =>
-                    {
-                        let Some(client) = app.gitlab_client.clone() else {
-                            return false;
-                        };
-                        let project_path = if !mr.project_path.is_empty() {
-                            mr.project_path.clone()
-                        } else {
-                            app.scope.as_str().to_string()
-                        };
-                        let tx2 = tx.clone();
-                        let iid_str = mr_iid.to_string();
-                        fx.spawn(async move {
-                            let result = client
-                                .open_in_browser(crate::backend::WebTarget::View {
-                                    project: &project_path,
-                                    entity: crate::backend::ViewEntity::MergeRequest,
-                                    id: &iid_str,
-                                })
-                                .await;
-                            let _ = tx2.send(Event::CommandCompleted(
-                                crate::tab::Tab::MergeRequests,
-                                CommandOutcome::read_only(result),
-                            ));
-                        });
-                    }
-                    _ if app
-                        .config
-                        .keybindings
                         .matches(Action::MrsToggleDraft, key_event) =>
                     {
                         let is_draft = app
@@ -1479,16 +1290,6 @@ pub fn handle_active_tab_key(
                                     CommandOutcome::mutation(result),
                                 ));
                             });
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::MrsCopyReference, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_mr_reference() {
-                            let label = if app.is_github() { "PR" } else { "MR" };
-                            app.show_error(format!("Failed to copy {label} reference: {error}"));
                         }
                     }
                     _ if app
@@ -1649,19 +1450,6 @@ pub fn handle_active_tab_key(
             } else if app
                 .config
                 .keybindings
-                .matches(Action::PipelinesSelectionToggle, key_event)
-            {
-                app.toggle_select_mode();
-            } else if app
-                .config
-                .keybindings
-                .matches(Action::PipelinesSelectAll, key_event)
-            {
-                let added = app.select_all_filtered();
-                show_selected_all_notice(app, added);
-            } else if app
-                .config
-                .keybindings
                 .matches(Action::PipelinesCycleStatusFilter, key_event)
             {
                 let shown = app.cycle_pipeline_status_filter().unwrap_or("ALL");
@@ -1763,61 +1551,6 @@ pub fn handle_active_tab_key(
                             ));
                         });
                     }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::PipelinesOpenInBrowser, key_event) =>
-                    {
-                        let Some(client) = app.gitlab_client.clone() else {
-                            return false;
-                        };
-                        let project_path = if !item.project_path.is_empty() {
-                            item.project_path.clone()
-                        } else {
-                            app.scope.as_str().to_string()
-                        };
-                        let pid_str = pipe_id.to_string();
-                        let tx2 = tx.clone();
-                        fx.spawn(async move {
-                            let result = client
-                                .open_in_browser(crate::backend::WebTarget::Pipeline {
-                                    project: &project_path,
-                                    id: &pid_str,
-                                })
-                                .await;
-                            let _ = tx2.send(Event::CommandCompleted(
-                                crate::tab::Tab::Pipelines,
-                                CommandOutcome::read_only(result),
-                            ));
-                        });
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::PipelinesCopyUrl, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_pipeline_url() {
-                            app.show_error(format!("Failed to copy pipeline URL: {error}"));
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::PipelinesCopyId, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_pipeline_id() {
-                            app.show_error(format!("Failed to copy pipeline ID: {error}"));
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::PipelinesCopySha, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_pipeline_sha() {
-                            app.show_error(format!("Failed to copy commit SHA: {error}"));
-                        }
-                    }
                     _ => handled = false,
                 }
             } else {
@@ -1871,19 +1604,6 @@ pub fn handle_active_tab_key(
                     },
                     request: None,
                 });
-            } else if app
-                .config
-                .keybindings
-                .matches(Action::JobsSelectionToggle, key_event)
-            {
-                app.toggle_select_mode();
-            } else if app
-                .config
-                .keybindings
-                .matches(Action::JobsSelectAll, key_event)
-            {
-                let added = app.select_all_filtered();
-                show_selected_all_notice(app, added);
             } else if let Some((job_id, job_name)) =
                 app.selected_job().map(|j| (j.id(), j.name().to_string()))
             {
@@ -2035,32 +1755,6 @@ pub fn handle_active_tab_key(
                     _ if app
                         .config
                         .keybindings
-                        .matches(Action::JobsOpenInBrowser, key_event) =>
-                    {
-                        let Some(client) = app.gitlab_client.clone() else {
-                            return false;
-                        };
-                        match app.selected_job_url() {
-                            Ok(url) => {
-                                let tx2 = tx.clone();
-                                fx.spawn(async move {
-                                    let result = client
-                                        .open_in_browser(crate::backend::WebTarget::Job {
-                                            web_url: &url,
-                                        })
-                                        .await;
-                                    let _ = tx2.send(Event::CommandCompleted(
-                                        crate::tab::Tab::Jobs,
-                                        CommandOutcome::read_only(result),
-                                    ));
-                                });
-                            }
-                            Err(error) => app.show_error(format!("Failed to open job: {error}")),
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
                         .matches(Action::JobsViewTraceEditor, key_event) =>
                     {
                         if app.job_trace.is_some() {
@@ -2100,33 +1794,6 @@ pub fn handle_active_tab_key(
                             if app.job_trace_follow {
                                 app.detail_scroll_to_bottom = true;
                             }
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::JobsCopySha, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_job_sha() {
-                            app.show_error(format!("Failed to copy commit SHA: {error}"));
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::JobsCopyUrl, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_job_url() {
-                            app.show_error(format!("Failed to copy job URL: {error}"));
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::JobsCopyId, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_job_id() {
-                            app.show_error(format!("Failed to copy job ID: {error}"));
                         }
                     }
                     _ if app
@@ -2213,49 +1880,6 @@ pub fn handle_active_tab_key(
                             },
                         ));
                     }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::RunnersOpenInBrowser, key_event) =>
-                    {
-                        let runner_id_local = runner_id;
-                        let client = app.gitlab_client.clone();
-                        let scope = app.scope.clone();
-                        let tx2 = tx.clone();
-                        fx.spawn(async move {
-                            let Some(client) = client else {
-                                return;
-                            };
-                            let result = client
-                                .open_in_browser(crate::backend::WebTarget::Runner {
-                                    scope: &scope,
-                                    runner_id: runner_id_local,
-                                })
-                                .await;
-                            let _ = tx2.send(Event::CommandCompleted(
-                                crate::tab::Tab::Runners,
-                                CommandOutcome::read_only(result),
-                            ));
-                        });
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::RunnersCopyUrl, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_runner_url() {
-                            app.show_error(format!("Failed to copy runner URL: {error}"));
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::RunnersCopyId, key_event) =>
-                    {
-                        if let Err(error) = app.copy_selected_runner_id() {
-                            app.show_error(format!("Failed to copy runner ID: {error}"));
-                        }
-                    }
                     _ => handled = false,
                 }
             } else {
@@ -2311,34 +1935,6 @@ pub fn handle_active_tab_key(
                     crate::entity_editor::open_release_edit_menu(app, &release);
                 }
             }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::ReleasesOpenInBrowser, key_event) =>
-            {
-                if let Some(release) = app.releases.cursor_row() {
-                    let Some(client) = app.gitlab_client.clone() else {
-                        return false;
-                    };
-                    let project_path = release.project_or(&app.scope).to_string();
-                    let tag_name = release.tag_name.clone();
-                    let tx2 = tx.clone();
-
-                    fx.spawn(async move {
-                        let result = client
-                            .open_in_browser(crate::backend::WebTarget::View {
-                                project: &project_path,
-                                entity: crate::backend::ViewEntity::Release,
-                                id: tag_name.as_str(),
-                            })
-                            .await;
-                        let _ = tx2.send(Event::CommandCompleted(
-                            crate::tab::Tab::Releases,
-                            CommandOutcome::read_only(result),
-                        ));
-                    });
-                }
-            }
             _ => handled = false,
         },
         crate::tab::Tab::Todos => match key_event.code {
@@ -2382,45 +1978,9 @@ pub fn handle_active_tab_key(
             _ if app
                 .config
                 .keybindings
-                .matches(Action::TodosOpenInBrowser, key_event) =>
-            {
-                crate::handlers::todos::open_selected_in_browser(app, tx, fx);
-            }
-            _ if app
-                .config
-                .keybindings
                 .matches(Action::TodosSelectTodo, key_event) =>
             {
                 app.toggle_todo_selection();
-            }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::TodosSelectionToggle, key_event) =>
-            {
-                app.toggle_select_mode();
-            }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::TodosSelectAll, key_event) =>
-            {
-                let added = app.select_all_filtered();
-                show_selected_all_notice(app, added);
-            }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::TodosCopyUrl, key_event) =>
-            {
-                crate::handlers::todos::copy_selected_url(app);
-            }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::TodosCopyReference, key_event) =>
-            {
-                crate::handlers::todos::copy_selected_reference(app);
             }
             _ => handled = false,
         },
@@ -2510,49 +2070,10 @@ pub fn handle_active_tab_key(
                     });
                 }
             }
-            _ if app
-                .config
-                .keybindings
-                .matches(Action::MilestonesOpenInBrowser, key_event) =>
-            {
-                if let Some(milestone) = app.milestones.cursor_row().cloned() {
-                    let Some(client) = app.gitlab_client.clone() else {
-                        return false;
-                    };
-                    let project_path = app.scope.project_of(&milestone.project_path).to_string();
-                    let tx2 = tx.clone();
-
-                    fx.spawn(async move {
-                        let result = client
-                            .open_in_browser(crate::backend::WebTarget::Milestone {
-                                project: &project_path,
-                                milestone: &milestone,
-                            })
-                            .await;
-                        let _ = tx2.send(Event::CommandCompleted(
-                            crate::tab::Tab::Milestones,
-                            CommandOutcome::read_only(result),
-                        ));
-                    });
-                }
-            }
             _ => handled = false,
         },
         crate::tab::Tab::Branches => {
             if app
-                .config
-                .keybindings
-                .matches(Action::BranchesSelectionToggle, key_event)
-            {
-                app.toggle_select_mode();
-            } else if app
-                .config
-                .keybindings
-                .matches(Action::BranchesSelectAll, key_event)
-            {
-                let added = app.select_all_filtered();
-                show_selected_all_notice(app, added);
-            } else if app
                 .config
                 .keybindings
                 .matches(Action::BranchesSelectBranch, key_event)
@@ -2646,38 +2167,6 @@ pub fn handle_active_tab_key(
                         0,
                         true,
                     );
-                } else if app
-                    .config
-                    .keybindings
-                    .matches(Action::BranchesOpenInBrowser, key_event)
-                {
-                    let branch_local = branch_name.clone();
-                    let client = app.gitlab_client.clone();
-                    let project_path = app.scope.as_str().to_string();
-                    let tx2 = tx.clone();
-                    fx.spawn(async move {
-                        let Some(client) = client else {
-                            return;
-                        };
-                        let result = client
-                            .open_in_browser(crate::backend::WebTarget::Branch {
-                                project: &project_path,
-                                branch: &branch_local,
-                            })
-                            .await;
-                        let _ = tx2.send(Event::CommandCompleted(
-                            crate::tab::Tab::Branches,
-                            CommandOutcome::read_only(result),
-                        ));
-                    });
-                } else if app
-                    .config
-                    .keybindings
-                    .matches(Action::BranchesCopyBranch, key_event)
-                {
-                    if let Err(error) = app.copy_selected_branch_name() {
-                        app.show_error(format!("Failed to copy branch name: {error}"));
-                    }
                 } else {
                     handled = false;
                 }
@@ -2755,7 +2244,9 @@ pub fn handle_active_tab_key(
             // `scroll_top` jumps to the first line directly: 0 is a known
             // index, no flag round-trip needed.
             app.detail_scroll = 0;
-        } else if !apply_page_scroll(app, key_event) && !apply_list_half_page(app, key_event, tx) {
+        } else if !apply_page_scroll(app, key_event)
+            && !list_actions::move_half_page(app, key_event, tx)
+        {
             detail_scrolled = false;
         }
 
@@ -3015,171 +2506,28 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::ListNextRow, key_event) =>
             {
-                if app.details_zoomed {
-                    app.detail_scroll = app.detail_scroll.saturating_add(1);
-                } else {
-                    app.detail_scroll = 0;
-                    match app.active_tab {
-                        crate::tab::Tab::Issues
-                        | crate::tab::Tab::MergeRequests
-                        | crate::tab::Tab::Pipelines
-                        | crate::tab::Tab::Jobs
-                        | crate::tab::Tab::Todos
-                        | crate::tab::Tab::Milestones
-                        | crate::tab::Tab::Runners
-                        | crate::tab::Tab::Releases
-                        | crate::tab::Tab::Branches
-                        | crate::tab::Tab::Environments
-                        | crate::tab::Tab::Files => {
-                            if let Some(list) = app.list_navigation_mut(app.active_tab) {
-                                list.next();
-                            }
-                            close_log_left_behind(app);
-                        }
-                        crate::tab::Tab::Dashboard => app.step_dashboard(true),
-                        crate::tab::Tab::Terminal => {
-                            app.terminal_scroll = app.terminal_scroll.saturating_sub(1);
-                        }
-                    }
-                    if app.select_mode {
-                        app.update_visual_selection();
-                    }
-                    if app.active_tab == crate::tab::Tab::Issues {
-                        maybe_fetch_related_mrs(app, tx);
-                    }
-                    if app.active_tab == crate::tab::Tab::MergeRequests {
-                        maybe_fetch_mr_related_issues(app, tx);
-                    }
-                }
+                list_actions::move_cursor(app, CursorMove::Next, tx);
             }
             _ if app
                 .config
                 .keybindings
                 .matches(Action::ListPreviousRow, key_event) =>
             {
-                if app.details_zoomed {
-                    app.detail_scroll = app.detail_scroll.saturating_sub(1);
-                } else {
-                    app.detail_scroll = 0;
-                    match app.active_tab {
-                        crate::tab::Tab::Issues
-                        | crate::tab::Tab::MergeRequests
-                        | crate::tab::Tab::Pipelines
-                        | crate::tab::Tab::Jobs
-                        | crate::tab::Tab::Todos
-                        | crate::tab::Tab::Milestones
-                        | crate::tab::Tab::Runners
-                        | crate::tab::Tab::Releases
-                        | crate::tab::Tab::Branches
-                        | crate::tab::Tab::Environments
-                        | crate::tab::Tab::Files => {
-                            if let Some(list) = app.list_navigation_mut(app.active_tab) {
-                                list.previous();
-                            }
-                            close_log_left_behind(app);
-                        }
-                        crate::tab::Tab::Dashboard => app.step_dashboard(false),
-                        crate::tab::Tab::Terminal => {
-                            app.terminal_scroll = app.terminal_scroll.saturating_add(1);
-                        }
-                    }
-                    if app.select_mode {
-                        app.update_visual_selection();
-                    }
-                    if app.active_tab == crate::tab::Tab::Issues {
-                        maybe_fetch_related_mrs(app, tx);
-                    }
-                    if app.active_tab == crate::tab::Tab::MergeRequests {
-                        maybe_fetch_mr_related_issues(app, tx);
-                    }
-                }
+                list_actions::move_cursor(app, CursorMove::Previous, tx);
             }
             _ if app
                 .config
                 .keybindings
                 .matches(Action::ListFirstRow, key_event) =>
             {
-                if app.details_zoomed {
-                    app.detail_scroll = 0;
-                } else {
-                    app.detail_scroll = 0;
-                    match app.active_tab {
-                        crate::tab::Tab::Issues
-                        | crate::tab::Tab::MergeRequests
-                        | crate::tab::Tab::Pipelines
-                        | crate::tab::Tab::Jobs
-                        | crate::tab::Tab::Todos
-                        | crate::tab::Tab::Milestones
-                        | crate::tab::Tab::Runners
-                        | crate::tab::Tab::Releases
-                        | crate::tab::Tab::Branches
-                        | crate::tab::Tab::Environments
-                        | crate::tab::Tab::Files => {
-                            if let Some(list) = app.list_navigation_mut(app.active_tab) {
-                                list.first();
-                            }
-                            close_log_left_behind(app);
-                        }
-                        crate::tab::Tab::Dashboard => app.select_first_on_dashboard(),
-                        crate::tab::Tab::Terminal => {
-                            app.terminal_scroll = usize::MAX;
-                        }
-                    }
-                    if app.select_mode {
-                        app.update_visual_selection();
-                    }
-                    if app.active_tab == crate::tab::Tab::Issues {
-                        maybe_fetch_related_mrs(app, tx);
-                    }
-                    if app.active_tab == crate::tab::Tab::MergeRequests {
-                        maybe_fetch_mr_related_issues(app, tx);
-                    }
-                }
+                list_actions::move_cursor(app, CursorMove::First, tx);
             }
             _ if app
                 .config
                 .keybindings
                 .matches(Action::ListLastRow, key_event) =>
             {
-                if app.details_zoomed {
-                    // Only the flag — the last line's index is the render
-                    // pass's `max`, which no handler knows.
-                    // `settle_detail_scroll` resolves it in the same frame.
-                    app.detail_scroll_to_bottom = true;
-                } else {
-                    app.detail_scroll = 0;
-                    match app.active_tab {
-                        crate::tab::Tab::Issues
-                        | crate::tab::Tab::MergeRequests
-                        | crate::tab::Tab::Pipelines
-                        | crate::tab::Tab::Jobs
-                        | crate::tab::Tab::Todos
-                        | crate::tab::Tab::Milestones
-                        | crate::tab::Tab::Runners
-                        | crate::tab::Tab::Releases
-                        | crate::tab::Tab::Branches
-                        | crate::tab::Tab::Environments
-                        | crate::tab::Tab::Files => {
-                            if let Some(list) = app.list_navigation_mut(app.active_tab) {
-                                list.last();
-                            }
-                            close_log_left_behind(app);
-                        }
-                        crate::tab::Tab::Dashboard => app.select_last_on_dashboard(),
-                        crate::tab::Tab::Terminal => {
-                            app.terminal_scroll = 0;
-                        }
-                    }
-                    if app.select_mode {
-                        app.update_visual_selection();
-                    }
-                    if app.active_tab == crate::tab::Tab::Issues {
-                        maybe_fetch_related_mrs(app, tx);
-                    }
-                    if app.active_tab == crate::tab::Tab::MergeRequests {
-                        maybe_fetch_mr_related_issues(app, tx);
-                    }
-                }
+                list_actions::move_cursor(app, CursorMove::Last, tx);
             }
             _ if !detail_scrolled => {
                 handled = super::custom_commands::run_bound_command(app, key_event, tx, fx);
@@ -5107,6 +4455,19 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn focused_deployments_keep_a_key_remapped_onto_a_shared_action() {
+        let mut app = app_with_focused_deployments(two_deployments());
+        let _copied = app.record_clipboard();
+        app.config
+            .keybindings
+            .set(Action::EnvironmentsCopyUrl, &["j"]);
+
+        dispatch(&mut app, &key(KeyCode::Char('j')));
+
+        assert_eq!(app.selected_deployment().map(|d| d.id), Some(10));
+    }
+
+    #[tokio::test]
     async fn esc_hands_navigation_back_to_the_environment_list() {
         let mut app = app_with_focused_deployments(two_deployments());
 
@@ -5338,6 +4699,238 @@ pub(crate) mod tests {
                 app
             }
             other => panic!("no fixture for destructive action {other:?}"),
+        }
+    }
+
+    /// The registry rows every list tab offers alike: opening the
+    /// highlighted row in the browser, copying one of its values, visual
+    /// select mode and select-all. The Terminal tab's log is no list.
+    pub(crate) fn shared_list_actions() -> Vec<Action> {
+        Tab::ALL
+            .into_iter()
+            .filter(|tab| *tab != Tab::Terminal)
+            .flat_map(|tab| Action::in_context(KeyContext::Tab(tab)))
+            .filter(|action| {
+                let field = action.spec().field;
+                field == "open_in_browser"
+                    || field.starts_with("copy_")
+                    || field == "selection_toggle"
+                    || field == "select_all"
+            })
+            .collect()
+    }
+
+    /// An app on `tab` with a GitLab client and no rows.
+    pub(crate) fn app_with_empty_list(tab: Tab) -> App {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 100,
+            api_per_page: 100,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.scope = crate::scope::Scope::Repository("acme/a".to_string());
+        app.active_tab = tab;
+        app
+    }
+
+    /// An app on `tab` with one highlighted row that has every value a
+    /// shared list action reads: a project, a web URL and a commit SHA.
+    pub(crate) fn app_with_actionable_row(tab: Tab) -> App {
+        let mut app = app_with_empty_list(tab);
+        let pipeline: crate::domain::pipelines::Pipeline =
+            serde_json::from_value(serde_json::json!({
+                "id": 7, "status": "success", "ref": "main", "updated_at": "",
+                "head_sha": "abc123", "project_path": "acme/a",
+                "web_url": "https://gitlab.com/acme/a/-/pipelines/7"
+            }))
+            .expect("pipeline fixture");
+        match tab {
+            Tab::Issues => app.issues.set_items(vec![crate::domain::issues::Issue {
+                iid: 1,
+                title: "Issue 1".to_string(),
+                state: "opened".to_string(),
+                labels: vec![],
+                updated_at: String::new(),
+                created_at: None,
+                closed_at: None,
+                author: crate::domain::issues::Author {
+                    username: "user".to_string(),
+                },
+                milestone: None,
+                assignees: vec![],
+                description: None,
+                due_date: None,
+                web_url: "https://gitlab.com/acme/a/-/issues/1".to_string(),
+                project_path: "acme/a".to_string(),
+                related_mrs: None,
+            }]),
+            Tab::MergeRequests => app.mrs.set_items(vec![mr_in("acme/a", 1, "user")]),
+            Tab::Pipelines => app.pipelines.set_items(vec![pipeline]),
+            Tab::Jobs => {
+                app.pipelines.set_items(vec![pipeline]);
+                app.active_pipeline_id = Some(7);
+                app.jobs.set_items(vec![
+                    serde_json::from_value(serde_json::json!({
+                        "id": 1, "status": "success", "stage": "test", "name": "unit",
+                        "web_url": "https://gitlab.com/acme/a/-/jobs/1"
+                    }))
+                    .expect("job fixture"),
+                ]);
+            }
+            Tab::Runners => app.runners.set_items(vec![
+                serde_json::from_value(serde_json::json!({
+                    "id": 1, "description": "runner", "status": "online", "active": true,
+                    "web_url": "https://gitlab.com/acme/a/-/runners/1"
+                }))
+                .expect("runner fixture"),
+            ]),
+            Tab::Releases => app
+                .releases
+                .set_items(vec![crate::domain::releases::Release {
+                    name: "v1".to_string(),
+                    tag_name: "v1".to_string(),
+                    released_at: String::new(),
+                    description: None,
+                    author_name: None,
+                    commit_id: None,
+                    commit_title: None,
+                    assets_link: None,
+                    project_path: "acme/a".to_string(),
+                }]),
+            Tab::Todos => app
+                .todos
+                .set_items(vec![crate::domain::notifications::Notification {
+                    id: "1".to_string(),
+                    project_path: "acme/a".to_string(),
+                    title: "Todo 1".to_string(),
+                    target_type: "Issue".to_string(),
+                    target_iid: 1,
+                    state: "pending".to_string(),
+                    web_url: "https://gitlab.com/acme/a/-/issues/1".to_string(),
+                    ..Default::default()
+                }]),
+            Tab::Milestones => {
+                app.milestones
+                    .set_items(vec![crate::domain::milestones::Milestone {
+                        iid: 1,
+                        project_path: "acme/a".to_string(),
+                        ..Default::default()
+                    }])
+            }
+            Tab::Branches => app
+                .branches
+                .set_items(vec![crate::domain::branches::Branch {
+                    name: "main".to_string(),
+                    ..Default::default()
+                }]),
+            Tab::Environments => app.environments.set_items(
+                serde_json::from_value(serde_json::json!([{
+                    "id": 1, "name": "production", "state": "available",
+                    "external_url": "https://example.com"
+                }]))
+                .expect("environment fixture"),
+            ),
+            other => panic!("no list fixture for {other:?}"),
+        }
+        app.list_navigation_mut(tab).expect("a list tab").first();
+        app
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Observed {
+        spawned: usize,
+        copied: Option<String>,
+        select_mode: bool,
+        selected: bool,
+    }
+
+    fn press_and_observe(
+        app: &mut App,
+        copied: &std::cell::RefCell<Option<String>>,
+        press: &KeyPress,
+    ) -> Observed {
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+        handle_active_tab_key(app, press, &tx, &mut fx);
+        let select_mode = app.select_mode;
+        Observed {
+            spawned: fx
+                .into_vec()
+                .iter()
+                .filter(|effect| matches!(effect, crate::effect::Effect::Spawn(_)))
+                .count(),
+            copied: copied.borrow_mut().take(),
+            select_mode,
+            selected: app.clear_selections(),
+        }
+    }
+
+    /// What a copy action copies from `app_with_actionable_row`'s row.
+    fn expected_copy(action: Action) -> &'static str {
+        match action {
+            Action::IssuesCopyReference => "[#1: Issue 1](https://gitlab.com/acme/a/-/issues/1)",
+            Action::MrsCopyReference => "[!1: MR 1](https://gitlab.com/acme/a/-/merge_requests/1)",
+            Action::PipelinesCopyUrl => "https://gitlab.com/acme/a/-/pipelines/7",
+            Action::PipelinesCopyId => "#7",
+            Action::PipelinesCopySha | Action::JobsCopySha => "abc123",
+            Action::JobsCopyUrl => "https://gitlab.com/acme/a/-/jobs/1",
+            Action::JobsCopyId => "1",
+            Action::RunnersCopyUrl => "https://gitlab.com/acme/a/-/runners/1",
+            Action::RunnersCopyId => "1",
+            Action::TodosCopyUrl => "https://gitlab.com/acme/a/-/issues/1",
+            Action::TodosCopyReference => "#1",
+            Action::BranchesCopyBranch => "main",
+            Action::EnvironmentsCopyUrl => "https://example.com",
+            other => panic!("no expected copy for {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_shared_list_action_runs_under_a_remapped_key_on_every_tab_offering_it() {
+        let actions = shared_list_actions();
+        assert!(!actions.is_empty());
+        let nothing = Observed {
+            spawned: 0,
+            copied: None,
+            select_mode: false,
+            selected: false,
+        };
+        let remapped = KeyPress::from(KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE));
+        for action in actions {
+            let KeyContext::Tab(tab) = action.context() else {
+                unreachable!("shared list actions are tab actions");
+            };
+            let mut app = app_with_actionable_row(tab);
+            let copied = app.record_clipboard();
+            let default = app.config.keybindings.bindings(action)[0].clone();
+            let default_press = KeyPress::from(
+                crate::keybinding::binding_key_event(&default)
+                    .unwrap_or_else(|| panic!("{action:?}: default {default} is one key")),
+            );
+            app.config.keybindings.set(action, &["F12"]);
+
+            assert_eq!(
+                press_and_observe(&mut app, &copied, &default_press),
+                nothing,
+                "{action:?}: the old default {default} no longer runs it"
+            );
+
+            let observed = press_and_observe(&mut app, &copied, &remapped);
+            let field = action.spec().field;
+            let ran = match field {
+                "open_in_browser" => observed.spawned == 1,
+                "selection_toggle" => observed.select_mode,
+                "select_all" => observed.selected,
+                _ => observed.copied.as_deref() == Some(expected_copy(action)),
+            };
+            assert!(
+                ran,
+                "{action:?} ({field}) on {tab:?} did not run as expected: {observed:?}"
+            );
         }
     }
 

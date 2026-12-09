@@ -640,6 +640,12 @@ impl<C: ColumnDef> ListTab<C> {
         self.unfolded.iter().map(|&idx| &self.items[idx])
     }
 
+    /// The rows on screen: `view_rows` with every folded group down to its
+    /// first row. `cursor_pos` is a position in these.
+    pub fn displayed_rows(&self) -> impl Iterator<Item = &C::Row> + '_ {
+        self.view.iter().map(|&idx| &self.items[idx])
+    }
+
     /// Whether the cursor row's group can be folded: the rows are in their
     /// natural order and the row belongs to a group.
     pub fn can_fold_cursor_group(&self) -> bool {

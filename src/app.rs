@@ -5794,7 +5794,7 @@ impl App {
             Tab::Issues => {
                 if let Some(curr) = self.issues.cursor_pos() {
                     let rows: Vec<&crate::domain::issues::Issue> =
-                        self.issues.view_rows().collect();
+                        self.issues.displayed_rows().collect();
                     if !rows.is_empty() {
                         let start = anchor.min(curr);
                         let end = anchor.max(curr).min(rows.len().saturating_sub(1));
@@ -5810,7 +5810,7 @@ impl App {
             Tab::MergeRequests => {
                 if let Some(curr) = self.mrs.cursor_pos() {
                     let rows: Vec<&crate::domain::mr::MergeRequest> =
-                        self.mrs.view_rows().collect();
+                        self.mrs.displayed_rows().collect();
                     if !rows.is_empty() {
                         let start = anchor.min(curr);
                         let end = anchor.max(curr).min(rows.len().saturating_sub(1));
@@ -5826,7 +5826,7 @@ impl App {
             Tab::Pipelines => {
                 if let Some(curr) = self.pipelines.cursor_pos() {
                     let rows: Vec<&crate::domain::pipelines::Pipeline> =
-                        self.pipelines.view_rows().collect();
+                        self.pipelines.displayed_rows().collect();
                     if !rows.is_empty() {
                         let start = anchor.min(curr);
                         let end = anchor.max(curr).min(rows.len().saturating_sub(1));
@@ -5839,7 +5839,8 @@ impl App {
             }
             Tab::Jobs => {
                 if let Some(curr) = self.jobs.cursor_pos() {
-                    let rows: Vec<&crate::domain::pipelines::Job> = self.jobs.view_rows().collect();
+                    let rows: Vec<&crate::domain::pipelines::Job> =
+                        self.jobs.displayed_rows().collect();
                     if !rows.is_empty() {
                         let start = anchor.min(curr);
                         let end = anchor.max(curr).min(rows.len().saturating_sub(1));
@@ -5852,7 +5853,7 @@ impl App {
             Tab::Branches => {
                 if let Some(curr) = self.branches.cursor_pos() {
                     let rows: Vec<&crate::domain::branches::Branch> =
-                        self.branches.view_rows().collect();
+                        self.branches.displayed_rows().collect();
                     if !rows.is_empty() {
                         let start = anchor.min(curr);
                         let end = anchor.max(curr).min(rows.len().saturating_sub(1));
@@ -5866,7 +5867,7 @@ impl App {
             Tab::Todos => {
                 if let Some(curr) = self.todos.cursor_pos() {
                     let rows: Vec<&crate::domain::notifications::Notification> =
-                        self.todos.view_rows().collect();
+                        self.todos.displayed_rows().collect();
                     if !rows.is_empty() {
                         let start = anchor.min(curr);
                         let end = anchor.max(curr).min(rows.len().saturating_sub(1));
@@ -16299,6 +16300,28 @@ index 123456..789012 100644
             app.selected_todos,
             ["1", "2"].map(String::from).into_iter().collect()
         );
+    }
+
+    #[test]
+    fn visual_select_under_a_folded_stage_covers_the_highlighted_job() {
+        let mut app = App {
+            active_tab: Tab::Jobs,
+            ..App::default()
+        };
+        app.jobs.set_items(vec![
+            staged_job(1, "build", "success"),
+            staged_job(2, "build", "success"),
+            staged_job(3, "test", "success"),
+            staged_job(4, "test", "success"),
+        ]);
+        app.sync_list_views();
+        assert!(app.jobs.toggle_cursor_group());
+        app.jobs.select(&3);
+        app.sync_list_views();
+
+        app.toggle_select_mode();
+
+        assert_eq!(app.selected_jobs, std::collections::HashSet::from([3]));
     }
 
     #[test]

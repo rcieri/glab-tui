@@ -478,8 +478,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             handlers::packages::request_missing_files(app, tx, fx);
         }
-        Event::PackageFilesFetched { package, files } => {
-            app.packages.apply_files(&package, files);
+        Event::PackageFilesFetched {
+            package,
+            generation,
+            files,
+        } => {
+            app.packages.apply_files(&package, generation, files);
             if !app.packages.is_listing_files() {
                 handlers::packages::request_missing_files(app, tx, fx);
             }

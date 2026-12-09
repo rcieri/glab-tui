@@ -95,6 +95,7 @@ pub fn request_missing_files(app: &mut App, tx: &UnboundedSender<Event>, fx: &mu
                 }
                 let _ = tx.send(Event::PackageFilesFetched {
                     package: request.package.clone(),
+                    generation: request.generation,
                     files: vec![(package_id, files)],
                 });
             }

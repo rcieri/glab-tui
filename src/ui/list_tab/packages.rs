@@ -288,8 +288,13 @@ pub struct PackageList {
     expanded: HashSet<PackageKey>,
     shows_every_version: HashSet<PackageKey>,
     cursor: Option<ChildCursor>,
-    /// GitLab package ids whose files are being listed.
+    /// GitLab package ids whose files are being listed for the current
+    /// package list.
     files_in_flight: HashSet<u64>,
+    /// Counts the package lists set so far. A listing requested under an
+    /// earlier one can predate files the current list holds, so its reply is
+    /// dropped and the version listed again.
+    files_generation: u64,
 }
 
 /// The files of these versions of one generic package still have to be
@@ -299,6 +304,9 @@ pub struct FilesRequest {
     pub package: PackageKey,
     /// GitLab's package id of each version.
     pub package_ids: Vec<u64>,
+    /// The package list the request was taken under, which `apply_files`
+    /// checks the reply against.
+    pub generation: u64,
 }
 
 impl PackageList {
@@ -311,6 +319,8 @@ impl PackageList {
         let listed = |key: &PackageKey| packages.iter().any(|package| package.has_key(key));
         self.expanded.retain(listed);
         self.shows_every_version.retain(listed);
+        self.files_generation += 1;
+        self.files_in_flight.clear();
         self.rows.set_items(packages);
     }
 
@@ -481,6 +491,7 @@ impl PackageList {
                 requests.push(FilesRequest {
                     package: package.key(),
                     package_ids,
+                    generation: self.files_generation,
                 });
             }
         }
@@ -502,12 +513,18 @@ impl PackageList {
 
     /// Records the files listed for versions of `package`, by GitLab package
     /// id, and the listings that failed. Every listed id is settled, also one
-    /// whose version or package left the list while it was being listed.
+    /// whose version or package left the list while it was being listed. A
+    /// reply to a request taken under an earlier package list is dropped:
+    /// `set_items` already asked for those versions again.
     pub fn apply_files(
         &mut self,
         package: &PackageKey,
+        generation: u64,
         listed: Vec<(u64, Result<Vec<PackageFile>, String>)>,
     ) {
+        if generation != self.files_generation {
+            return;
+        }
         for (id, _) in &listed {
             self.files_in_flight.remove(id);
         }
@@ -885,11 +902,16 @@ mod tests {
 
         list.apply_files(
             &key,
+            1,
             vec![(13, Ok(version("1.3", &[("a.tgz", 1), ("b.tgz", 1)]).files))],
         );
         assert_eq!(describe(&list), "version 1.2 ");
 
-        list.apply_files(&key, vec![(12, Ok(version("1.2", &[("c.tgz", 1)]).files))]);
+        list.apply_files(
+            &key,
+            1,
+            vec![(12, Ok(version("1.2", &[("c.tgz", 1)]).files))],
+        );
         assert_eq!(describe(&list), "version 1.2 c.tgz");
     }
 
@@ -906,31 +928,44 @@ mod tests {
     }
 
     #[test]
-    fn a_listing_settles_even_when_its_version_was_deleted_meanwhile() {
-        let deleted = PackageVersion {
+    fn a_listing_requested_before_a_refresh_is_dropped_and_asked_for_again() {
+        let listed = PackageVersion {
             id: Some(7),
             ..version("1.1", &[])
         };
-        let kept = PackageVersion {
+        let deleted = PackageVersion {
             id: Some(8),
             ..version("1.0", &[])
         };
-        let mut list = list(vec![package("alpha", vec![deleted, kept.clone()])]);
-        list.toggle_expanded();
-        let requests = list.take_files_requests();
-        assert_eq!(
-            requests.iter().map(|r| &r.package_ids).collect::<Vec<_>>(),
-            [&vec![7, 8]]
-        );
-
-        list.set_items(vec![package("alpha", vec![kept])]);
+        let mut list = list(vec![package("alpha", vec![listed.clone(), deleted])]);
         let key = (PackageKind::Generic, "alpha".to_string());
-        list.apply_files(&key, vec![(7, Ok(Vec::new()))]);
-        list.apply_files(&key, vec![(8, Ok(version("1.0", &[("a.tgz", 1)]).files))]);
+        let requested = |list: &mut PackageList| -> Vec<(Vec<u64>, u64)> {
+            list.take_files_requests()
+                .into_iter()
+                .map(|request| (request.package_ids, request.generation))
+                .collect()
+        };
+        list.toggle_expanded();
+        assert_eq!(requested(&mut list), [(vec![7, 8], 1)]);
+
+        list.set_items(vec![package("alpha", vec![listed])]);
+        assert_eq!(requested(&mut list), [(vec![7], 2)]);
+        list.apply_files(&key, 1, vec![(7, Ok(version("1.1", &[("a", 1)]).files))]);
+        list.apply_files(&key, 1, vec![(8, Ok(Vec::new()))]);
+
+        assert!(list.is_listing_files());
+        let alpha = list.rows.get(&key).expect("alpha is listed");
+        assert_eq!(alpha.versions[0].files_status, FilesStatus::Unlisted);
+
+        list.apply_files(
+            &key,
+            2,
+            vec![(7, Ok(version("1.1", &[("a", 1), ("b", 1)]).files))],
+        );
 
         assert!(!list.is_listing_files());
         let alpha = list.rows.get(&key).expect("alpha is listed");
-        assert_eq!(alpha.versions[0].files.len(), 1);
+        assert_eq!(alpha.versions[0].files.len(), 2);
         assert_eq!(alpha.versions[0].files_status, FilesStatus::Listed);
     }
 
@@ -951,7 +986,7 @@ mod tests {
         list.toggle_expanded();
         assert_eq!(requested(&mut list), [vec![7]]);
 
-        list.apply_files(&key, vec![(7, Err("boom".to_string()))]);
+        list.apply_files(&key, 1, vec![(7, Err("boom".to_string()))]);
 
         assert!(!list.is_listing_files());
         assert_eq!(requested(&mut list), Vec::<Vec<u64>>::new());
@@ -959,7 +994,7 @@ mod tests {
         list.toggle_expanded();
         assert_eq!(requested(&mut list), [vec![7]]);
 
-        list.apply_files(&key, vec![(7, Err("boom".to_string()))]);
+        list.apply_files(&key, 1, vec![(7, Err("boom".to_string()))]);
         list.set_items(vec![package("alpha", vec![failing])]);
         assert_eq!(requested(&mut list), [vec![7]]);
     }

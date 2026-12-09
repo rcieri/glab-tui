@@ -160,6 +160,9 @@ pub enum Event {
     /// package id, or why the listing failed.
     PackageFilesFetched {
         package: crate::domain::packages::PackageKey,
+        /// The package list the listing was requested under
+        /// (`FilesRequest::generation`).
+        generation: u64,
         files: Vec<(
             u64,
             Result<Vec<crate::domain::packages::PackageFile>, String>,

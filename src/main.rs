@@ -116,6 +116,7 @@ async fn main() -> Result<()> {
         }
     }
 
+    #[cfg(feature = "self-update")]
     if cli.update {
         cli::run_update().await;
         return Ok(());

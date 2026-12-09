@@ -20,6 +20,11 @@ exclude = [
 name = "glab-tui"
 path = "src/main.rs"
 
+[features]
+default = ["self-update"]
+# Self-updater (`--update`).
+self-update = ["dep:sha2"]
+
 [dependencies]
 ratatui = "0.30.1"
 crossterm = { version = "0.29.0", features = ["event-stream"] }
@@ -41,7 +46,7 @@ bitflags = "2"
 serde-saphyr = { version = "1.1", default-features = false, features = ["deserialize"] }
 pulldown-cmark = { version = "0.13.0", default-features = false }
 arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"] }
-sha2 = "0.10"
+sha2 = { version = "0.10", optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.186"
 

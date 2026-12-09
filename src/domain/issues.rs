@@ -257,7 +257,7 @@ where
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct EpicRef {
     /// GitLab's global epic id, which an issue update takes. Zero on GitHub,
-    /// where `iid` alone names the parent.
+    /// where the parent's number and URL name it.
     #[serde(default, deserialize_with = "deserialize_flexible_id")]
     pub id: u64,
     #[serde(deserialize_with = "deserialize_flexible_id")]
@@ -269,9 +269,14 @@ pub struct EpicRef {
 }
 
 impl EpicRef {
-    /// Two issues share an epic exactly when their keys are equal.
-    pub fn key(&self) -> (u64, u64) {
-        (self.id, self.iid)
+    /// Two issues share an epic exactly when their keys are equal. A GitHub
+    /// parent may sit in another repository under the same number, so it is
+    /// told apart by its URL. A GitLab epic is not: its global id already
+    /// names it, and GitLab sends an issue's epic URL relative but the epic
+    /// list's absolute.
+    pub fn key(&self) -> (u64, u64, &str) {
+        let url = if self.id == 0 { self.url.as_str() } else { "" };
+        (self.id, self.iid, url)
     }
 
     /// `&12 Auth hardening` on GitLab, `#12 Auth hardening` on GitHub.
@@ -305,10 +310,10 @@ where
 /// first appears, then the issues without one. `issue` reads a row's issue.
 /// Rows keep their order inside a group.
 pub fn order_by_epic<'a, T: Copy>(rows: Vec<T>, issue: impl Fn(T) -> &'a Issue) -> Vec<T> {
-    let epic_key = |row: T| issue(row).epic.as_ref().map(EpicRef::key);
-    let mut epics: Vec<Option<(u64, u64)>> = Vec::new();
+    let row_epic = |row: T| epic_key(issue(row));
+    let mut epics = Vec::new();
     for &row in &rows {
-        let key = epic_key(row);
+        let key = row_epic(row);
         if key.is_some() && !epics.contains(&key) {
             epics.push(key);
         }
@@ -316,9 +321,13 @@ pub fn order_by_epic<'a, T: Copy>(rows: Vec<T>, issue: impl Fn(T) -> &'a Issue) 
     epics.push(None);
     let mut ordered = Vec::with_capacity(rows.len());
     for epic in epics {
-        ordered.extend(rows.iter().copied().filter(|&row| epic_key(row) == epic));
+        ordered.extend(rows.iter().copied().filter(|&row| row_epic(row) == epic));
     }
     ordered
+}
+
+fn epic_key(issue: &Issue) -> Option<(u64, u64, &str)> {
+    issue.epic.as_ref().map(EpicRef::key)
 }
 
 /// One line of the epic tree.
@@ -337,7 +346,6 @@ pub enum TreeRow<'a> {
 /// The lines of the epic tree over `ordered`, issues already grouped by
 /// [`order_by_epic`]: an epic line before each run of its issues.
 pub fn tree_rows<'a>(ordered: &[&'a Issue]) -> Vec<TreeRow<'a>> {
-    let epic_key = |issue: &Issue| issue.epic.as_ref().map(EpicRef::key);
     let mut rows = Vec::with_capacity(ordered.len() + 1);
     let mut start = 0;
     while start < ordered.len() {
@@ -623,6 +631,61 @@ mod tests {
                     count: 1
                 },
                 TreeRow::Issue(2),
+            ]
+        );
+    }
+
+    #[test]
+    fn github_parents_sharing_a_number_in_two_repositories_are_two_epics() {
+        let parent = |iid: u64, repo: &str| Issue {
+            iid,
+            ..issue_json(&format!(
+                r#", "epic": {{"iid": 3, "title": "Plan", "url": "https://github.com/acme/{repo}/issues/3"}}"#
+            ))
+        };
+        let issues = [parent(1, "roadmap"), parent(2, "platform")];
+        let ordered: Vec<&Issue> = issues.iter().collect();
+
+        assert_eq!(
+            tree_rows(&ordered),
+            vec![
+                TreeRow::Epic {
+                    epic: issues[0].epic.as_ref(),
+                    count: 1
+                },
+                TreeRow::Issue(0),
+                TreeRow::Epic {
+                    epic: issues[1].epic.as_ref(),
+                    count: 1
+                },
+                TreeRow::Issue(1),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_gitlab_epic_read_with_a_relative_and_an_absolute_url_is_one_epic() {
+        let epic = |iid: u64, url: &str| Issue {
+            iid,
+            ..issue_json(&format!(
+                r#", "epic": {{"id": 33, "iid": 12, "title": "Auth", "url": "{url}"}}"#
+            ))
+        };
+        let issues = [
+            epic(1, "/groups/acme/-/epics/12"),
+            epic(2, "https://gitlab.com/groups/acme/-/epics/12"),
+        ];
+        let ordered: Vec<&Issue> = issues.iter().collect();
+
+        assert_eq!(
+            tree_rows(&ordered),
+            vec![
+                TreeRow::Epic {
+                    epic: issues[0].epic.as_ref(),
+                    count: 2
+                },
+                TreeRow::Issue(0),
+                TreeRow::Issue(1),
             ]
         );
     }

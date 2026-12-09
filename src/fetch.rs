@@ -1157,6 +1157,8 @@ pub fn dispatch_highlighted_job_tail_fetch(
     }
     app.job_tail_candidate = None;
     app.fetching_job_tail = Some(job_id);
+    app.job_tail_request += 1;
+    let request = app.job_tail_request;
     let cursor = app
         .job_tail
         .as_ref()
@@ -1170,12 +1172,14 @@ pub fn dispatch_highlighted_job_tail_fetch(
         let event = match cursor {
             Some(cursor) => Event::JobTailFollowed {
                 job_id,
+                request,
                 result: domain::pipelines::get_job_trace_since(&client, &project, job_id, &cursor)
                     .await
                     .map_err(|e| format!("{e:#}")),
             },
             None => Event::JobTailFetched {
                 job_id,
+                request,
                 status,
                 result: domain::pipelines::get_job_trace(&client, &project, job_id)
                     .await

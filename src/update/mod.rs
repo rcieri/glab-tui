@@ -1231,54 +1231,115 @@ mod tests {
     fn a_fetched_log_tail_is_kept_only_for_the_highlighted_job() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.job_trace = None;
-        app.fetching_job_tail = Some(71);
-        let tail = |job_id| Event::JobTailFetched {
+        let tail = |job_id, request| Event::JobTailFetched {
             job_id,
+            request,
             status: "running".to_string(),
             result: Ok(Box::new(
                 crate::domain::job_trace::JobTrace::from_read(b"a\nb\n", false).tail(1),
             )),
         };
+        app.fetching_job_tail = Some(70);
+        app.job_tail_request = 1;
 
-        update(&mut app, tail(70));
+        update(&mut app, tail(70, 1));
         assert!(app.job_tail.is_none(), "job 70 is not the highlighted one");
-        assert_eq!(app.fetching_job_tail, Some(71));
+        assert_eq!(app.fetching_job_tail, None);
 
-        update(&mut app, tail(71));
+        app.fetching_job_tail = Some(71);
+        app.job_tail_request = 2;
+        update(&mut app, tail(71, 2));
         let shown = app.job_tail.as_ref().expect("the highlighted job's tail");
         assert_eq!(shown.job_id, 71);
         assert_eq!(shown.outcome.as_ref().unwrap().total_lines, 2);
         assert_eq!(app.fetching_job_tail, None);
     }
 
-    #[test]
-    fn what_a_running_jobs_log_gained_is_appended_to_its_tail() {
+    /// The Jobs tab previewing running job 71's tail `a`, `b`, read as tail
+    /// read 1, with no log open.
+    fn jobs_tab_previewing_job_71s_tail() -> (App, crate::domain::job_trace::JobTrace) {
         let mut app = jobs_tab_showing_pipeline_7();
         app.job_trace = None;
+        app.job_tail_request = 1;
         let log = crate::domain::job_trace::JobTrace::from_read(b"a\nb\n", false);
         update(
             &mut app,
             Event::JobTailFetched {
                 job_id: 71,
+                request: 1,
                 status: "running".to_string(),
                 result: Ok(Box::new(log.tail(crate::fetch::JOB_TAIL_LINES))),
             },
         );
+        (app, log)
+    }
+
+    fn shown_tail(app: &App) -> &str {
+        app.job_tail
+            .as_ref()
+            .expect("the highlighted job's tail")
+            .outcome
+            .as_ref()
+            .expect("a tail, not an error")
+            .view
+            .trace()
+            .text()
+    }
+
+    #[test]
+    fn what_a_running_jobs_log_gained_is_appended_to_its_tail() {
+        let (mut app, log) = jobs_tab_previewing_job_71s_tail();
         app.fetching_job_tail = Some(71);
+        app.job_tail_request = 2;
 
         update(
             &mut app,
             Event::JobTailFollowed {
                 job_id: 71,
+                request: 2,
                 result: Ok(log.cursor().append_update(b"c\n".to_vec(), false)),
             },
         );
 
-        let shown = app.job_tail.as_ref().expect("the highlighted job's tail");
-        let shown = shown.outcome.as_ref().expect("the tail read on");
-        assert_eq!(shown.view.trace().text(), "a\nb\nc\n");
+        assert_eq!(shown_tail(&app), "a\nb\nc\n");
+        let shown = app.job_tail.as_ref().unwrap().outcome.as_ref().unwrap();
         assert_eq!(shown.total_lines, 3);
         assert_eq!(app.fetching_job_tail, None);
+    }
+
+    #[test]
+    fn an_older_tail_read_that_failed_never_replaces_the_newer_one() {
+        for stale_first in [true, false] {
+            let (mut app, log) = jobs_tab_previewing_job_71s_tail();
+            app.fetching_job_tail = Some(71);
+            app.job_tail_request = 4;
+            let stale = Event::JobTailFollowed {
+                job_id: 71,
+                request: 2,
+                result: Err("HTTP 502".to_string()),
+            };
+            let current = Event::JobTailFollowed {
+                job_id: 71,
+                request: 4,
+                result: Ok(log.cursor().append_update(b"c\n".to_vec(), false)),
+            };
+
+            if stale_first {
+                update(&mut app, stale);
+                assert_eq!(app.fetching_job_tail, Some(71), "read 4 is in flight");
+                update(&mut app, current);
+            } else {
+                update(&mut app, current);
+                update(&mut app, stale);
+            }
+
+            assert_eq!(
+                shown_tail(&app),
+                "a\nb\nc\n",
+                "stale reply first: {stale_first}"
+            );
+            assert_eq!(app.fetching_job_tail, None);
+        }
     }
 
     #[test]

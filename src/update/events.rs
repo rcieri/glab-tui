@@ -150,14 +150,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
         }
+        Event::JobTailFetched { request, .. } | Event::JobTailFollowed { request, .. }
+            if request != app.job_tail_request => {}
         Event::JobTailFetched {
             job_id,
             status,
             result,
+            ..
         } => {
-            if app.fetching_job_tail == Some(job_id) {
-                app.fetching_job_tail = None;
-            }
+            app.fetching_job_tail = None;
             if app.trace_job_id() == Some(job_id) {
                 app.job_tail = Some(crate::ui::job_trace::JobTail {
                     job_id,
@@ -167,10 +168,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 });
             }
         }
-        Event::JobTailFollowed { job_id, result } => {
-            if app.fetching_job_tail == Some(job_id) {
-                app.fetching_job_tail = None;
-            }
+        Event::JobTailFollowed { job_id, result, .. } => {
+            app.fetching_job_tail = None;
             let is_highlighted = app.trace_job_id() == Some(job_id);
             if let Some(tail) = app
                 .job_tail

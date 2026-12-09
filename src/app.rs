@@ -4581,6 +4581,10 @@ pub struct App {
     pub job_tail: Option<crate::ui::job_trace::JobTail>,
     /// Job a tail fetch is in flight for.
     pub fetching_job_tail: Option<u64>,
+    /// The newest tail read started. Only its reply may change `job_tail`
+    /// or clear `fetching_job_tail`: an older read for the same job can
+    /// still be in flight after the highlight left the job and came back.
+    pub job_tail_request: u64,
     /// The highlighted job whose tail is wanted and when it was first seen
     /// highlighted: the tail is read once it has stayed highlighted for the
     /// debounce window.
@@ -4857,6 +4861,7 @@ impl App {
             jobs_opened_afresh: false,
             job_tail: None,
             fetching_job_tail: None,
+            job_tail_request: 0,
             job_tail_candidate: None,
             notices: crate::notice::NoticeQueue::default(),
             last_request_tag: crate::notice::RequestTag::default(),

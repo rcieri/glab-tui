@@ -150,15 +150,18 @@ pub enum Event {
     BranchPipelineFetched(Box<crate::domain::pipelines::Pipeline>),
     /// The last lines of a job's log, read for the Jobs pane's preview of
     /// the job with that id, which had `status` when they were requested.
+    /// `request` is the `App::job_tail_request` the read started as.
     JobTailFetched {
         job_id: u64,
+        request: u64,
         status: String,
         result: Result<Box<crate::domain::job_trace::LogTail>, String>,
     },
     /// What the log of the job with that id gained since the cursor of the
-    /// tail the Jobs pane shows for it.
+    /// tail the Jobs pane shows for it, read as tail read `request`.
     JobTailFollowed {
         job_id: u64,
+        request: u64,
         result: Result<crate::domain::job_trace::TraceUpdate, String>,
     },
     MilestoneUpdated,

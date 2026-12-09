@@ -18,7 +18,7 @@
 use crate::backend::BackendKind;
 use crate::domain::variables::{
     ALL_ENVIRONMENTS, Variable, VariableKind, VariableWrite, Visibility, WriteMode, key_problem,
-    masking_warning,
+    masking_warning, value_problem,
 };
 use crate::form::{
     Button, ButtonRow, ButtonTone, Form, FormAction, Group, GroupId, GroupKind, GroupPath,
@@ -334,6 +334,9 @@ impl VariableForm {
                 "Enter a value".to_string()
             });
         }
+        if let Some(problem) = value_problem(value, self.host) {
+            return Err(problem);
+        }
         if self.is_group_scope && self.host.is_github() && variable.visibility.is_none() {
             variable.visibility = Some(Visibility::Private);
         }
@@ -585,6 +588,22 @@ mod tests {
         assert_eq!(
             overlay.to_write().unwrap_err(),
             "The key may not start with a digit"
+        );
+    }
+
+    #[test]
+    fn a_gitlab_value_glab_would_trim_is_refused_even_when_saved_unchanged() {
+        let (host, scope) = gitlab_project();
+        let overlay = VariableForm::edit(
+            Variable::new("PADDED", VariableKind::Variable),
+            &SecretText::new(" token\n".to_string()),
+            host,
+            &scope,
+        );
+
+        assert_eq!(
+            overlay.to_write().unwrap_err(),
+            "glab drops the spaces and line breaks around the value: remove them first"
         );
     }
 

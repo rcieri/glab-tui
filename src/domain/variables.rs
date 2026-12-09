@@ -323,6 +323,18 @@ pub fn key_problem(key: &str, is_github: bool) -> Option<String> {
     None
 }
 
+/// Why `value` would not be stored as written, or `None`: glab 1.122 reads
+/// the value from stdin and drops whitespace at both ends.
+pub fn value_problem(value: &str, host: crate::backend::BackendKind) -> Option<String> {
+    match host {
+        crate::backend::BackendKind::GitLab if value.trim() != value => Some(
+            "glab drops the spaces and line breaks around the value: remove them first"
+                .to_string(),
+        ),
+        _ => None,
+    }
+}
+
 /// One requirement GitLab puts on a masked value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MaskingRule {

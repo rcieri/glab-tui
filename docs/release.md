@@ -27,6 +27,8 @@ Asset name pattern:
 | Linux | x86_64 | `glab-tui-linux-amd64-ubuntu-<VERSION_ID>.tar.gz` | `ubuntu-latest` runner (current LTS) |
 | Linux | aarch64 | `glab-tui-linux-arm64-ubuntu-{22.04,24.04,<VERSION_ID>}.tar.gz` | cross-compiled from `ubuntu-{22.04,24.04,latest}` x86_64 runners |
 | Linux | x86_64 / aarch64 | `glab-tui-linux-{amd64,arm64}-musl.tar.gz` | `ubuntu-22.04` (static, no glibc dependency) |
+| Linux | x86_64 / aarch64 | `glab-tui-linux-{amd64,arm64}.deb` | `ubuntu-22.04` legs only |
+| Linux | x86_64 / aarch64 | `glab-tui-linux-{x86_64,aarch64}.rpm` | `ubuntu-22.04` legs only |
 | macOS | x86_64 / arm64 | `glab-tui-macos-{amd64,arm64}.tar.gz` | `macos-latest` |
 | Windows | x86_64 | `glab-tui-windows-amd64.zip` | `windows-latest` |
 

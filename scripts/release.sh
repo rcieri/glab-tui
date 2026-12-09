@@ -41,6 +41,10 @@ REQUIRED_ASSETS_STATIC=(
   glab-tui-macos-amd64.tar.gz
   glab-tui-macos-arm64.tar.gz
   glab-tui-windows-amd64.zip
+  glab-tui-linux-amd64.deb
+  glab-tui-linux-arm64.deb
+  glab-tui-linux-x86_64.rpm
+  glab-tui-linux-aarch64.rpm
 )
 
 # The ubuntu-latest runner builds produce ubuntu-<VERSION_ID> assets whose
@@ -325,7 +329,8 @@ select_start_phase() {
 
 # True when the current build targets a nightly tag (ends in `-nightly` or
 # the `INCREMENT=nightly` CLI arg / menu pick was used). Nightlies skip the
-# Cargo.toml bump, the prepare PR, and crates.io publish; they still get release notes and a `:nightly` Docker image.
+# Cargo.toml bump, the prepare PR, Docker push, and crates.io publish; they
+# still get release notes.
 is_nightly() {
   [[ "${INCREMENT:-}" == "nightly" ]] || [[ "${NEW_TAG:-}" == *-nightly* ]]
 }
@@ -729,8 +734,8 @@ publish() {
   ensure_version
 
   if is_nightly; then
-    note "Skipping crates.io publish for nightly $NEW_TAG"
-    note "(pre-release versions are rejected by crates.io, and nightly Docker images are handled by release.yml)"
+    note "Skipping Docker push and crates.io publish for nightly $NEW_TAG"
+    note "(pre-release versions are rejected by crates.io, and nightly Docker images are intentionally not pushed)"
     return 0
   fi
 

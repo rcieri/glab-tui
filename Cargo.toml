@@ -80,9 +80,10 @@ pkg-url = "{ repo }/releases/download/v{ version }/glab-tui-windows-amd64.zip"
 pkg-fmt = "zip"
 
 [package.metadata.deb]
-maintainer = "rcieri"
+maintainer = "rcieri <86266233+rcieri@users.noreply.github.com>"
 copyright = "2026, rcieri"
-depends = "$auto, git"
+depends = "$auto, libc6 (>= 2.35), git"
+suggests = "gh, glab"
 section = "utils"
 priority = "optional"
 assets = [
@@ -98,3 +99,8 @@ assets = [
 
 [package.metadata.generate-rpm.requires]
 git = "*"
+glibc = ">= 2.35"
+
+[package.metadata.generate-rpm.suggests]
+gh = "*"
+glab = "*"

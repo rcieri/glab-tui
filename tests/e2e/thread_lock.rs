@@ -41,12 +41,37 @@ fn open_lock_dialog(
     session
 }
 
+/// The tab's list fetches logged so far: `<cli> <noun> list` calls, leaving
+/// out GitHub's `--search is:locked` lookups that run beside each of them.
+fn list_fetches(session: &TestSession, list_call: &str) -> usize {
+    session
+        .get_cli_calls()
+        .lines()
+        .filter(|call| call.starts_with(list_call) && !call.contains(" --search "))
+        .count()
+}
+
 /// Confirms the dialog and returns every call that starts with one of
-/// `prefixes`, in the order they ran, once the last of them has run.
+/// `prefixes`, in the order they ran, once `last_call` has run and the tab's
+/// list has been refetched. The refetch starts only after the mutation's
+/// last call has returned, so no call the mutation makes can still follow.
 fn confirmed_calls(session: &mut TestSession, last_call: &str, prefixes: &[&str]) -> Vec<String> {
+    let noun_call: Vec<&str> = last_call.split(' ').take(2).collect();
+    let list_call = format!("{} list", noun_call.join(" "));
+    let fetched = list_fetches(session, &list_call);
+    session.send_input(b"\r");
     session
         .wait_for_cli_call(last_call, 10000)
         .expect("confirming should run the lock");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while list_fetches(session, &list_call) <= fetched {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the lock should be followed by a refetch of `{list_call}`, calls:\n{}",
+            session.get_cli_calls()
+        );
+        session.settle(10);
+    }
     session
         .get_cli_calls()
         .lines()
@@ -74,7 +99,6 @@ fn github_lock_locks_an_issue_with_the_picked_reason_then_posts_the_comment() {
     }
     session.press_keys(b"\tll ");
     type_comment(&mut session, b"\t\t", "Fixed upstream");
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(
@@ -92,7 +116,6 @@ fn github_lock_locks_an_issue_with_the_picked_reason_then_posts_the_comment() {
 #[test]
 fn github_lock_without_input_sends_no_reason_and_no_comment() {
     let mut session = open_lock_dialog(true, false, &[], "Crash on startup", "Lock #7");
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(
@@ -108,7 +131,6 @@ fn github_lock_without_input_sends_no_reason_and_no_comment() {
 fn github_lock_of_a_pull_request_uses_the_pr_commands() {
     let mut session = open_lock_dialog(true, true, &[], "Stack top", "Lock #11");
     session.press_keys(b"\tlll \t\t\th");
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(&mut session, "gh pr lock", &["gh pr comment", "gh pr lock"]),
@@ -125,7 +147,6 @@ fn github_dialog_reads_unlock_for_a_locked_issue_and_unlocks_it() {
         "Crash on startup",
         "Unlock #7",
     );
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(&mut session, "gh issue unlock", &["gh issue unlock"]),
@@ -142,7 +163,6 @@ fn github_dialog_reads_unlock_for_a_locked_pull_request_and_unlocks_it() {
         "Stack top",
         "Unlock #11",
     );
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(&mut session, "gh pr unlock", &["gh pr unlock"]),
@@ -157,7 +177,6 @@ fn gitlab_lock_locks_an_issue_without_a_reason_then_posts_the_comment() {
         .wait_for_screen_without("Reason", 1000)
         .expect("GitLab records no lock reason");
     type_comment(&mut session, b"\t\t", "Fixed upstream");
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(
@@ -186,7 +205,6 @@ fn gitlab_lock_of_a_merge_request_also_closes_it_when_asked() {
         .wait_for_screen_contains("+ Also close the MR", 5000)
         .expect("the close option is ticked");
     type_comment(&mut session, b"\t", "Superseded");
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(
@@ -211,7 +229,6 @@ fn gitlab_dialog_reads_unlock_for_a_locked_issue_and_unlocks_it() {
         "Worktree for seven",
         "Unlock #7",
     );
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(&mut session, "glab issue update", &["glab issue update"]),
@@ -228,7 +245,6 @@ fn gitlab_dialog_reads_unlock_for_a_locked_merge_request_and_unlocks_it() {
         "Feature: Add pagination support",
         "Unlock !2",
     );
-    session.send_input(b"\r");
 
     assert_eq!(
         confirmed_calls(&mut session, "glab mr update", &["glab mr update"]),

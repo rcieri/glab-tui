@@ -652,6 +652,44 @@ fn github_edits_a_variable_after_reading_its_current_value() {
 }
 
 #[test]
+fn github_keeps_the_spaces_around_a_value_edited_in_the_editor() {
+    let mut session = session_with_env(true, &[("EDITOR", "printf ' token \\n' >")]);
+    session
+        .wait_for_screen_contains("DEPLOY_KEY", 15000)
+        .expect("the tab lists the fixture rows");
+    open_edit_overlay(&mut session, 0, "DEPLOY_REGION");
+    wait_for_call(
+        &mut session,
+        &[
+            "gh",
+            "api",
+            "repos/test-owner/test-repo/actions/variables/DEPLOY_REGION",
+        ],
+        false,
+    );
+    session.settle(REDRAW_WINDOW_MS);
+
+    press(&mut session, b"v");
+    session
+        .wait_for_screen_contains("value-of-DEPLOY_REGION", 5000)
+        .expect("v reveals the value");
+    press(&mut session, b"\x05");
+    // The terminal handoff waits out crossterm's keyboard-enhancement probe
+    // twice, which this emulator never answers.
+    session
+        .wait_for_screen_contains("token", 15_000)
+        .expect("the editor's text becomes the value");
+    press(&mut session, ENTER);
+
+    let call = wait_for_call(
+        &mut session,
+        &["gh", "variable", "set", "DEPLOY_REGION", "-R", PROJECT],
+        true,
+    );
+    assert_eq!(call.stdin.as_deref(), Some(" token "));
+}
+
+#[test]
 fn github_never_reads_a_secret_and_an_edit_has_to_replace_its_value() {
     let mut session = session(true);
     session

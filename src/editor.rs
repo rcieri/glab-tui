@@ -171,6 +171,37 @@ pub fn edit_in_editor_with_suffix(
     suffix: &str,
     terminal: &mut AppTerminal,
 ) -> Option<String> {
+    let content = edited_contents(current_val, suffix, terminal)?;
+    let trimmed = content.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+/// Edits a value that must come back as written: only the line breaks an
+/// editor appends on save are dropped, spaces at either end are kept.
+pub fn edit_value_in_editor(
+    current_val: &str,
+    suffix: &str,
+    terminal: &mut AppTerminal,
+) -> Option<String> {
+    edited_contents(current_val, suffix, terminal).and_then(without_trailing_line_breaks)
+}
+
+fn without_trailing_line_breaks(mut content: String) -> Option<String> {
+    let kept = content.trim_end_matches(['\r', '\n']).len();
+    content.truncate(kept);
+    if content.is_empty() {
+        None
+    } else {
+        Some(content)
+    }
+}
+
+/// What the editor saved over `current_val`, or `None` when it failed.
+fn edited_contents(current_val: &str, suffix: &str, terminal: &mut AppTerminal) -> Option<String> {
     let mut tmp = tempfile::Builder::new().suffix(suffix).tempfile().ok()?;
     std::io::Write::write_all(&mut tmp, current_val.as_bytes()).ok()?;
     let file_path = tmp.into_temp_path();
@@ -180,14 +211,7 @@ pub fn edit_in_editor_with_suffix(
     if !status.success() {
         return None;
     }
-
-    let content = std::fs::read_to_string(&file_path).ok()?;
-    let trimmed = content.trim().to_string();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed)
-    }
+    std::fs::read_to_string(&file_path).ok()
 }
 
 /// Shows `content` in the editor through a temp file named after `prefix`.
@@ -365,6 +389,18 @@ mod tests {
             assert_eq!(args[2], "sh");
             assert_eq!(args[3], file_path.as_os_str());
         }
+    }
+
+    #[test]
+    fn an_edited_value_keeps_its_edge_spaces_and_loses_only_the_appended_line_breaks() {
+        let kept = |saved: &str| without_trailing_line_breaks(saved.to_string());
+        assert_eq!(kept(" token \n").as_deref(), Some(" token "));
+        assert_eq!(
+            kept("\tline one\nline two\r\n\n").as_deref(),
+            Some("\tline one\nline two")
+        );
+        assert_eq!(kept("   ").as_deref(), Some("   "));
+        assert_eq!(kept("\r\n"), None);
     }
 
     #[test]

@@ -19,8 +19,10 @@
 //!   [`PREVIEW_MAX_LINES`] lines are kept highlighted. The whole text stays
 //!   in [`LoadedSnippetFile::text`] for the editor, unless the host cut it at
 //!   [`crate::domain::snippets::MAX_SNIPPET_FILE_BYTES`]
-//!   ([`LoadedSnippetFile::is_truncated`]): such a file is shown but never
-//!   edited, since pushing the cut text back would lose the rest.
+//!   ([`LoadedSnippetFile::is_truncated`]) or it is not UTF-8
+//!   ([`LoadedSnippetFile::is_lossy`]): such a file is shown but never
+//!   edited, since pushing its text back would lose the rest or replace
+//!   bytes the edit never touched.
 //! * [`SnippetViewer::apply_listing`] keeps the viewer across a list refresh
 //!   and starts the read again only when the listed `updated_at` of its
 //!   snippet changed, which is how a pushed edit shows up in the panel.
@@ -51,14 +53,17 @@ pub struct LoadedSnippetFile {
     /// The file as the host holds it (the start of it when truncated).
     pub text: String,
     pub is_truncated: bool,
+    /// The text holds replacement characters for bytes that are not UTF-8.
+    pub is_lossy: bool,
     lines: Vec<PreviewLine>,
     line_count: usize,
 }
 
 impl LoadedSnippetFile {
     /// Highlights the first [`PREVIEW_MAX_LINES`] lines of `text` with the
-    /// grammar `file_name` (else the text's first line) names.
-    pub fn new(file_name: &str, text: String, is_truncated: bool) -> Self {
+    /// grammar `file_name` (else the text's first line) names. The file is
+    /// taken as whole and UTF-8.
+    pub fn new(file_name: &str, text: String) -> Self {
         let syntax = crate::syntax::syntax_for_path(file_name)
             .or_else(|| crate::syntax::syntax_for_first_line(text.lines().next().unwrap_or("")));
         let mut highlighter = syntax.map(LineHighlighter::new);
@@ -81,15 +86,11 @@ impl LoadedSnippetFile {
         }
         Self {
             text,
-            is_truncated,
+            is_truncated: false,
+            is_lossy: false,
             lines,
             line_count,
         }
-    }
-
-    /// Whether the editor may take the file: a cut file would lose its end.
-    pub fn is_editable(&self) -> bool {
-        !self.is_truncated
     }
 
     /// The preview as numbered lines. `footer` closes them, muted.
@@ -315,8 +316,11 @@ impl SnippetViewer {
         match &self.body {
             FileBody::Waiting | FileBody::Loading => Err("The file is still loading"),
             FileBody::Failed(_) => Err("The file could not be read"),
-            FileBody::Loaded(file) if !file.is_editable() => {
+            FileBody::Loaded(file) if file.is_truncated => {
                 Err("The file is too large to edit here")
+            }
+            FileBody::Loaded(file) if file.is_lossy => {
+                Err("The file is not UTF-8 text, so it is not edited here")
             }
             FileBody::Loaded(file) => self
                 .current_file_name()
@@ -381,7 +385,11 @@ pub fn prepare_read(content: SnippetFileContent) -> ReadFile {
         .get(content.index)
         .map(String::as_str)
         .unwrap_or_default();
-    let file = LoadedSnippetFile::new(name, content.text, content.is_truncated);
+    let file = LoadedSnippetFile {
+        is_truncated: content.is_truncated,
+        is_lossy: content.is_lossy,
+        ..LoadedSnippetFile::new(name, content.text)
+    };
     ReadFile {
         files: content.files,
         file,
@@ -413,6 +421,7 @@ mod tests {
             index,
             text: text.to_string(),
             is_truncated: false,
+            is_lossy: false,
         };
         assert!(viewer.apply(request, "2231", index, Ok(prepare_read(content))));
     }
@@ -432,7 +441,7 @@ mod tests {
     fn a_reply_for_another_file_or_snippet_is_dropped() {
         let mut viewer = SnippetViewer::open(&two_file_snippet("t1"));
         let request = viewer.start_read();
-        let file = || LoadedSnippetFile::new("a.rs", "fn a() {}".to_string(), false);
+        let file = || LoadedSnippetFile::new("a.rs", "fn a() {}".to_string());
         let read_of = |file| ReadFile {
             files: Vec::new(),
             file,
@@ -482,6 +491,7 @@ mod tests {
                 index: 0,
                 text: text.to_string(),
                 is_truncated: false,
+                is_lossy: false,
             })
         };
 
@@ -516,12 +526,32 @@ mod tests {
             index: 0,
             text: "fn a() {".to_string(),
             is_truncated: true,
+            is_lossy: false,
         };
         viewer.apply(request, "2231", 0, Ok(prepare_read(content)));
 
         assert_eq!(
             viewer.editable_file(),
             Err("The file is too large to edit here")
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_never_offered_to_the_editor() {
+        let mut viewer = SnippetViewer::open(&two_file_snippet("t1"));
+        let request = viewer.start_read();
+        let content = SnippetFileContent::read(
+            vec!["merge_args.rs".to_string(), "test.rs".to_string()],
+            0,
+            b"// caf\xe9\n",
+            false,
+        )
+        .expect("file 1 exists");
+        viewer.apply(request, "2231", 0, Ok(prepare_read(content)));
+
+        assert_eq!(
+            viewer.editable_file(),
+            Err("The file is not UTF-8 text, so it is not edited here")
         );
     }
 
@@ -556,11 +586,7 @@ mod tests {
 
     #[test]
     fn preview_lines_hide_escape_sequences_and_expand_tabs() {
-        let file = LoadedSnippetFile::new(
-            "notes.txt",
-            "\u{1b}[31mred\u{1b}[0m\n\tx\n".to_string(),
-            false,
-        );
+        let file = LoadedSnippetFile::new("notes.txt", "\u{1b}[31mred\u{1b}[0m\n\tx\n".to_string());
 
         let text: Vec<String> = file
             .rendered(&Theme::default(), None)
@@ -574,7 +600,7 @@ mod tests {
     #[test]
     fn a_long_file_keeps_only_the_first_lines_highlighted_and_says_how_many_it_hides() {
         let text = "x\n".repeat(PREVIEW_MAX_LINES + 5);
-        let file = LoadedSnippetFile::new("notes.txt", text, false);
+        let file = LoadedSnippetFile::new("notes.txt", text);
 
         let rendered = file.rendered(&Theme::default(), None);
 

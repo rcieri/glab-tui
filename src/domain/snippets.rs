@@ -16,7 +16,10 @@
 //!   [`MAX_SNIPPET_FILE_BYTES`] ([`SnippetFileContent::is_truncated`]); a
 //!   truncated file is shown but never edited, since pushing the cut text
 //!   back would destroy the rest. GitHub cuts each file at 1 MB itself and
-//!   says so with the file's `truncated` flag.
+//!   says so with the file's `truncated` flag. A file that is not UTF-8
+//!   ([`SnippetFileContent::is_lossy`]) is shown with replacement characters
+//!   and never edited either, since pushing them back would replace bytes
+//!   the edit never touched.
 
 use crate::domain::client::GitlabClient;
 use crate::scope::Scope;
@@ -179,11 +182,15 @@ pub struct SnippetFileContent {
     pub text: String,
     /// The file is longer than [`MAX_SNIPPET_FILE_BYTES`] and `text` is its start.
     pub is_truncated: bool,
+    /// Bytes that are not UTF-8 were replaced while decoding, so `text` is
+    /// not the file.
+    pub is_lossy: bool,
 }
 
 impl SnippetFileContent {
     /// The file `files[index]` read as `bytes` (invalid UTF-8 shows as
-    /// replacement characters). Errors when the snippet has no such file.
+    /// replacement characters and sets `is_lossy`). Errors when the snippet
+    /// has no such file.
     pub fn read(
         files: Vec<String>,
         index: usize,
@@ -193,11 +200,14 @@ impl SnippetFileContent {
         if index >= files.len() {
             anyhow::bail!("the snippet has no file number {}", index + 1);
         }
+        let text = String::from_utf8_lossy(bytes);
+        let is_lossy = matches!(text, std::borrow::Cow::Owned(_));
         Ok(Self {
             files,
             index,
-            text: String::from_utf8_lossy(bytes).into_owned(),
+            text: text.into_owned(),
             is_truncated,
+            is_lossy,
         })
     }
 }
@@ -415,6 +425,7 @@ mod tests {
                 index: 1,
                 text: "fn b() {}\n".to_string(),
                 is_truncated: false,
+                is_lossy: false,
             }
         );
     }
@@ -425,6 +436,16 @@ mod tests {
             .expect_err("the snippet has one file");
 
         assert_eq!(error.to_string(), "the snippet has no file number 2");
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_read_as_lossy() {
+        let content =
+            SnippetFileContent::read(vec!["latin1.txt".to_string()], 0, b"caf\xe9", false)
+                .expect("file 1 exists");
+
+        assert!(content.is_lossy);
+        assert_eq!(content.text, "caf\u{fffd}");
     }
 
     fn at(timestamp: &str) -> chrono::DateTime<chrono::Utc> {
@@ -498,6 +519,7 @@ mod tests {
                 index: 1,
                 text: "fn b() {}\n".to_string(),
                 is_truncated: false,
+                is_lossy: false,
             }
         );
     }

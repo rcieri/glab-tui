@@ -35,10 +35,6 @@ pub fn handle_key(
         offer_local_keys(app);
     } else if keybindings.matches(Action::KeysAddFromClipboard, key_event) {
         read_clipboard(app.scoped_sender(tx.clone()), fx);
-    } else if keybindings.matches(Action::KeysCopyFingerprint, key_event) {
-        if let Err(error) = app.copy_selected_key_fingerprint() {
-            app.show_error(format!("Failed to copy the fingerprint: {error}"));
-        }
     } else {
         return false;
     }

@@ -4,7 +4,7 @@ use crate::app::{App, ConfirmAction, SubmitDialog};
 use crate::domain::client::GitlabClient;
 use crate::domain::notifications::{self, Notification, NotificationTarget, TodoChange};
 use crate::effect::Effects;
-use crate::event::{CommandOutcome, Event};
+use crate::event::Event;
 use crate::keymap::Action;
 use crate::tab::Tab;
 use tokio::sync::mpsc::UnboundedSender;
@@ -40,18 +40,6 @@ fn mark_selected_read(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effec
 /// selection.
 pub fn mark_selected_done(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     mark_selection(app, tx, Mark::Done, fx);
-}
-
-pub fn copy_selected_url(app: &mut App) {
-    if let Err(error) = app.copy_selected_todo_url() {
-        app.show_error(format!("Failed to copy URL: {error}"));
-    }
-}
-
-pub fn copy_selected_reference(app: &mut App) {
-    if let Err(error) = app.copy_selected_todo_reference() {
-        app.show_error(format!("Failed to copy reference: {error}"));
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -150,39 +138,6 @@ pub fn unsubscribe_selected(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut
         async move { notifications::unsubscribe_from_notification(&client, &todo).await },
         fx,
     );
-}
-
-pub fn open_selected_in_browser(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    let Some(todo) = app.selected_todo() else {
-        return;
-    };
-    let entity = match todo.target() {
-        Some(NotificationTarget::MergeRequest) => crate::backend::ViewEntity::MergeRequest,
-        _ => crate::backend::ViewEntity::Issue,
-    };
-    let project_path = if todo.project_path.is_empty() {
-        app.scope.as_str().to_string()
-    } else {
-        todo.project_path.clone()
-    };
-    let target_iid = todo.target_iid.to_string();
-    let Some(client) = backend_client(app) else {
-        return;
-    };
-    let tx = tx.clone();
-    fx.spawn(async move {
-        let result = client
-            .open_in_browser(crate::backend::WebTarget::View {
-                project: &project_path,
-                entity,
-                id: &target_iid,
-            })
-            .await;
-        let _ = tx.send(Event::CommandCompleted(
-            Tab::Todos,
-            CommandOutcome::read_only(result),
-        ));
-    });
 }
 
 /// Asks before marking everything read: neither GitLab nor GitHub can undo

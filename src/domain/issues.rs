@@ -126,7 +126,7 @@ impl IssueType {
             IssueType::Issue => "issue",
             IssueType::Incident => "incident",
             IssueType::Task => "task",
-            IssueType::TestCase => "test",
+            IssueType::TestCase => "test_case",
             IssueType::Named(name) => name,
         }
     }
@@ -146,14 +146,6 @@ impl IssueType {
     /// type in.
     pub fn label_name(&self) -> String {
         format!("{TYPE_LABEL_PREFIX}{}", self.name())
-    }
-
-    /// The value GitLab's `issue_type` takes.
-    pub fn api_value(&self) -> &str {
-        match self {
-            IssueType::TestCase => "test_case",
-            other => other.name(),
-        }
     }
 }
 
@@ -185,7 +177,7 @@ impl From<String> for IssueType {
             "issue" => IssueType::Issue,
             "incident" => IssueType::Incident,
             "task" => IssueType::Task,
-            "test" | "test_case" => IssueType::TestCase,
+            "test_case" => IssueType::TestCase,
             other => IssueType::Named(other.to_string()),
         }
     }
@@ -193,7 +185,7 @@ impl From<String> for IssueType {
 
 impl From<IssueType> for String {
     fn from(issue_type: IssueType) -> Self {
-        issue_type.api_value().to_string()
+        issue_type.name().to_string()
     }
 }
 
@@ -511,8 +503,21 @@ mod tests {
             IssueType::from("Task".to_string()),
             IssueType::Named("Task".into())
         );
-        assert_eq!(IssueType::TestCase.api_value(), "test_case");
-        assert_eq!(IssueType::Named("Feature".into()).api_value(), "Feature");
+    }
+
+    #[test]
+    fn an_issue_type_goes_by_the_name_it_was_read_from() {
+        for raw in [
+            "issue",
+            "incident",
+            "task",
+            "test",
+            "test_case",
+            "Task",
+            "Bug",
+        ] {
+            assert_eq!(IssueType::from(raw.to_string()).name(), raw);
+        }
     }
 
     #[test]

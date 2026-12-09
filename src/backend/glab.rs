@@ -49,7 +49,7 @@ fn classification_body(update: &super::IssueUpdate) -> Option<String> {
     let mut body = serde_json::Map::new();
     if let Some(change) = &update.issue_type {
         let issue_type = change.to.clone().unwrap_or(IssueType::Issue);
-        body.insert("issue_type".into(), issue_type.api_value().into());
+        body.insert("issue_type".into(), issue_type.name().into());
     }
     if let Some(change) = &update.severity {
         let severity = change.to.map_or("unknown", Severity::api_value);

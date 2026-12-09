@@ -193,13 +193,13 @@ pub(crate) fn activate_row(
         }
         ConfigureRow::Theme => app.open_theme_picker(),
         ConfigureRow::Tab(toggled) => {
-            if toggled == crate::app::Tab::Dashboard && !app.config.dashboard.enabled {
+            if toggled == crate::tab::Tab::Dashboard && !app.config.dashboard.enabled {
                 app.config.dashboard.enabled = true;
                 if app
                     .config
                     .layout
                     .tab_order()
-                    .contains(&(crate::app::Tab::Dashboard, false))
+                    .contains(&(crate::tab::Tab::Dashboard, false))
                 {
                     let enabled = app.enabled_tabs();
                     toggle_tab(&mut app.config.layout, toggled, |t| enabled.contains(&t));
@@ -210,7 +210,7 @@ pub(crate) fn activate_row(
                     app.show_notice("The last shown tab cannot be hidden".to_string());
                     return;
                 }
-                if toggled == crate::app::Tab::Dashboard {
+                if toggled == crate::tab::Tab::Dashboard {
                     app.config.dashboard.enabled = false;
                 }
             }
@@ -328,10 +328,10 @@ fn open_column_filter(app: &mut App, column: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Tab;
     use crate::config::PreviewPlacement;
     use crate::configure_view::LayoutSetting;
     use crate::effect::Effect;
+    use crate::tab::Tab;
     use crossterm::event::{KeyEvent, KeyModifiers};
 
     fn configure_open_on(tab: Tab) -> App {

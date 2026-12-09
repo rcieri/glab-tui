@@ -44,6 +44,7 @@ fn state_word(row: &Notification) -> &'static str {
 
 impl ColumnDef for TodoColumn {
     type Row = Notification;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[
         Self::State,
@@ -73,7 +74,7 @@ impl ColumnDef for TodoColumn {
         matches!(self, Self::Updated)
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::State | Self::Id => Constraint::Length(8),
             Self::Project => Constraint::Length(24),
@@ -213,6 +214,7 @@ mod tests {
     ) {
         list.refresh(ViewInputs {
             kind,
+            is_group: false,
             query,
             enabled_columns: None,
             column_order: None,

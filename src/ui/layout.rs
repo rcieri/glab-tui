@@ -1,7 +1,7 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 
-use crate::app::Tab;
 use crate::config::{LayoutConfig, NavPosition, PaneSize, PreviewPlacement};
+use crate::tab::Tab;
 use crate::ui::compaction::{self, PreviewPlacement as Placement};
 
 pub const MIN_TERMINAL_WIDTH: u16 = 54;

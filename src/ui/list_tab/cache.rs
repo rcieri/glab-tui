@@ -32,6 +32,7 @@ pub enum CacheColumn {
 
 impl ColumnDef for CacheColumn {
     type Row = CiCache;
+    type Extra<'a> = ();
 
     const ALL: &'static [Self] = &[Self::Key, Self::Ref, Self::Size, Self::Used, Self::Created];
 
@@ -53,7 +54,7 @@ impl ColumnDef for CacheColumn {
         matches!(self, Self::Used)
     }
 
-    fn width(self) -> Constraint {
+    fn width(self, _table_width: u16) -> Constraint {
         match self {
             Self::Key => Constraint::Fill(1),
             Self::Ref => Constraint::Length(24),
@@ -139,6 +140,7 @@ mod tests {
     fn view(list: &mut ListTab<CacheColumn>, query: &str, sort: Option<(&str, bool)>) -> Vec<u64> {
         list.refresh(ViewInputs {
             kind: BackendKind::GitHub,
+            is_group: false,
             query,
             enabled_columns: None,
             column_order: None,
@@ -183,6 +185,7 @@ mod tests {
         )]);
         list.refresh(ViewInputs {
             kind: BackendKind::GitHub,
+            is_group: false,
             query: "",
             enabled_columns: None,
             column_order: None,

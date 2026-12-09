@@ -19,13 +19,14 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::backend::Capabilities;
 use crate::config::Icons;
 use crate::domain::ci_caches::{
     CacheQuota, QuotaLevel, UNUSED_DAYS, format_bytes, total_size_bytes,
 };
 use crate::keymap::Action;
+use crate::tab::Tab;
 use crate::ui::list_tab::TableContext;
 use crate::ui::render_ctx::RenderCtx;
 
@@ -151,6 +152,8 @@ fn render_cache_list(
             icons,
             query: &app.search_query,
             is_checked: Some(&|cache| selected.contains(&cache.id)),
+            show_cursor: true,
+            extra: (),
         },
     );
 }

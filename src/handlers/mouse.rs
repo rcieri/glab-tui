@@ -429,9 +429,9 @@ fn handle_configure_mouse(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Tab;
     use crate::config::NavPosition;
     use crate::dashboard::DashboardFocus;
+    use crate::tab::Tab;
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;

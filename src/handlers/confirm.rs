@@ -41,11 +41,7 @@ pub fn confirmation(app: &mut App, action: Action) {
 }
 
 fn selected_issue(app: &mut App, build: fn(u64) -> ConfirmAction) {
-    let Some(selected_idx) = app.issues.state.selected() else {
-        return;
-    };
-    let filtered = app.filtered_issues();
-    let Some(issue) = filtered.get(selected_idx) else {
+    let Some(issue) = app.issues.cursor_row() else {
         return;
     };
     let issue_iid = issue.iid;
@@ -58,15 +54,13 @@ fn selected_issue(app: &mut App, build: fn(u64) -> ConfirmAction) {
 }
 
 fn selected_mr(app: &mut App, build: fn(u64) -> ConfirmAction) {
-    let Some(selected_idx) = app.mrs.state.selected() else {
+    let Some(mr) = app.mrs.cursor_row() else {
         return;
     };
-    let Some(mr) = app.filtered_mrs().get(selected_idx).cloned().cloned() else {
-        return;
-    };
+    let mr_iid = mr.iid;
     let project_path = app.scope.project_of(&mr.project_path).to_string();
     app.open_submit_dialog(SubmitDialog::build_with_project(
-        build(mr.iid),
+        build(mr_iid),
         project_path,
         app,
     ));
@@ -89,10 +83,7 @@ fn delete_mr(app: &mut App) {
 }
 
 fn cancel_pipeline(app: &mut App) {
-    let Some(selected_idx) = app.pipelines.state.selected() else {
-        return;
-    };
-    let Some(pipe_id) = app.filtered_pipelines().get(selected_idx).map(|p| p.id()) else {
+    let Some(pipe_id) = app.pipelines.cursor_row().map(|p| p.id()) else {
         return;
     };
     let project_path = app.project_path_for_pipeline(pipe_id);
@@ -142,14 +133,9 @@ fn delete_release(app: &mut App) {
 }
 
 fn selected_milestone(app: &mut App, build: fn(Milestone) -> ConfirmAction) {
-    let Some(selected_idx) = app.milestones.state.selected() else {
+    let Some(milestone) = app.milestones.cursor_row().cloned() else {
         return;
     };
-    let filtered = app.filtered_milestones();
-    let Some(milestone) = filtered.get(selected_idx) else {
-        return;
-    };
-    let milestone = (*milestone).clone();
     let project_path = app.scope.project_of(&milestone.project_path).to_string();
     app.open_submit_dialog(SubmitDialog::build_with_project(
         build(milestone),

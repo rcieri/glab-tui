@@ -665,11 +665,17 @@ fn child_cells(
             (PackageColumn::Updated, ChildLine::Version { version, .. })
                 if !version.created_at.is_empty() =>
             {
-                Cell::from(Span::styled(time_ago(&version.created_at), muted))
+                Cell::from(Span::styled(version_age(version), muted))
             }
             _ => Cell::from(""),
         })
         .collect()
+}
+
+/// How long ago `version` was published. `time_ago` hands back a date it
+/// cannot read as it came, and that text is the host's.
+fn version_age(version: &PackageVersion) -> String {
+    sanitize_untrusted(&time_ago(&version.created_at)).into_owned()
 }
 
 impl ListNavigation for PackageList {
@@ -1132,6 +1138,16 @@ mod tests {
             "2 KB"
         );
         assert_eq!(PackageColumn::Size.text(&without, BackendKind::GitLab), "");
+    }
+
+    #[test]
+    fn a_version_date_that_does_not_parse_is_shown_without_its_escape_sequences() {
+        let version = PackageVersion {
+            created_at: "\u{1b}[31myesterday\u{1b}[0m".to_string(),
+            ..version("1.0", &[])
+        };
+
+        assert_eq!(version_age(&version), "yesterday");
     }
 
     #[test]

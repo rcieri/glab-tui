@@ -71,6 +71,10 @@ impl ColumnDef for SshKeyColumn {
         }
     }
 
+    fn shows_age(self) -> bool {
+        matches!(self, Self::Expires)
+    }
+
     fn is_default(self) -> bool {
         true
     }
@@ -312,6 +316,31 @@ mod tests {
             GpgKeyColumn::ALL
                 .iter()
                 .all(|col| !ssh.contains(&col.label()))
+        );
+    }
+
+    #[test]
+    fn a_filter_on_expires_rebuilds_when_the_expiry_text_changes() {
+        let json = serde_json::json!([
+            {"id": 1, "title": "old", "key": ED25519_LINE, "expires_at": "2020-01-01T00:00:00Z"}
+        ])
+        .to_string();
+        let mut list: ListTab<SshKeyColumn> = ListTab::default();
+        list.set_items(parse_gitlab_ssh_keys(&json).unwrap());
+        let filters = std::collections::HashMap::from([(
+            "Expires".to_string(),
+            std::collections::HashSet::from(["expired".to_string()]),
+        )]);
+
+        list.refresh(ViewInputs {
+            column_filters: Some(&filters),
+            ..inputs(None)
+        });
+
+        assert_eq!(
+            list.spec.as_ref().expect("built").ages,
+            ["expired"],
+            "the view is keyed on the Expires text, so it is rebuilt once a key expires"
         );
     }
 }

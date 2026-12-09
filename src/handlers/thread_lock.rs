@@ -1,10 +1,11 @@
 //! The lock and unlock dialog of an issue or MR/PR (`toggle_lock`): which
 //! dialog a row gets and the calls a confirmed dialog makes.
 
-use crate::app::{App, ConfirmAction, SubmitDialog, Tab};
+use crate::app::{App, ConfirmAction, SubmitDialog};
 use crate::domain::thread_lock::{ThreadKind, ThreadLock};
 use crate::effect::Effects;
 use crate::event::{CommandOutcome, Event};
+use crate::tab::Tab;
 use tokio::sync::mpsc::UnboundedSender;
 
 /// Opens the dialog of the selected row of the Issues or MRs tab: Unlock for
@@ -25,8 +26,7 @@ pub fn open_dialog(app: &mut App, kind: ThreadKind) {
 fn selected_thread(app: &App, kind: ThreadKind) -> Option<(u64, String, Option<bool>)> {
     match kind {
         ThreadKind::Issue => {
-            let issues = app.filtered_issues();
-            let issue = issues.get(app.issues.state.selected()?)?;
+            let issue = app.issues.cursor_row()?;
             Some((
                 issue.iid,
                 app.scope.project_of(&issue.project_path).to_string(),
@@ -34,8 +34,7 @@ fn selected_thread(app: &App, kind: ThreadKind) -> Option<(u64, String, Option<b
             ))
         }
         ThreadKind::MergeRequest => {
-            let mrs = app.filtered_mrs();
-            let mr = mrs.get(app.mrs.state.selected()?)?;
+            let mr = app.mrs.cursor_row()?;
             Some((
                 mr.iid,
                 app.scope.project_of(&mr.project_path).to_string(),
@@ -94,16 +93,19 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::open_dialog;
-    use crate::app::{App, ConfirmAction, Tab};
+    use crate::app::{App, ConfirmAction};
     use crate::domain::thread_lock::ThreadKind;
+    use crate::tab::Tab;
 
     fn app_listing(issues: serde_json::Value, mrs: serde_json::Value) -> App {
         let mut app = App::default();
         app.scope = crate::scope::Scope::Group("acme".to_string());
-        app.issues.items = serde_json::from_value(issues).expect("issue fixture parses");
-        app.mrs.items = serde_json::from_value(mrs).expect("mr fixture parses");
-        app.issues.state.select(Some(0));
-        app.mrs.state.select(Some(0));
+        app.issues
+            .set_items(serde_json::from_value(issues).expect("issue fixture parses"));
+        app.mrs
+            .set_items(serde_json::from_value(mrs).expect("mr fixture parses"));
+        app.refresh_list_view(Tab::Issues);
+        app.refresh_list_view(Tab::MergeRequests);
         app
     }
 

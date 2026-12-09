@@ -322,6 +322,8 @@ if [[ "$*" == *"api"* ]]; then
         echo '{"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}'
     elif [[ "$*" == *"orgs/"*"/repos"*" --jq .[].full_name"* ]]; then
         echo "acme/project-b"
+    elif [[ "$*" == *"/environments?per_page=100" && "$*" == *" --jq .environments[].name "* ]]; then
+        grep -o '"name": "[^"]*"' "$FIXTURES_DIR/gh_environments.json" | cut -d'"' -f4
     elif [[ "$*" == *"/assignees"* || "$*" == *"orgs/"*"/members"* ]]; then
         echo "[]"
     elif [[ "$*" == *"/events?"* ]]; then

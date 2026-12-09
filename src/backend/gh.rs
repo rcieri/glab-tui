@@ -3883,19 +3883,26 @@ fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a
 
 #[async_trait]
 impl VariableOps for GhBackend {
-    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<VariableListing> {
+    async fn list_variables(&self, scope: &Scope, _page_size: usize) -> Result<VariableListing> {
         let mut places: Vec<(String, Result<Vec<Variable>>)> = Vec::new();
         let environments: Vec<String> = match scope {
-            Scope::Repository(_) => match self.list_environments(scope, page_size).await {
-                Ok(environments) => environments
-                    .into_iter()
-                    .map(|environment| environment.name)
-                    .collect(),
-                Err(error) => {
-                    places.push(("environments".to_string(), Err(error)));
-                    Vec::new()
+            Scope::Repository(project) => {
+                let endpoint = format!("repos/{project}/environments?per_page=100");
+                let args = [
+                    "api",
+                    "--paginate",
+                    "--jq",
+                    ".environments[].name",
+                    endpoint.as_str(),
+                ];
+                match self.cli.run(&args, "Fetching Environments").await {
+                    Ok(names) => names.lines().map(str::to_string).collect(),
+                    Err(error) => {
+                        places.push(("environments".to_string(), Err(error)));
+                        Vec::new()
+                    }
                 }
-            },
+            }
             Scope::Group(_) => Vec::new(),
         };
         let fields = if scope.is_group() {

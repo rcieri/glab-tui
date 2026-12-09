@@ -375,7 +375,8 @@
       "method": "get",
       "path": "/repos/{owner}/{repo}/environments",
       "code": [
-        "GhBackend::list_environments, GhEnvResp/GhEnv"
+        "GhBackend::list_environments, GhEnvResp/GhEnv",
+        "GhBackend::list_variables, --jq .environments[].name"
       ],
       "read": {
         "environments": {

@@ -5128,7 +5128,8 @@
           }
         },
         "x-read-at": [
-          "GhBackend::list_environments, GhEnvResp/GhEnv"
+          "GhBackend::list_environments, GhEnvResp/GhEnv",
+          "GhBackend::list_variables, --jq .environments[].name"
         ]
       }
     },

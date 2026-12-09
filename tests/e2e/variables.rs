@@ -522,9 +522,17 @@ fn github_lists_variables_and_secrets_of_the_repository_and_each_environment() {
             "api",
             "--paginate",
             "--jq",
+            ".environments[].name",
+            "repos/test-owner/test-repo/environments?per_page=100",
+        ][..],
+        &[
+            "gh",
+            "api",
+            "--paginate",
+            "--jq",
             ".variables[] | {name, updated_at}",
             "repos/test-owner/test-repo/actions/variables?per_page=100",
-        ][..],
+        ],
         &[
             "gh",
             "api",

@@ -3685,10 +3685,7 @@ mod tests {
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
         app.active_tab = Tab::Packages;
-        let version = |name: &str, files: serde_json::Value| {
-            serde_json::json!({"id": 1, "name": name, "created_at": "", "files": files,
-                               "files_loaded": true})
-        };
+        let version = |name: &str, files: serde_json::Value| serde_json::json!({"id": 1, "name": name, "created_at": "", "files": files});
         app.packages.set_items(
             serde_json::from_value(serde_json::json!([
                 {"kind": "Generic", "name": "glab-tui", "source": "GitLabRegistry",

@@ -120,6 +120,18 @@ pub struct PackageFile {
     pub size_bytes: u64,
 }
 
+/// Whether a version's files were listed since the package list was last
+/// fetched. Never saved: a restored list lists its files again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FilesStatus {
+    #[default]
+    Unlisted,
+    Listed,
+    /// The last listing failed. Only opening the package again or a refresh
+    /// asks again, so a listing that keeps failing is not retried in a loop.
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageVersion {
     /// What deleting the version addresses: GitLab's package id, GitHub's
@@ -127,9 +139,10 @@ pub struct PackageVersion {
     pub id: Option<u64>,
     pub name: String,
     pub created_at: String,
-    /// The files of a generic version, once listed.
+    /// The files of a generic version, as last listed.
     pub files: Vec<PackageFile>,
-    pub files_loaded: bool,
+    #[serde(skip)]
+    pub files_status: FilesStatus,
 }
 
 impl PackageVersion {
@@ -139,7 +152,7 @@ impl PackageVersion {
             name,
             created_at,
             files: Vec::new(),
-            files_loaded: false,
+            files_status: FilesStatus::Unlisted,
         }
     }
 
@@ -213,17 +226,18 @@ impl Package {
         self.kind == PackageKind::Generic
     }
 
-    /// Takes over the files `previous` listed for versions this package
-    /// still has, shown until they are listed again. They count as unlisted:
-    /// GitLab adds an uploaded file to the generic version of the same name
-    /// and version, so a version's id stays while its files change.
+    /// Takes over the files `previous` showed for versions this package still
+    /// has, shown until they are listed again. They count as unlisted, a
+    /// failed listing included: GitLab adds an uploaded file to the generic
+    /// version of the same name and version, so a version's id stays while
+    /// its files change.
     pub fn inherit_files(&mut self, previous: &Package) {
         for version in &mut self.versions {
-            let listed = previous
+            let shown = previous
                 .versions
                 .iter()
-                .find(|old| old.files_loaded && old.id == version.id && old.name == version.name);
-            if let Some(old) = listed {
+                .find(|old| old.id == version.id && old.name == version.name);
+            if let Some(old) = shown {
                 version.files = old.files.clone();
             }
         }
@@ -745,7 +759,7 @@ mod tests {
             name: "a.tgz".to_string(),
             size_bytes: 5,
         }];
-        previous.versions[0].files_loaded = true;
+        previous.versions[0].files_status = FilesStatus::Listed;
         let mut refreshed = group_gitlab_packages(gitlab_entries(), None).remove(1);
         refreshed.versions.remove(1);
 
@@ -753,7 +767,7 @@ mod tests {
 
         assert_eq!(refreshed.versions.len(), 1);
         assert_eq!(refreshed.versions[0].files, previous.versions[0].files);
-        assert!(!refreshed.versions[0].files_loaded);
+        assert_eq!(refreshed.versions[0].files_status, FilesStatus::Unlisted);
     }
 
     #[test]

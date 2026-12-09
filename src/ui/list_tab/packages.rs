@@ -22,7 +22,7 @@ use super::{
     CellContext, ColumnDef, Expansion, ListNavigation, ListTab, Row, SortKey, TableContext,
 };
 use crate::backend::BackendKind;
-use crate::domain::packages::{Package, PackageFile, PackageKey, PackageVersion};
+use crate::domain::packages::{FilesStatus, Package, PackageFile, PackageKey, PackageVersion};
 use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::{format_size, sanitize_untrusted, time_ago};
 
@@ -339,17 +339,38 @@ impl PackageList {
     }
 
     /// Opens the cursor package, or closes it when it is open. Closing
-    /// returns the cursor to the package's own line.
+    /// returns the cursor to the package's own line. Opening asks again for
+    /// the files whose listing failed.
     pub fn toggle_expanded(&mut self) {
         let Some(package) = self.rows.cursor_row() else {
             return;
         };
         let key = package.key();
         if !self.expanded.remove(&key) {
+            self.retry_failed_listings(&key);
             self.expanded.insert(key);
             return;
         }
         self.place_cursor(0);
+    }
+
+    fn retry_failed_listings(&mut self, key: &PackageKey) {
+        let has_failed = self.rows.get(key).is_some_and(|package| {
+            package
+                .versions
+                .iter()
+                .any(|version| version.files_status == FilesStatus::Failed)
+        });
+        if !has_failed {
+            return;
+        }
+        self.rows.update(key, |package| {
+            for version in &mut package.versions {
+                if version.files_status == FilesStatus::Failed {
+                    version.files_status = FilesStatus::Unlisted;
+                }
+            }
+        });
     }
 
     /// Shows every version of the cursor package under it.
@@ -380,7 +401,7 @@ impl PackageList {
 
     /// The versions drawn under open generic packages whose files are not
     /// listed yet, at most `FILES_REQUEST_LIMIT` in all. They count as being
-    /// listed until `apply_files` settles them.
+    /// listed until `apply_files` settles them. A failed listing is left out.
     pub fn take_files_requests(&mut self) -> Vec<FilesRequest> {
         let mut budget = FILES_REQUEST_LIMIT;
         let mut requests = Vec::new();
@@ -391,7 +412,7 @@ impl PackageList {
             let package_ids: Vec<u64> = self
                 .drawn_versions(package)
                 .into_iter()
-                .filter(|version| !version.files_loaded)
+                .filter(|version| version.files_status == FilesStatus::Unlisted)
                 .filter_map(|version| version.id)
                 .filter(|id| !self.files_in_flight.contains(id))
                 .take(budget)
@@ -421,17 +442,27 @@ impl PackageList {
     }
 
     /// Records the files listed for versions of `package`, by GitLab package
-    /// id. Every listed id is settled, also one whose version or package left
-    /// the list while it was being listed.
-    pub fn apply_files(&mut self, package: &PackageKey, listed: Vec<(u64, Vec<PackageFile>)>) {
+    /// id, and the listings that failed. Every listed id is settled, also one
+    /// whose version or package left the list while it was being listed.
+    pub fn apply_files(
+        &mut self,
+        package: &PackageKey,
+        listed: Vec<(u64, Result<Vec<PackageFile>, String>)>,
+    ) {
         for (id, _) in &listed {
             self.files_in_flight.remove(id);
         }
         self.rows.update(package, |package| {
-            for (id, files) in listed {
-                if let Some(version) = package.versions.iter_mut().find(|v| v.id == Some(id)) {
-                    version.files = files;
-                    version.files_loaded = true;
+            for (id, outcome) in listed {
+                let Some(version) = package.versions.iter_mut().find(|v| v.id == Some(id)) else {
+                    continue;
+                };
+                match outcome {
+                    Ok(files) => {
+                        version.files = files;
+                        version.files_status = FilesStatus::Listed;
+                    }
+                    Err(_) => version.files_status = FilesStatus::Failed,
                 }
             }
         });
@@ -611,7 +642,11 @@ mod tests {
                     size_bytes: *size,
                 })
                 .collect(),
-            files_loaded: !files.is_empty(),
+            files_status: if files.is_empty() {
+                FilesStatus::Unlisted
+            } else {
+                FilesStatus::Listed
+            },
         }
     }
 
@@ -800,13 +835,43 @@ mod tests {
 
         list.set_items(vec![package("alpha", vec![kept])]);
         let key = (PackageKind::Generic, "alpha".to_string());
-        list.apply_files(&key, vec![(7, Vec::new())]);
-        list.apply_files(&key, vec![(8, version("1.0", &[("a.tgz", 1)]).files)]);
+        list.apply_files(&key, vec![(7, Ok(Vec::new()))]);
+        list.apply_files(&key, vec![(8, Ok(version("1.0", &[("a.tgz", 1)]).files))]);
 
         assert!(!list.is_listing_files());
         let alpha = list.rows.get(&key).expect("alpha is listed");
         assert_eq!(alpha.versions[0].files.len(), 1);
-        assert!(alpha.versions[0].files_loaded);
+        assert_eq!(alpha.versions[0].files_status, FilesStatus::Listed);
+    }
+
+    #[test]
+    fn a_failed_listing_is_asked_for_again_only_on_reopening_or_a_refresh() {
+        let failing = PackageVersion {
+            id: Some(7),
+            ..version("1.0", &[])
+        };
+        let mut list = list(vec![package("alpha", vec![failing.clone()])]);
+        let key = (PackageKind::Generic, "alpha".to_string());
+        let requested = |list: &mut PackageList| -> Vec<Vec<u64>> {
+            list.take_files_requests()
+                .into_iter()
+                .map(|request| request.package_ids)
+                .collect()
+        };
+        list.toggle_expanded();
+        assert_eq!(requested(&mut list), [vec![7]]);
+
+        list.apply_files(&key, vec![(7, Err("boom".to_string()))]);
+
+        assert!(!list.is_listing_files());
+        assert_eq!(requested(&mut list), Vec::<Vec<u64>>::new());
+        list.toggle_expanded();
+        list.toggle_expanded();
+        assert_eq!(requested(&mut list), [vec![7]]);
+
+        list.apply_files(&key, vec![(7, Err("boom".to_string()))]);
+        list.set_items(vec![package("alpha", vec![failing])]);
+        assert_eq!(requested(&mut list), [vec![7]]);
     }
 
     #[test]

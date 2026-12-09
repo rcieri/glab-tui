@@ -13,7 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::app::{App, ConfirmAction, SubmitDialog, Tab};
 use crate::backend::Capabilities;
 use crate::domain::client::GitlabClient;
-use crate::domain::packages::{self, Package, PackageFile, PackageVersion};
+use crate::domain::packages::{self, FilesStatus, Package, PackageFile, PackageVersion};
 use crate::effect::Effects;
 use crate::event::{CommandOutcome, Event, PackageDownloadEvent};
 use crate::keybinding::KeyPress;
@@ -84,14 +84,12 @@ pub fn request_missing_files(app: &mut App, tx: &UnboundedSender<Event>, fx: &mu
                 if position > 0 {
                     crate::backend::rate_limit::pace_bulk_operation().await;
                 }
-                let files = match packages::list_package_files(&client, &project, package_id).await
-                {
-                    Ok(files) => files,
-                    Err(error) => {
-                        failure.get_or_insert(error.to_string());
-                        Vec::new()
-                    }
-                };
+                let files = packages::list_package_files(&client, &project, package_id)
+                    .await
+                    .map_err(|error| error.to_string());
+                if let Err(error) = &files {
+                    failure.get_or_insert(error.clone());
+                }
                 let _ = tx.send(Event::PackageFilesFetched {
                     package: request.package.clone(),
                     files: vec![(package_id, files)],
@@ -193,10 +191,10 @@ async fn run_download(
     plan: DownloadPlan,
     tx: &UnboundedSender<Event>,
 ) -> Result<Vec<String>, String> {
-    let files = match (&plan.only_file, plan.version.files_loaded) {
+    let files = match (&plan.only_file, plan.version.files_status) {
         (Some(file), _) => vec![file.clone()],
-        (None, true) => plan.version.files.clone(),
-        (None, false) => {
+        (None, FilesStatus::Listed) => plan.version.files.clone(),
+        (None, FilesStatus::Unlisted | FilesStatus::Failed) => {
             let package_id = plan
                 .version
                 .id
@@ -335,7 +333,7 @@ mod tests {
                     name: format!("{name}-{version}.tgz"),
                     size_bytes: 100,
                 }],
-                files_loaded: true,
+                files_status: FilesStatus::Listed,
             })
             .collect();
         Package {

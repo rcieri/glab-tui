@@ -5436,7 +5436,7 @@ pub(crate) mod tests {
                     serde_json::from_value(serde_json::json!([
                         {"kind": "Npm", "name": "tool", "source": "GitLabRegistry",
                          "versions": [{"id": 1, "name": "1.0.0", "created_at": "",
-                                       "files": [], "files_loaded": false}],
+                                       "files": []}],
                          "version_count": 1, "updated_at": "", "location": null,
                          "web_url": null}
                     ]))

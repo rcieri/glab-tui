@@ -349,7 +349,7 @@ impl ColumnDef for IssueColumn {
 
     /// State is found by the shown word and the raw state, ID by the number
     /// with and without `#`, Labels by each label, Severity by its label and
-    /// its API name, Epic by its title and its `&` reference.
+    /// its API name, Epic by its title and its shown reference.
     fn search_text(self, row: &Issue, kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Id => Cow::Owned(format!("#{} {}", row.iid, row.iid)),
@@ -363,7 +363,11 @@ impl ColumnDef for IssueColumn {
                 Cow::Owned(format!("{} {}", severity.label(), severity.api_value()))
             }),
             Self::Epic => row.epic.as_ref().map_or(Cow::Borrowed(""), |epic| {
-                Cow::Owned(format!("{} {}", epic.title, epic.label('&')))
+                Cow::Owned(format!(
+                    "{} {}",
+                    epic.title,
+                    epic.label(kind.epic_reference_prefix())
+                ))
             }),
             _ => self.text(row, kind),
         }
@@ -426,7 +430,7 @@ impl ColumnDef for IssueColumn {
                 || NO_EPIC.to_string(),
                 |epic| {
                     if epic.title.is_empty() {
-                        epic.label('&')
+                        epic.label(kind.epic_reference_prefix())
                     } else {
                         epic.title.clone()
                     }
@@ -561,6 +565,7 @@ impl ColumnDef for IssueColumn {
 mod tests {
     use super::*;
     use crate::domain::issues::RelatedMrRef;
+    use crate::ui::list_tab::{ListTab, ViewInputs};
 
     fn issue(state: &str, related: &[u64]) -> Issue {
         let mut issue: Issue = serde_json::from_value(serde_json::json!({
@@ -599,5 +604,37 @@ mod tests {
             IssueColumn::State.filter_values(&row, BackendKind::GitHub),
             ["OPEN"]
         );
+    }
+
+    fn issues(rows: serde_json::Value) -> ListTab<IssueColumn> {
+        let mut list = ListTab::default();
+        list.set_items(serde_json::from_value(rows).expect("issue fixture"));
+        list
+    }
+
+    fn listed_iids(list: &mut ListTab<IssueColumn>, kind: BackendKind, query: &str) -> Vec<u64> {
+        list.refresh(ViewInputs {
+            kind,
+            is_group: false,
+            query,
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            sort: None,
+        });
+        list.view_rows().map(|issue| issue.iid).collect()
+    }
+
+    #[test]
+    fn a_github_parent_is_found_by_the_reference_its_cell_shows() {
+        let mut list = issues(serde_json::json!([
+            { "iid": 7, "title": "t", "state": "open", "updated_at": "",
+              "author": { "username": "u" },
+              "epic": { "iid": 3, "title": "Reliability" } },
+            { "iid": 8, "title": "t", "state": "open", "updated_at": "",
+              "author": { "username": "u" } }
+        ]));
+        assert_eq!(listed_iids(&mut list, BackendKind::GitHub, "#3"), [7]);
+        assert_eq!(listed_iids(&mut list, BackendKind::GitLab, "&3"), [7]);
     }
 }

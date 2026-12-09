@@ -281,6 +281,29 @@ pub struct ClassificationEdit {
     pub epic: Option<crate::backend::Reassign<crate::domain::issues::EpicRef>>,
 }
 
+/// The value of the `label` row when it differs from what the row showed
+/// when the edit menu opened.
+fn changed_row<'a>(
+    fields: &'a [crate::app::Field],
+    initial_fields: &std::collections::HashMap<String, String>,
+    label: &str,
+) -> Option<&'a str> {
+    let value = fields.iter().find(|f| f.label == label)?.value.trim();
+    let initial = initial_fields.get(label).map(|v| v.trim());
+    (initial != Some(value)).then_some(value)
+}
+
+/// Whether the Type, Severity or Epic row of an issue edit menu changed,
+/// the rows `classification_edit` needs the listed issue for.
+pub fn changes_classification(
+    fields: &[crate::app::Field],
+    initial_fields: &std::collections::HashMap<String, String>,
+) -> bool {
+    ["Type", "Severity", "Epic"]
+        .iter()
+        .any(|label| changed_row(fields, initial_fields, label).is_some())
+}
+
 /// Compares the Type, Severity and Epic rows of the edit menu of `issue` with
 /// what they showed when it opened. `epic_choices` are the epics the Epic
 /// selector listed, which the picked line is looked up in. The error names
@@ -294,11 +317,7 @@ pub fn classification_edit(
 ) -> Result<ClassificationEdit, String> {
     use crate::backend::Reassign;
     use crate::domain::issues::{IssueType, Severity};
-    let changed = |label: &str| -> Option<String> {
-        let value = fields.iter().find(|f| f.label == label)?.value.trim();
-        let initial = initial_fields.get(label).map(|v| v.trim());
-        (initial != Some(value)).then(|| value.to_string())
-    };
+    let changed = |label: &str| changed_row(fields, initial_fields, label).map(str::to_string);
     let mut edit = ClassificationEdit::default();
     if let Some(value) = changed("Type") {
         let to = (value != NO_VALUE).then(|| IssueType::from(value));

@@ -1136,6 +1136,17 @@ pub fn handle_key(
                             return;
                         }
                         Some(Ok(edit)) => edit,
+                        None if crate::entity_editor::changes_classification(
+                            &menu.fields,
+                            &menu.initial_fields,
+                        ) =>
+                        {
+                            app.show_error(format!(
+                                "Issue #{entity_iid} is not listed; refresh the Issues tab to change its type, severity or epic"
+                            ));
+                            app.push_modal(crate::app::Modal::EditMenu(menu));
+                            return;
+                        }
                         None => crate::entity_editor::ClassificationEdit::default(),
                     };
                     let weight_change = match crate::entity_editor::parse_weight(&weight) {
@@ -2678,6 +2689,48 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Some(5)]
         );
+    }
+
+    #[tokio::test]
+    async fn a_type_change_on_an_issue_no_longer_listed_keeps_the_menu_open() {
+        let mut app = App::default();
+        app.issues.set_items(vec![listed_issue(
+            serde_json::json!({ "project_path": "acme/alpha" }),
+        )]);
+
+        let fx = submit_issue_edit(
+            &mut app,
+            "acme/beta",
+            &[("Title", "t"), ("Type", "issue")],
+            &[("Title", "t"), ("Type", "incident")],
+        );
+
+        let menu = app.edit_menu().expect("edit menu still open");
+        let values: Vec<&str> = menu.fields.iter().map(|f| f.value.as_str()).collect();
+        assert_eq!(values, vec!["t", "incident"]);
+        assert_eq!(
+            app.toast_notice().map(|n| n.text()),
+            Some(
+                "Issue #7 is not listed; refresh the Issues tab to change its type, severity or epic"
+            )
+        );
+        assert!(fx.into_vec().is_empty(), "no update may be sent");
+    }
+
+    #[tokio::test]
+    async fn a_title_change_on_an_issue_no_longer_listed_is_still_sent() {
+        let mut app = App::default();
+
+        let fx = submit_issue_edit(
+            &mut app,
+            "acme/beta",
+            &[("Title", "t"), ("Type", "issue")],
+            &[("Title", "renamed"), ("Type", "issue")],
+        );
+
+        assert_eq!(app.toast_notice().map(|n| n.text()), None);
+        assert!(app.edit_menu().is_none(), "the edit is sent");
+        assert!(!fx.into_vec().is_empty(), "the update task is queued");
     }
 
     #[test]

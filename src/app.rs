@@ -3642,6 +3642,7 @@ impl SubmitDialog {
     const METHODS: GroupId = GroupId("merge_methods");
     const MERGE_OPTIONS: GroupId = GroupId("merge_options");
     const PROJECT_VALUE: GroupId = GroupId("project_value");
+    const PROJECT_TYPE: GroupId = GroupId("project_type");
     const LOADING_METHODS: &str = "The merge methods are still loading.";
 
     /// The extra button at form button index `button`, if it is one.
@@ -4147,8 +4148,12 @@ impl SubmitDialog {
             Button::new("Cancel", ButtonTone::Neutral),
         );
         let mut form = Form::new(title, groups, buttons);
-        if matches!(action, ConfirmAction::EditProjectField(_)) {
-            form.edit(Self::PROJECT_VALUE);
+        if let ConfirmAction::EditProjectField(edit) = &action {
+            if edit.editor == crate::domain::projects::FieldEditor::UnknownType {
+                form.focus_group(Self::PROJECT_TYPE);
+            } else {
+                form.edit(Self::PROJECT_VALUE);
+            }
         }
 
         let mut dialog = Self {
@@ -4164,10 +4169,11 @@ impl SubmitDialog {
         dialog
     }
 
-    /// The title, body, submit label and value group of the dialog that sets
-    /// one field of a project item. Text, number and date values are typed
-    /// in a line input that starts focused, a choice is a radio on the
-    /// current value.
+    /// The title, body, submit label and groups of the dialog that sets one
+    /// field of a project item. Text, number and date values are typed in a
+    /// line input that starts focused, a choice is a radio on the current
+    /// value. A field whose values do not tell its type gets a `Type` radio
+    /// before the input, focused instead when no item holds a value.
     fn project_field_dialog(
         edit: &crate::domain::projects::ProjectFieldEdit,
     ) -> (String, String, String, Vec<Group>) {
@@ -4188,6 +4194,7 @@ impl SubmitDialog {
             "{field} is {}.",
             crate::utils::format::sanitize_untrusted(current)
         );
+        let mut groups = Vec::new();
         let value = match &edit.editor {
             FieldEditor::Choice(options) | FieldEditor::Iteration(options) if edit.is_move => {
                 let selected = options
@@ -4225,9 +4232,31 @@ impl SubmitDialog {
                     None,
                 )))
             }
+            untyped @ (FieldEditor::UnknownType | FieldEditor::DateOrText) => {
+                body.push_str(match untyped {
+                    FieldEditor::DateOrText => {
+                        " Type a date as YYYY-MM-DD or pick Text, empty clears it."
+                    }
+                    _ => " Pick its type and type a value, empty clears it.",
+                });
+                let types = untyped
+                    .value_types()
+                    .iter()
+                    .map(|value_type| value_type.label().to_string())
+                    .collect();
+                groups.push(
+                    Group::new(GroupKind::Radio(Radio::new(types, 0)))
+                        .with_id(Self::PROJECT_TYPE)
+                        .with_label("Type"),
+                );
+                Group::new(GroupKind::LineInput(LineInput::new(
+                    edit.current.clone(),
+                    None,
+                )))
+            }
         };
-        let value = value.with_id(Self::PROJECT_VALUE).with_label(field);
-        (title, body, submit.to_string(), vec![value])
+        groups.push(value.with_id(Self::PROJECT_VALUE).with_label(field));
+        (title, body, submit.to_string(), groups)
     }
 
     /// The call a project field dialog's value asks for. `Err` names why
@@ -4241,6 +4270,7 @@ impl SubmitDialog {
         let choice = self
             .form
             .radio(Self::PROJECT_VALUE)
+            .or_else(|| self.form.radio(Self::PROJECT_TYPE))
             .map_or(0, |radio| radio.selected);
         let typed = self
             .form
@@ -17063,7 +17093,8 @@ mod project_tab_tests {
     const FIELDS: &str = r#"{"fields":[
         {"id":"F_status","name":"Status","type":"ProjectV2SingleSelectField","options":[{"id":"o_todo","name":"Todo"},{"id":"o_done","name":"Done"}]},
         {"id":"F_priority","name":"Priority","type":"ProjectV2SingleSelectField","options":[{"id":"p_high","name":"High"},{"id":"p_low","name":"Low"}]},
-        {"id":"F_due","name":"Due","type":"ProjectV2Field"}
+        {"id":"F_due","name":"Due","type":"ProjectV2Field"},
+        {"id":"F_points","name":"Points","type":"ProjectV2Field"}
     ]}"#;
     const ITEMS: &str = r#"{"items":[
         {"id":"I1","content":{"type":"Issue","number":1,"title":"one"},"status":"Done","priority":"High","due":"2026-12-24"}
@@ -17118,6 +17149,64 @@ mod project_tab_tests {
         assert_eq!(edit.field_id, "F_due");
         assert_eq!(edit.item_id, "I1");
         assert_eq!(edit.project_id, "PVT_1");
+    }
+
+    fn press(dialog: &mut SubmitDialog, keys: &[crossterm::event::KeyCode]) {
+        for &code in keys {
+            dialog.form.handle_key(&crossterm::event::KeyEvent::new(
+                code,
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        }
+    }
+
+    #[test]
+    fn a_field_no_item_holds_opens_on_its_type_and_sends_the_picked_one() {
+        use crossterm::event::KeyCode;
+        let mut dialog = dialog_for("Points", None);
+        let type_radio = dialog.form.path_of(SubmitDialog::PROJECT_TYPE).unwrap();
+        assert_eq!(dialog.form.focus(), crate::form::Focus::Group(type_radio));
+        assert_eq!(
+            dialog
+                .form
+                .radio(SubmitDialog::PROJECT_TYPE)
+                .unwrap()
+                .choices,
+            ["Text", "Number", "Date"]
+        );
+
+        press(
+            &mut dialog,
+            &[
+                KeyCode::Char('j'),
+                KeyCode::Char(' '),
+                KeyCode::Tab,
+                KeyCode::Char('8'),
+            ],
+        );
+
+        let edit = dialog.project_item_edit().unwrap().unwrap();
+        assert_eq!(edit.input, FieldInput::Number(8.0));
+        assert_eq!(edit.field_id, "F_points");
+    }
+
+    #[test]
+    fn a_field_holding_only_dates_takes_text_once_text_is_picked() {
+        use crossterm::event::KeyCode;
+        let mut dialog = dialog_for("Due", Some("soon"));
+        assert_eq!(
+            dialog.submit_blocker().as_deref(),
+            Some("soon is not a date, use YYYY-MM-DD")
+        );
+
+        press(
+            &mut dialog,
+            &[KeyCode::BackTab, KeyCode::Char('j'), KeyCode::Char(' ')],
+        );
+
+        assert_eq!(dialog.submit_blocker(), None);
+        let edit = dialog.project_item_edit().unwrap().unwrap();
+        assert_eq!(edit.input, FieldInput::Text("soon".to_string()));
     }
 
     #[test]

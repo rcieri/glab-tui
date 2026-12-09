@@ -4200,7 +4200,10 @@ fn project_error(error: anyhow::Error) -> anyhow::Error {
 
 // Projects v2 has no REST API. `gh project` resolves the owner to its node id,
 // pages the items and flattens their field values, which `gh api graphql`
-// would leave to glab-tui.
+// would leave to glab-tui. `field-list` leaves out a field's data type, which
+// GraphQL only gives through the `ProjectV2FieldConfiguration` union that the
+// API description checks cannot follow, so `ProjectBoard::editor` reads the
+// type from the values and the dialog asks for it when they cannot tell.
 #[async_trait]
 impl ProjectOps for GhBackend {
     async fn list_projects(&self, owner: &str, limit: usize) -> Result<Vec<ProjectSummary>> {

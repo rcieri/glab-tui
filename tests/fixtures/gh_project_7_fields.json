@@ -24,7 +24,8 @@
     },
     {"id": "PVTF_estimate", "name": "Estimate", "type": "ProjectV2Field"},
     {"id": "PVTF_notes", "name": "Notes", "type": "ProjectV2Field"},
-    {"id": "PVTF_due", "name": "Due", "type": "ProjectV2Field"}
+    {"id": "PVTF_due", "name": "Due", "type": "ProjectV2Field"},
+    {"id": "PVTF_points", "name": "Points", "type": "ProjectV2Field"}
   ],
-  "totalCount": 7
+  "totalCount": 8
 }

@@ -184,6 +184,34 @@ fn editing_a_number_field_sends_the_typed_value() {
 }
 
 #[test]
+fn a_field_no_card_has_set_sends_the_type_picked_for_it() {
+    let mut session = open_board();
+    session.settle(BOARD_SETTLE_MS);
+    session.send_input(b"f");
+    session
+        .wait_for_screen_contains("Points", 5000)
+        .expect("the picker lists the field no card has set");
+    session.press_keys(b"jjjj");
+    session.send_input(b"\r");
+    session
+        .wait_for_screen_contains("Set Points of #402 Rate limiter", 5000)
+        .expect("picking Points opens its dialog");
+    press_until_shown(&mut session, b"j ", "* Number");
+    session.press_keys(b"\t8");
+    session.send_input(b"\r");
+
+    session
+        .wait_for_cli_call("gh project item-edit", 10000)
+        .expect("confirming runs gh project item-edit");
+    assert_eq!(
+        calls_starting_with(&session, "gh project item-edit"),
+        [
+            "gh project item-edit --id PVTI_402 --project-id PVT_roadmap --field-id PVTF_points --number 8"
+        ]
+    );
+}
+
+#[test]
 fn editing_a_single_select_field_sends_the_option_id() {
     let mut session = open_board();
     session.settle(BOARD_SETTLE_MS);

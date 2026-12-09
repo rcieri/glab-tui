@@ -13,11 +13,14 @@
 //!   order, preceded by `No Status` while an item has none
 //!   ([`ProjectBoard::columns`]). A project without a `Status` field is one
 //!   column.
-//! * `gh` reports a text, number or date field as the same `ProjectV2Field`,
-//!   so [`ProjectBoard::editor`] reads the type from the values the items
-//!   hold: numbers, dates (every value `YYYY-MM-DD`), else text. A field no
-//!   item has set is offered as text. An iteration field is editable only
-//!   while an item holds one of its iterations, because `field-list` does not
+//! * `gh` reports a text, number or date field as the same `ProjectV2Field`
+//!   (`field-list` leaves out the field's data type), so
+//!   [`ProjectBoard::editor`] reads the type from the values the items hold:
+//!   numbers, else text. When the values cannot tell (no item has set the
+//!   field, or every value is `YYYY-MM-DD`, which a text field may hold
+//!   too), the dialog asks for the type ([`FieldEditor::value_types`]). An
+//!   iteration field is editable only while an item holds one of its
+//!   iterations, because `field-list` does not
 //!   list them. The built-in fields (`Title`, `Assignees`, `Labels`, ...)
 //!   have no `item-edit` flag and are never offered.
 //! * Edits go out by node id ([`ProjectItemEdit::cli_args`]), never by name,
@@ -451,6 +454,36 @@ pub enum FieldEditor {
     Text,
     Number,
     Date,
+    /// No item holds a value, so the type is picked in the dialog.
+    UnknownType,
+    /// Every value is a date, which a text field may hold too.
+    DateOrText,
+}
+
+/// A type a text, number or date field can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueType {
+    Text,
+    Number,
+    Date,
+}
+
+impl ValueType {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::Number => "Number",
+            Self::Date => "Date",
+        }
+    }
+
+    fn editor(self) -> FieldEditor {
+        match self {
+            Self::Text => FieldEditor::Text,
+            Self::Number => FieldEditor::Number,
+            Self::Date => FieldEditor::Date,
+        }
+    }
 }
 
 impl FieldEditor {
@@ -458,7 +491,17 @@ impl FieldEditor {
     pub fn options(&self) -> Option<&[FieldOption]> {
         match self {
             Self::Choice(options) | Self::Iteration(options) => Some(options),
-            Self::Text | Self::Number | Self::Date => None,
+            Self::Text | Self::Number | Self::Date | Self::UnknownType | Self::DateOrText => None,
+        }
+    }
+
+    /// The types the dialog offers for a field whose values do not tell its
+    /// type, the likeliest first. Empty for every other editor.
+    pub fn value_types(&self) -> &'static [ValueType] {
+        match self {
+            Self::UnknownType => &[ValueType::Text, ValueType::Number, ValueType::Date],
+            Self::DateOrText => &[ValueType::Date, ValueType::Text],
+            Self::Choice(_) | Self::Iteration(_) | Self::Text | Self::Number | Self::Date => &[],
         }
     }
 
@@ -479,7 +522,9 @@ impl FieldEditor {
             Self::Date => chrono::NaiveDate::parse_from_str(input, DATE_FORMAT)
                 .map(|date| FieldInput::Date(date.format(DATE_FORMAT).to_string()))
                 .map_err(|_| format!("{input} is not a date, use YYYY-MM-DD")),
-            Self::Choice(_) | Self::Iteration(_) => Err("pick one of the options".to_string()),
+            Self::Choice(_) | Self::Iteration(_) | Self::UnknownType | Self::DateOrText => {
+                Err("pick one of the options".to_string())
+            }
         }
     }
 }
@@ -552,7 +597,8 @@ pub struct ProjectFieldEdit {
 
 impl ProjectFieldEdit {
     /// The call that sets what the dialog holds: option `choice` for an
-    /// editor that picks one, else `typed`.
+    /// editor that picks one, else `typed`, read as the type at `choice` of
+    /// [`FieldEditor::value_types`] for a field whose values do not tell it.
     pub fn edit_with(&self, choice: usize, typed: &str) -> Result<ProjectItemEdit, String> {
         let input = match &self.editor {
             FieldEditor::Choice(options) => {
@@ -564,6 +610,13 @@ impl ProjectFieldEdit {
             FieldEditor::Text | FieldEditor::Number | FieldEditor::Date => {
                 self.editor.parse_input(typed)?
             }
+            FieldEditor::UnknownType | FieldEditor::DateOrText => self
+                .editor
+                .value_types()
+                .get(choice)
+                .ok_or_else(|| "pick its type".to_string())?
+                .editor()
+                .parse_input(typed)?,
         };
         Ok(ProjectItemEdit {
             project_id: self.project_id.clone(),
@@ -760,14 +813,15 @@ fn plain_editor(values: &[&FieldValue]) -> FieldEditor {
         matches!(value, FieldValue::Text(text)
             if chrono::NaiveDate::parse_from_str(text, DATE_FORMAT).is_ok())
     };
-    if !values.is_empty()
-        && values
-            .iter()
-            .all(|value| matches!(value, FieldValue::Number(_)))
+    if values.is_empty() {
+        FieldEditor::UnknownType
+    } else if values
+        .iter()
+        .all(|value| matches!(value, FieldValue::Number(_)))
     {
         FieldEditor::Number
-    } else if !values.is_empty() && values.iter().all(is_date) {
-        FieldEditor::Date
+    } else if values.iter().all(is_date) {
+        FieldEditor::DateOrText
     } else {
         FieldEditor::Text
     }
@@ -1006,7 +1060,7 @@ mod tests {
             board.editor(field)
         };
         assert_eq!(editor_of("Estimate"), Some(FieldEditor::Number));
-        assert_eq!(editor_of("Due"), Some(FieldEditor::Date));
+        assert_eq!(editor_of("Due"), Some(FieldEditor::DateOrText));
         assert_eq!(editor_of("Notes"), Some(FieldEditor::Text));
         assert_eq!(editor_of("Title"), None);
         assert_eq!(editor_of("Assignees"), None);
@@ -1029,6 +1083,39 @@ mod tests {
                 id: "it4".into(),
                 name: "Sprint 4".into()
             }]))
+        );
+    }
+
+    #[test]
+    fn a_field_no_item_holds_asks_for_any_type() {
+        assert_eq!(plain_editor(&[]), FieldEditor::UnknownType);
+        assert_eq!(
+            FieldEditor::UnknownType.value_types(),
+            [ValueType::Text, ValueType::Number, ValueType::Date]
+        );
+    }
+
+    #[test]
+    fn a_value_typed_into_an_untyped_field_is_read_as_the_picked_type() {
+        let board = board();
+        let due = board.fields.iter().find(|f| f.name == "Due").unwrap();
+        let mut edit = board.field_edit(&board.items[0], due, FieldEditor::UnknownType);
+        assert_eq!(
+            edit.edit_with(1, "8").unwrap().input,
+            FieldInput::Number(8.0)
+        );
+        assert_eq!(
+            edit.edit_with(0, "8").unwrap().input,
+            FieldInput::Text("8".to_string())
+        );
+        edit.editor = FieldEditor::DateOrText;
+        assert_eq!(
+            edit.edit_with(0, "hello"),
+            Err("hello is not a date, use YYYY-MM-DD".to_string())
+        );
+        assert_eq!(
+            edit.edit_with(1, "hello").unwrap().input,
+            FieldInput::Text("hello".to_string())
         );
     }
 

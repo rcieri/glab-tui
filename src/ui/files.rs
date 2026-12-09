@@ -16,10 +16,11 @@ use ratatui::{
 use super::list_tab::{Cursor, TableContext};
 use super::render_ctx::RenderCtx;
 use super::tabs::{group_scope_unavailable, render_list_preview};
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::backend::Capabilities;
 use crate::files_tab::{FilesLayout, FilesSection};
 use crate::keymap::Action;
+use crate::tab::Tab;
 use crate::utils::format::{sanitize_untrusted, time_ago};
 
 /// The most rows of the secure files table's share of the screen, so the

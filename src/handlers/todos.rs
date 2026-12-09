@@ -1,11 +1,12 @@
 //! Todos tab actions: GitLab todos and GitHub notifications.
 
-use crate::app::{App, ConfirmAction, SubmitDialog, Tab};
+use crate::app::{App, ConfirmAction, SubmitDialog};
 use crate::domain::client::GitlabClient;
 use crate::domain::notifications::{self, Notification, NotificationTarget, TodoChange};
 use crate::effect::Effects;
 use crate::event::{CommandOutcome, Event};
 use crate::keymap::Action;
+use crate::tab::Tab;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub fn activate_todo(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {

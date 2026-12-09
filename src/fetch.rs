@@ -4,6 +4,7 @@ use crate::domain::state_query::StateQueries;
 use crate::effect::Effects;
 use crate::event::{Event, ScopedSender, TabSender};
 use crate::git_helpers::get_current_branch;
+use crate::tab::Tab;
 
 /// Fetches an MR/PR diff with its review comments and, when `sync_viewed`,
 /// GitHub's viewed state of its files, all concurrently so syncing does not
@@ -352,7 +353,7 @@ pub fn dispatch_pending_mr_related_issues_fetch(
 
     if app
         .mrs
-        .items
+        .items()
         .iter()
         .any(|m| m.iid == iid && m.related_issues.is_some())
     {
@@ -465,10 +466,10 @@ pub fn spawn_tab_refresh(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
     app: &mut app::App,
-    tab: app::Tab,
+    tab: Tab,
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
-    if tab == app::Tab::Files {
+    if tab == Tab::Files {
         spawn_refresh_files(fx, client, app, tx);
         return;
     }
@@ -507,7 +508,7 @@ pub async fn refresh_tab(
     if !tx.tab().is_listable_with(client.capabilities(&scope)) {
         return;
     }
-    if tx.tab() == app::Tab::Dashboard {
+    if tx.tab() == Tab::Dashboard {
         let _ = tx.send(Event::DashboardRefreshed);
     } else {
         refresh_list(client, scope, states, tx).await;
@@ -523,7 +524,7 @@ pub fn spawn_refresh_shown_tab(
     refresh: crate::dashboard::DashboardRefresh,
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
-    if app.shown_tab() == app::Tab::Dashboard {
+    if app.shown_tab() == Tab::Dashboard {
         spawn_refresh_dashboard(fx, client, app, refresh, tx);
     } else {
         let tab = app.active_tab;
@@ -546,10 +547,10 @@ pub fn spawn_refresh_dashboard(
     }
     if plan.fetches_nothing() {
         // No task, so the cards never flash `Loading` for a refresh that reads nothing.
-        app.tab_fetches.complete(app::Tab::Dashboard);
+        app.tab_fetches.complete(Tab::Dashboard);
         return;
     }
-    app.start_loading_tab(app::Tab::Dashboard);
+    app.start_loading_tab(Tab::Dashboard);
     for tab in &plan.sources {
         app.start_loading_tab(*tab);
         if refresh == crate::dashboard::DashboardRefresh::Full {
@@ -561,7 +562,7 @@ pub fn spawn_refresh_dashboard(
         .iter()
         .map(|source| app.tab_sender(*source, tx.clone()))
         .collect();
-    let dashboard_tx = app.tab_sender(app::Tab::Dashboard, tx.clone());
+    let dashboard_tx = app.tab_sender(Tab::Dashboard, tx.clone());
     fx.spawn(refresh_dashboard(
         client.clone(),
         app.scope.clone(),
@@ -607,21 +608,19 @@ async fn refresh_list(
     let tab = tx.tab();
     let repo_path = scope.as_str().to_string();
     match tab {
-        app::Tab::Dashboard => {}
-        app::Tab::Issues => {
-            match domain::issues::list_issues(&client, &scope, states.issues).await {
-                Ok(issues) => {
-                    let _ = tx.send(Event::IssuesFetched(states.issues, issues));
-                }
-                Err(e) => {
-                    let _ = tx.send(Event::FetchFailed(
-                        tab,
-                        format!("Failed to fetch issues: {e}"),
-                    ));
-                }
+        Tab::Dashboard => {}
+        Tab::Issues => match domain::issues::list_issues(&client, &scope, states.issues).await {
+            Ok(issues) => {
+                let _ = tx.send(Event::IssuesFetched(states.issues, issues));
             }
-        }
-        app::Tab::MergeRequests => {
+            Err(e) => {
+                let _ = tx.send(Event::FetchFailed(
+                    tab,
+                    format!("Failed to fetch issues: {e}"),
+                ));
+            }
+        },
+        Tab::MergeRequests => {
             match domain::mr::list_mrs(&client, &scope, states.mrs).await {
                 Ok(mut mrs) => {
                     // Both axes come from bulk GraphQL queries per project.
@@ -674,7 +673,7 @@ async fn refresh_list(
                 }
             }
         }
-        app::Tab::Pipelines => match domain::pipelines::list_pipelines(&client, &scope).await {
+        Tab::Pipelines => match domain::pipelines::list_pipelines(&client, &scope).await {
             Ok(pipelines) => {
                 let _ = tx.send(Event::PipelinesFetched(pipelines));
             }
@@ -685,7 +684,7 @@ async fn refresh_list(
                 ));
             }
         },
-        app::Tab::Runners => match domain::runners::list_runners(&client, &scope).await {
+        Tab::Runners => match domain::runners::list_runners(&client, &scope).await {
             Ok(runners) => {
                 let _ = tx.send(Event::RunnersFetched(runners));
             }
@@ -696,7 +695,7 @@ async fn refresh_list(
                 ));
             }
         },
-        app::Tab::Releases => match domain::releases::list_releases(&client, &scope).await {
+        Tab::Releases => match domain::releases::list_releases(&client, &scope).await {
             Ok(releases) => {
                 let _ = tx.send(Event::ReleasesFetched(releases));
             }
@@ -707,7 +706,7 @@ async fn refresh_list(
                 ));
             }
         },
-        app::Tab::Todos => {
+        Tab::Todos => {
             match domain::notifications::list_notifications(&client, client.show_read_notifications)
                 .await
             {
@@ -722,7 +721,7 @@ async fn refresh_list(
                 }
             }
         }
-        app::Tab::Jobs => match fetch_jobs_tab(&client, &repo_path).await {
+        Tab::Jobs => match fetch_jobs_tab(&client, &repo_path).await {
             Ok((pipeline_id, jobs)) => {
                 let _ = tx.send(Event::JobsTabFetched(pipeline_id, jobs));
             }
@@ -730,7 +729,7 @@ async fn refresh_list(
                 let _ = tx.send(Event::FetchFailed(tab, message));
             }
         },
-        app::Tab::Milestones => match domain::milestones::list_milestones(&client, &scope).await {
+        Tab::Milestones => match domain::milestones::list_milestones(&client, &scope).await {
             Ok(milestones) => {
                 let _ = tx.send(Event::MilestonesFetched(milestones));
             }
@@ -741,7 +740,7 @@ async fn refresh_list(
                 ));
             }
         },
-        app::Tab::Branches => match domain::branches::list_branches(&client, &scope).await {
+        Tab::Branches => match domain::branches::list_branches(&client, &scope).await {
             Ok(branches) => {
                 let _ = tx.send(Event::BranchesFetched(branches));
             }
@@ -752,21 +751,19 @@ async fn refresh_list(
                 ));
             }
         },
-        app::Tab::Environments => {
-            match domain::deployments::list_environments(&client, &scope).await {
-                Ok(envs) => {
-                    let _ = tx.send(Event::EnvironmentsFetched(envs));
-                }
-                Err(e) => {
-                    let _ = tx.send(Event::FetchFailed(
-                        tab,
-                        format!("Failed to fetch environments: {e}"),
-                    ));
-                }
+        Tab::Environments => match domain::deployments::list_environments(&client, &scope).await {
+            Ok(envs) => {
+                let _ = tx.send(Event::EnvironmentsFetched(envs));
             }
-        }
-        app::Tab::Files => refresh_files(client, scope, None, tx).await,
-        app::Tab::Terminal => {}
+            Err(e) => {
+                let _ = tx.send(Event::FetchFailed(
+                    tab,
+                    format!("Failed to fetch environments: {e}"),
+                ));
+            }
+        },
+        Tab::Files => refresh_files(client, scope, None, tx).await,
+        Tab::Terminal => {}
     }
 }
 
@@ -855,8 +852,8 @@ fn spawn_refresh_files(
     app: &mut app::App,
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
-    if app::Tab::Files.is_listable_with(client.capabilities(&app.scope)) {
-        let tx = app.start_tab_fetch(app::Tab::Files, tx.clone());
+    if Tab::Files.is_listable_with(client.capabilities(&app.scope)) {
+        let tx = app.start_tab_fetch(Tab::Files, tx.clone());
         fx.spawn(refresh_files(
             client.clone(),
             app.scope.clone(),
@@ -1090,7 +1087,7 @@ pub fn dispatch_inspected_pr_stack_fetch(
 fn inspected_pr_without_stack(app: &app::App) -> Option<(String, u64)> {
     if !app.is_github()
         || !app.scope.is_repository()
-        || app.active_tab != app::Tab::MergeRequests
+        || app.active_tab != Tab::MergeRequests
         || !app.detail_visible
     {
         return None;
@@ -1193,7 +1190,7 @@ pub fn dispatch_inspected_todo_detail_fetch(
 /// The id and detail path of the notification shown in the inspector, when
 /// its body is still unknown and no fetch for it is running or has failed.
 fn inspected_todo_without_detail(app: &app::App) -> Option<(String, String)> {
-    if app.active_tab != app::Tab::Todos || !(app.detail_visible || app.details_zoomed) {
+    if app.active_tab != Tab::Todos || !(app.detail_visible || app.details_zoomed) {
         return None;
     }
     let todo = app.selected_todo()?;
@@ -1226,12 +1223,12 @@ pub fn spawn_refresh_all_tabs(
     let client = client.clone();
     let scope = app.scope.clone();
     let states = app.requested_state_queries();
-    let tabs: Vec<app::Tab> = app
+    let tabs: Vec<Tab> = app
         .available_tabs()
         .into_iter()
         .filter(|tab| {
             *tab != app.active_tab
-                && !matches!(tab, app::Tab::Terminal | app::Tab::Dashboard)
+                && !matches!(tab, Tab::Terminal | Tab::Dashboard)
                 && tab.is_listable_with(client.capabilities(&app.scope))
                 && !app.tab_fetches.is_loading(*tab)
                 && !app.tab_fetches.is_loaded(*tab)
@@ -1259,9 +1256,9 @@ pub fn prefetch_highlighted(
     fx: &mut Effects,
 ) {
     match app.active_tab {
-        app::Tab::Pipelines => prefetch_pipeline_jobs(app, tx, fx),
-        app::Tab::MergeRequests => prefetch_mr_head_jobs(app, tx, fx),
-        app::Tab::Milestones => select_milestone_issues(app, tx, fx),
+        Tab::Pipelines => prefetch_pipeline_jobs(app, tx, fx),
+        Tab::MergeRequests => prefetch_mr_head_jobs(app, tx, fx),
+        Tab::Milestones => select_milestone_issues(app, tx, fx),
         _ => {}
     }
 }
@@ -1273,34 +1270,30 @@ fn prefetch_pipeline_jobs(
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    app.refresh_list_view(Tab::Pipelines);
     if let Some(client) = &app.gitlab_client {
-        if !app::Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)) {
+        if !Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)) {
             return;
         }
-        if let Some(idx) = app.pipelines.state.selected() {
-            let pipe_id = app.filtered_pipelines().get(idx).map(|p| p.id());
-            if let Some(pipe_id) = pipe_id
-                && !app.pipeline_jobs.contains_key(&pipe_id)
-                && !app.fetching_pipelines.contains(&pipe_id)
-            {
-                app.fetching_pipelines.insert(pipe_id);
-                let client_clone = client.clone();
-                let project_context = app.project_path_for_pipeline(pipe_id);
-                let tx = app.scoped_sender(tx.clone());
-                fx.spawn(async move {
-                    if let Ok(jobs) = domain::pipelines::list_pipeline_jobs(
-                        &client_clone,
-                        &project_context,
-                        pipe_id,
-                    )
-                    .await
-                    {
-                        let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
-                    } else {
-                        let _ = tx.send(Event::PipelineJobs(pipe_id, vec![]));
-                    }
-                });
-            }
+        let pipe_id = app.pipelines.cursor_row().map(|p| p.id());
+        if let Some(pipe_id) = pipe_id
+            && !app.pipeline_jobs.contains_key(&pipe_id)
+            && !app.fetching_pipelines.contains(&pipe_id)
+        {
+            app.fetching_pipelines.insert(pipe_id);
+            let client_clone = client.clone();
+            let project_context = app.project_path_for_pipeline(pipe_id);
+            let tx = app.scoped_sender(tx.clone());
+            fx.spawn(async move {
+                if let Ok(jobs) =
+                    domain::pipelines::list_pipeline_jobs(&client_clone, &project_context, pipe_id)
+                        .await
+                {
+                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
+                } else {
+                    let _ = tx.send(Event::PipelineJobs(pipe_id, vec![]));
+                }
+            });
         }
     }
 }
@@ -1312,10 +1305,8 @@ fn prefetch_mr_head_jobs(
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
-    if let Some(client) = &app.gitlab_client
-        && let Some(idx) = app.mrs.state.selected()
-    {
-        let mr_info = app.filtered_mrs().get(idx).map(|m| {
+    if let Some(client) = &app.gitlab_client {
+        let mr_info = app.mrs.cursor_row().map(|m| {
             (
                 m.source_branch.clone(),
                 m.head_pipeline.as_ref().map(|p| p.id()),
@@ -1327,7 +1318,7 @@ fn prefetch_mr_head_jobs(
             let resolved_pipe = head_pipeline_id.or_else(|| {
                 if is_github {
                     app.pipelines
-                        .items
+                        .items()
                         .iter()
                         .find(|p| p.ref_branch() == source_branch)
                         .map(|p| p.id())
@@ -1372,12 +1363,11 @@ fn select_milestone_issues(
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
-    if let Some(client) = &app.gitlab_client
-        && let Some(idx) = app.milestones.state.selected()
-    {
+    app.refresh_list_view(Tab::Milestones);
+    if let Some(client) = &app.gitlab_client {
         let milestone = app
-            .filtered_milestones()
-            .get(idx)
+            .milestones
+            .cursor_row()
             .map(|m| (m.iid, m.title.clone(), m.project_path.clone()));
         if let Some((milestone_iid, milestone_title, m_proj)) = milestone
             && app.selected_milestone_iid != Some(milestone_iid)
@@ -1427,7 +1417,7 @@ fn select_milestone_issues(
                                 // Don't silently substitute an empty list: that
                                 // renders as 0% progress with no explanation.
                                 let _ = tx.send(Event::CommandCompleted(
-                                    app::Tab::Milestones,
+                                    Tab::Milestones,
                                     Err(format!("Failed to fetch milestone issues: {e}")),
                                 ));
                             }
@@ -1619,7 +1609,7 @@ mod tests {
             crate::dashboard::DashboardRefresh::Periodic,
             &tx,
         );
-        assert!(app.tab_fetches.is_loading(app::Tab::Milestones));
+        assert!(app.tab_fetches.is_loading(Tab::Milestones));
 
         app.tab_fetches.stop_all_loading();
         spawn_refresh_dashboard(
@@ -1629,7 +1619,7 @@ mod tests {
             crate::dashboard::DashboardRefresh::Periodic,
             &tx,
         );
-        assert!(!app.tab_fetches.is_loading(app::Tab::Milestones));
+        assert!(!app.tab_fetches.is_loading(Tab::Milestones));
     }
 
     #[test]
@@ -1638,7 +1628,7 @@ mod tests {
         app.config.dashboard.enabled = true;
         app.scope = crate::scope::Scope::Repository("group/project".to_string());
         app.dashboard.slow_refreshed_at = Some(std::time::Instant::now());
-        app.start_loading_tab(app::Tab::Dashboard);
+        app.start_loading_tab(Tab::Dashboard);
         let client = dummy_client();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut fx = crate::effect::Effects::default();
@@ -1668,10 +1658,10 @@ mod tests {
             opened_pipeline: None,
         });
         app.scope = crate::scope::Scope::Repository("owner/repo".to_string());
-        app.active_tab = app::Tab::MergeRequests;
+        app.active_tab = Tab::MergeRequests;
         app.detail_visible = true;
-        app.mrs.items = vec![mr_fixture(11, "alice", None)];
-        app.mrs.state.select(Some(0));
+        app.mrs.set_items(vec![mr_fixture(11, "alice", None)]);
+        app.refresh_list_view(crate::tab::Tab::MergeRequests);
         app
     }
 
@@ -1762,7 +1752,7 @@ mod tests {
     /// notification 1, whose body is not known yet.
     fn app_inspecting_notification_1() -> app::App {
         let mut app = app_inspecting_pr_11();
-        app.active_tab = app::Tab::Todos;
+        app.active_tab = Tab::Todos;
         app.todos
             .set_items(vec![crate::domain::notifications::Notification {
                 id: "1".to_string(),

@@ -15,7 +15,7 @@ use chrono::Utc;
 use ratatui::widgets::ListState;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app::{App, Selector, SelectorPurpose, Tab};
+use crate::app::{App, Selector, SelectorPurpose};
 use crate::domain::files::{
     DownloadRequest, DownloadTarget, Expiry, PipelineArtifacts, SecureFile,
 };
@@ -24,6 +24,7 @@ use crate::effect::Effects;
 use crate::event::Event;
 use crate::keybinding::KeyPress;
 use crate::keymap::Action;
+use crate::tab::Tab;
 
 /// Takes the Files tab's keys. False for a key the tab does not act on.
 pub fn handle_key(
@@ -198,7 +199,7 @@ pub fn pipeline_choice_id(choice: &str) -> Option<u64> {
 /// Opens the pipeline selector: the pipelines the Pipelines tab holds, or
 /// when it holds none, the project's pipelines fetched for it.
 fn open_pipeline_picker(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    let items: Vec<String> = app.pipelines.items.iter().map(pipeline_choice).collect();
+    let items: Vec<String> = app.pipelines.items().iter().map(pipeline_choice).collect();
     let shown_id = app.files.pipeline.as_ref().map(|pipeline| pipeline.id);
     let cursor_idx = shown_id
         .and_then(|id| {

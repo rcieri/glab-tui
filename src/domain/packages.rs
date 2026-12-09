@@ -214,7 +214,9 @@ impl Package {
     }
 
     /// Takes over the files `previous` listed for versions this package
-    /// still has, so a refresh does not forget them.
+    /// still has, shown until they are listed again. They count as unlisted:
+    /// GitLab adds an uploaded file to the generic version of the same name
+    /// and version, so a version's id stays while its files change.
     pub fn inherit_files(&mut self, previous: &Package) {
         for version in &mut self.versions {
             let listed = previous
@@ -223,7 +225,6 @@ impl Package {
                 .find(|old| old.files_loaded && old.id == version.id && old.name == version.name);
             if let Some(old) = listed {
                 version.files = old.files.clone();
-                version.files_loaded = true;
             }
         }
     }
@@ -737,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refreshed_package_keeps_the_files_of_the_versions_it_still_has() {
+    fn a_refreshed_package_shows_the_files_of_the_versions_it_still_has_until_listed_again() {
         let mut previous = group_gitlab_packages(gitlab_entries(), None).remove(1);
         previous.versions[0].files = vec![PackageFile {
             id: 9,
@@ -752,7 +753,7 @@ mod tests {
 
         assert_eq!(refreshed.versions.len(), 1);
         assert_eq!(refreshed.versions[0].files, previous.versions[0].files);
-        assert!(refreshed.versions[0].files_loaded);
+        assert!(!refreshed.versions[0].files_loaded);
     }
 
     #[test]

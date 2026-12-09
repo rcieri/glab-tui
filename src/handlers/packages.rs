@@ -185,17 +185,18 @@ fn download(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
 }
 
 /// Saves the planned files one after the other in the working directory and
-/// names the ones it saved.
+/// names the ones it saved. Files shown but not listed since the last refresh
+/// are listed again first, since a version can have gained files meanwhile.
 async fn run_download(
     client: &GitlabClient,
     project: &str,
     plan: DownloadPlan,
     tx: &UnboundedSender<Event>,
 ) -> Result<Vec<String>, String> {
-    let files = match (&plan.only_file, plan.version.files.is_empty()) {
+    let files = match (&plan.only_file, plan.version.files_loaded) {
         (Some(file), _) => vec![file.clone()],
-        (None, false) => plan.version.files.clone(),
-        (None, true) => {
+        (None, true) => plan.version.files.clone(),
+        (None, false) => {
             let package_id = plan
                 .version
                 .id

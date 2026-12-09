@@ -175,6 +175,23 @@ fn gitlab_enter_opens_versions_with_the_files_of_a_generic_package() {
 }
 
 #[test]
+fn gitlab_refresh_lists_the_files_of_open_versions_again() {
+    let mut session = packages_session(false);
+    session.send_input(b"\r");
+    let listing =
+        "glab api /projects/test-owner%2Ftest-repo/packages/11/package_files?per_page=100&page=1";
+    session
+        .wait_for_cli_call(listing, 15000)
+        .expect("Enter lists the files of the newest version");
+
+    session.send_input(b"\x12");
+
+    session
+        .wait_for_cli_call_count(listing, 2, 15000)
+        .expect("a refresh lists the files of the open versions again");
+}
+
+#[test]
 fn gitlab_lists_the_files_of_a_version_past_its_first_page() {
     let mut session = packages_session_with_envs(false, &[("TEST_GLAB_FULL_FILE_PAGE", "1")]);
 

@@ -152,7 +152,10 @@ impl PackageVersion {
     }
 }
 
-/// How a package is told apart from every other: its kind and name.
+/// How a package is told apart from every other: its kind and name, and for a
+/// container image its registry path instead, since GitLab names a project's
+/// root image after the project's last path segment, which a child image can
+/// also be called.
 pub type PackageKey = (PackageKind, String);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,11 +175,18 @@ pub struct Package {
 
 impl Package {
     pub fn key(&self) -> PackageKey {
-        (self.kind.clone(), self.name.clone())
+        (self.kind.clone(), self.identity().to_string())
     }
 
     pub fn has_key(&self, key: &PackageKey) -> bool {
-        self.kind == key.0 && self.name == key.1
+        self.kind == key.0 && self.identity() == key.1
+    }
+
+    fn identity(&self) -> &str {
+        match &self.location {
+            Some(location) if self.kind.is_container() => location,
+            _ => &self.name,
+        }
     }
 
     /// The version the Latest column shows: a container's `latest` tag when
@@ -771,6 +781,21 @@ mod tests {
         );
         assert_eq!(packages[1].name, "p");
         assert_eq!(packages[1].latest_version(), None);
+    }
+
+    #[test]
+    fn a_root_image_and_a_child_image_of_the_same_name_are_two_packages() {
+        let packages = parse_gitlab_container_repositories(
+            r#"[{"id": 8, "name": "", "path": "g/p", "location": "registry.example.com/g/p",
+                 "tags": []},
+                {"id": 9, "name": "p", "path": "g/p/p", "location": "registry.example.com/g/p/p",
+                 "tags": []}]"#,
+        )
+        .expect("repository fixture");
+
+        assert_eq!(packages[0].name, packages[1].name);
+        assert_ne!(packages[0].key(), packages[1].key());
+        assert!(!packages[1].has_key(&packages[0].key()));
     }
 
     #[test]

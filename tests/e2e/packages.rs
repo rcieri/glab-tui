@@ -17,8 +17,7 @@ use crate::{Sandbox, TestSession};
 
 const REDRAW_WINDOW_MS: u64 = 500;
 
-const GITLAB_LIST_CALL: &str =
-    "glab api /projects/test-owner%2Ftest-repo/packages?per_page=100&page=1";
+const GITLAB_LIST_CALL: &str = "glab api /projects/test-owner%2Ftest-repo/packages?order_by=created_at&sort=desc&per_page=100&page=1";
 const GITLAB_CONTAINER_CALL: &str = "glab api /projects/test-owner%2Ftest-repo/registry/repositories?tags=true&tags_count=true&per_page=100";
 
 /// The Packages tab opened first, with the mocks steered by `envs`, before

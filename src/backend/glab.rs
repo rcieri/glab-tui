@@ -3693,7 +3693,8 @@ impl RepoOps for GlabBackend {
 }
 
 /// How many pages of 100 package entries the Packages tab reads. GitLab lists
-/// a package per version, so a repository with long histories is cut here.
+/// a package per version, so a repository with long histories is cut here,
+/// which is why the list is asked for newest first: the cut drops the oldest.
 const PACKAGE_PAGE_LIMIT: usize = 5;
 
 /// GitLab answers a project's registry repository list with 403 Forbidden
@@ -3714,7 +3715,7 @@ impl PackageOps for GlabBackend {
         let mut entries = Vec::new();
         for page in 1..=PACKAGE_PAGE_LIMIT {
             let endpoint = format!(
-                "/projects/{encoded_project}/packages?per_page={GITLAB_MAX_PER_PAGE}&page={page}"
+                "/projects/{encoded_project}/packages?order_by=created_at&sort=desc&per_page={GITLAB_MAX_PER_PAGE}&page={page}"
             );
             let raw = self
                 .cli

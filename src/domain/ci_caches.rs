@@ -17,7 +17,7 @@ use std::collections::HashSet;
 
 use crate::domain::client::GitlabClient;
 use crate::scope::Scope;
-use crate::utils::format::{format_ref, parse_rfc3339};
+use crate::utils::format::parse_rfc3339;
 
 const BYTES_PER_GIB: u64 = 1 << 30;
 const BYTES_PER_MIB: u64 = 1 << 20;
@@ -202,23 +202,16 @@ pub fn deletion_targets<'a>(
     targets
 }
 
-/// The confirmation's closing line: what the delete frees and who pays for
-/// it. A cache is only restored by a run on its own ref, so the next run on
-/// each of those refs starts from scratch.
+/// The confirmation's closing line: what the delete frees and what it costs.
+/// A run restores a matching cache from its own ref or from the default
+/// branch, so which runs rebuild depends on the caches left, not on the refs
+/// of the deleted ones.
 pub fn deletion_summary(targets: &[CiCache]) -> String {
     let freed = format_bytes(total_size_bytes(targets));
-    let mut refs: Vec<&str> = targets
-        .iter()
-        .map(|cache| cache.ref_name.as_str())
-        .collect();
-    refs.sort_unstable();
-    refs.dedup();
-    let rebuilds = match refs.as_slice() {
-        [] => return format!("Frees {freed}."),
-        [only] => format!("Next run on {} rebuilds from scratch.", format_ref(only)),
-        many => format!("Next runs on {} refs rebuild from scratch.", many.len()),
-    };
-    format!("Frees {freed}. {rebuilds}")
+    if targets.is_empty() {
+        return format!("Frees {freed}.");
+    }
+    format!("Frees {freed}. Runs without another matching cache rebuild from scratch.")
 }
 
 pub async fn list_caches(client: &GitlabClient, scope: &Scope) -> Result<CacheListing> {
@@ -353,21 +346,16 @@ mod tests {
     }
 
     #[test]
-    fn deletion_summary_names_the_one_ref_that_rebuilds() {
+    fn deletion_summary_promises_no_rebuild_on_the_deleted_refs() {
         let listed = caches(FIVE);
         let main_only = [listed[0].clone(), listed[2].clone()];
         assert_eq!(
             deletion_summary(&main_only),
-            "Frees 2.5 GB. Next run on main rebuilds from scratch."
+            "Frees 2.5 GB. Runs without another matching cache rebuild from scratch."
         );
-    }
-
-    #[test]
-    fn deletion_summary_counts_the_refs_when_several_rebuild() {
-        let listed = caches(FIVE);
         assert_eq!(
             deletion_summary(&listed[..2]),
-            "Frees 3.7 GB. Next runs on 2 refs rebuild from scratch."
+            "Frees 3.7 GB. Runs without another matching cache rebuild from scratch."
         );
     }
 

@@ -3759,16 +3759,27 @@ impl PackageOps for GlabBackend {
         Ok(packages)
     }
 
+    /// Reads every page, without a limit: a download saves what this lists,
+    /// so a cut list would save part of the version and report success.
     async fn list_package_files(&self, project: &str, package_id: u64) -> Result<Vec<PackageFile>> {
-        let endpoint = format!(
-            "/projects/{}/packages/{package_id}/package_files?per_page={GITLAB_MAX_PER_PAGE}",
-            Self::encode_path(project)
-        );
-        let raw = self
-            .cli
-            .raw_api(&endpoint, "GET", None, "Fetching Package Files")
-            .await?;
-        parse_gitlab_package_files(&raw)
+        let encoded_project = Self::encode_path(project);
+        let mut files = Vec::new();
+        for page in 1.. {
+            let endpoint = format!(
+                "/projects/{encoded_project}/packages/{package_id}/package_files?per_page={GITLAB_MAX_PER_PAGE}&page={page}"
+            );
+            let raw = self
+                .cli
+                .raw_api(&endpoint, "GET", None, "Fetching Package Files")
+                .await?;
+            let batch = parse_gitlab_package_files(&raw)?;
+            let is_last_page = batch.len() < GITLAB_MAX_PER_PAGE;
+            files.extend(batch);
+            if is_last_page {
+                break;
+            }
+        }
+        Ok(files)
     }
 
     async fn delete_package_version(

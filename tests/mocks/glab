@@ -133,7 +133,32 @@ if [[ "$*" == *"api"* ]]; then
     if [[ "$2" == runners/* ]]; then
         cat "$FIXTURES_DIR/runner_${2#runners/}.json"
     elif [[ "$*" =~ /packages/([0-9]+)/package_files ]]; then
-        cat "$FIXTURES_DIR/package_files_${BASH_REMATCH[1]}.json"
+        # TEST_GLAB_FULL_FILE_PAGE fills page 1 with 100 empty files, so the
+        # fixture's files are only on page 2.
+        package_id=${BASH_REMATCH[1]}
+        if [[ -n "$TEST_GLAB_FULL_FILE_PAGE" ]]; then
+            fixture_page=2
+        else
+            fixture_page=1
+        fi
+        if [[ "$*" =~ [?\&]page=([0-9]+) ]]; then
+            page=${BASH_REMATCH[1]}
+        else
+            page=1
+        fi
+        if [[ "$page" == "$fixture_page" ]]; then
+            cat "$FIXTURES_DIR/package_files_${package_id}.json"
+        elif (( page < fixture_page )); then
+            printf '['
+            for n in $(seq 1 100); do
+                (( n > 1 )) && printf ','
+                printf '{"id": %d, "package_id": %d, "file_name": "filler-%d.bin", "size": 0}' \
+                    "$((package_id * 1000 + n))" "$package_id" "$n"
+            done
+            printf ']\n'
+        else
+            echo "[]"
+        fi
     elif [[ "$*" == *"-X DELETE "*"/packages/"* || "$*" == *"-X DELETE "*"/registry/repositories/"*"/tags/"* ]]; then
         # Deleting a package version or a container tag answers 204 without a body.
         :

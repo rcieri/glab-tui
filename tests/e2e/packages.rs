@@ -161,7 +161,7 @@ fn gitlab_enter_opens_versions_with_the_files_of_a_generic_package() {
         session
             .wait_for_cli_call(
                 &format!(
-                    "glab api /projects/test-owner%2Ftest-repo/packages/{package_id}/package_files?per_page=100"
+                    "glab api /projects/test-owner%2Ftest-repo/packages/{package_id}/package_files?per_page=100&page=1"
                 ),
                 5000,
             )
@@ -172,6 +172,27 @@ fn gitlab_enter_opens_versions_with_the_files_of_a_generic_package() {
     session
         .wait_for_screen_without("glab-tui-aarch64-darwin.tar.gz", 5000)
         .expect("Enter on the package again closes its versions");
+}
+
+#[test]
+fn gitlab_lists_the_files_of_a_version_past_its_first_page() {
+    let mut session = packages_session_with_envs(false, &[("TEST_GLAB_FULL_FILE_PAGE", "1")]);
+
+    session.send_input(b"\r");
+    session
+        .wait_for_cli_call(
+            "glab api /projects/test-owner%2Ftest-repo/packages/11/package_files?per_page=100&page=2",
+            15000,
+        )
+        .expect("a full first page is followed by the next");
+    session
+        .wait_for_screen_contains("12 MB", 15000)
+        .expect("the files of page 2 count in the package's size");
+    let calls = session.get_cli_calls();
+    assert!(
+        !calls.contains("package_files?per_page=100&page=3"),
+        "a short page ends the listing:\n{calls}"
+    );
 }
 
 #[test]

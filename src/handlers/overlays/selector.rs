@@ -402,7 +402,7 @@ pub fn handle_key(
                         }
                     }
 
-                    app::SelectorPurpose::ProjectField => {
+                    app::SelectorPurpose::ProjectField { item_id } => {
                         let filtered_items = selector.get_filtered_items();
                         let picked = selector
                             .selected_items
@@ -412,7 +412,7 @@ pub fn handle_key(
                             .or_else(|| filtered_items.get(selector.cursor_idx).cloned());
                         app.close_selector();
                         if let Some(name) = picked {
-                            crate::handlers::projects::open_field_dialog(app, &name);
+                            crate::handlers::projects::open_field_dialog(app, &item_id, &name);
                         }
                     }
 

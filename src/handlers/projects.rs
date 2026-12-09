@@ -94,10 +94,10 @@ fn open_field_picker(app: &mut App) {
     let Some(board) = &app.projects.board else {
         return;
     };
-    if app.selected_project_item().is_none() {
+    let Some(item_id) = app.selected_project_item().map(|item| item.id.clone()) else {
         app.show_error(NO_CARD.to_string());
         return;
-    }
+    };
     let names: Vec<String> = board
         .editable_fields()
         .iter()
@@ -107,16 +107,18 @@ fn open_field_picker(app: &mut App) {
         app.show_error(NO_EDITABLE_FIELD.to_string());
         return;
     }
-    app.open_selector(Selector::project_field_picker(names));
+    app.open_selector(Selector::project_field_picker(names, item_id));
 }
 
-/// The dialog for the field the picker named, on the highlighted card.
-pub fn open_field_dialog(app: &mut App, field_name: &str) {
+/// The dialog for the field the picker named, on the card its picker opened
+/// for. A refresh that dropped that card while the picker was open aborts
+/// instead of falling back to whatever the cursor now holds.
+pub fn open_field_dialog(app: &mut App, item_id: &str, field_name: &str) {
     let Some(board) = &app.projects.board else {
         return;
     };
-    let Some(item) = app.selected_project_item() else {
-        app.show_error(NO_CARD.to_string());
+    let Some(item) = board.item(item_id) else {
+        app.show_error("The card is no longer on the board".to_string());
         return;
     };
     let edit = board

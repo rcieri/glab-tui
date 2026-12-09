@@ -654,7 +654,9 @@ pub enum SelectorPurpose {
     /// The Projects tab's project picker. Its rows start with `#<number>`.
     ProjectPick,
     /// The Projects tab's field picker, before the dialog that edits it.
-    ProjectField,
+    ProjectField {
+        item_id: String,
+    },
 }
 
 impl SelectorPurpose {
@@ -666,7 +668,7 @@ impl SelectorPurpose {
                 | SelectorPurpose::DraftActions { .. }
                 | SelectorPurpose::RelatedMrs
                 | SelectorPurpose::LinkedIssues
-                | SelectorPurpose::ProjectField
+                | SelectorPurpose::ProjectField { .. }
         )
     }
 }
@@ -887,11 +889,11 @@ impl Selector {
     }
 
     /// The fields of the highlighted card the dialog can edit.
-    pub fn project_field_picker(names: Vec<String>) -> Self {
+    pub fn project_field_picker(names: Vec<String>, item_id: String) -> Self {
         Self::single_choice(
             " Edit Field ".to_string(),
             names,
-            SelectorPurpose::ProjectField,
+            SelectorPurpose::ProjectField { item_id },
         )
     }
 

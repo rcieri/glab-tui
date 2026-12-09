@@ -90,8 +90,10 @@ fn step_to_gitlab_thread(session: &mut TestSession) {
 
 #[test]
 fn test_x_resolves_the_thread_and_x_reopens_it_on_gitlab() {
+    const DIFF_CALL: &str = "glab mr diff 2 -R test-owner/test-repo";
     let mut session = gitlab_diff(&[]);
     step_to_gitlab_thread(&mut session);
+    let diff_fetches = session.get_cli_calls().matches(DIFF_CALL).count();
 
     session.press_keys(b"x");
     session
@@ -106,6 +108,9 @@ fn test_x_resolves_the_thread_and_x_reopens_it_on_gitlab() {
     session
         .wait_for_screen_without("Anchored question on this call.", 5000)
         .expect("the collapsed thread hides its notes");
+    session
+        .wait_for_cli_call_count(DIFF_CALL, diff_fetches + 1, 5000)
+        .expect("the accepted resolve refetches the diff, so it is no longer in flight");
 
     session.press_keys(b"X");
     session

@@ -81,8 +81,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
 | List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
 | Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
-| Read a variable's value (Variables edit overlay) | `GET /projects/{}/variables/{key}[?filter[environment_scope]=<env>]` or `GET /groups/{}/variables/{key}`, through `CliRunner::run_secret`, which logs the call without its reply | None: `glab variable get` wraps the same endpoint. The group endpoint takes no environment filter |
-| Delete variable | `DELETE /projects/{}/variables/{key}[?filter[environment_scope]=<env>]` or `DELETE /groups/{}/variables/{key}` | None: `glab variable delete` wraps the same endpoint |
+| Read a variable's value (Variables edit overlay) | `GET /projects/{}/variables/{key}?filter[environment_scope]=<env or *>` or `GET /groups/{}/variables/{key}`, through `CliRunner::run_secret`, which logs the call without its reply | None: `glab variable get` wraps the same endpoint. The project filter is always sent, since an unfiltered request fails once the key exists in two scopes. The group endpoint takes no environment filter |
+| Delete variable | `DELETE /projects/{}/variables/{key}?filter[environment_scope]=<env or *>` or `DELETE /groups/{}/variables/{key}` | None: `glab variable delete` wraps the same endpoint |
 
 ## GhBackend (`src/backend/gh.rs`)
 

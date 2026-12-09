@@ -25,7 +25,7 @@ use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::{Runner, RunnerType};
 use crate::domain::state_query::StateQuery;
 use crate::domain::variables::{
-    Variable, VariableListing, VariableWrite, WriteMode, parse_gitlab_variables,
+    ALL_ENVIRONMENTS, Variable, VariableListing, VariableWrite, WriteMode, parse_gitlab_variables,
     parse_variable_value,
 };
 use crate::event::Event;
@@ -2868,21 +2868,23 @@ fn variable_target(scope: &Scope) -> [&str; 2] {
 }
 
 /// The API path of `key` in the scope. A project can hold the same key once
-/// per environment scope, which `filter[environment_scope]` picks. The group
-/// endpoints take no filter.
+/// per environment scope, so a project path always names the scope in
+/// `filter[environment_scope]`, `*` included: without it GitLab refuses the
+/// request once the key exists in another scope too. The group endpoints
+/// take no filter.
 fn variable_endpoint(scope: &Scope, key: &str, environment: Option<&str>) -> String {
     let endpoint = format!(
         "{}/variables/{}",
         scope.api_path_prefix(),
         super::encode_path_segment(key)
     );
-    match environment.filter(|_| scope.is_repository()) {
-        Some(environment) => format!(
-            "{endpoint}?filter[environment_scope]={}",
-            super::encode_path_segment(environment)
-        ),
-        None => endpoint,
+    if !scope.is_repository() {
+        return endpoint;
     }
+    format!(
+        "{endpoint}?filter[environment_scope]={}",
+        super::encode_path_segment(environment.unwrap_or(ALL_ENVIRONMENTS))
+    )
 }
 
 /// The arguments of `glab variable set` or `update` for `write`, without its
@@ -5223,6 +5225,23 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
+        );
+    }
+
+    #[test]
+    fn a_project_variable_path_names_its_environment_scope_even_the_default_one() {
+        let project = Scope::Repository("owner/repo".to_string());
+        assert_eq!(
+            variable_endpoint(&project, "TOKEN", None),
+            "projects/owner%2Frepo/variables/TOKEN?filter[environment_scope]=%2A"
+        );
+        assert_eq!(
+            variable_endpoint(&project, "TOKEN", Some("production")),
+            "projects/owner%2Frepo/variables/TOKEN?filter[environment_scope]=production"
+        );
+        assert_eq!(
+            variable_endpoint(&Scope::Group("group".to_string()), "TOKEN", None),
+            "groups/group/variables/TOKEN"
         );
     }
 }

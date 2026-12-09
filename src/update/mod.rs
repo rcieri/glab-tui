@@ -1002,6 +1002,34 @@ mod tests {
     }
 
     #[test]
+    fn folding_a_stage_onto_another_job_closes_the_log_and_ends_follow_mode() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('z'), KeyModifiers::NONE));
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(
+            app.job_trace.is_none(),
+            "job 71's log is not shown under job 70"
+        );
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
+    fn folding_every_stage_from_the_first_job_of_one_keeps_its_log() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.jobs.select(&70);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('Z'), KeyModifiers::SHIFT));
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_some());
+    }
+
+    #[test]
     fn the_preview_toggle_hides_the_jobs_preview_with_its_log_and_shows_it_again() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.detail_visible = true;

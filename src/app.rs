@@ -7080,7 +7080,7 @@ impl App {
 
     /// Closes the job log once the Jobs tab highlights another job than
     /// `before`, as moving the highlight with the keyboard does.
-    fn close_job_trace_if_highlight_moved(&mut self, before: Option<u64>) {
+    pub(crate) fn close_job_trace_if_highlight_moved(&mut self, before: Option<u64>) {
         if self.active_tab == Tab::Jobs && self.selected_job().map(|job| job.id) != before {
             self.close_job_trace();
         }

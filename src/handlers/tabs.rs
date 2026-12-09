@@ -2032,6 +2032,7 @@ pub fn handle_active_tab_key(
                         if !app.is_github() {
                             app.jobs.toggle_cursor_group();
                             app.sync_list_views();
+                            app.close_job_trace_if_highlight_moved(Some(job_id));
                         }
                     }
                     _ if app
@@ -2042,6 +2043,7 @@ pub fn handle_active_tab_key(
                         if !app.is_github() {
                             app.jobs.toggle_all_groups();
                             app.sync_list_views();
+                            app.close_job_trace_if_highlight_moved(Some(job_id));
                         }
                     }
                     _ if app

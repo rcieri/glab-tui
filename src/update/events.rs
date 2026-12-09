@@ -471,12 +471,21 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::VariablesFetched(listing) => {
-            app.tab_fetches.succeed(Tab::Variables);
+            let was_incomplete = app.tab_fetches.is_incomplete(Tab::Variables);
+            if listing.unread_places.is_empty() {
+                app.tab_fetches.succeed(Tab::Variables);
+            } else {
+                app.tab_fetches.fail(
+                    Tab::Variables,
+                    crate::tab_fetches::Kept::Incomplete,
+                    app.last_tick,
+                );
+            }
             app.variables.set_items(listing.variables);
             app.update_filter_selection();
             app.project_cache.data.variables = app.variables.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
-            if !listing.unread_places.is_empty() {
+            if !listing.unread_places.is_empty() && !was_incomplete {
                 app.show_cli_error(format!(
                     "Failed to list {}",
                     listing.unread_places.join(", ")

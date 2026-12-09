@@ -1530,6 +1530,52 @@ mod tests {
         );
     }
 
+    fn listing_missing_environments() -> Event {
+        Event::VariablesFetched(crate::domain::variables::VariableListing {
+            variables: vec![crate::domain::variables::Variable::new(
+                "DEPLOY_REGION",
+                crate::domain::variables::VariableKind::Variable,
+            )],
+            unread_places: vec!["environments".to_string()],
+        })
+    }
+
+    #[test]
+    fn an_incomplete_variables_listing_is_retried_and_reported_once_per_run_of_failures() {
+        let _config = crate::config::isolate_config();
+        let mut app = app_with_client();
+        let start = app.last_tick;
+
+        update(&mut app, listing_missing_environments());
+
+        assert_eq!(toast_text(&app), Some("Failed to list environments"));
+        assert_eq!(app.tab_fetches.stale(Tab::Variables), None);
+        assert!(!app.tab_fetches.is_due(
+            Tab::Variables,
+            start,
+            crate::tab_fetches::Trigger::Unrefreshed
+        ));
+        assert!(app.tab_fetches.is_due(
+            Tab::Variables,
+            start + minutes(1),
+            crate::tab_fetches::Trigger::Unrefreshed
+        ));
+
+        app.show_error("newer error".to_string());
+        update(&mut app, listing_missing_environments());
+        assert_eq!(toast_text(&app), Some("newer error"));
+
+        update(
+            &mut app,
+            Event::VariablesFetched(crate::domain::variables::VariableListing::complete(
+                Vec::new(),
+            )),
+        );
+        assert!(app.tab_fetches.is_refreshed(Tab::Variables));
+        update(&mut app, listing_missing_environments());
+        assert_eq!(toast_text(&app), Some("Failed to list environments"));
+    }
+
     fn toast_text(app: &App) -> Option<&str> {
         app.toast_notice().map(|notice| notice.text())
     }

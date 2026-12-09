@@ -365,6 +365,54 @@ fn gitlab_edit_menu_clears_the_weight() {
 }
 
 #[test]
+fn gitlab_reopening_the_type_row_keeps_the_type_picked_before() {
+    let mut session = gitlab_issues();
+    session.press_keys(b"j");
+    session.press_keys(b"T");
+    session
+        .wait_for_screen_contains("Edit Issue #121", 5000)
+        .expect("T opens the edit menu");
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("incident", 5000)
+        .expect("the selector lists the GitLab types");
+    session.press_keys(b"j\r");
+    session
+        .wait_for_screen_without("Select Type", 5000)
+        .expect("Enter picks the type");
+
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("test_case", 5000)
+        .expect("the reopened selector lists the GitLab types");
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_without("Select Type", 5000)
+        .expect("Enter keeps the highlighted type");
+
+    session.press_keys(b"j\r");
+    session
+        .wait_for_screen_contains("Select Severity", 5000)
+        .expect("the Severity row opens its selector");
+    session.press_keys(b"kkkk\r");
+    session
+        .wait_for_screen_without("Select Severity", 5000)
+        .expect("Enter picks the severity");
+    session.press_keys(b"\x18"); // Ctrl+x
+    session
+        .wait_for_cli_call("-X PUT", 5000)
+        .expect("the edit menu submits the classification");
+
+    let bodies = session.sandbox.request_bodies();
+    let body: serde_json::Value =
+        serde_json::from_str(bodies.last().expect("a request body")).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({ "issue_type": "incident", "severity": "critical" })
+    );
+}
+
+#[test]
 fn gitlab_refuses_a_severity_on_an_issue_that_is_no_incident() {
     let mut session = gitlab_issues();
     session.press_keys(b"j");

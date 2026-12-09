@@ -2010,26 +2010,32 @@ pub fn handle_key(
                             current_set.insert(current_val);
                         }
                     }
+                } else if entity_type == "issue"
+                    && matches!(
+                        field,
+                        Some(
+                            crate::app::SelectorField::IssueType
+                                | crate::app::SelectorField::Severity
+                                | crate::app::SelectorField::Epic
+                        )
+                    )
+                {
+                    let pending = menu.fields[menu.selected_idx].value.trim();
+                    // An issue that opened without a type keeps the cursor on
+                    // the first type: `--` is listed last.
+                    let opened_without_type = field == Some(crate::app::SelectorField::IssueType)
+                        && pending == crate::entity_editor::NO_VALUE
+                        && menu
+                            .initial_fields
+                            .get(field_name.as_str())
+                            .map(|v| v.trim())
+                            == Some(crate::entity_editor::NO_VALUE);
+                    if !opened_without_type {
+                        current_set.insert(pending.to_string());
+                    }
                 } else if entity_type == "issue" {
                     if let Some(issue) = app.issues.items().iter().find(|i| i.iid == entity_iid) {
                         match field {
-                            Some(crate::app::SelectorField::IssueType) => {
-                                if let Some(issue_type) = &issue.issue_type {
-                                    current_set.insert(issue_type.name().to_string());
-                                }
-                            }
-                            Some(crate::app::SelectorField::Severity) => {
-                                current_set.insert(issue.severity.map_or_else(
-                                    || crate::entity_editor::NO_VALUE.to_string(),
-                                    |severity| severity.label().to_string(),
-                                ));
-                            }
-                            Some(crate::app::SelectorField::Epic) => {
-                                current_set.insert(issue.epic.as_ref().map_or_else(
-                                    || crate::entity_editor::NO_VALUE.to_string(),
-                                    |epic| epic.label(app.kind().epic_reference_prefix()),
-                                ));
-                            }
                             Some(crate::app::SelectorField::Labels) => {
                                 for l in &issue.labels {
                                     current_set.insert(l.clone());
@@ -2321,14 +2327,14 @@ pub fn handle_key(
                             .find(|m| m.iid == entity_iid)
                             .map(|m| m.target_branch.clone())
                             .unwrap_or_default(),
-                        "weight" => app
-                            .issues
-                            .items()
-                            .iter()
-                            .find(|i| i.iid == entity_iid)
-                            .and_then(|i| i.weight)
-                            .map(|weight| weight.to_string())
-                            .unwrap_or_default(),
+                        "weight" => {
+                            let pending = menu.fields[menu.selected_idx].value.trim();
+                            if pending == crate::entity_editor::NO_VALUE {
+                                String::new()
+                            } else {
+                                pending.to_string()
+                            }
+                        }
                         _ => String::new(),
                     }
                 };

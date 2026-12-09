@@ -59,14 +59,19 @@ fn session_with_envs(is_github: bool, extra: &[(&str, &str)]) -> TestSession {
     TestSession::launch_with_args(sandbox, 40, 160, &["--tab", "snippets"], extra)
 }
 
-/// The bodies of the calls so far, once every call's record is complete: the
-/// mocks log a call before they finish recording its body.
-fn request_bodies(session: &TestSession) -> Vec<String> {
-    crate::cli_contract::wait_for_recorded_calls(
-        &session.sandbox.log_path,
-        std::time::Duration::from_secs(5),
-    );
-    session.sandbox.request_bodies()
+/// The request bodies once `count` of them are recorded: a mock logs its
+/// call before it reads and records the body, so a call `wait_for_cli_call`
+/// saw can still be missing here for a moment.
+fn request_bodies(session: &mut TestSession, count: usize) -> Vec<String> {
+    const TIMEOUT_MS: u64 = 5_000;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(TIMEOUT_MS);
+    loop {
+        let bodies = session.sandbox.request_bodies();
+        if bodies.len() >= count || std::time::Instant::now() >= deadline {
+            return bodies;
+        }
+        session.settle(10);
+    }
 }
 
 /// Waits for `text` and then for the frame holding it to be complete: on
@@ -191,7 +196,7 @@ fn gitlab_edit_pushes_the_saved_file_back_as_an_update_and_lists_again() {
         .wait_for_cli_call("-X PUT --input - /snippets/2231", EDITOR_HANDOFF_MS)
         .expect("the saved file is pushed");
 
-    let bodies = request_bodies(&session);
+    let bodies = request_bodies(&mut session, 1);
     assert_eq!(bodies.len(), 1, "{bodies:?}");
     let body: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
     assert_eq!(
@@ -220,7 +225,7 @@ fn gitlab_editor_that_saves_nothing_changes_nothing() {
 
     let calls = session.get_cli_calls();
     assert!(!calls.contains("-X PUT"), "{calls}");
-    assert!(request_bodies(&session).is_empty());
+    assert!(session.sandbox.request_bodies().is_empty());
 }
 
 #[test]
@@ -291,7 +296,8 @@ fn gitlab_visibility_is_picked_in_a_selector_and_sent_as_an_update() {
     session
         .wait_for_cli_call("-X PUT --input - /snippets/2231", 5_000)
         .expect("the new visibility is sent");
-    let body: serde_json::Value = serde_json::from_str(&request_bodies(&session)[0]).unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(&request_bodies(&mut session, 1)[0]).unwrap();
     assert_eq!(body, serde_json::json!({ "visibility": "public" }));
 }
 
@@ -441,7 +447,7 @@ fn github_edit_pushes_the_saved_file_as_a_gist_update_and_lists_again() {
         )
         .expect("the saved file is pushed");
 
-    let bodies = request_bodies(&session);
+    let bodies = request_bodies(&mut session, 1);
     assert_eq!(bodies.len(), 1, "{bodies:?}");
     let body: serde_json::Value = serde_json::from_str(&bodies[0]).unwrap();
     assert_eq!(

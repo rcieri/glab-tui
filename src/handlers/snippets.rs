@@ -107,13 +107,11 @@ fn toggle_source(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
 /// The editor's temp file suffix for `file_name`, so the editor picks the
 /// file's own syntax.
 fn file_suffix(file_name: &str) -> String {
-    file_name
-        .rsplit_once('.')
-        .filter(|(stem, extension)| !stem.is_empty() && !extension.is_empty())
-        .map_or_else(
-            || ".txt".to_string(),
-            |(_, extension)| format!(".{extension}"),
-        )
+    std::path::Path::new(file_name)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|extension| !extension.is_empty())
+        .map_or_else(|| ".txt".to_string(), |extension| format!(".{extension}"))
 }
 
 fn edit_file(app: &mut App, snippet: Snippet, fx: &mut Effects) {
@@ -350,5 +348,7 @@ mod tests {
         assert_eq!(file_suffix("Makefile"), ".txt");
         assert_eq!(file_suffix(".env"), ".txt");
         assert_eq!(file_suffix("trailing."), ".txt");
+        assert_eq!(file_suffix("dir.with.dot/Makefile"), ".txt");
+        assert_eq!(file_suffix("scripts.d/cleanup.sh"), ".sh");
     }
 }

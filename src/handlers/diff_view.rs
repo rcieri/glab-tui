@@ -5,6 +5,7 @@ use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event, WorktreeFailure};
 use crate::keybinding::{KeyPress, is_shortcut};
 use crate::keymap::{Action, KeyContext};
+use crate::tab::Tab;
 use crate::{app, handlers};
 use crossterm::event::KeyCode;
 use std::path::{Path, PathBuf};
@@ -23,7 +24,7 @@ pub(crate) fn spawn_mr_review_task(
             .await
             .map(|()| CommandOutcome::Mutated)
             .map_err(|e| format!("{e:#}"));
-        let _ = tx.send(Event::CommandCompleted(app::Tab::MergeRequests, result));
+        let _ = tx.send(Event::CommandCompleted(Tab::MergeRequests, result));
     });
 }
 

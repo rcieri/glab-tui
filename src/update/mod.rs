@@ -59,10 +59,11 @@ fn may_move_highlight(event: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Tab, TextInput, TextInputAction};
+    use crate::app::{TextInput, TextInputAction};
     use crate::effect::{EditPurpose, ForegroundJob};
     use crate::event::CommandOutcome;
     use crate::keybinding::KeyPress;
+    use crate::tab::Tab;
     use crate::tab_fetches::minutes;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -802,20 +803,20 @@ mod tests {
         let _env = crate::config::EnvGuard::isolate_home(home.path());
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 7, "status": "failed", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         let effects = update(&mut app, Event::Tick(std::time::Instant::now()));
 
         assert_eq!(spawned(&effects), 0);
         assert!(app.fetching_pipelines.is_empty());
 
-        let pipelines = app.pipelines.items.clone();
+        let pipelines = app.pipelines.items().to_vec();
         update(&mut app, Event::PipelinesFetched(pipelines));
 
         assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
@@ -832,8 +833,8 @@ mod tests {
         };
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(1002, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.descend_into(
             1002,
             level(vec![pipeline(2001, "running"), pipeline(2002, "success")]),
@@ -852,7 +853,7 @@ mod tests {
 
         let cached: Vec<u64> = app.pipeline_jobs.keys().copied().collect();
         assert_eq!(cached, vec![2002]);
-        assert_eq!(app.pipelines.state.selected(), Some(0));
+        assert_eq!(app.pipelines.cursor_pos(), Some(0));
         assert_eq!(
             app.fetching_pipelines,
             std::collections::HashSet::from([2001])
@@ -876,8 +877,8 @@ mod tests {
         };
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(1002, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         update(&mut app, opened("running"));
         update(&mut app, Event::PipelineJobs(2001, Vec::new()));
         assert!(app.ascend());
@@ -1122,6 +1123,26 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_preset_that_hides_the_selected_job_closes_its_log() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.config.filter_presets.upsert(
+            Tab::Jobs,
+            crate::config::filter_presets::FilterPreset {
+                name: "first".to_string(),
+                search: "job-70".to_string(),
+                ..Default::default()
+            },
+        );
+
+        app.switch_to_filter_preset(Tab::Jobs, "first");
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
     fn a_retried_job_stays_selected_under_its_new_id_and_its_old_log_closes() {
         let mut app = jobs_tab_showing_pipeline_7();
         let mut retry = job(72);
@@ -1234,12 +1255,12 @@ mod tests {
     fn opening_a_pipeline_without_jobs_of_its_own_leaves_the_jobs_tab_alone() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
+        ]);
 
         update(
             &mut app,
@@ -1388,7 +1409,7 @@ mod tests {
     #[test]
     fn the_jobs_tab_title_names_the_opened_pipeline_and_its_descent() {
         let mut app = app_with_client();
-        app.pipelines.items = vec![pipeline(1002, "running")];
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
         assert_eq!(
             app.jobs_breadcrumb(),
             "",
@@ -1413,13 +1434,13 @@ mod tests {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         update(&mut app, Event::PipelineJobs(9, jobs(&[90])));
 
@@ -1536,13 +1557,13 @@ mod tests {
     fn opening_a_pipeline_ends_follow_mode_of_the_replaced_log() {
         let mut app = jobs_tab_following_job_71();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         update(
             &mut app,
@@ -1650,7 +1671,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(app.project_cache.data.issues.is_empty());
         assert!(app.tab_fetches.is_loading(Tab::Issues));
         assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
@@ -1664,7 +1685,7 @@ mod tests {
             ),
         );
 
-        let shown: Vec<u64> = app.issues.items.iter().map(|issue| issue.iid).collect();
+        let shown: Vec<u64> = app.issues.items().iter().map(|issue| issue.iid).collect();
         assert_eq!(shown, vec![2]);
         assert!(!app.tab_fetches.is_loading(Tab::Issues));
     }
@@ -1710,7 +1731,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(!app.tab_fetches.is_loading(Tab::Issues));
         assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
         assert!(app.tab_fetches.is_due(
@@ -1743,7 +1764,7 @@ mod tests {
     fn issues_tab_whose_refresh_failed_over_cached_rows() -> (App, std::time::Instant) {
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![issue(1)];
+        app.issues.set_items(vec![issue(1)]);
         app.mark_cached_tabs_restored();
         let base = std::time::Instant::now();
         update(&mut app, Event::Tick(base));
@@ -1755,7 +1776,7 @@ mod tests {
     fn a_failed_refresh_keeps_the_cached_rows_stale_and_the_tab_unrefreshed() {
         let (app, _) = issues_tab_whose_refresh_failed_over_cached_rows();
 
-        assert_eq!(app.issues.items.len(), 1);
+        assert_eq!(app.issues.items().len(), 1);
         assert_eq!(
             app.tab_fetches.stale(Tab::Issues),
             Some(crate::app::StaleData::RefreshFailed)
@@ -1978,8 +1999,8 @@ mod tests {
     fn pipelines_tab_while_a_branch_jobs_fetch_runs() -> (App, crate::tab_fetches::RequestId) {
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(7, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(7, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.start_loading_tab(Tab::Jobs);
         let branch = app.tab_sender(Tab::Jobs, app.tx.clone()).request();
         (app, branch)
@@ -2118,8 +2139,8 @@ mod tests {
             .current_request(Tab::Jobs)
             .expect("the mutation refetches Jobs");
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(9, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(9, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         assert!(
             app.opening_pipeline
@@ -2233,7 +2254,7 @@ mod tests {
     fn a_deleted_issue_is_refetched_once() {
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![issue(1), issue(2)];
+        app.issues.set_items(vec![issue(1), issue(2)]);
         let refetch = update(
             &mut app,
             Event::CommandCompleted(Tab::Issues, Ok(CommandOutcome::Mutated)),
@@ -2246,7 +2267,7 @@ mod tests {
         assert_eq!(spawned(&deleted), 0);
         assert_eq!(app.tab_fetches.current_request(Tab::Issues), request);
         assert!(app.tab_fetches.is_loading(Tab::Issues));
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
     }
 
     #[test]
@@ -2396,7 +2417,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
@@ -2465,7 +2486,7 @@ mod tests {
             ),
         );
 
-        assert!(app.mrs.items.is_empty());
+        assert!(app.mrs.items().is_empty());
         assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
     }
 
@@ -2624,10 +2645,10 @@ mod tests {
         use crossterm::event::MouseEventKind;
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(r#"{"iid": 1, "title": "Test Issue", "state": "opened", "updated_at": "2026-01-01T00:00:00Z", "author": {"username": "user"}}"#).unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(Tab::Issues);
         let content_area = ratatui::layout::Rect::new(0, 5, 80, 20);
         app.content_rect = Some(content_area);
         app.layout = Some(crate::ui::layout::LayoutPlan {
@@ -2647,7 +2668,7 @@ mod tests {
 
         update(&mut app, click_event);
 
-        assert_eq!(app.issues.state.selected(), Some(0));
+        assert_eq!(app.issues.cursor_pos(), Some(0));
     }
 
     #[test]
@@ -2749,5 +2770,249 @@ mod tests {
         assert_eq!(app.selected_job().map(|job| job.id), Some(71));
         assert!(app.job_trace.is_some());
         assert!(app.job_trace_follow);
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            update(app, press(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+    }
+
+    fn issues_view(app: &App) -> (String, Option<Vec<String>>, Option<String>, bool) {
+        let mut states: Option<Vec<String>> = app
+            .get_column_filter(Tab::Issues, "State")
+            .map(|values| values.iter().cloned().collect());
+        if let Some(states) = states.as_mut() {
+            states.sort();
+        }
+        (
+            app.search_query.clone(),
+            states,
+            app.group_by_column.get(&Tab::Issues).cloned().flatten(),
+            app.group_ascending
+                .get(&Tab::Issues)
+                .copied()
+                .unwrap_or(true),
+        )
+    }
+
+    #[test]
+    fn a_view_saved_as_a_filter_preset_is_switched_back_to_after_a_restart() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.search_query = "crash".to_string();
+        app.set_column_filter(
+            Tab::Issues,
+            "State",
+            ["OPEN".to_string(), "CLOSED".to_string()].into(),
+        );
+        app.group_by_column
+            .insert(Tab::Issues, Some("Labels".to_string()));
+        app.group_ascending.insert(Tab::Issues, false);
+        let saved_view = issues_view(&app);
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        type_text(&mut app, "my bugs");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.has_modal());
+
+        let mut restarted = App::default();
+        restarted.config = crate::config::Config::load();
+        restarted.apply_config();
+        restarted.active_tab = Tab::Issues;
+        assert_eq!(issues_view(&restarted), (String::new(), None, None, true));
+
+        update(
+            &mut restarted,
+            press(KeyCode::Char('F'), KeyModifiers::SHIFT),
+        );
+        assert_eq!(
+            restarted.selector().map(|s| s.all_items.clone()),
+            Some(vec![
+                crate::app::SAVE_FILTER_PRESET_ITEM.to_string(),
+                "my bugs".to_string()
+            ])
+        );
+        update(&mut restarted, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut restarted, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert!(!restarted.has_modal());
+        assert_eq!(issues_view(&restarted), saved_view);
+    }
+
+    #[test]
+    fn a_name_typed_into_the_preset_filter_saves_the_view_under_it() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.search_query = "old".to_string();
+        app.save_filter_preset(Tab::Issues, "mine");
+        app.search_query = "new".to_string();
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Char('/'), KeyModifiers::NONE));
+        type_text(&mut app, "fresh");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.selector().map(|s| s.get_filtered_items()),
+            Some(vec!["+ Create \"fresh\"".to_string()])
+        );
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        let saved: Vec<(String, String)> = crate::config::Config::load()
+            .filter_presets
+            .for_tab(Tab::Issues)
+            .iter()
+            .map(|preset| (preset.name.clone(), preset.search.clone()))
+            .collect();
+        assert_eq!(
+            saved,
+            vec![
+                ("mine".to_string(), "old".to_string()),
+                ("fresh".to_string(), "new".to_string())
+            ]
+        );
+    }
+
+    fn saved_issue_presets() -> Vec<(String, String)> {
+        crate::config::Config::load()
+            .filter_presets
+            .for_tab(Tab::Issues)
+            .iter()
+            .map(|preset| (preset.name.clone(), preset.search.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_preset_is_renamed_and_deleted_from_the_picker() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.search_query = "crash".to_string();
+        app.save_filter_preset(Tab::Issues, "a");
+        app.save_filter_preset(Tab::Issues, "b");
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('r'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Backspace, KeyModifiers::NONE));
+        type_text(&mut app, "b");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some("A filter preset named \"b\" already exists")
+        );
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('r'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Backspace, KeyModifiers::NONE));
+        type_text(&mut app, "open bugs");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            saved_issue_presets(),
+            vec![
+                ("open bugs".to_string(), "crash".to_string()),
+                ("b".to_string(), "crash".to_string())
+            ]
+        );
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('d'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.has_modal());
+        assert_eq!(
+            saved_issue_presets(),
+            vec![
+                ("open bugs".to_string(), "crash".to_string()),
+                ("b".to_string(), "crash".to_string())
+            ]
+        );
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('d'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('h'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(!app.has_modal());
+        assert_eq!(
+            saved_issue_presets(),
+            vec![("b".to_string(), "crash".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_preset_pickers_own_rows_cannot_be_renamed_or_deleted() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.save_filter_preset(Tab::Issues, "a");
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Char('d'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('r'), KeyModifiers::NONE));
+
+        assert!(app.submit_dialog().is_none());
+        assert_eq!(
+            app.selector().map(|s| s.all_items.clone()),
+            Some(vec![
+                crate::app::SAVE_FILTER_PRESET_ITEM.to_string(),
+                "a".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn a_preset_name_starting_like_the_pickers_own_rows_is_refused_and_not_listed() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.config.filter_presets.upsert(
+            Tab::Issues,
+            crate::config::FilterPreset {
+                name: crate::app::SAVE_FILTER_PRESET_ITEM.to_string(),
+                ..Default::default()
+            },
+        );
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+        assert_eq!(
+            app.selector().map(|s| s.all_items.clone()),
+            Some(vec![crate::app::SAVE_FILTER_PRESET_ITEM.to_string()])
+        );
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        type_text(&mut app, "+ Create \"x\"");
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some(
+                "Filter preset \"+ Create \"x\"\" starts with \"+\", which the picker keeps for \
+                 its own rows"
+            )
+        );
+        assert_eq!(
+            crate::config::Config::load()
+                .filter_presets
+                .for_tab(Tab::Issues),
+            []
+        );
+    }
+
+    #[test]
+    fn the_filter_preset_key_on_a_tab_without_filters_opens_nothing() {
+        let mut app = App::default();
+        app.active_tab = Tab::Terminal;
+
+        update(&mut app, press(KeyCode::Char('F'), KeyModifiers::SHIFT));
+
+        assert!(!app.has_modal());
+        assert_eq!(
+            app.header_notice().map(crate::notice::Notice::text),
+            Some("This tab has no filters to save as a preset")
+        );
     }
 }

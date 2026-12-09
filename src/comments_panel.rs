@@ -17,7 +17,8 @@
 //! `Enter` on a thread anchored in the diff stores a [`DiffHandoff`] and
 //! starts the diff fetch. The panel stays on screen until `DiffFetched`
 //! lands the diff cursor on the anchor and closes the panel, so a failed
-//! fetch leaves the conversation where it was.
+//! fetch leaves the conversation where it was. An answer typed meanwhile
+//! keeps the panel open above the diff, so its text is not lost.
 
 use crate::app::TextBuffer;
 use crate::domain::comments::{CommentTarget, Posting, is_settled, panel_threads};

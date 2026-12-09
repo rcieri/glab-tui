@@ -117,17 +117,21 @@ pub fn apply_fetched(
 }
 
 /// Moves the diff cursor onto the thread the panel was opened at and closes
-/// the panel, once the diff it asked for is on screen. A diff the panel did
-/// not ask for leaves it, and every overlay above it, where it was.
+/// the panel, once the diff it asked for is on screen. A panel holding an
+/// answer stays open above the diff. A diff the panel did not ask for
+/// leaves it, and every overlay above it, where it was.
 pub fn land_in_diff(app: &mut App, project: &str, mr_iid: u64) {
-    let Some(handoff) = app
-        .comments_panel_mut()
-        .and_then(|panel| panel.take_diff_handoff(project, mr_iid))
-    else {
+    let Some(panel) = app.comments_panel_mut() else {
         return;
     };
+    let Some(handoff) = panel.take_diff_handoff(project, mr_iid) else {
+        return;
+    };
+    let is_composing = panel.compose.is_some();
     crate::handlers::diff_view::jump_to_anchor(app, &handoff.position);
-    app.close_comments_panel();
+    if !is_composing {
+        app.close_comments_panel();
+    }
 }
 
 /// Keys while the comments panel is the top overlay.
@@ -598,6 +602,47 @@ mod tests {
 
         assert!(matches!(app.top_modal(), Some(Modal::Help)));
         assert!(app.comments_panel().is_some());
+    }
+
+    fn await_diff(app: &mut App) {
+        let position = serde_json::from_str(
+            r#"{"new_path": "src/auth.rs", "old_path": "src/auth.rs", "new_line": 41}"#,
+        )
+        .expect("position parses");
+        if let Some(panel) = app.comments_panel_mut() {
+            panel.awaiting_diff = Some(DiffHandoff {
+                project: "group/repo".to_string(),
+                mr_iid: 42,
+                position,
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn the_diff_the_panel_asked_for_closes_it() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        await_diff(&mut app);
+
+        land_in_diff(&mut app, "group/repo", 42);
+
+        assert!(app.comments_panel().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_answer_typed_while_the_diff_loads_keeps_the_panel_open() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+        await_diff(&mut app);
+        press(&mut app, KeyCode::Char('n'));
+        press(&mut app, KeyCode::Char('o'));
+        press(&mut app, KeyCode::Char('k'));
+
+        land_in_diff(&mut app, "group/repo", 42);
+
+        assert_eq!(typed_text(&app).as_deref(), Some("ok"));
+        assert!(
+            app.comments_panel()
+                .is_some_and(|p| p.awaiting_diff.is_none())
+        );
     }
 
     fn typed_text(app: &App) -> Option<String> {

@@ -1231,6 +1231,36 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_after_opening_a_listed_pipeline_keeps_the_job_and_log_chosen_since() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.active_tab = Tab::Pipelines;
+        app.pipelines.set_items(vec![pipeline(9, "failed")]);
+        update(
+            &mut app,
+            Event::PipelineOpened {
+                pipeline_id: 9,
+                opening: crate::handlers::tabs::PipelineOpening::OwnJobs,
+                result: Ok(crate::handlers::tabs::PipelineContents::Jobs(vec![
+                    failed(90),
+                    job(91),
+                ])),
+            },
+        );
+        app.sync_list_views();
+        app.jobs.select(&91);
+        app.job_trace = Some(open_log());
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(9, vec![failed(90), job(91)]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(91));
+        assert!(app.job_trace.is_some());
+    }
+
+    #[test]
     fn a_new_pipeline_opens_with_every_stage_unfolded() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.sync_list_views();

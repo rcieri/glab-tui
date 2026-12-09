@@ -6075,8 +6075,10 @@ impl App {
 
     /// Starts the Jobs tab over for a pipeline it was not showing: every
     /// stage unfolded, the cursor on the first failed job, or on the first
-    /// job when none failed.
+    /// job when none failed. It is the start over `jobs_opened_afresh` asks
+    /// for, so it settles that request.
     pub fn open_jobs_on_first_failure(&mut self) {
+        self.jobs_opened_afresh = false;
         self.jobs.unfold_groups();
         self.jobs.reset_cursor();
         let first_failed =

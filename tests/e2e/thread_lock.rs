@@ -138,6 +138,35 @@ fn github_lock_of_a_pull_request_uses_the_pr_commands() {
     );
 }
 
+/// The `is:locked` lookup stands in for a lock field in a list cut to the
+/// newest `--limit` rows, so it must cut the same way: in search's default
+/// best-match order a listed locked row can fall outside it.
+#[test]
+fn github_locked_lookups_sort_newest_first_like_the_lists() {
+    let mut session = TestSession::with_config(true, 40, 160, Some(ASCII_ICONS));
+    session
+        .wait_for_screen_contains("Issues", 30000)
+        .expect("app should reach the Issues tab");
+    session.send_input(b"l");
+    for noun in ["issue", "pr"] {
+        let lookup = format!("gh {noun} list --search ");
+        session
+            .wait_for_cli_call(&lookup, 15000)
+            .unwrap_or_else(|err| panic!("the {noun} list should look up locked rows: {err}"));
+        let calls = session.get_cli_calls();
+        let call = calls
+            .lines()
+            .find(|call| call.starts_with(&lookup))
+            .expect("the lookup was logged");
+        assert!(
+            call.starts_with(&format!(
+                "{lookup}is:locked sort:created-desc --json number "
+            )),
+            "{call}"
+        );
+    }
+}
+
 #[test]
 fn github_dialog_reads_unlock_for_a_locked_issue_and_unlocks_it() {
     let mut session = open_lock_dialog(

@@ -1956,8 +1956,10 @@ fn github_review_payload(
 impl GhBackend {
     /// The numbers of the issues or PRs (`noun` is `issue` or `pr`) of
     /// `project` that are locked. `gh` lists no lock state in its JSON, so a
-    /// search narrowed to `is:locked` stands in. `None` when the search
-    /// fails, which leaves every row's lock state unknown.
+    /// search narrowed to `is:locked` stands in. It is sorted newest first,
+    /// as the list it stands beside, so the same `limit` holds every listed
+    /// locked row. `None` when the search fails, which leaves every row's
+    /// lock state unknown.
     async fn locked_numbers(
         &self,
         noun: &str,
@@ -1976,7 +1978,7 @@ impl GhBackend {
                     noun,
                     "list",
                     "--search",
-                    "is:locked",
+                    "is:locked sort:created-desc",
                     "--json",
                     "number",
                     "-R",

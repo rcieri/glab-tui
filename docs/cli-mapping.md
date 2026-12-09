@@ -88,7 +88,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List issues | `gh issue list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call (N = page_size × 10). `<s>` is `open` / `closed` when the State filter selects exactly that state, otherwise `all` |
 | Get single issue | `gh issue view <iid> --json ... -R <repo>` | N/A |
 | List PRs | `gh pr list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call. `<s>` is `open` / `merged` / `closed` when the State filter selects exactly that state, otherwise `all`. `closed` also returns merged PRs, which the State filter hides. No review or merge fields: see PR review and merge state |
-| Lock state | `gh issue\|pr list --search is:locked --json number -R <repo> --state <s> --limit <N>`, beside each repository list | Single call. `gh` lists no lock state |
+| Lock state | `gh issue\|pr list --search "is:locked sort:created-desc" --json number -R <repo> --state <s> --limit <N>`, beside each repository list | Single call. `gh` lists no lock state. Sorted newest first like the list, so the same limit covers every listed locked row |
 | Get single PR | `gh pr view <iid> --json ... -R <repo>` | N/A |
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
 | Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags --refmap= origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |

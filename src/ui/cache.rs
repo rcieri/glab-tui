@@ -27,6 +27,7 @@ use crate::domain::ci_caches::{
 };
 use crate::keymap::Action;
 use crate::tab::Tab;
+use crate::ui::compaction::compact;
 use crate::ui::list_tab::TableContext;
 use crate::ui::render_ctx::RenderCtx;
 
@@ -228,27 +229,40 @@ fn quota_bar(quota: &CacheQuota, icons: &Icons) -> String {
     )
 }
 
+/// What the status row gives up when the selection total and every key hint
+/// do not fit: the last hint, until they do.
+#[derive(Debug, Clone, Copy)]
+enum StatusRule {
+    DropLastHint,
+}
+
+/// Columns between the selection total and the key hints.
+const STATUS_GAP_COLUMNS: usize = 1;
+
+/// What follows a key hint: a wider gap before the next one, a single column
+/// at the row's right edge.
+fn hint_suffix(index: usize, kept: usize) -> &'static str {
+    if index + 1 == kept { " " } else { "  " }
+}
+
 fn render_status(f: &mut Frame, ctx: &RenderCtx<'_>, app: &App, area: Rect) {
     let theme = &ctx.theme;
     let keys = &app.config.keybindings;
-    let mut spans = Vec::new();
-    if !app.selected_caches.is_empty() {
+    let summary = (!app.selected_caches.is_empty()).then(|| {
         let selected = app
             .ci_caches
             .items()
             .iter()
             .filter(|cache| app.selected_caches.contains(&cache.id));
-        spans.push(Span::styled(
-            format!(
-                " {} {FIELD_SEPARATOR} {}",
-                app.selected_caches.len(),
-                format_bytes(total_size_bytes(selected))
-            ),
-            Style::default()
-                .fg(theme.text_normal)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
+        format!(
+            " {} {FIELD_SEPARATOR} {}",
+            app.selected_caches.len(),
+            format_bytes(total_size_bytes(selected))
+        )
+    });
+    let summary_width = summary
+        .as_ref()
+        .map_or(0, |summary| summary.chars().count() + STATUS_GAP_COLUMNS);
     let hints = [
         (Action::CacheSelectCache, "select".to_string()),
         (Action::CacheDeleteCaches, "delete".to_string()),
@@ -257,40 +271,52 @@ fn render_status(f: &mut Frame, ctx: &RenderCtx<'_>, app: &App, area: Rect) {
             format!("unused > {UNUSED_DAYS}d"),
         ),
         (Action::CacheCycleSort, "sort".to_string()),
-    ];
-    let mut hint_spans = Vec::new();
-    for (action, label) in hints {
+        (Action::GlobalSearch, "filter".to_string()),
+    ]
+    .map(|(action, label)| (format!("{} ", keys.display(action)), label));
+    let hints_width = |kept: usize| {
+        hints[..kept]
+            .iter()
+            .enumerate()
+            .map(|(index, (key, label))| {
+                key.chars().count() + label.chars().count() + hint_suffix(index, kept).len()
+            })
+            .sum::<usize>()
+    };
+    let kept = compact(
+        hints.len(),
+        &hints.each_ref().map(|_| StatusRule::DropLastHint),
+        |kept| summary_width + hints_width(kept) <= usize::from(area.width),
+        |kept, StatusRule::DropLastHint| kept - 1,
+    );
+
+    let mut hint_spans = Vec::with_capacity(2 * kept);
+    for (index, (key, label)) in hints[..kept].iter().enumerate() {
         hint_spans.push(Span::styled(
-            format!("{} ", keys.display(action)),
+            key.as_str(),
             Style::default()
                 .fg(theme.key_hint)
                 .add_modifier(Modifier::BOLD),
         ));
         hint_spans.push(Span::styled(
-            format!("{label}  "),
+            format!("{label}{}", hint_suffix(index, kept)),
             Style::default().fg(theme.text_muted),
         ));
     }
-    hint_spans.push(Span::styled(
-        format!("{} ", keys.display(Action::GlobalSearch)),
-        Style::default()
-            .fg(theme.key_hint)
-            .add_modifier(Modifier::BOLD),
-    ));
-    hint_spans.push(Span::styled(
-        "filter ",
-        Style::default().fg(theme.text_muted),
-    ));
-    let hint_width = u16::try_from(
-        hint_spans
-            .iter()
-            .map(|span| span.content.chars().count())
-            .sum::<usize>(),
-    )
-    .unwrap_or(u16::MAX);
+    let hint_width = u16::try_from(hints_width(kept)).unwrap_or(u16::MAX);
     let [left_area, right_area] =
         Layout::horizontal([Constraint::Min(0), Constraint::Length(hint_width)]).areas(area);
-    f.render_widget(Paragraph::new(Line::from(spans)), left_area);
+    if let Some(summary) = summary {
+        f.render_widget(
+            Paragraph::new(Span::styled(
+                summary,
+                Style::default()
+                    .fg(theme.text_normal)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            left_area,
+        );
+    }
     f.render_widget(
         Paragraph::new(Line::from(hint_spans)).alignment(Alignment::Right),
         right_area,
@@ -378,6 +404,17 @@ mod tests {
         let status = rows[11].trim_end();
         assert!(status.starts_with(" 2 · 2.5 GB"), "{status:?}");
         assert!(status.ends_with("/ filter"), "{status:?}");
+    }
+
+    #[test]
+    fn a_narrow_status_row_drops_key_hints_before_the_selection_total() {
+        let mut app = github_app(two_caches(), 9_019_431_321);
+        app.selected_caches.extend([1, 2]);
+        let rows = screen(&mut app, 58, 12);
+        assert_eq!(
+            rows[11].trim_end(),
+            " 2 · 2.5 GB Space select  d delete  D unused > 7d  s sort"
+        );
     }
 
     #[test]

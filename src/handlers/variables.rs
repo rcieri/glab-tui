@@ -5,9 +5,11 @@
 //!   variable's current value in the background (`Event::VariableValueFetched`
 //!   opens the overlay with it), except for a row whose value the host never
 //!   returns, which opens at once with an empty value. The read is recorded
-//!   in `App::pending_variable_edit`: a second press on the same row while
-//!   it runs starts no second read, and `App::take_pending_variable_edit`
-//!   drops a reply once the row, the tab or the open overlay changed.
+//!   in `App::pending_variable_edit` under a fresh `RequestTag`: a second
+//!   press on the row whose read is awaited starts no second read, and
+//!   `App::take_pending_variable_edit` drops a reply that is not the awaited
+//!   read (an older read of any row, the same one included) or that lands
+//!   once the row, the tab or the open overlay changed.
 //! * Save sends the overlay's `VariableWrite` through `save_variable` and
 //!   closes the overlay, so its value is overwritten even when the call
 //!   fails: the error reaches the toast and the Terminal tab, never the
@@ -20,7 +22,7 @@
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app::{App, Tab};
+use crate::app::{App, PendingVariableEdit, Tab};
 use crate::backend::Capabilities;
 use crate::domain::variables::{self, Variable, Visibility};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
@@ -122,9 +124,18 @@ fn edit_selected(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
         return;
     };
     let id = variable.id();
-    if app.pending_variable_edit.replace(id.clone()) == Some(id) {
+    if app
+        .pending_variable_edit
+        .as_ref()
+        .is_some_and(|pending| pending.variable == id)
+    {
         return;
     }
+    let request = app.next_request_tag();
+    app.pending_variable_edit = Some(PendingVariableEdit {
+        request,
+        variable: id,
+    });
     let scope = app.scope.clone();
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
@@ -132,6 +143,7 @@ fn edit_selected(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
             .await
             .map_err(|e| e.to_string());
         let _ = tx.send(Event::VariableValueFetched {
+            request,
             variable: Box::new(variable),
             result,
         });

@@ -2693,11 +2693,30 @@ mod tests {
         )
     }
 
-    fn value_fetched(key: &str) -> Event {
+    /// The tag of the read the Variables tab awaits, or a tag nobody asked
+    /// for when it awaits none.
+    fn awaited_read(app: &App) -> crate::notice::RequestTag {
+        app.pending_variable_edit
+            .as_ref()
+            .map_or_else(Default::default, |pending| pending.request)
+    }
+
+    fn value_read(
+        request: crate::notice::RequestTag,
+        key: &str,
+        result: Result<&str, &str>,
+    ) -> Event {
         Event::VariableValueFetched {
+            request,
             variable: Box::new(readable_variable(key)),
-            result: Ok(crate::secret::SecretText::new("eu-west-1".to_string())),
+            result: result
+                .map(|value| crate::secret::SecretText::new(value.to_string()))
+                .map_err(str::to_string),
         }
+    }
+
+    fn value_fetched(app: &App, key: &str) -> Event {
+        value_read(awaited_read(app), key, Ok("eu-west-1"))
     }
 
     #[test]
@@ -2715,7 +2734,8 @@ mod tests {
         let mut app = app_on_variables();
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
 
-        update(&mut app, value_fetched("DEPLOY_REGION"));
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
 
         let form = app.variable_form().expect("the edit overlay is open");
         assert_eq!(form.mode(), crate::domain::variables::WriteMode::Update);
@@ -2727,7 +2747,8 @@ mod tests {
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
 
-        update(&mut app, value_fetched("DEPLOY_REGION"));
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
 
         assert!(app.variable_form().is_none());
     }
@@ -2738,7 +2759,8 @@ mod tests {
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         app.active_tab = Tab::Issues;
 
-        update(&mut app, value_fetched("DEPLOY_REGION"));
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
 
         assert!(app.variable_form().is_none());
     }
@@ -2749,7 +2771,8 @@ mod tests {
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         update(&mut app, press(KeyCode::Char('n'), KeyModifiers::NONE));
 
-        update(&mut app, value_fetched("DEPLOY_REGION"));
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
 
         let form = app.variable_form().expect("the create overlay stays open");
         assert_eq!(form.mode(), crate::domain::variables::WriteMode::Create);
@@ -2759,8 +2782,45 @@ mod tests {
     fn value_read_nobody_asked_for_opens_nothing() {
         let mut app = app_on_variables();
 
-        update(&mut app, value_fetched("DEPLOY_REGION"));
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
 
         assert!(app.variable_form().is_none());
+    }
+
+    #[test]
+    fn an_older_failed_read_of_the_same_row_leaves_the_awaited_read_to_open_the_overlay() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let first_read = awaited_read(&app);
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let other_row_read = awaited_read(&app);
+        update(&mut app, press(KeyCode::Up, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let awaited = awaited_read(&app);
+
+        update(
+            &mut app,
+            value_read(first_read, "DEPLOY_REGION", Err("timed out")),
+        );
+        update(
+            &mut app,
+            value_read(other_row_read, "DEPLOY_URL", Ok("https://example.com")),
+        );
+        assert!(app.variable_form().is_none());
+        assert!(
+            app.toast_notice().is_none(),
+            "a superseded read reports nothing"
+        );
+
+        update(
+            &mut app,
+            value_read(awaited, "DEPLOY_REGION", Ok("eu-west-1")),
+        );
+        assert!(
+            app.variable_form().is_some(),
+            "the awaited read opens the overlay"
+        );
     }
 }

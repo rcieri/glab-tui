@@ -4588,6 +4588,15 @@ pub struct OpeningPipeline {
     pub superseded_jobs_fetch: bool,
 }
 
+/// The value read whose reply opens the edit overlay of `variable`. Only the
+/// reply carrying `request` may take it: an older read of the same row can
+/// still be running.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingVariableEdit {
+    pub request: crate::notice::RequestTag,
+    pub variable: crate::domain::variables::VariableId,
+}
+
 pub struct App {
     pub config: Config,
     /// Resolved from `config.theme_preset`, `config.theme` and
@@ -4750,8 +4759,8 @@ pub struct App {
     /// Deployment whose job log opens in the editor once its in-flight fetch
     /// lands.
     pub pending_deployment_log: Option<u64>,
-    /// Variable whose edit overlay opens once its in-flight value read lands.
-    pub pending_variable_edit: Option<crate::domain::variables::VariableId>,
+    /// Value read whose reply opens the edit overlay of its variable.
+    pub pending_variable_edit: Option<PendingVariableEdit>,
     /// Job whose log scrolls to its first failure once its in-flight fetch
     /// lands.
     pub pending_job_trace_failure: Option<u64>,
@@ -6606,7 +6615,8 @@ impl App {
         self.push_notice(crate::notice::Notice::error(msg));
     }
 
-    /// A fresh tag for a request a modal is about to start.
+    /// A fresh tag for a request the user is about to wait on (see
+    /// `RequestTag`).
     pub fn next_request_tag(&mut self) -> crate::notice::RequestTag {
         self.last_request_tag = self.last_request_tag.next();
         self.last_request_tag
@@ -9122,16 +9132,14 @@ impl App {
             && self.selected_deployment().map(|d| d.id) == Some(deployment_id)
     }
 
-    /// Consumes the pending value read for `variable` and says whether its
-    /// edit overlay should open, which it does only while that row is still
-    /// highlighted on the Variables tab and no other overlay is open.
-    pub fn take_pending_variable_edit(
-        &mut self,
-        variable: &crate::domain::variables::Variable,
-    ) -> bool {
+    /// Consumes the pending value read if `request` is the one still awaited
+    /// and says whether its edit overlay should open, which it does only
+    /// while that row is still highlighted on the Variables tab and no other
+    /// overlay is open.
+    pub fn take_pending_variable_edit(&mut self, request: crate::notice::RequestTag) -> bool {
         let Some(pending) = self
             .pending_variable_edit
-            .take_if(|pending| variable.has_id(pending))
+            .take_if(|pending| pending.request == request)
         else {
             return false;
         };
@@ -9140,7 +9148,7 @@ impl App {
             && self
                 .variables
                 .cursor_row()
-                .is_some_and(|row| row.has_id(&pending))
+                .is_some_and(|row| row.has_id(&pending.variable))
     }
 
     /// Whether `key` moves focus between the environment list and the shown

@@ -495,9 +495,11 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 ));
             }
         }
-        Event::VariableValueFetched { variable, result }
-            if app.take_pending_variable_edit(&variable) =>
-        {
+        Event::VariableValueFetched {
+            request,
+            variable,
+            result,
+        } if app.take_pending_variable_edit(request) => {
             crate::handlers::variables::open_edit_form(app, *variable, result);
         }
         Event::VariableValueFetched { .. } => {}

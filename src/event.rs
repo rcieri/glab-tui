@@ -157,8 +157,10 @@ pub enum Event {
     EnvironmentsFetched(Vec<crate::domain::deployments::Environment>),
     /// The Variables tab's rows, and the places that could not be listed.
     VariablesFetched(crate::domain::variables::VariableListing),
-    /// The current value of `variable`, read for the overlay that edits it.
+    /// The current value of `variable`, read for the overlay that edits it
+    /// by the request `App::pending_variable_edit` names while it is awaited.
     VariableValueFetched {
+        request: crate::notice::RequestTag,
         variable: Box<crate::domain::variables::Variable>,
         result: Result<crate::secret::SecretText, String>,
     },

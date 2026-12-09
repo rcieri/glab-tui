@@ -460,7 +460,7 @@ pub fn handle_key(
                         }
                     }
 
-                    app::SelectorPurpose::LocalKey => {
+                    app::SelectorPurpose::LocalKey { keys } => {
                         let filtered_items = selector.get_filtered_items();
                         let picked = selector
                             .selected_items
@@ -468,9 +468,14 @@ pub fn handle_key(
                             .next()
                             .cloned()
                             .or_else(|| filtered_items.get(selector.cursor_idx).cloned());
+                        let key = picked.and_then(|label| {
+                            let index =
+                                selector.all_items.iter().position(|item| *item == label)?;
+                            keys.into_iter().nth(index)
+                        });
                         app.close_selector();
-                        if let Some(label) = picked {
-                            crate::handlers::keys::add_local_key(app, &label, tx, fx);
+                        if let Some(key) = key {
+                            crate::handlers::keys::add_local_key(app, key, tx, fx);
                         }
                     }
 

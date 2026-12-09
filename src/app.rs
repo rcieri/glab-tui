@@ -660,7 +660,11 @@ pub enum SelectorPurpose {
         index: usize,
     },
     /// A key of this machine to add to the account, from the Keys tab.
-    LocalKey,
+    /// `keys[i]` is the key of `Selector::all_items[i]`, as offered when the
+    /// picker opened: a refresh meanwhile may change a row's label.
+    LocalKey {
+        keys: Vec<crate::keys_tab::LocalKey>,
+    },
 }
 
 impl SelectorPurpose {

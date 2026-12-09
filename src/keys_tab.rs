@@ -16,7 +16,10 @@
 //!   (`App::list_navigation_mut`), the preview, delete, copy and `a`. `J` and
 //!   `K` flip it (`KeysSection::flip`).
 //! * `a` offers `App::local_key_choices` in a selector (`SelectorPurpose::LocalKey`):
-//!   `~/.ssh/*.pub` in the SSH section, the local keyring in the GPG one. An
+//!   `~/.ssh/*.pub` in the SSH section, the local keyring in the GPG one. The
+//!   purpose carries the offered keys, since a refresh landing while the
+//!   picker is open changes the labels, and the pick is checked against the
+//!   lists as they are then (`App::on_server_as`). An
 //!   SSH choice asks for its title next, prefilled from the key comment
 //!   (`TextInputAction::KeyTitle`), a GPG one is added at once. `A` reads the
 //!   clipboard (`Event::ClipboardKeyRead`) and takes whichever kind it holds.
@@ -176,44 +179,58 @@ impl App {
                 .keys
                 .local_ssh
                 .iter()
-                .map(|key| {
-                    let on_server_as = key
-                        .on_server(self.ssh_keys.items())
-                        .map(|listed| listed.title.clone());
-                    let suffix = on_server_as
-                        .as_deref()
-                        .map(|title| format!("  (on the server as {title})"))
-                        .unwrap_or_default();
-                    LocalKeyChoice {
-                        label: format!(
-                            "{}  {}  {}{suffix}",
-                            key.file_name,
-                            key.key_type,
-                            abbreviate_ssh_fingerprint(&key.fingerprint)
-                        ),
-                        key: LocalKey::Ssh(key.clone()),
-                        on_server_as,
-                    }
-                })
+                .map(|key| self.local_key_choice(LocalKey::Ssh(key.clone())))
                 .collect(),
             KeysSection::Gpg => self
                 .keys
                 .local_gpg
                 .iter()
-                .map(|key| {
-                    let on_server = key.is_on_server(self.gpg_keys.items());
-                    let emails = key.emails.join(", ");
-                    LocalKeyChoice {
-                        label: format!(
-                            "{}  {emails}{}",
-                            key.key_id,
-                            if on_server { "  (on the server)" } else { "" }
-                        ),
-                        key: LocalKey::Gpg(key.clone()),
-                        on_server_as: on_server.then(|| key.key_id.clone()),
-                    }
-                })
+                .map(|key| self.local_key_choice(LocalKey::Gpg(key.clone())))
                 .collect(),
+        }
+    }
+
+    fn local_key_choice(&self, key: LocalKey) -> LocalKeyChoice {
+        let on_server_as = self.on_server_as(&key);
+        let label = match &key {
+            LocalKey::Ssh(ssh) => format!(
+                "{}  {}  {}{}",
+                ssh.file_name,
+                ssh.key_type,
+                abbreviate_ssh_fingerprint(&ssh.fingerprint),
+                on_server_as
+                    .as_deref()
+                    .map(|title| format!("  (on the server as {title})"))
+                    .unwrap_or_default()
+            ),
+            LocalKey::Gpg(gpg) => format!(
+                "{}  {}{}",
+                gpg.key_id,
+                gpg.emails.join(", "),
+                if on_server_as.is_some() {
+                    "  (on the server)"
+                } else {
+                    ""
+                }
+            ),
+        };
+        LocalKeyChoice {
+            label,
+            key,
+            on_server_as,
+        }
+    }
+
+    /// How the account lists `key` when it already has it, judged against
+    /// the lists as they are now: an SSH key's title, a GPG key's key id.
+    pub fn on_server_as(&self, key: &LocalKey) -> Option<String> {
+        match key {
+            LocalKey::Ssh(ssh) => ssh
+                .on_server(self.ssh_keys.items())
+                .map(|listed| listed.title.clone()),
+            LocalKey::Gpg(gpg) => gpg
+                .is_on_server(self.gpg_keys.items())
+                .then(|| gpg.key_id.clone()),
         }
     }
 }
@@ -412,6 +429,33 @@ mod tests {
             ]
         );
         assert_eq!(gpg, [Some("3AA5C34371567BD2".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn a_key_the_account_gained_while_the_picker_was_open_is_refused() {
+        let mut app = keys_app();
+        press(&mut app, 'a');
+        let mut refreshed = account_keys();
+        let ssh = serde_json::json!([{"id": 3, "title": "added-elsewhere", "key": NEW_KEY}]);
+        refreshed.ssh = Ok(parse_gitlab_ssh_keys(&ssh.to_string()).unwrap());
+        app.apply_account_keys(refreshed);
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+
+        for code in [KeyCode::Down, KeyCode::Enter] {
+            crate::handlers::overlays::selector::handle_key(
+                &mut app,
+                &crate::keybinding::KeyPress::from(KeyEvent::new(code, KeyModifiers::NONE)),
+                &tx,
+                &mut fx,
+            );
+        }
+
+        assert!(app.text_input().is_none());
+        assert_eq!(
+            app.toast_notice().map(|notice| notice.text()),
+            Some("That key is already on the account (added-elsewhere)")
+        );
     }
 
     #[tokio::test]

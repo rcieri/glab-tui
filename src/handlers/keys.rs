@@ -57,12 +57,16 @@ fn offer_local_keys(app: &mut App) {
         );
         return;
     }
+    let (labels, keys) = choices
+        .into_iter()
+        .map(|choice| (choice.label, choice.key))
+        .unzip();
     app.open_selector(Selector {
         title: match section {
             KeysSection::Ssh => " Add SSH key from file ".to_string(),
             KeysSection::Gpg => " Add GPG key from keyring ".to_string(),
         },
-        all_items: choices.into_iter().map(|choice| choice.label).collect(),
+        all_items: labels,
         selected_items: Default::default(),
         cursor_idx: 0,
         search_query: String::new(),
@@ -70,7 +74,7 @@ fn offer_local_keys(app: &mut App) {
         is_loading: false,
         entity_iid: 0,
         entity_type: String::new(),
-        purpose: SelectorPurpose::LocalKey,
+        purpose: SelectorPurpose::LocalKey { keys },
         multi_select: false,
         state: ratatui::widgets::ListState::default().with_selected(Some(0)),
         request: None,
@@ -78,20 +82,14 @@ fn offer_local_keys(app: &mut App) {
 }
 
 /// The selector's pick: an SSH key asks for its title first, a GPG key is
-/// added at once. A key the account already has is refused.
-pub fn add_local_key(app: &mut App, label: &str, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    let Some(choice) = app
-        .local_key_choices()
-        .into_iter()
-        .find(|choice| choice.label == label)
-    else {
-        return;
-    };
-    if let Some(listed_as) = choice.on_server_as {
+/// added at once. A key the account already has, by the lists as they are
+/// now, is refused.
+pub fn add_local_key(app: &mut App, key: LocalKey, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    if let Some(listed_as) = app.on_server_as(&key) {
         app.show_error(format!("That key is already on the account ({listed_as})"));
         return;
     }
-    match choice.key {
+    match key {
         LocalKey::Ssh(key) => ask_for_title(
             app,
             key.suggested_title(),

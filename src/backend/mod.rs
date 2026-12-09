@@ -764,14 +764,21 @@ pub trait CiOps: Send + Sync {
     async fn download_artifact(&self, project: &str, ref_name: &str, job_name: &str) -> Result<()>;
 }
 
-/// Secure files and pipeline artifacts, the Files tab. Downloads land in the
-/// current directory.
+/// Secure files and pipeline artifacts, the Files tab. Downloads land in
+/// `dir`, an absolute path the caller fixed when the download started: a
+/// repository switch moves the process's directory while the CLI call waits
+/// for a rate-limit slot, and the file must not follow it.
 #[async_trait]
 pub trait FileOps: Send + Sync {
     /// The project's secure files, at most `page_size` (one request). Needs
     /// `Capabilities::SECURE_FILES`.
     async fn list_secure_files(&self, project: &str, page_size: usize) -> Result<Vec<SecureFile>>;
-    async fn download_secure_file(&self, project: &str, file: &SecureFile) -> Result<()>;
+    async fn download_secure_file(
+        &self,
+        project: &str,
+        file: &SecureFile,
+        dir: &std::path::Path,
+    ) -> Result<()>;
     /// The downloadable archives of pipeline `pipeline_id`, at most
     /// `page_size` (one request), with the ref and start time the host
     /// reports for it.
@@ -786,6 +793,7 @@ pub trait FileOps: Send + Sync {
         project: &str,
         pipeline: &ArtifactPipeline,
         artifact: &Artifact,
+        dir: &std::path::Path,
     ) -> Result<()>;
     /// Exempts the artifact from its expiry. Needs `Capabilities::KEEP_ARTIFACTS`.
     async fn keep_artifact(&self, project: &str, artifact: &Artifact) -> Result<()>;

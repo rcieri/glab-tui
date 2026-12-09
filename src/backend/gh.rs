@@ -3739,7 +3739,12 @@ impl FileOps for GhBackend {
         anyhow::bail!("GitHub has no secure files")
     }
 
-    async fn download_secure_file(&self, _project: &str, _file: &SecureFile) -> Result<()> {
+    async fn download_secure_file(
+        &self,
+        _project: &str,
+        _file: &SecureFile,
+        _dir: &std::path::Path,
+    ) -> Result<()> {
         anyhow::bail!("GitHub has no secure files")
     }
 
@@ -3816,8 +3821,10 @@ impl FileOps for GhBackend {
         project: &str,
         pipeline: &ArtifactPipeline,
         artifact: &Artifact,
+        dir: &std::path::Path,
     ) -> Result<()> {
         let run_id = pipeline.id.to_string();
+        let destination = dir.join(&artifact.name).to_string_lossy().into_owned();
         // gh finds the artifact by name in the run, then downloads and
         // unpacks its zip, which a raw API read would leave to glab-tui.
         // With a single `-n` and no `--dir`, gh extracts into the current
@@ -3835,7 +3842,7 @@ impl FileOps for GhBackend {
                     "-n",
                     &artifact.name,
                     "--dir",
-                    &artifact.name,
+                    &destination,
                 ],
                 "Downloading Artifact",
             )

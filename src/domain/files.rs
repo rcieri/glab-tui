@@ -273,20 +273,24 @@ pub async fn keep_artifact(
     client.backend.keep_artifact(project, artifact).await
 }
 
-/// Downloads into the current directory.
+/// Downloads into `dir`, an absolute path.
 pub async fn download(
     client: &GitlabClient,
     project: &str,
     request: &DownloadRequest,
+    dir: &std::path::Path,
 ) -> Result<()> {
     match request {
         DownloadRequest::SecureFile(file) => {
-            client.backend.download_secure_file(project, file).await
+            client
+                .backend
+                .download_secure_file(project, file, dir)
+                .await
         }
         DownloadRequest::Artifact { pipeline, artifact } => {
             client
                 .backend
-                .download_pipeline_artifact(project, pipeline, artifact)
+                .download_pipeline_artifact(project, pipeline, artifact, dir)
                 .await
         }
     }

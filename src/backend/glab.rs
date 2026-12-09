@@ -2770,7 +2770,12 @@ impl FileOps for GlabBackend {
         Ok(serde_json::from_str(&raw)?)
     }
 
-    async fn download_secure_file(&self, project: &str, file: &SecureFile) -> Result<()> {
+    async fn download_secure_file(
+        &self,
+        project: &str,
+        file: &SecureFile,
+        dir: &std::path::Path,
+    ) -> Result<()> {
         if !is_plain_file_name(&file.name) {
             anyhow::bail!(
                 "secure file {:?} is not a plain file name, so it is not saved",
@@ -2778,7 +2783,7 @@ impl FileOps for GlabBackend {
             );
         }
         let id = file.id.to_string();
-        let path = format!("./{}", file.name);
+        let path = dir.join(&file.name).to_string_lossy().into_owned();
         // The subcommand verifies the download against the file's stored
         // checksum, which a raw API read would leave to glab-tui.
         self.cli
@@ -2869,6 +2874,7 @@ impl FileOps for GlabBackend {
         project: &str,
         _pipeline: &ArtifactPipeline,
         artifact: &Artifact,
+        dir: &std::path::Path,
     ) -> Result<()> {
         let too_large = || {
             anyhow::anyhow!(
@@ -2888,7 +2894,7 @@ impl FileOps for GlabBackend {
             .run_to_file(
                 &["api", &endpoint],
                 "Downloading Artifact",
-                std::path::Path::new(&file_name),
+                &dir.join(file_name),
                 ARTIFACT_MAX_BYTES,
             )
             .await?;
@@ -5255,7 +5261,12 @@ mod tests {
             created_at: None,
         };
         let error = GlabBackend::new()
-            .download_pipeline_artifact("test-owner/test-repo", &pipeline, &artifact)
+            .download_pipeline_artifact(
+                "test-owner/test-repo",
+                &pipeline,
+                &artifact,
+                std::path::Path::new("/nonexistent"),
+            )
             .await
             .expect_err("the listed size is over the limit");
         assert_eq!(

@@ -148,7 +148,8 @@ impl CliRunner {
     }
 
     /// `run` writing stdout to `target` instead of returning it, at most
-    /// `max_stdout_bytes` of it.
+    /// `max_stdout_bytes` of it. `target` is absolute: a repository switch
+    /// moves the process's directory while the call waits for its turn.
     pub(crate) async fn run_to_file(
         &self,
         args: &[&str],
@@ -156,9 +157,8 @@ impl CliRunner {
         target: &Path,
         max_stdout_bytes: u64,
     ) -> Result<SavedOutput> {
-        let target = std::env::current_dir()?.join(target);
         super::rate_limit::execute_with_retry(|| {
-            self.run_to_file_once(args, desc, &target, max_stdout_bytes)
+            self.run_to_file_once(args, desc, target, max_stdout_bytes)
         })
         .await
     }

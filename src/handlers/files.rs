@@ -5,7 +5,10 @@
 //!   `start_next_download` runs the oldest queued one, one at a time. Each
 //!   download is a task reporting `Event::FileDownloadFinished` through the
 //!   scoped sender, which `apply_download_finished` settles before it starts
-//!   the next queued download. The CLIs write into the current directory.
+//!   the next queued download. The directory a download writes into is read
+//!   when it starts and handed to the backend as an absolute path, so a
+//!   repository switch while the CLI waits for a rate-limit slot does not
+//!   move the file into the new checkout.
 //! * `keep_artifact` (GitLab) clears the expiry of one artifact through
 //!   `Event::ArtifactKept`.
 //! * `pick_pipeline` refetches only the artifacts, for the chosen pipeline.
@@ -114,10 +117,19 @@ fn start_next_download(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effe
         return;
     };
     app.files.mark_rows();
+    let dir = match std::env::current_dir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            let name = request.name().to_string();
+            let reason = format!("cannot read the current directory: {error}");
+            apply_download_finished(app, request.target(), &name, Err(reason), tx, fx);
+            return;
+        }
+    };
     let project = app.scope.as_str().to_string();
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        let result = crate::domain::files::download(&client, &project, &request).await;
+        let result = crate::domain::files::download(&client, &project, &request, &dir).await;
         let _ = tx.send(Event::FileDownloadFinished {
             target: request.target(),
             name: request.name().to_string(),

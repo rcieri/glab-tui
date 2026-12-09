@@ -37,7 +37,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Retry job | `glab ci retry <job_id> -R <repo>` |
 | Retry failed jobs (`R`) | `glab ci retry <job_id> -R <repo>` for each job the failed-jobs listing below returns, paced with `pace_bulk_operation()` |
 | Cancel job | `glab ci cancel job <id> -R <repo>` |
-| Download secure file (Files tab) | `glab securefile download --id <id> --path ./<name> -R <repo>` (glab verifies the download against the file's stored checksum, which a raw API read would leave to glab-tui. A name that is not a plain file name is refused before the call) |
+| Download secure file (Files tab) | `glab securefile download --id <id> --path <dir>/<name> -R <repo>` (glab verifies the download against the file's stored checksum, which a raw API read would leave to glab-tui. A name that is not a plain file name is refused before the call. `<dir>` is the absolute current directory read when the download starts) |
 | Roll back deployment | `glab ci retry <deployment job id> -R <repo>` (re-runs the selected deployment's `deployable` job) |
 | Run pipeline (variables/inputs) | `glab ci run [--branch <ref>] [--mr] [--variables k:v ...] [--input k:v ...]` |
 | Mark todo done | `glab todo done <id>` |
@@ -115,7 +115,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Cancel run | `gh run cancel <id> -R <repo>` |
 | Cancel job | not supported — GitHub cancels only whole runs, so the Jobs tab's `cancel` key is GitLab only |
 | Retry job | `gh run rerun --job <id> -R <repo>` |
-| Download run artifact (Files tab) | `gh run download <run id> -R <repo> -n <artifact name> --dir <artifact name>` (gh finds the artifact by name in that run, then downloads and unpacks it into a directory named after it, which a raw API read would leave to glab-tui) |
+| Download run artifact (Files tab) | `gh run download <run id> -R <repo> -n <artifact name> --dir <dir>/<artifact name>` (gh finds the artifact by name in that run, then downloads and unpacks it into a directory named after it, which a raw API read would leave to glab-tui. `<dir>` is the absolute current directory read when the download starts) |
 | Secure files (Files tab) | not supported. GitHub has no secure files: `FileOps::list_secure_files` and `download_secure_file` error, and `Capabilities::SECURE_FILES` leaves the section out |
 | Keep artifact (Files tab) | not supported. `FileOps::keep_artifact` errors on GitHub, which deletes artifacts when their retention ends |
 | Create release | `gh release create <tag> -R <repo> -t <name> -n <notes>` |

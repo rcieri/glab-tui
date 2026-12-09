@@ -133,14 +133,24 @@ fn downloads_run_one_after_another_into_the_current_directory() {
             .find(needle)
             .unwrap_or_else(|| panic!("no call {needle:?}:\n{calls}"))
     };
+    let repo = session
+        .sandbox
+        .repo_dir
+        .canonicalize()
+        .expect("the sandbox repository");
+    let secure_file_download = |id: u64, name: &str| {
+        format!(
+            "securefile download --id {id} --path {}",
+            repo.join(name).display()
+        )
+    };
     assert!(
         position("api /projects/test-owner%2Ftest-repo/jobs/54321/artifacts")
-            < position("securefile download --id 1 --path ./ios-distribution.p12"),
+            < position(&secure_file_download(1, "ios-distribution.p12")),
         "{calls}"
     );
     assert!(
-        position("securefile download --id 1")
-            < position("securefile download --id 2 --path ./gcp-sa.json"),
+        position("securefile download --id 1") < position(&secure_file_download(2, "gcp-sa.json")),
         "{calls}"
     );
 }
@@ -318,10 +328,16 @@ fn github_downloads_an_artifact_by_run_and_name_and_leaves_gitlab_only_keys_alon
     let downloaded = session.sandbox.repo_dir.join("dist").join("content.txt");
     wait_until_exists(&mut session, &downloaded);
     let calls = session.get_cli_calls();
-    assert!(
-        calls.contains("run download 12345 -R test-owner/test-repo -n dist"),
-        "{calls}"
+    let repo = session
+        .sandbox
+        .repo_dir
+        .canonicalize()
+        .expect("the sandbox repository");
+    let download = format!(
+        "run download 12345 -R test-owner/test-repo -n dist --dir {}",
+        repo.join("dist").display()
     );
+    assert!(calls.contains(&download), "{calls}");
     assert!(!calls.contains("keep"), "{calls}");
 }
 

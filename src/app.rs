@@ -1,6 +1,6 @@
 use crate::backend::{BackendKind, Capabilities};
 use crate::command_log::{CommandLog, Invocation, LogRow, StatusFilter, TerminalCommand};
-use crate::config::{Config, Icons, Theme};
+use crate::config::{Config, FilterPreset, FilterPresets, Icons, Theme, Upsert};
 use crate::custom_commands::ConfigProblem;
 use crate::domain::mr::{DiscussionNote, MergeMethod, NotePosition};
 use crate::domain::review::DraftComment;
@@ -349,6 +349,10 @@ pub enum SelectorPurpose {
     DraftActions {
         index: usize,
     },
+    /// The saved views of `tab`, after a row that saves the current one.
+    FilterPresets {
+        tab: Tab,
+    },
 }
 
 impl SelectorPurpose {
@@ -600,6 +604,21 @@ impl Selector {
         )
     }
 
+    /// `SAVE_FILTER_PRESET_ITEM`, then the names of `tab`'s saved views.
+    pub fn filter_presets<'a>(
+        title: String,
+        tab: Tab,
+        names: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let items = std::iter::once(SAVE_FILTER_PRESET_ITEM)
+            .chain(names)
+            .map(str::to_string)
+            .collect();
+        let mut picker = Self::single_choice(title, items, SelectorPurpose::FilterPresets { tab });
+        picker.state.select(Some(0));
+        picker
+    }
+
     /// Picker over several comments/drafts built from `comment_choice_item`
     /// and `draft_choice_item`, whose prefixes the
     /// [`SelectorPurpose::CommentChoice`] submit parses.
@@ -632,6 +651,10 @@ impl Selector {
 }
 
 const COMMENT_EXCERPT_CHARS: usize = 40;
+
+/// The filter preset selector's first row: it asks for a name and saves the
+/// tab's current view under it.
+pub const SAVE_FILTER_PRESET_ITEM: &str = "+ Save current view as…";
 
 /// The Terminal tab's detail modal over one log entry. It follows `row`, so
 /// it keeps showing the same entry while newer ones are logged, and closes
@@ -2972,6 +2995,15 @@ pub enum TextInputAction {
     },
     CreateBranch(String), // ref_branch name
     EditPageSize,
+    /// Names the active view of `tab` to save it as a filter preset.
+    SaveFilterPreset {
+        tab: Tab,
+    },
+    /// The new name of the preset `name` of `tab`.
+    RenameFilterPreset {
+        tab: Tab,
+        name: String,
+    },
 }
 
 /// Text being edited, with a cursor counted in characters so
@@ -3423,6 +3455,10 @@ pub enum ConfirmAction {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
     },
+    DeleteFilterPreset {
+        tab: Tab,
+        name: String,
+    },
 }
 
 impl ConfirmAction {
@@ -3447,6 +3483,7 @@ impl ConfirmAction {
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
                 | Self::RollbackDeployment { .. }
+                | Self::DeleteFilterPreset { .. }
         )
     }
 }
@@ -3990,6 +4027,19 @@ impl SubmitDialog {
                         deployment.iid
                     ),
                     "Roll Back".to_string(),
+                    vec![],
+                )
+            }
+            ConfirmAction::DeleteFilterPreset { tab, name } => {
+                let name = crate::utils::format::sanitize_untrusted(name);
+                (
+                    "Delete Filter Preset".to_string(),
+                    format!(
+                        "Delete the {} filter preset \"{name}\"? It is removed from the config \
+                         file it was saved in.",
+                        tab.to_str()
+                    ),
+                    "Delete".to_string(),
                     vec![],
                 )
             }
@@ -6455,15 +6505,22 @@ impl App {
             .collect()
     }
 
-    /// Logs `problems` and what `Config::load` left out of `[layout]` (bad
-    /// values, unknown tab names) as failed Terminal-tab entries, with one
-    /// toast for all of them: a second toast would replace the first before
-    /// it is drawn.
+    /// Logs `problems`, what `Config::load` left out of `[layout]` (bad
+    /// values, unknown tab names) and the filter presets that cannot be
+    /// picked as failed Terminal-tab entries, with one toast for all of
+    /// them: a second toast would replace the first before it is drawn.
     pub fn report_config_problems(&mut self, mut problems: Vec<(&'static str, ConfigProblem)>) {
         problems.extend(
             std::mem::take(&mut self.config.layout.problems)
                 .into_iter()
                 .map(|problem| ("Layout", problem)),
+        );
+        problems.extend(
+            self.config
+                .filter_presets
+                .problems()
+                .into_iter()
+                .map(|problem| ("Filter preset", problem)),
         );
         if problems.is_empty() {
             return;
@@ -7277,6 +7334,132 @@ impl App {
             crate::config::all_theme_presets(),
             current,
         ));
+    }
+
+    /// Opens the filter preset selector of the active tab.
+    pub fn open_filter_presets(&mut self) {
+        let tab = self.active_tab;
+        if !FilterPresets::supports(tab) {
+            self.show_notice("This tab has no filters to save as a preset");
+            return;
+        }
+        let title = format!(" Filter Presets: {} ", tab.title(self.kind(), &self.icons));
+        let names = self
+            .config
+            .filter_presets
+            .for_tab(tab)
+            .iter()
+            .map(|preset| preset.name.as_str())
+            .filter(|name| !FilterPresets::is_reserved_name(name));
+        let selector = Selector::filter_presets(title, tab, names);
+        self.open_selector(selector);
+    }
+
+    /// The active view of `tab`: the search text, the tab's column filters
+    /// and its grouping.
+    pub fn current_filter_preset(&self, tab: Tab, name: String) -> FilterPreset {
+        FilterPreset {
+            name,
+            search: self.search_query.clone(),
+            column_filters: self
+                .column_filters
+                .get(&tab)
+                .into_iter()
+                .flatten()
+                .filter(|(_, values)| !values.is_empty())
+                .map(|(column, values)| {
+                    let mut values: Vec<String> = values.iter().cloned().collect();
+                    values.sort();
+                    (column.clone(), values)
+                })
+                .collect(),
+            group_by_column: self.group_by_column.get(&tab).cloned().flatten(),
+            group_ascending: self.group_ascending.get(&tab).copied().unwrap_or(true),
+        }
+    }
+
+    /// Makes the saved view of `tab` named `name` the active one, replacing
+    /// the search text, every column filter of the tab and its grouping.
+    pub fn switch_to_filter_preset(&mut self, tab: Tab, name: &str) {
+        let Some(preset) = self.config.filter_presets.find(tab, name).cloned() else {
+            self.show_error(format!("No filter preset named \"{name}\""));
+            return;
+        };
+        let job = self.selected_job().map(|job| job.id);
+        self.search_query = preset.search;
+        self.column_filters.remove(&tab);
+        for (column, values) in preset.column_filters {
+            if !values.is_empty() {
+                self.set_column_filter(tab, &column, values.into_iter().collect());
+            }
+        }
+        self.group_by_column.insert(tab, preset.group_by_column);
+        self.group_ascending.insert(tab, preset.group_ascending);
+        self.update_filter_selection();
+        self.close_job_trace_if_highlight_moved(job);
+        self.show_notice(format!("Showing filter preset \"{name}\""));
+    }
+
+    /// Saves the active view of `tab` as the preset `name`, replacing one of
+    /// the same name, and writes the tab's presets to the config file.
+    pub fn save_filter_preset(&mut self, tab: Tab, name: &str) {
+        let name = match FilterPresets::check_name(name) {
+            Ok(name) => name,
+            Err(problem) => {
+                self.show_error(problem);
+                return;
+            }
+        };
+        let preset = self.current_filter_preset(tab, name.to_string());
+        let upsert = self.config.filter_presets.upsert(tab, preset);
+        let verb = match upsert {
+            Upsert::Added => "Saved",
+            Upsert::Replaced => "Replaced",
+        };
+        self.write_filter_presets(tab, format!("{verb} filter preset \"{name}\""));
+    }
+
+    /// Deletes the preset `name` of `tab` and writes the tab's presets to the
+    /// config file.
+    pub fn delete_filter_preset(&mut self, tab: Tab, name: &str) {
+        if !self.config.filter_presets.remove(tab, name) {
+            self.show_error(format!("No filter preset named \"{name}\""));
+            return;
+        }
+        self.write_filter_presets(tab, format!("Deleted filter preset \"{name}\""));
+    }
+
+    /// Renames the preset `from` of `tab` to `to` and writes the tab's
+    /// presets to the config file. Never replaces another preset.
+    pub fn rename_filter_preset(&mut self, tab: Tab, from: &str, to: &str) {
+        let to = match FilterPresets::check_name(to) {
+            Ok(to) => to,
+            Err(problem) => {
+                self.show_error(problem);
+                return;
+            }
+        };
+        if to == from {
+            return;
+        }
+        if self.config.filter_presets.find(tab, to).is_some() {
+            self.show_error(format!("A filter preset named \"{to}\" already exists"));
+            return;
+        }
+        if !self.config.filter_presets.rename(tab, from, to) {
+            self.show_error(format!("No filter preset named \"{from}\""));
+            return;
+        }
+        self.write_filter_presets(tab, format!("Renamed filter preset \"{from}\" to \"{to}\""));
+    }
+
+    /// Writes `tab`'s presets to their config file and reports `change`
+    /// with that file, or as holding for this session only.
+    fn write_filter_presets(&mut self, tab: Tab, change: String) {
+        match self.config.filter_presets.save(tab) {
+            Ok(path) => self.show_notice(format!("{change} in {}", path.display())),
+            Err(error) => self.show_error(format!("{change} for this session only: {error:#}")),
+        }
     }
 
     /// Paints `theme` with the preset highlighted in the open theme picker,

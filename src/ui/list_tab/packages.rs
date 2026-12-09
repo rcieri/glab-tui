@@ -208,6 +208,40 @@ fn child_lines(package: &Package, shows_every_version: bool) -> Vec<ChildLine<'_
     lines
 }
 
+/// What a line under an open package shows, which stays the same while the
+/// lines above it come and go as files are listed and versions refreshed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ChildKey {
+    Version {
+        id: Option<u64>,
+        name: String,
+        file: Option<u64>,
+    },
+    MoreVersions,
+}
+
+impl ChildKey {
+    fn of(line: &ChildLine<'_>) -> Self {
+        match line {
+            ChildLine::Version { version, file } => Self::Version {
+                id: version.id,
+                name: version.name.clone(),
+                file: file.map(|file| file.id),
+            },
+            ChildLine::MoreVersions { .. } => Self::MoreVersions,
+        }
+    }
+
+    fn is_of_version(&self, line: &ChildLine<'_>) -> bool {
+        match (self, line) {
+            (Self::Version { id, name, .. }, ChildLine::Version { version, .. }) => {
+                *id == version.id && *name == version.name
+            }
+            _ => false,
+        }
+    }
+}
+
 /// What the cursor is on.
 #[derive(Debug, Clone, Copy)]
 pub enum SelectedLine<'a> {
@@ -242,6 +276,9 @@ impl<'a> SelectedLine<'a> {
 #[derive(Debug, Clone)]
 struct ChildCursor {
     package: PackageKey,
+    /// `None` on the package's own line.
+    child: Option<ChildKey>,
+    /// Where `child` was drawn, the line the cursor keeps once it is gone.
     line: usize,
 }
 
@@ -287,12 +324,16 @@ impl PackageList {
             .any(|key| package.has_key(key))
     }
 
-    fn child_count(&self, package: &Package) -> usize {
+    fn drawn_child_lines<'a>(&self, package: &'a Package) -> Vec<ChildLine<'a>> {
         if self.is_expanded(package) {
-            child_lines(package, self.shows_every_version(package)).len()
+            child_lines(package, self.shows_every_version(package))
         } else {
-            0
+            Vec::new()
         }
+    }
+
+    fn child_count(&self, package: &Package) -> usize {
+        self.drawn_child_lines(package).len()
     }
 
     fn cursor_child_count(&self) -> usize {
@@ -301,22 +342,40 @@ impl PackageList {
             .map_or(0, |package| self.child_count(package))
     }
 
-    /// The cursor's line under its package, 0 for the package itself.
+    /// The cursor's line under its package, 0 for the package itself: the
+    /// line of what the cursor was put on, else the first line of its
+    /// version (a version gaining or losing files), else the line it was on.
     fn cursor_line(&self) -> usize {
         let Some(package) = self.rows.cursor_row() else {
             return 0;
         };
-        match &self.cursor {
-            Some(cursor) if package.has_key(&cursor.package) => {
-                cursor.line.min(self.child_count(package))
-            }
-            _ => 0,
+        let Some(cursor) = &self.cursor else {
+            return 0;
+        };
+        let Some(child) = cursor
+            .child
+            .as_ref()
+            .filter(|_| package.has_key(&cursor.package))
+        else {
+            return 0;
+        };
+        let children = self.drawn_child_lines(package);
+        let position = children
+            .iter()
+            .position(|line| ChildKey::of(line) == *child)
+            .or_else(|| children.iter().position(|line| child.is_of_version(line)));
+        match position {
+            Some(index) => index + 1,
+            None => cursor.line.min(children.len()),
         }
     }
 
     fn place_cursor(&mut self, line: usize) {
         self.cursor = self.rows.cursor_row().map(|package| ChildCursor {
             package: package.key(),
+            child: line
+                .checked_sub(1)
+                .and_then(|index| self.drawn_child_lines(package).get(index).map(ChildKey::of)),
             line,
         });
     }
@@ -801,6 +860,33 @@ mod tests {
         assert_eq!(describe(&list), "more alpha");
         list.select_visible_row(6);
         assert_eq!(describe(&list), "package beta");
+    }
+
+    #[test]
+    fn files_listed_above_the_cursor_leave_it_on_its_version() {
+        let newer = PackageVersion {
+            id: Some(13),
+            ..version("1.3", &[])
+        };
+        let older = PackageVersion {
+            id: Some(12),
+            ..version("1.2", &[])
+        };
+        let mut list = list(vec![package("alpha", vec![newer, older])]);
+        list.toggle_expanded();
+        list.next();
+        list.next();
+        assert_eq!(describe(&list), "version 1.2 ");
+        let key = (PackageKind::Generic, "alpha".to_string());
+
+        list.apply_files(
+            &key,
+            vec![(13, Ok(version("1.3", &[("a.tgz", 1), ("b.tgz", 1)]).files))],
+        );
+        assert_eq!(describe(&list), "version 1.2 ");
+
+        list.apply_files(&key, vec![(12, Ok(version("1.2", &[("c.tgz", 1)]).files))]);
+        assert_eq!(describe(&list), "version 1.2 c.tgz");
     }
 
     #[test]

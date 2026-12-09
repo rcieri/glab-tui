@@ -81,6 +81,30 @@ impl Pipeline {
     pub fn source(&self) -> Option<&str> {
         self.source.as_deref()
     }
+    /// Whether `self` was read after `other`, comparing `updated_at`. A
+    /// timestamp that does not parse is never the later one.
+    pub fn is_updated_after(&self, other: &Pipeline) -> bool {
+        use crate::utils::format::parse_rfc3339;
+        match (
+            parse_rfc3339(&self.updated_at),
+            parse_rfc3339(&other.updated_at),
+        ) {
+            (Some(this), Some(other)) => this > other,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+    /// Fills what a lookup by branch leaves out from `listed`, the same
+    /// pipeline as the Pipelines listing read it: the actor, and the
+    /// duration while the status is still the one listed.
+    pub fn fill_from_listing(&mut self, listed: &Pipeline) {
+        if self.actor_login.is_empty() {
+            self.actor_login = listed.actor_login.clone();
+        }
+        if self.duration_seconds.is_none() && self.status == listed.status {
+            self.duration_seconds = listed.duration_seconds;
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, Clone)]

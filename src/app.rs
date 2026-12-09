@@ -4570,8 +4570,8 @@ pub struct App {
     pub pending_issue_select: Option<u64>,
     pub job_trace: Option<crate::ui::job_trace::JobTraceView>,
     /// The checked-out branch's newest pipeline as the last lookup by branch
-    /// listed it, which the Jobs tab's header describes when the pipeline is
-    /// in no level of the Pipelines tab.
+    /// read it, completed from the Pipelines listing on arrival. The Jobs
+    /// tab's header describes it unless a listed record of it is newer.
     pub branch_pipeline: Option<crate::domain::pipelines::Pipeline>,
     /// A pipeline was just opened on the Jobs tab, whose next list of jobs
     /// starts the tab over even when it is the pipeline it already showed.
@@ -6286,14 +6286,27 @@ impl App {
         Ok(())
     }
 
-    /// The pipeline the Jobs tab shows the jobs of, when it is in a level
-    /// the Pipelines tab has listed.
+    /// The pipeline the Jobs tab shows the jobs of: the record the Pipelines
+    /// tab listed, or the last lookup by branch when no level lists it or
+    /// the lookup read it later. Only the branch lookup is refreshed while
+    /// the Jobs tab is shown.
     pub fn active_pipeline(&self) -> Option<&crate::domain::pipelines::Pipeline> {
         let id = self.active_pipeline_id?;
+        let branch = self
+            .branch_pipeline
+            .as_ref()
+            .filter(|pipeline| pipeline.id() == id);
+        match (self.listed_pipeline(id), branch) {
+            (Some(listed), Some(branch)) if branch.is_updated_after(listed) => Some(branch),
+            (listed, branch) => listed.or(branch),
+        }
+    }
+
+    /// Pipeline `id` as a level of the Pipelines tab lists it.
+    pub fn listed_pipeline(&self, id: u64) -> Option<&crate::domain::pipelines::Pipeline> {
         std::iter::once(&self.pipelines.items)
             .chain(self.pipeline_nav.iter().map(|frame| &frame.items))
             .flatten()
-            .chain(&self.branch_pipeline)
             .find(|pipeline| pipeline.id() == id)
     }
 

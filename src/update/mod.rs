@@ -1088,6 +1088,41 @@ mod tests {
         assert!(app.job_trace.is_none());
     }
 
+    #[test]
+    fn the_jobs_header_shows_a_listed_pipeline_as_a_later_branch_lookup_read_it() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        let mut listed = pipeline(7, "running");
+        listed.actor_login = "ana".to_string();
+        app.pipelines.items = vec![listed];
+        let mut looked_up = pipeline(7, "success");
+        looked_up.updated_at = "2026-01-01T00:05:00Z".to_string();
+
+        update(&mut app, Event::BranchPipelineFetched(Box::new(looked_up)));
+
+        let shown = app.active_pipeline().expect("pipeline 7 is known");
+        assert_eq!(shown.status(), "success");
+        assert_eq!(shown.actor_login(), "ana");
+        assert_eq!(
+            shown.duration_seconds(),
+            None,
+            "the listed duration ended running"
+        );
+    }
+
+    #[test]
+    fn the_jobs_header_keeps_a_listed_pipeline_newer_than_the_branch_lookup() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        let mut listed = pipeline(7, "success");
+        listed.updated_at = "2026-01-01T00:05:00Z".to_string();
+        listed.duration_seconds = Some(300);
+        app.pipelines.items = vec![listed];
+        app.branch_pipeline = Some(pipeline(7, "running"));
+
+        let shown = app.active_pipeline().expect("pipeline 7 is known");
+        assert_eq!(shown.status(), "success");
+        assert_eq!(shown.duration_seconds(), Some(300));
+    }
+
     fn failed(id: u64) -> crate::domain::pipelines::Job {
         let mut job = job(id);
         job.status = "failed".to_string();

@@ -56,7 +56,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
-        Event::BranchPipelineFetched(pipeline) => {
+        Event::BranchPipelineFetched(mut pipeline) => {
+            if let Some(listed) = app.listed_pipeline(pipeline.id()) {
+                pipeline.fill_from_listing(listed);
+            }
             app.branch_pipeline = Some(*pipeline);
         }
         Event::JobsTabFetched(pipeline_id, jobs) => {

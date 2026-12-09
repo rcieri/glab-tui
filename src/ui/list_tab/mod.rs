@@ -366,6 +366,9 @@ pub struct ListTab<C: ColumnDef> {
     /// The cursor's position in `view`, kept so a cursor whose row leaves
     /// the view lands on the row now at the same position.
     cursor_pos: Option<usize>,
+    /// Set by `clear_cursor`: a refresh leaves the cursor empty instead of
+    /// selecting a row, until `select` or a cursor key places it.
+    cursor_cleared: bool,
     /// `None` until built, and again whenever `items` changes or the cursor
     /// is reset.
     spec: Option<ViewSpec>,
@@ -379,6 +382,7 @@ impl<C: ColumnDef> Default for ListTab<C> {
             view: Vec::new(),
             cursor: None,
             cursor_pos: None,
+            cursor_cleared: false,
             spec: None,
             table_state: TableState::default(),
         }
@@ -449,6 +453,7 @@ impl<C: ColumnDef> ListTab<C> {
             return false;
         }
         self.cursor = Some(key.clone());
+        self.cursor_cleared = false;
         self.spec = None;
         true
     }
@@ -527,7 +532,7 @@ impl<C: ColumnDef> ListTab<C> {
                     .checked_sub(1)
                     .map(|last| self.cursor_pos.unwrap_or(0).min(last));
             }
-            None if self.view.is_empty() => {
+            None if self.view.is_empty() || self.cursor_cleared => {
                 self.cursor = None;
                 self.cursor_pos = None;
             }
@@ -542,8 +547,16 @@ impl<C: ColumnDef> ListTab<C> {
     pub fn reset_cursor(&mut self) {
         self.cursor = None;
         self.cursor_pos = None;
+        self.cursor_cleared = false;
         self.spec = None;
         self.table_state = TableState::default();
+    }
+
+    /// Forget the selection and select no row until `select` or a cursor
+    /// key places the cursor, for a row the list does not hold yet.
+    pub fn clear_cursor(&mut self) {
+        self.reset_cursor();
+        self.cursor_cleared = true;
     }
 
     pub fn cursor_pos(&self) -> Option<usize> {
@@ -585,6 +598,7 @@ impl<C: ColumnDef> ListTab<C> {
         };
         self.cursor = Some(self.items[idx].key());
         self.cursor_pos = Some(pos);
+        self.cursor_cleared = false;
     }
 
     /// Distinct column-filter values over every row, not just the view, so
@@ -1110,6 +1124,24 @@ mod tests {
         list.refresh(inputs("", None, None));
 
         assert_eq!(cursor_tag(&list), Some("v2.0.0"));
+    }
+
+    #[test]
+    fn a_cleared_cursor_stays_empty_until_a_row_is_chosen() {
+        let mut list = releases(release_fixture());
+        list.refresh(inputs("", None, None));
+
+        list.clear_cursor();
+        list.refresh(inputs("", None, None));
+        list.refresh(inputs("a", None, None));
+        assert_eq!(cursor_tag(&list), None);
+
+        list.next();
+        assert!(cursor_tag(&list).is_some());
+        list.clear_cursor();
+        assert!(list.select(&"v1.0.0".to_string()));
+        list.refresh(inputs("", None, None));
+        assert_eq!(cursor_tag(&list), Some("v1.0.0"));
     }
 
     #[test]

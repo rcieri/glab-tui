@@ -326,9 +326,10 @@ pub fn classification_edit(
             None
         } else {
             let prefix = kind.epic_reference_prefix();
-            let epic = epic_choices
+            let epic = crate::domain::issues::epic_choice_labels(epic_choices, prefix)
                 .iter()
-                .find(|epic| epic.label(prefix) == value)
+                .zip(epic_choices)
+                .find_map(|(label, epic)| (*label == value).then_some(epic))
                 .ok_or_else(|| format!("{value} is not among the epics listed"))?;
             if kind.is_github() && epic.iid == issue.iid {
                 return Err("an issue cannot be its own parent".to_string());
@@ -2920,6 +2921,28 @@ mod tests {
         .unwrap();
 
         assert_eq!(edit.epic.map(|c| c.to), Some(Some(epic(40, 3, "Sub epic"))));
+    }
+
+    #[test]
+    fn picking_an_epic_tells_apart_epics_of_two_groups_sharing_its_number_and_title() {
+        let in_group = |id, group: &str| crate::domain::issues::EpicRef {
+            url: format!("https://gitlab.com/groups/{group}/-/epics/12"),
+            ..epic(id, 12, "Auth")
+        };
+        let choices = [in_group(33, "acme"), in_group(40, "acme/sub")];
+        let opened = [("Epic", "--")];
+        let now = [("Epic", "acme/sub&12 Auth")];
+
+        let edit = classification_edit(
+            &mk_issue(),
+            &edit_rows(&now),
+            &opened_with(&opened),
+            &choices,
+            BackendKind::GitLab,
+        )
+        .unwrap();
+
+        assert_eq!(edit.epic.map(|c| c.to), Some(Some(choices[1].clone())));
     }
 
     #[test]

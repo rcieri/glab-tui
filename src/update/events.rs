@@ -495,7 +495,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let prefix = app.kind().epic_reference_prefix();
             let lines = match &epics {
                 Ok(epics) => Ok(std::iter::once(crate::entity_editor::NO_VALUE.to_string())
-                    .chain(epics.iter().map(|epic| epic.label(prefix)))
+                    .chain(crate::domain::issues::epic_choice_labels(epics, prefix))
                     .collect()),
                 Err(error) => Err(error.clone()),
             };

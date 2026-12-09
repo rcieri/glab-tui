@@ -287,6 +287,28 @@ impl EpicRef {
             format!("{prefix}{} {}", self.iid, self.title)
         }
     }
+
+    /// The path of the GitLab group the epic belongs to, read from its URL.
+    fn group_path(&self) -> Option<&str> {
+        let (_, rest) = self.url.split_once("/groups/")?;
+        rest.split_once("/-/epics/").map(|(path, _)| path)
+    }
+}
+
+/// The Epic selector's line for each of `epics`, in order. Epic numbers are
+/// only unique within a group, so a line two epics would share starts with
+/// the epic's group path, the way GitLab writes a full reference.
+pub fn epic_choice_labels(epics: &[EpicRef], prefix: char) -> Vec<String> {
+    let labels: Vec<String> = epics.iter().map(|epic| epic.label(prefix)).collect();
+    let is_shared = |label: &String| labels.iter().filter(|other| *other == label).count() > 1;
+    labels
+        .iter()
+        .zip(epics)
+        .map(|(label, epic)| match epic.group_path() {
+            Some(group) if is_shared(label) => format!("{group}{label}"),
+            _ => label.clone(),
+        })
+        .collect()
 }
 
 /// GitLab describes epic ids as strings but sends numbers, so both parse.

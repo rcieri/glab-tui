@@ -159,11 +159,16 @@ pub fn scoped_label_values<'a>(
     labels: &'a [String],
     prefix: &str,
 ) -> impl Iterator<Item = &'a str> {
-    labels.iter().filter_map(move |label| {
-        let head = label.get(..prefix.len())?;
-        head.eq_ignore_ascii_case(prefix)
-            .then(|| label[prefix.len()..].trim())
-    })
+    labels
+        .iter()
+        .filter_map(move |label| label_scope_value(label, prefix))
+}
+
+/// The value of `label` when it starts with `prefix`, in any case.
+pub fn label_scope_value<'a>(label: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = label.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| label[prefix.len()..].trim())
 }
 
 /// The value of the first label starting with `prefix`, in any case.

@@ -135,8 +135,7 @@ pub struct MergeOptions<'a> {
 }
 
 /// A change of one classification of an issue (type, severity or epic).
-/// `from` is what the issue has now, which a host that keeps the value in a
-/// label has to take off. `to` is `None` to clear it.
+/// `from` is what the issue has now, `to` is `None` to clear it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reassign<T> {
     pub from: Option<T>,
@@ -175,6 +174,10 @@ pub struct IssueUpdate {
     pub issue_type: Option<Reassign<IssueType>>,
     pub severity: Option<Reassign<Severity>>,
     pub epic: Option<Reassign<EpicRef>>,
+    /// The labels the issue has now. A host that keeps the type or severity
+    /// in labels takes off every one standing for a value it changes. Not a
+    /// change itself, so `is_empty` ignores it.
+    pub current_labels: Vec<String>,
 }
 
 impl IssueUpdate {

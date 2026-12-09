@@ -574,6 +574,7 @@ pub fn handle_key(
                         issue_type: None,
                         severity: None,
                         epic: None,
+                        current_labels: Vec::new(),
                     };
 
                     if update.is_empty() {
@@ -1288,6 +1289,7 @@ pub fn handle_key(
                         issue_type: classification.issue_type,
                         severity: classification.severity,
                         epic: classification.epic,
+                        current_labels: listed_issue.map(|issue| issue.labels).unwrap_or_default(),
                     };
 
                     app.close_edit_menu();

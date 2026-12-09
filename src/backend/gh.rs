@@ -12,7 +12,7 @@ use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{
     EpicRef, Issue, IssueType, RelatedMrRef, SEVERITY_LABEL_PREFIX, Severity, TYPE_LABEL_PREFIX,
-    scoped_label_value, scoped_label_values,
+    label_scope_value, scoped_label_value,
 };
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
@@ -206,14 +206,21 @@ fn classify_gh_issue_type(issue_type_name: Option<String>, labels: &[String]) ->
         .map(IssueType::from)
 }
 
-/// Only `severity::S1` to `severity::S4` are read: an update takes off the
-/// label `Severity::label_name` writes, so any other spelling would stay.
+/// Only `severity::S1` to `severity::S4` are read, and an update takes off
+/// exactly the labels read as a severity, so any other spelling is left alone.
 fn classify_gh_severity(labels: &[String]) -> Option<Severity> {
-    scoped_label_values(labels, SEVERITY_LABEL_PREFIX).find_map(|value| {
-        Severity::ALL
-            .into_iter()
-            .find(|severity| value.eq_ignore_ascii_case(severity.label()))
-    })
+    labels.iter().find_map(|label| severity_of_label(label))
+}
+
+fn severity_of_label(label: &str) -> Option<Severity> {
+    let value = label_scope_value(label, SEVERITY_LABEL_PREFIX)?;
+    Severity::ALL
+        .into_iter()
+        .find(|severity| value.eq_ignore_ascii_case(severity.label()))
+}
+
+fn is_type_label(label: &str) -> bool {
+    label_scope_value(label, TYPE_LABEL_PREFIX).is_some_and(|value| !value.is_empty())
 }
 
 /// Issue Types listed for the Type selector. GitHub allows 50 per repository.
@@ -231,12 +238,23 @@ fn scoped_label_description(name: &str) -> &'static str {
     }
 }
 
-/// `--add-label to` and `--remove-label from`, for the label that stands in
-/// for a classification the host has no field for.
-fn label_swap_args(from: Option<String>, to: Option<String>) -> Vec<String> {
+/// `--remove-label` for each of `on_issue` but `to`, then `--add-label to`,
+/// for the labels that stand in for a classification the host has no field
+/// for. An issue can carry several, and each one left on would be read back.
+fn label_swap_args<'a>(
+    on_issue: impl IntoIterator<Item = &'a str>,
+    to: Option<String>,
+) -> Vec<String> {
     let mut args = Vec::new();
-    if let Some(from) = from.filter(|from| Some(from) != to.as_ref()) {
-        args.extend(["--remove-label".into(), from]);
+    let mut removed: Vec<&str> = Vec::new();
+    for label in on_issue {
+        let is_kept = to
+            .as_deref()
+            .is_some_and(|to| to.eq_ignore_ascii_case(label));
+        if !is_kept && !removed.iter().any(|done| done.eq_ignore_ascii_case(label)) {
+            removed.push(label);
+            args.extend(["--remove-label".into(), label.to_string()]);
+        }
     }
     if let Some(to) = to {
         args.extend(["--add-label".into(), to]);
@@ -2533,16 +2551,28 @@ impl IssueOps for GhBackend {
                 }
             } else {
                 scoped_labels.extend(change.to.iter().map(IssueType::label_name));
+                let from = change.from.as_ref().map(IssueType::label_name);
+                let on_issue = update
+                    .current_labels
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|label| is_type_label(label));
                 args.extend(label_swap_args(
-                    change.from.as_ref().map(IssueType::label_name),
+                    from.as_deref().into_iter().chain(on_issue),
                     change.to.as_ref().map(IssueType::label_name),
                 ));
             }
         }
         if let Some(change) = &update.severity {
             scoped_labels.extend(change.to.map(Severity::label_name));
+            let from = change.from.map(Severity::label_name);
+            let on_issue = update
+                .current_labels
+                .iter()
+                .map(String::as_str)
+                .filter(|label| severity_of_label(label).is_some());
             args.extend(label_swap_args(
-                change.from.map(Severity::label_name),
+                from.as_deref().into_iter().chain(on_issue),
                 change.to.map(Severity::label_name),
             ));
         }
@@ -7077,7 +7107,7 @@ mod tests {
     #[test]
     fn swapping_a_label_removes_the_old_one_and_adds_the_new_one() {
         assert_eq!(
-            label_swap_args(Some("severity::S1".into()), Some("severity::S3".into())),
+            label_swap_args(["severity::S1"], Some("severity::S3".into())),
             [
                 "--remove-label",
                 "severity::S1",
@@ -7086,12 +7116,37 @@ mod tests {
             ]
         );
         assert_eq!(
-            label_swap_args(Some("severity::S1".into()), None),
+            label_swap_args(["severity::S1"], None),
             ["--remove-label", "severity::S1"]
         );
         assert_eq!(
-            label_swap_args(Some("severity::S1".into()), Some("severity::S1".into())),
+            label_swap_args(["severity::S1"], Some("severity::S1".into())),
             ["--add-label", "severity::S1"]
+        );
+    }
+
+    #[test]
+    fn clearing_a_severity_takes_off_every_severity_label_the_issue_has() {
+        assert_eq!(
+            label_swap_args(["severity::S1", "severity::S1", "Severity::S2"], None),
+            [
+                "--remove-label",
+                "severity::S1",
+                "--remove-label",
+                "Severity::S2"
+            ]
+        );
+        assert_eq!(
+            label_swap_args(
+                ["severity::S1", "severity::S2"],
+                Some("severity::S2".into())
+            ),
+            [
+                "--remove-label",
+                "severity::S1",
+                "--add-label",
+                "severity::S2"
+            ]
         );
     }
 }

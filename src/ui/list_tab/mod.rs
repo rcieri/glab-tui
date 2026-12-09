@@ -36,6 +36,9 @@ use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};
 use crate::ui::helpers::{badge_style_for, render_fuzzy_cell, sort_header_label};
 
+/// Rows the column header takes above a table's lines.
+const HEADER_ROWS: u16 = 1;
+
 /// A row with a natural key that survives refreshes, sorts and filters.
 pub trait Row {
     type Key: Eq + Hash + Clone + std::fmt::Debug;
@@ -252,6 +255,16 @@ pub trait ColumnDef: Copy + Eq + 'static {
         self,
         _row: &Self::Row,
         _index: usize,
+        _ctx: &CellContext<'_, Self::Extra<'_>>,
+    ) -> Cell<'static> {
+        Cell::from("")
+    }
+
+    /// The cell, in this column, of the last line under the highlighted row
+    /// when the table has no room for `hidden` of its detail lines.
+    fn detail_overflow_cell(
+        self,
+        _hidden: usize,
         _ctx: &CellContext<'_, Self::Extra<'_>>,
     ) -> Cell<'static> {
         Cell::from("")
@@ -714,6 +727,8 @@ impl<C: ColumnDef> ListTab<C> {
         let mut lines: Vec<TableRow> = Vec::with_capacity(self.view.len());
         let mut line_positions: Vec<usize> = Vec::with_capacity(self.view.len());
         let mut cursor_line = None;
+        let mut cursor_detail_lines = 0;
+        let body_rows = usize::from(table.block.inner(area).height.saturating_sub(HEADER_ROWS));
         let mut previous_group: Option<&str> = None;
         let with_checked_bar = |mut cells: Vec<Cell<'static>>, is_checked: bool| {
             if show_checked_column {
@@ -801,8 +816,16 @@ impl<C: ColumnDef> ListTab<C> {
             );
             line_positions.push(pos);
             if is_highlighted {
-                cursor_line = Some(lines.len() - 1);
-                for index in 0..C::detail_line_count(row) {
+                let row_line = lines.len() - 1;
+                cursor_line = Some(row_line);
+                let detail_count = C::detail_line_count(row);
+                let room = body_rows.saturating_sub(1);
+                let shown = if detail_count > room {
+                    room.saturating_sub(1)
+                } else {
+                    detail_count
+                };
+                for index in 0..shown {
                     let cells: Vec<Cell> = columns
                         .iter()
                         .map(|col| col.detail_cell(row, index, &ctx))
@@ -810,6 +833,16 @@ impl<C: ColumnDef> ListTab<C> {
                     lines.push(TableRow::new(with_checked_bar(cells, false)).height(1));
                     line_positions.push(pos);
                 }
+                let hidden = detail_count - shown;
+                if hidden > 0 && room > 0 {
+                    let cells: Vec<Cell> = columns
+                        .iter()
+                        .map(|col| col.detail_overflow_cell(hidden, &ctx))
+                        .collect();
+                    lines.push(TableRow::new(with_checked_bar(cells, false)).height(1));
+                    line_positions.push(pos);
+                }
+                cursor_detail_lines = lines.len() - 1 - row_line;
             }
         }
         self.line_positions = line_positions;
@@ -835,17 +868,30 @@ impl<C: ColumnDef> ListTab<C> {
         }
         let header = TableRow::new(header_cells)
             .style(table.header_style)
-            .height(1);
+            .height(HEADER_ROWS);
         let widget = Table::new(lines, widths)
             .header(header)
             .block(table.block)
             .row_highlight_style(Style::default())
             .highlight_symbol(format!(" {} ", table.icons.highlight_arrow));
         if table.show_cursor {
+            if let Some(cursor) = cursor_line {
+                self.scroll_lines_into_view(cursor, cursor + cursor_detail_lines, body_rows);
+            }
             self.table_state.select(cursor_line);
             f.render_stateful_widget(widget, area, &mut self.table_state);
         } else {
             f.render_stateful_widget(widget, area, &mut TableState::default());
+        }
+    }
+
+    /// Scrolls down until line `last` fits in the `body_rows` the table
+    /// shows, never past line `first`. Ratatui only scrolls the selected
+    /// line into view, which would leave the cursor row's detail lines
+    /// below the viewport.
+    fn scroll_lines_into_view(&mut self, first: usize, last: usize, body_rows: usize) {
+        if body_rows > 0 && last >= self.table_state.offset() + body_rows {
+            *self.table_state.offset_mut() = (last + 1 - body_rows).min(first);
         }
     }
 
@@ -1416,18 +1462,20 @@ mod tests {
 
     /// The table `list` draws into a `width` x 4 screen, one string per line.
     fn drawn<C: ColumnDef>(list: &mut ListTab<C>, width: u16, extra: C::Extra<'_>) -> Vec<String> {
-        drawn_with_cursor(list, width, extra, true)
+        drawn_with_cursor(list, width, 4, extra, true)
     }
 
     fn drawn_with_cursor<C: ColumnDef>(
         list: &mut ListTab<C>,
         width: u16,
+        height: u16,
         extra: C::Extra<'_>,
         show_cursor: bool,
     ) -> Vec<String> {
         let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 4)).expect("terminal");
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("terminal");
         terminal
             .draw(|f| {
                 list.render(
@@ -1572,12 +1620,90 @@ mod tests {
             "{with_cursor:?}"
         );
 
-        let without = drawn_with_cursor(&mut list, 12, (), false);
+        let without = drawn_with_cursor(&mut list, 12, 4, (), false);
         assert!(without[1].contains('1'), "{without:?}");
         assert!(!without.concat().contains(arrow.as_str()), "{without:?}");
 
         assert_eq!(list.cursor_row().map(|row| row.0), Some(9));
         assert_eq!(drawn(&mut list, 12, ()), with_cursor);
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct StepsColumn;
+
+    /// Row `n` lists `n / 10` detail lines, `n.0`, `n.1` and so on.
+    impl ColumnDef for StepsColumn {
+        type Row = Numbered;
+        type Extra<'a> = ();
+
+        const ALL: &'static [Self] = &[Self];
+
+        fn label(self) -> &'static str {
+            "Steps"
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            Cow::Owned(row.0.to_string())
+        }
+
+        fn cell(self, row: &Numbered, _ctx: &CellContext) -> Cell<'static> {
+            Cell::from(row.0.to_string())
+        }
+
+        fn detail_line_count(row: &Numbered) -> usize {
+            (row.0 / 10) as usize
+        }
+
+        fn detail_cell(self, row: &Numbered, index: usize, _ctx: &CellContext) -> Cell<'static> {
+            Cell::from(format!("{}.{index}", row.0))
+        }
+
+        fn detail_overflow_cell(self, hidden: usize, _ctx: &CellContext) -> Cell<'static> {
+            Cell::from(format!("+{hidden}"))
+        }
+    }
+
+    /// The last word of each line under the header of a `StepsColumn` table
+    /// drawn 7 lines high, which leaves 6 for its rows.
+    fn drawn_steps(list: &mut ListTab<StepsColumn>) -> Vec<String> {
+        drawn_with_cursor(list, 16, 7, (), true)[1..]
+            .iter()
+            .map(|line| line.split_whitespace().last().unwrap_or("").to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_detail_lines_of_a_row_reached_at_the_bottom_are_scrolled_into_view() {
+        let mut list: ListTab<StepsColumn> = ListTab::default();
+        list.set_items((20..=29).map(Numbered).collect());
+        list.refresh(inputs("", None, None));
+        list.last();
+
+        assert_eq!(
+            drawn_steps(&mut list),
+            ["26", "27", "28", "29", "29.0", "29.1"]
+        );
+    }
+
+    #[test]
+    fn detail_lines_taller_than_the_table_end_in_the_count_left_out() {
+        let mut list: ListTab<StepsColumn> = ListTab::default();
+        list.set_items(vec![Numbered(5), Numbered(100)]);
+        list.refresh(inputs("", None, None));
+        list.last();
+
+        assert_eq!(
+            drawn_steps(&mut list),
+            ["100", "100.0", "100.1", "100.2", "100.3", "+6"]
+        );
     }
 
     #[test]

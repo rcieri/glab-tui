@@ -217,6 +217,16 @@ impl ColumnDef for JobColumn {
         }
     }
 
+    fn detail_overflow_cell(self, hidden: usize, ctx: &CellContext) -> Cell<'static> {
+        match self {
+            Self::Name => Cell::from(Span::styled(
+                format!("  {} {hidden} more steps", ctx.icons.sort_desc),
+                Style::default().fg(ctx.theme.text_muted),
+            )),
+            _ => Cell::from(""),
+        }
+    }
+
     fn cell(self, row: &Job, ctx: &CellContext) -> Cell<'static> {
         let theme = ctx.theme;
         let fuzzy = |text: &str, style: Style, alignment: Alignment| {

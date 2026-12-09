@@ -460,6 +460,23 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn install_command_of_a_generic_package_without_listed_files_asks_for_a_file() {
+        let mut package = generic_package("glab-tui");
+        for version in &mut package.versions {
+            version.files.clear();
+            version.files_status = FilesStatus::Unlisted;
+        }
+        let app = app_with(vec![package]);
+
+        assert_eq!(
+            app.selected_install_command()
+                .expect_err("no file to download")
+                .to_string(),
+            "no file of glab-tui 0.9.3 is listed: open the package and select a file"
+        );
+    }
+
     #[test]
     fn packages_list_in_a_repository_of_either_host_and_download_from_gitlab_only() {
         use crate::backend::BackendKind;

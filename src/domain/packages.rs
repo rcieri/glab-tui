@@ -11,8 +11,6 @@
 //! version, listing the files of a generic version. [`install_command`] is the
 //! pure mapping from a package type to the command that installs it.
 
-use std::borrow::Cow;
-
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -256,7 +254,8 @@ pub struct InstallTarget<'a> {
 }
 
 /// The command that installs the version of a package, or `None` for a type
-/// without a one-line install. Every value is cleaned of escape sequences,
+/// without a one-line install and for a generic version without a selected
+/// file. Every value is cleaned of escape sequences,
 /// then quoted as one shell word, since names and versions come from whoever
 /// published the package and the command is copied to be pasted into a
 /// shell. Cleaning comes first: stripping an escape sequence from quoted
@@ -294,7 +293,7 @@ pub fn install_command(target: &InstallTarget) -> Option<String> {
         ),
         PackageKind::Debian => format!("apt-get install {}", word(format!("{name}={version}"))),
         PackageKind::Golang => format!("go get {}", word(format!("{name}@{version}"))),
-        PackageKind::Generic => generic_download_command(target, &name, &version),
+        PackageKind::Generic => generic_download_command(target, &name, &version)?,
         PackageKind::Container | PackageKind::Docker => container_pull_command(target, &version)?,
         PackageKind::Helm | PackageKind::TerraformModule | PackageKind::Other(_) => return None,
     })
@@ -316,14 +315,13 @@ fn maven_coordinates(name: &str) -> (String, String) {
     }
 }
 
-fn generic_download_command(target: &InstallTarget, name: &str, version: &str) -> String {
-    let filename = target.file.map_or(Cow::Borrowed("<filename>"), |file| {
-        Cow::Owned(shell_quote(&sanitize_untrusted(&file.name)).into_owned())
-    });
+fn generic_download_command(target: &InstallTarget, name: &str, version: &str) -> Option<String> {
+    let file = target.file?;
     let mut command = format!(
-        "glab packages download --name {} --version {} --filename {filename}",
+        "glab packages download --name {} --version {} --filename {}",
         shell_quote(name),
         shell_quote(version),
+        shell_quote(&sanitize_untrusted(&file.name)),
     );
     if !target.project.is_empty() {
         command.push_str(&format!(
@@ -331,7 +329,7 @@ fn generic_download_command(target: &InstallTarget, name: &str, version: &str) -
             shell_quote(&sanitize_untrusted(target.project))
         ));
     }
-    command
+    Some(command)
 }
 
 fn container_pull_command(target: &InstallTarget, version: &str) -> Option<String> {
@@ -1024,24 +1022,23 @@ mod tests {
                  --filename glab-tui-x86_64-linux.tar.gz -R acme/widgets"
             )
         );
-        assert_eq!(
-            install(&package, "0.9.3", None).as_deref(),
-            Some(
-                "glab packages download --name glab-tui --version 0.9.3 \
-                 --filename <filename> -R acme/widgets"
-            )
-        );
+        assert_eq!(install(&package, "0.9.3", None), None);
     }
 
     #[test]
     fn generic_install_command_quotes_names_a_shell_would_split() {
         let package = package(PackageKind::Generic, "my pkg; rm -rf ~");
+        let file = PackageFile {
+            id: 1,
+            name: "a b;id".to_string(),
+            size_bytes: 1,
+        };
 
         assert_eq!(
-            install(&package, "1.0", None).as_deref(),
+            install(&package, "1.0", Some(&file)).as_deref(),
             Some(
                 "glab packages download --name 'my pkg; rm -rf ~' --version 1.0 \
-                 --filename <filename> -R acme/widgets"
+                 --filename 'a b;id' -R acme/widgets"
             )
         );
     }

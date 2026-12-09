@@ -6177,7 +6177,17 @@ impl App {
             file,
             project: self.scope.as_str(),
         })
-        .ok_or_else(|| anyhow::anyhow!("no install command for {} packages", package.kind.label()))
+        .ok_or_else(|| {
+            if package.is_generic() {
+                anyhow::anyhow!(
+                    "no file of {} {} is listed: open the package and select a file",
+                    package.name,
+                    version.name
+                )
+            } else {
+                anyhow::anyhow!("no install command for {} packages", package.kind.label())
+            }
+        })
     }
 
     pub fn copy_to_clipboard(&mut self, text: String) -> anyhow::Result<()> {

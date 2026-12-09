@@ -6328,6 +6328,16 @@ impl App {
         self.jobs.cursor_row()
     }
 
+    /// Whether the highlighted job's log can be read now. `gh run view --log`
+    /// refuses every job of a run still in progress, so on GitHub no listed
+    /// job of the run may still be queued or running.
+    pub fn selected_job_has_log(&self) -> bool {
+        let is_github = self.is_github();
+        self.selected_job()
+            .is_some_and(|job| job.has_log(is_github))
+            && !(is_github && self.jobs.items().iter().any(|job| job.is_in_progress()))
+    }
+
     /// The web page of the highlighted row of the Jobs tab.
     pub fn selected_job_url(&self) -> anyhow::Result<String> {
         self.selected_job()

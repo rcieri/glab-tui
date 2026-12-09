@@ -1203,8 +1203,11 @@ fn highlighted_job_without_tail(app: &app::App) -> Option<(u64, String)> {
     {
         return None;
     }
+    if !app.selected_job_has_log() {
+        return None;
+    }
     let job = app.selected_job()?;
-    if !job.has_log(app.is_github()) || app.fetching_job_tail == Some(job.id) {
+    if app.fetching_job_tail == Some(job.id) {
         return None;
     }
     let is_current = app.job_tail.as_ref().is_some_and(|tail| {
@@ -1975,6 +1978,36 @@ mod tests {
             assert_eq!(app.fetching_job_tail, None);
             assert_eq!(app.job_tail_candidate, None);
         }
+    }
+
+    #[test]
+    fn a_github_jobs_tail_is_read_only_once_its_run_completed() {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_previewing_job_7("success");
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            ..dummy_client()
+        });
+        let job = |id: u64, status: &str| -> crate::domain::pipelines::Job {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "status": status, "stage": "", "name": format!("job-{id}")
+            }))
+            .unwrap()
+        };
+        app.jobs
+            .set_items(vec![job(7, "success"), job(8, "running")]);
+        app.sync_list_views();
+        app.jobs.select(&7);
+        app.job_tail_candidate = Some((7, rested));
+        assert!(!dispatch_job_tail(&mut app), "the run is still in progress");
+        assert!(app.job_tail.is_none());
+
+        app.jobs
+            .set_items(vec![job(7, "success"), job(8, "success")]);
+        app.sync_list_views();
+        app.job_tail_candidate = Some((7, rested));
+        assert!(dispatch_job_tail(&mut app), "the run completed");
     }
 
     #[test]

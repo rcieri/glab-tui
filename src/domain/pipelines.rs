@@ -182,13 +182,18 @@ impl Job {
     }
     /// Whether the job has started, so it has a log to read. A manual,
     /// skipped or still queued job has none, and neither has a GitHub job
-    /// still running, whose log is served once it completes.
+    /// still running. On GitHub a finished job's log is also withheld until
+    /// its whole run completes, which `App::selected_job_has_log` checks.
     pub fn has_log(&self, is_github: bool) -> bool {
         match self.status.as_str() {
             "success" | "failed" | "canceled" | "cancelled" => true,
             "running" => !is_github,
             _ => false,
         }
+    }
+    /// Whether the job is still queued or running.
+    pub fn is_in_progress(&self) -> bool {
+        matches!(self.status.as_str(), "running" | "pending")
     }
     pub fn set_name(&mut self, name: String) {
         self.name = name;

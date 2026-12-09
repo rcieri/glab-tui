@@ -3652,8 +3652,9 @@ impl CiOps for GhBackend {
         Ok(JobTrace::from_read(&log.bytes, log.is_truncated))
     }
 
-    /// `gh run view --log` only serves the log of a completed job, and a
-    /// re-run gets a new job id, so a log read once never gains anything.
+    /// `gh run view --log` only serves a job's log once its whole run has
+    /// completed, and a re-run gets a new job id, so a log read once never
+    /// gains anything.
     async fn get_job_trace_since(
         &self,
         _project: &str,

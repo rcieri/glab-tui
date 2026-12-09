@@ -1366,8 +1366,7 @@ pub(crate) fn render_tab_jobs(
 
         let shows_trace = app.job_trace_loading || app.job_trace.is_some();
         let selected_job = app.jobs.cursor_row();
-        let previews_tail =
-            !shows_trace && selected_job.is_some_and(|job| job.has_log(ctx.kind.is_github()));
+        let previews_tail = !shows_trace && app.selected_job_has_log();
         if shows_trace || previews_tail {
             let header = selected_job.map(|job| {
                 crate::entity_editor::build_job_document(job, InspectorContent::Empty(""))

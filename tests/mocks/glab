@@ -245,6 +245,21 @@ EOF
         else
             cat "$FIXTURES_DIR/pipeline_jobs.json"
         fi
+    elif [[ "$*" =~ /pipelines/([0-9]+)$ ]]; then
+        # One pipeline by id: the listed record under that id, or, with
+        # TEST_GLAB_PIPELINE_STATUS, that status read after the listing.
+        id="${BASH_REMATCH[1]}"
+        if [[ -n "$TEST_GLAB_MR_PIPELINE" ]]; then
+            listed="$FIXTURES_DIR/pipelines_merge_request.json"
+        else
+            listed="$FIXTURES_DIR/pipelines.json"
+        fi
+        record=$(sed '1d;$d' "$listed" | sed "s/\"id\": [0-9]*/\"id\": $id/")
+        if [[ -n "$TEST_GLAB_PIPELINE_STATUS" ]]; then
+            record=$(sed -e "s/\"status\": \"[a-z_]*\"/\"status\": \"$TEST_GLAB_PIPELINE_STATUS\"/" \
+                -e 's/"updated_at": "[^"]*"/"updated_at": "2026-07-06T12:05:00Z"/' <<< "$record")
+        fi
+        echo "$record"
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
         if [[ -n "$TEST_GLAB_MR_PIPELINE" ]]; then
             cat "$FIXTURES_DIR/pipelines_merge_request.json"

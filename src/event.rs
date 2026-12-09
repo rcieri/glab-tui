@@ -151,9 +151,9 @@ pub enum Event {
     },
     /// What a followed job log gained since it was last read.
     JobTraceFollowed(u64, Result<crate::domain::job_trace::TraceUpdate, String>),
-    /// The newest pipeline of the checked-out branch, sent ahead of its jobs
-    /// for the Jobs tab's header.
-    BranchPipelineFetched(Box<crate::domain::pipelines::Pipeline>),
+    /// The pipeline the Jobs tab shows, read again with its jobs and sent
+    /// ahead of them for the tab's header.
+    JobsPipelineFetched(Box<crate::domain::pipelines::Pipeline>),
     /// The last lines of a job's log, read for the Jobs pane's preview of
     /// the job with that id, which had `status` when they were requested.
     /// `request` is the `App::job_tail_request` the read started as.

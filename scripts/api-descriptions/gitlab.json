@@ -382,6 +382,27 @@
     },
     {
       "method": "get",
+      "path": "/api/v4/projects/{id}/pipelines/{pipeline_id}",
+      "code": [
+        "GlabBackend::get_pipeline, GiPipeline"
+      ],
+      "read": {
+        "id": {},
+        "status": {},
+        "ref": {},
+        "updated_at": {},
+        "created_at": {},
+        "source": {},
+        "sha": {},
+        "web_url": {},
+        "duration": {},
+        "user": {
+          "username": {}
+        }
+      }
+    },
+    {
+      "method": "get",
       "path": "/api/v4/projects/{id}/pipelines/{pipeline_id}/bridges",
       "code": [
         "GlabBackend::list_pipeline_bridges, domain::pipelines::Bridge"

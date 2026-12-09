@@ -449,6 +449,14 @@ pub async fn find_branch_pipeline(
         .await
 }
 
+pub async fn get_pipeline(
+    client: &GitlabClient,
+    project_path: &str,
+    pipeline_id: u64,
+) -> Result<Pipeline> {
+    client.backend.get_pipeline(project_path, pipeline_id).await
+}
+
 pub async fn list_pipeline_jobs(
     client: &GitlabClient,
     project_path: &str,

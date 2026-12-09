@@ -715,6 +715,10 @@ pub trait CiOps: Send + Sync {
     /// actor, and no duration on GitLab). `Ok(None)` when no pipeline exists.
     async fn find_branch_pipeline(&self, project: &str, branch: &str) -> Result<Option<Pipeline>>;
 
+    /// Pipeline `pipeline_id` of `project` as the server reports it now,
+    /// actor and duration included.
+    async fn get_pipeline(&self, project: &str, pipeline_id: u64) -> Result<Pipeline>;
+
     async fn list_pipeline_jobs(
         &self,
         project: &str,

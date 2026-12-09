@@ -1146,7 +1146,7 @@ mod tests {
         let mut looked_up = pipeline(7, "success");
         looked_up.updated_at = "2026-01-01T00:05:00Z".to_string();
 
-        update(&mut app, Event::BranchPipelineFetched(Box::new(looked_up)));
+        update(&mut app, Event::JobsPipelineFetched(Box::new(looked_up)));
 
         let shown = app.active_pipeline().expect("pipeline 7 is known");
         assert_eq!(shown.status(), "success");
@@ -1165,7 +1165,7 @@ mod tests {
         listed.updated_at = "2026-01-01T00:05:00Z".to_string();
         listed.duration_seconds = Some(300);
         app.pipelines.set_items(vec![listed]);
-        app.branch_pipeline = Some(pipeline(7, "running"));
+        app.jobs_pipeline = Some(pipeline(7, "running"));
 
         let shown = app.active_pipeline().expect("pipeline 7 is known");
         assert_eq!(shown.status(), "success");

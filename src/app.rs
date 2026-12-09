@@ -4347,10 +4347,12 @@ pub struct App {
     pub pending_mr_select: Option<u64>,
     pub pending_issue_select: Option<u64>,
     pub job_trace: Option<crate::ui::job_trace::JobTraceView>,
-    /// The checked-out branch's newest pipeline as the last lookup by branch
-    /// read it, completed from the Pipelines listing on arrival. The Jobs
-    /// tab's header describes it unless a listed record of it is newer.
-    pub branch_pipeline: Option<crate::domain::pipelines::Pipeline>,
+    /// The pipeline the Jobs tab shows as its last refresh read it: the
+    /// pipeline opened from the Pipelines tab, read by id, else the
+    /// checked-out branch's newest, completed from the Pipelines listing on
+    /// arrival. The Jobs tab's header describes it unless a listed record of
+    /// it is newer.
+    pub jobs_pipeline: Option<crate::domain::pipelines::Pipeline>,
     /// A pipeline was just opened on the Jobs tab, whose next list of jobs
     /// starts the tab over even when it is the pipeline it already showed.
     pub jobs_opened_afresh: bool,
@@ -4639,7 +4641,7 @@ impl App {
             pending_mr_select: None,
             pending_issue_select: None,
             job_trace: None,
-            branch_pipeline: None,
+            jobs_pipeline: None,
             jobs_opened_afresh: false,
             job_tail: None,
             fetching_job_tail: None,
@@ -5216,7 +5218,7 @@ impl App {
         self.job_tail = None;
         self.fetching_job_tail = None;
         self.job_tail_candidate = None;
-        self.branch_pipeline = None;
+        self.jobs_pipeline = None;
         self.jobs.set_items(Vec::new());
         self.jobs.reset_cursor();
         self.selected_jobs.clear();
@@ -6059,18 +6061,18 @@ impl App {
     }
 
     /// The pipeline the Jobs tab shows the jobs of: the record the Pipelines
-    /// tab listed, or the last lookup by branch when no level lists it or
-    /// the lookup read it later. Only the branch lookup is refreshed while
-    /// the Jobs tab is shown.
+    /// tab listed, or the Jobs tab's own read of it when no level lists it or
+    /// that read is later. Only the Jobs tab's read is refreshed while the
+    /// Jobs tab is shown.
     pub fn active_pipeline(&self) -> Option<&crate::domain::pipelines::Pipeline> {
         let id = self.active_pipeline_id?;
-        let branch = self
-            .branch_pipeline
+        let read = self
+            .jobs_pipeline
             .as_ref()
             .filter(|pipeline| pipeline.id() == id);
-        match (self.listed_pipeline(id), branch) {
-            (Some(listed), Some(branch)) if branch.is_updated_after(listed) => Some(branch),
-            (listed, branch) => listed.or(branch),
+        match (self.listed_pipeline(id), read) {
+            (Some(listed), Some(read)) if read.is_updated_after(listed) => Some(read),
+            (listed, read) => listed.or(read),
         }
     }
 

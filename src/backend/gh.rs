@@ -3519,6 +3519,17 @@ impl CiOps for GhBackend {
         }))
     }
 
+    async fn get_pipeline(&self, project: &str, pipeline_id: u64) -> Result<Pipeline> {
+        let endpoint = format!("repos/{project}/actions/runs/{pipeline_id}");
+        let raw = self.cli.run(&["api", &endpoint], "Fetching Run").await?;
+        let run: GhRun = serde_json::from_str(&raw).context("parsing the run GitHub returned")?;
+        let mut pipeline = Pipeline::from(run);
+        if pipeline.project_path.is_empty() {
+            pipeline.project_path = project.to_string();
+        }
+        Ok(pipeline)
+    }
+
     async fn list_pipeline_jobs(
         &self,
         project: &str,
@@ -4825,126 +4836,121 @@ pub fn parse_github_actions_runs(raw: &str) -> Result<Vec<Pipeline>> {
         workflow_runs: Vec<GhRun>,
     }
 
-    #[derive(Deserialize)]
-    struct GhRun {
-        id: u64,
-        status: String,
-        conclusion: Option<String>,
-        #[serde(default)]
-        head_branch: Option<String>,
-        #[serde(default)]
-        updated_at: String,
-        #[serde(default)]
-        created_at: Option<String>,
-        #[serde(default)]
-        run_started_at: Option<String>,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        display_title: Option<String>,
-        #[serde(default)]
-        head_sha: Option<String>,
-        #[serde(default)]
-        event: Option<String>,
-        #[serde(default)]
-        actor: Option<GhActor>,
-        #[serde(default)]
-        triggering_actor: Option<GhActor>,
-        #[serde(default)]
-        html_url: Option<String>,
-        #[serde(default)]
-        repository: Option<GhRepo>,
-        #[serde(default)]
-        head_commit: Option<GhHeadCommit>,
-    }
-
-    #[derive(Deserialize)]
-    struct GhHeadCommit {
-        #[serde(default)]
-        message: String,
-        #[serde(default)]
-        author: Option<GhCommitAuthor>,
-    }
-
-    #[derive(Deserialize)]
-    struct GhCommitAuthor {
-        #[serde(default)]
-        name: String,
-    }
-
-    #[derive(Deserialize)]
-    struct GhRepo {
-        #[serde(default)]
-        full_name: String,
-    }
-
-    #[derive(Deserialize)]
-    struct GhActor {
-        #[serde(default)]
-        login: Option<String>,
-    }
-
     let res: GhRunsResponse = serde_json::from_str(raw)?;
-    let pipelines: Vec<Pipeline> =
-        res.workflow_runs
-            .into_iter()
-            .map(|r| {
-                let status = match r.status.as_str() {
-                    "completed" | "COMPLETED" => match r.conclusion.as_deref() {
-                        Some("success") | Some("SUCCESS") => "success",
-                        Some("failure") | Some("FAILURE") | Some("timed_out")
-                        | Some("TIMED_OUT") => "failed",
-                        Some("cancelled") | Some("CANCELLED") | Some("canceled")
-                        | Some("CANCELED") => "canceled",
-                        Some("skipped") | Some("SKIPPED") => "skipped",
-                        _ => "failed",
-                    },
-                    "in_progress" | "IN_PROGRESS" => "running",
-                    "queued" | "QUEUED" | "waiting" | "WAITING" | "requested" | "REQUESTED"
-                    | "pending" | "PENDING" => "pending",
-                    _ => "pending",
-                }
-                .to_string();
-                let duration = r
-                    .run_started_at
-                    .as_deref()
-                    .and_then(|started| chrono_duration(started, &r.updated_at));
-                let actor_login = r
-                    .triggering_actor
-                    .and_then(|a| a.login)
-                    .or_else(|| r.actor.and_then(|a| a.login))
-                    .unwrap_or_default();
-                let project_path = r.repository.map(|repo| repo.full_name).unwrap_or_default();
-                let commit = r.head_commit.map(|commit| CommitSummary {
-                    title: commit
-                        .message
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .to_string(),
-                    author_name: commit.author.map(|author| author.name).unwrap_or_default(),
-                });
-                Pipeline {
-                    id: r.id,
-                    status,
-                    r#ref: r.head_branch.unwrap_or_default(),
-                    updated_at: r.updated_at,
-                    name: r.name.unwrap_or_default(),
-                    display_title: r.display_title.unwrap_or_default(),
-                    event: r.event.as_deref().unwrap_or_default().to_string(),
-                    head_sha: r.head_sha.unwrap_or_default(),
-                    actor_login,
-                    duration_seconds: duration,
-                    created_at: r.created_at,
-                    source: r.event,
-                    project_path,
-                    web_url: r.html_url,
-                    commit,
-                }
-            })
-            .collect();
+    Ok(res.workflow_runs.into_iter().map(Pipeline::from).collect())
+}
 
-    Ok(pipelines)
+/// A workflow run as `gh api` serves it, in a listing or read alone.
+#[derive(Deserialize)]
+struct GhRun {
+    id: u64,
+    status: String,
+    conclusion: Option<String>,
+    #[serde(default)]
+    head_branch: Option<String>,
+    #[serde(default)]
+    updated_at: String,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    run_started_at: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    display_title: Option<String>,
+    #[serde(default)]
+    head_sha: Option<String>,
+    #[serde(default)]
+    event: Option<String>,
+    #[serde(default)]
+    actor: Option<GhActor>,
+    #[serde(default)]
+    triggering_actor: Option<GhActor>,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    repository: Option<GhRepo>,
+    #[serde(default)]
+    head_commit: Option<GhHeadCommit>,
+}
+
+#[derive(Deserialize)]
+struct GhHeadCommit {
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    author: Option<GhCommitAuthor>,
+}
+
+#[derive(Deserialize)]
+struct GhCommitAuthor {
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GhActor {
+    #[serde(default)]
+    login: Option<String>,
+}
+
+impl From<GhRun> for Pipeline {
+    fn from(r: GhRun) -> Self {
+        let status = match r.status.as_str() {
+            "completed" | "COMPLETED" => match r.conclusion.as_deref() {
+                Some("success") | Some("SUCCESS") => "success",
+                Some("failure") | Some("FAILURE") | Some("timed_out") | Some("TIMED_OUT") => {
+                    "failed"
+                }
+                Some("cancelled") | Some("CANCELLED") | Some("canceled") | Some("CANCELED") => {
+                    "canceled"
+                }
+                Some("skipped") | Some("SKIPPED") => "skipped",
+                _ => "failed",
+            },
+            "in_progress" | "IN_PROGRESS" => "running",
+            "queued" | "QUEUED" | "waiting" | "WAITING" | "requested" | "REQUESTED" | "pending"
+            | "PENDING" => "pending",
+            _ => "pending",
+        }
+        .to_string();
+        let duration = r
+            .run_started_at
+            .as_deref()
+            .and_then(|started| chrono_duration(started, &r.updated_at));
+        let actor_login = r
+            .triggering_actor
+            .and_then(|a| a.login)
+            .or_else(|| r.actor.and_then(|a| a.login))
+            .unwrap_or_default();
+        let project_path = r.repository.map(|repo| repo.full_name).unwrap_or_default();
+        let commit = r.head_commit.map(|commit| CommitSummary {
+            title: commit
+                .message
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            author_name: commit.author.map(|author| author.name).unwrap_or_default(),
+        });
+        Pipeline {
+            id: r.id,
+            status,
+            r#ref: r.head_branch.unwrap_or_default(),
+            updated_at: r.updated_at,
+            name: r.name.unwrap_or_default(),
+            display_title: r.display_title.unwrap_or_default(),
+            event: r.event.as_deref().unwrap_or_default().to_string(),
+            head_sha: r.head_sha.unwrap_or_default(),
+            actor_login,
+            duration_seconds: duration,
+            created_at: r.created_at,
+            source: r.event,
+            project_path,
+            web_url: r.html_url,
+            commit,
+        }
+    }
 }
 
 #[cfg(test)]

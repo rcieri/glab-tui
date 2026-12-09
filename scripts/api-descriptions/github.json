@@ -145,6 +145,42 @@
     },
     {
       "method": "get",
+      "path": "/repos/{owner}/{repo}/actions/runs/{run_id}",
+      "code": [
+        "GhBackend::get_pipeline, GhRun"
+      ],
+      "read": {
+        "id": {},
+        "status": {},
+        "conclusion": {},
+        "head_branch": {},
+        "updated_at": {},
+        "created_at": {},
+        "run_started_at": {},
+        "name": {},
+        "display_title": {},
+        "head_sha": {},
+        "event": {},
+        "actor": {
+          "login": {}
+        },
+        "triggering_actor": {
+          "login": {}
+        },
+        "html_url": {},
+        "repository": {
+          "full_name": {}
+        },
+        "head_commit": {
+          "message": {},
+          "author": {
+            "name": {}
+          }
+        }
+      }
+    },
+    {
+      "method": "get",
       "path": "/repos/{owner}/{repo}/assignees",
       "code": [
         "GhBackend::fetch_members, GhAsn"

@@ -348,6 +348,8 @@ if [[ "$*" == *"api"* ]]; then
         cat "$FIXTURES_DIR/gh_environments.json"
     elif [[ "$*" == *"/deployments"* ]]; then
         cat "$FIXTURES_DIR/gh_deployments.json"
+    elif [[ "$*" =~ /actions/runs/[0-9]+$ ]]; then
+        cat "$FIXTURES_DIR/gh_workflow_run.json"
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
         cat "$FIXTURES_DIR/gh_workflow_runs.json"
     elif [[ "$*" == *"/runners"* ]] || [[ "$*" == *"/actions/runners"* ]]; then

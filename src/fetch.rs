@@ -398,41 +398,29 @@ pub fn spawn_refresh_child_level(
     });
 }
 
-/// Jobs of the pipeline opened from the Pipelines tab, else of the newest
-/// pipeline for the checked-out branch, and that pipeline when the lookup
-/// by branch found it.
+/// The pipeline the Jobs tab shows, with its jobs: the one opened from the
+/// Pipelines tab, else the newest for the checked-out branch.
 async fn fetch_jobs_tab(
     client: &domain::client::GitlabClient,
     project_path: &str,
-) -> Result<
-    (
-        u64,
-        Vec<domain::pipelines::Job>,
-        Option<domain::pipelines::Pipeline>,
-    ),
-    String,
-> {
+) -> Result<(domain::pipelines::Pipeline, Vec<domain::pipelines::Job>), String> {
     let Some(opened) = &client.opened_pipeline else {
         return fetch_current_branch_jobs(client, project_path).await;
     };
-    let jobs = domain::pipelines::list_pipeline_jobs(client, &opened.project, opened.id)
-        .await
-        .map_err(|e| format!("Failed to fetch jobs for pipeline {}: {e}", opened.id))?;
-    Ok((opened.id, jobs, None))
+    let (pipeline, jobs) = tokio::join!(
+        domain::pipelines::get_pipeline(client, &opened.project, opened.id),
+        domain::pipelines::list_pipeline_jobs(client, &opened.project, opened.id),
+    );
+    let pipeline = pipeline.map_err(|e| format!("Failed to read pipeline {}: {e}", opened.id))?;
+    let jobs = jobs.map_err(|e| format!("Failed to fetch jobs for pipeline {}: {e}", opened.id))?;
+    Ok((pipeline, jobs))
 }
 
 /// Jobs of the newest pipeline for the checked-out branch, with the pipeline.
 async fn fetch_current_branch_jobs(
     client: &domain::client::GitlabClient,
     project_path: &str,
-) -> Result<
-    (
-        u64,
-        Vec<domain::pipelines::Job>,
-        Option<domain::pipelines::Pipeline>,
-    ),
-    String,
-> {
+) -> Result<(domain::pipelines::Pipeline, Vec<domain::pipelines::Job>), String> {
     let branch = tokio::task::spawn_blocking(get_current_branch)
         .await
         .ok()
@@ -445,7 +433,7 @@ async fn fetch_current_branch_jobs(
     let jobs = domain::pipelines::list_pipeline_jobs(client, project_path, pipeline.id)
         .await
         .map_err(|e| format!("Failed to fetch jobs for pipeline {}: {e}", pipeline.id))?;
-    Ok((pipeline.id, jobs, Some(pipeline)))
+    Ok((pipeline, jobs))
 }
 
 /// Refetch Issues and MRs/PRs whose State column filter now asks the server
@@ -732,10 +720,9 @@ async fn refresh_list(
             }
         }
         Tab::Jobs => match fetch_jobs_tab(&client, &repo_path).await {
-            Ok((pipeline_id, jobs, pipeline)) => {
-                if let Some(pipeline) = pipeline {
-                    let _ = tx.send(Event::BranchPipelineFetched(Box::new(pipeline)));
-                }
+            Ok((pipeline, jobs)) => {
+                let pipeline_id = pipeline.id;
+                let _ = tx.send(Event::JobsPipelineFetched(Box::new(pipeline)));
                 let _ = tx.send(Event::JobsTabFetched(pipeline_id, jobs));
             }
             Err(message) => {

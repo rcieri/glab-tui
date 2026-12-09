@@ -1364,7 +1364,7 @@ pub(crate) fn render_tab_jobs(
             },
         );
 
-        let shows_trace = app.job_trace_loading || app.job_trace.is_some();
+        let shows_trace = app.fetching_job_trace.is_some() || app.job_trace.is_some();
         let selected_job = app.jobs.cursor_row();
         let previews_tail = !shows_trace && app.selected_job_has_log();
         if shows_trace || previews_tail {
@@ -1399,7 +1399,7 @@ pub(crate) fn render_tab_jobs(
                 }
                 None => detail_rect,
             };
-            if app.job_trace_loading {
+            if app.fetching_job_trace.is_some() {
                 f.render_widget(
                     Paragraph::new("\n\n  Loading job trace... (Press Esc to cancel)")
                         .alignment(Alignment::Center)

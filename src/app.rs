@@ -4695,7 +4695,9 @@ pub struct App {
     /// its last rendered line. Only the render pass knows the pane's actual
     /// `max`, so it resolves the flag in the same frame and clears it.
     pub detail_scroll_to_bottom: bool,
-    pub job_trace_loading: bool,
+    /// Job whose log fetch is in flight. Its reply opens the log only while
+    /// this still names it, so dismissing the log abandons the fetch.
+    pub fetching_job_trace: Option<u64>,
     /// The pipeline opening in flight on the Jobs tab, until its reply is
     /// applied. See `waits_for_pipeline_opening`.
     pub opening_pipeline: Option<OpeningPipeline>,
@@ -4715,7 +4717,7 @@ pub struct App {
     pub job_trace_searching: bool,
     pub job_trace_follow: bool,
     /// A follow-mode read of the shown job log is in flight. Unlike
-    /// `job_trace_loading` it keeps the log on screen.
+    /// `fetching_job_trace` it keeps the log on screen.
     pub job_trace_poll_in_flight: bool,
     pub job_trace_last_refresh: std::time::Instant,
 
@@ -4901,7 +4903,7 @@ impl App {
             preview_visible_by_tab: std::collections::HashMap::new(),
             column_order: std::collections::HashMap::new(),
             detail_scroll_to_bottom: false,
-            job_trace_loading: false,
+            fetching_job_trace: None,
             opening_pipeline: None,
             pending_job_trace_editor: None,
             pending_deployment_log: None,
@@ -5446,7 +5448,7 @@ impl App {
         self.pending_stack_action = None;
         self.pr_stack_candidate = None;
         self.diff_loading = false;
-        self.job_trace_loading = false;
+        self.fetching_job_trace = None;
         self.job_trace_follow = false;
         self.job_trace_poll_in_flight = false;
         self.job_tail = None;
@@ -6361,9 +6363,13 @@ impl App {
         Ok(())
     }
 
-    /// Closes the shown job log, ending follow mode and any pending jump in it.
+    /// Closes the shown job log, or abandons the fetch of one, ending follow
+    /// mode and any pending jump in it.
     pub fn close_job_trace(&mut self) {
         self.job_trace = None;
+        self.fetching_job_trace = None;
+        self.pending_job_trace_editor = None;
+        self.pending_job_trace_failure = None;
         self.job_trace_follow = false;
         self.detail_scroll_to_bottom = false;
         self.job_trace_scroll_to_line = None;

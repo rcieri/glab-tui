@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 - **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
+- **A cancelled job log stays closed**: Cancelling a job log with `Esc` while it loaded, or moving to another job, no longer opens it once the fetch lands.
 
 ## [0.10.0] - 2026-12-05
 

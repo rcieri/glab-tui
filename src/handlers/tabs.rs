@@ -326,7 +326,7 @@ pub(crate) fn spawn_job_trace_fetch(
     };
     let project_context = app.project_path_for_jobs();
     let tx = app.scoped_sender(tx.clone());
-    app.job_trace_loading = true;
+    app.fetching_job_trace = Some(job_id);
     fx.spawn(async move {
         let res = crate::domain::pipelines::get_job_trace(&client, &project_context, job_id).await;
         let _ = tx.send(Event::JobTraceFetched(
@@ -2215,7 +2215,7 @@ pub fn handle_active_tab_key(
                             app.job_trace_follow = !app.job_trace_follow;
                             if app.job_trace_follow {
                                 app.detail_scroll_to_bottom = true;
-                                if app.job_trace.is_none() && !app.job_trace_loading {
+                                if app.job_trace.is_none() && app.fetching_job_trace.is_none() {
                                     spawn_job_trace_fetch(app, tx, job_id, fx);
                                 }
                             }
@@ -2918,10 +2918,8 @@ pub fn handle_active_tab_key(
             _ if app.config.keybindings.matches(Action::ListBack, key_event) => {
                 if app.clear_selections() {
                     app.clear_info_notices();
-                } else if app.job_trace_loading {
-                    app.job_trace_loading = false;
-                    app.pending_job_trace_editor = None;
-                    app.pending_job_trace_failure = None;
+                } else if app.fetching_job_trace.is_some() {
+                    app.close_job_trace();
                 } else if app.details_zoomed {
                     app.details_zoomed = false;
                     if app.active_tab == crate::app::Tab::Jobs {

@@ -42,7 +42,7 @@ fn dispatch_debounced_fetches(app: &mut App, tx: &UnboundedSender<Event>, fx: &m
 fn poll_followed_job_trace(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     if app.active_tab != Tab::Jobs
         || !app.job_trace_follow
-        || app.job_trace_loading
+        || app.fetching_job_trace.is_some()
         || app.job_trace_poll_in_flight
         || app.job_trace_last_refresh.elapsed() < JOB_TRACE_POLL_INTERVAL
     {

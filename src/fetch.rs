@@ -1199,7 +1199,7 @@ fn highlighted_job_without_tail(app: &app::App) -> Option<(u64, String)> {
     if app.active_tab != app::Tab::Jobs
         || !(app.detail_visible || app.details_zoomed)
         || app.job_trace.is_some()
-        || app.job_trace_loading
+        || app.fetching_job_trace.is_some()
     {
         return None;
     }
@@ -1963,7 +1963,7 @@ mod tests {
         let mut open_log = app_previewing_job_7("failed");
         open_log.job_trace = Some(crate::ui::job_trace::JobTraceView::default());
         let mut loading_log = app_previewing_job_7("failed");
-        loading_log.job_trace_loading = true;
+        loading_log.fetching_job_trace = Some(7);
         let mut hidden_preview = app_previewing_job_7("failed");
         hidden_preview.detail_visible = false;
 

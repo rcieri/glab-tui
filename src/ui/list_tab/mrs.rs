@@ -453,12 +453,7 @@ impl ColumnDef for MrColumn {
                     .map(|s| format!("{:08}:{:04}", s.number, s.position))
                     .unwrap_or_default(),
             ),
-            Self::Closes => SortKey::Text(
-                linked_issues(row)
-                    .first()
-                    .map(|r| format!("{:05}", r.iid))
-                    .unwrap_or_default(),
-            ),
+            Self::Closes => SortKey::Number(linked_issues(row).first().map_or(0, |r| r.iid)),
             Self::Author => SortKey::Text(row.author.username.clone()),
             Self::Project | Self::Title | Self::Milestone | Self::Pipeline | Self::Action => {
                 SortKey::Text(self.text(row, kind).into_owned())
@@ -670,6 +665,27 @@ mod tests {
             "author": { "username": "u" }, "target_branch": "main", "draft": false
         }))
         .expect("merge request fixture")
+    }
+
+    #[test]
+    fn closes_sorts_by_issue_number_after_mrs_without_one() {
+        let key = |linked: &[u64]| {
+            let mut row = mr(1);
+            row.related_issues = Some(RelatedIssuesState::Items(
+                linked
+                    .iter()
+                    .map(|&iid| crate::domain::mr::RelatedIssueRef {
+                        iid,
+                        title: String::new(),
+                        state: "opened".to_string(),
+                        project_path: None,
+                    })
+                    .collect(),
+            ));
+            MrColumn::Closes.sort_key(&row, BackendKind::GitLab)
+        };
+        assert!(key(&[]) < key(&[7]));
+        assert!(key(&[99_999]) < key(&[100_000]));
     }
 
     #[test]

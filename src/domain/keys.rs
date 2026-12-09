@@ -879,18 +879,25 @@ pub enum KeyMaterial {
 }
 
 const PGP_PUBLIC_KEY_HEADER: &str = "-----BEGIN PGP PUBLIC KEY BLOCK-----";
+const PGP_PUBLIC_KEY_FOOTER: &str = "-----END PGP PUBLIC KEY BLOCK-----";
 
 impl KeyMaterial {
     /// `Err` names why the text is not a public key. A private key is
-    /// refused by name, so it is never uploaded by accident.
+    /// refused by name, so it is never uploaded by accident, and only the
+    /// key itself is kept: the first line of an SSH key, the armored block
+    /// of a GPG key, never what was copied around it.
     pub fn detect(text: &str) -> Result<Self, String> {
         let text = text.trim();
         if text.contains("PRIVATE KEY") {
             return Err("the clipboard holds a private key, not a public one".to_string());
         }
         if text.starts_with(PGP_PUBLIC_KEY_HEADER) {
+            let end = text
+                .find(PGP_PUBLIC_KEY_FOOTER)
+                .ok_or_else(|| "the clipboard holds an incomplete GPG public key".to_string())?
+                + PGP_PUBLIC_KEY_FOOTER.len();
             return Ok(Self::Gpg {
-                armored: format!("{text}\n"),
+                armored: format!("{}\n", &text[..end]),
             });
         }
         let line = text.lines().next().unwrap_or_default().trim();
@@ -1267,6 +1274,29 @@ mod tests {
         assert_eq!(
             KeyMaterial::detect("hello world"),
             Err("the clipboard holds neither an SSH nor a GPG public key".to_string())
+        );
+    }
+
+    #[test]
+    fn a_pasted_gpg_key_keeps_only_its_armored_block() {
+        let pasted = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nabc\n\
+                      -----END PGP PUBLIC KEY BLOCK-----\nexport TOKEN=secret\n";
+
+        assert_eq!(
+            KeyMaterial::detect(pasted),
+            Ok(KeyMaterial::Gpg {
+                armored: "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nabc\n\
+                          -----END PGP PUBLIC KEY BLOCK-----\n"
+                    .to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn a_pasted_gpg_key_without_its_end_line_is_refused() {
+        assert_eq!(
+            KeyMaterial::detect("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nabc"),
+            Err("the clipboard holds an incomplete GPG public key".to_string())
         );
     }
 }

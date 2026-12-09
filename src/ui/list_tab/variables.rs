@@ -99,6 +99,10 @@ impl ColumnDef for VariableColumn {
         }
     }
 
+    fn shows_age(self) -> bool {
+        matches!(self, Self::Updated)
+    }
+
     fn cell(self, row: &Variable, ctx: &CellContext) -> Cell<'static> {
         let theme = ctx.theme;
         let style = match self {

@@ -7,7 +7,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::app::{App, Selector, SelectorPurpose, Tab, TextInput, TextInputAction};
 use crate::domain::keys::{KeyAddition, KeyMaterial, KeyTarget};
 use crate::effect::Effects;
-use crate::event::{CommandOutcome, Event};
+use crate::event::{CommandOutcome, Event, ScopedSender};
 use crate::keybinding::KeyPress;
 use crate::keymap::Action;
 use crate::keys_tab::{KeysSection, LocalKey};
@@ -33,7 +33,7 @@ pub fn handle_key(
     } else if keybindings.matches(Action::KeysAddFromFile, key_event) {
         offer_local_keys(app);
     } else if keybindings.matches(Action::KeysAddFromClipboard, key_event) {
-        read_clipboard(tx, fx);
+        read_clipboard(app.scoped_sender(tx.clone()), fx);
     } else if keybindings.matches(Action::KeysCopyFingerprint, key_event) {
         if let Err(error) = app.copy_selected_key_fingerprint() {
             app.show_error(format!("Failed to copy the fingerprint: {error}"));
@@ -135,8 +135,10 @@ pub fn submit_title(
     spawn_add(app, addition.with_title(title), tx, fx);
 }
 
-fn read_clipboard(tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    let tx = tx.clone();
+/// The read reports on `tx`, the scoped sender of the moment `A` was pressed:
+/// a result that arrives after a repository switch would otherwise add the
+/// key to the next account.
+fn read_clipboard(tx: ScopedSender, fx: &mut Effects) {
     fx.spawn(async move {
         let result = tokio::task::spawn_blocking(|| {
             arboard::Clipboard::new()

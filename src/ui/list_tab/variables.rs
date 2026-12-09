@@ -8,7 +8,7 @@ use ratatui::layout::{Alignment, Constraint};
 use ratatui::style::Style;
 use ratatui::widgets::Cell;
 
-use super::{CellContext, ColumnDef, Row};
+use super::{CellContext, ColumnDef, Row, SortKey};
 use crate::backend::BackendKind;
 use crate::domain::variables::{Variable, VariableId, VariableKind};
 use crate::ui::helpers::render_fuzzy_cell;
@@ -101,6 +101,15 @@ impl ColumnDef for VariableColumn {
 
     fn shows_age(self) -> bool {
         matches!(self, Self::Updated)
+    }
+
+    fn sort_key(self, row: &Variable, kind: BackendKind) -> SortKey {
+        match self {
+            Self::Updated => SortKey::Text(row.updated_at.clone().unwrap_or_default()),
+            Self::Key | Self::Kind | Self::Environment | Self::Flags => {
+                SortKey::Text(self.text(row, kind).into_owned())
+            }
+        }
     }
 
     fn cell(self, row: &Variable, ctx: &CellContext) -> Cell<'static> {
@@ -218,6 +227,38 @@ mod tests {
         );
         refresh(&mut list, BackendKind::GitHub);
         assert!(list.visible_columns().contains(&VariableColumn::Updated));
+    }
+
+    #[test]
+    fn updated_sorts_by_time_not_by_the_age_text() {
+        let stamp = |minutes_ago| {
+            (chrono::Utc::now() - chrono::Duration::minutes(minutes_ago))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        };
+        let rows = [("RECENT", 2), ("MIDDLE", 10), ("OLDEST", 30)]
+            .map(|(name, minutes_ago)| {
+                format!(
+                    r#"{{"name": "{name}", "updated_at": "{}"}}"#,
+                    stamp(minutes_ago)
+                )
+            })
+            .join("\n");
+        let mut list = ListTab::<VariableColumn>::default();
+        list.set_items(
+            crate::domain::variables::parse_github_variables(&rows, VariableKind::Variable, None)
+                .unwrap(),
+        );
+        list.refresh(ViewInputs {
+            kind: BackendKind::GitHub,
+            is_group: false,
+            query: "",
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            sort: Some(("Updated", true)),
+        });
+        let keys: Vec<&str> = list.view_rows().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys, ["OLDEST", "MIDDLE", "RECENT"]);
     }
 
     #[test]

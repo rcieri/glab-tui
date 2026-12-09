@@ -770,7 +770,7 @@ async fn refresh_list(
 /// Lists what the Files tab shows: the secure files where the host has them,
 /// and the artifacts of `picked` or else of the newest pipeline of the
 /// checked-out branch.
-async fn refresh_files(
+pub(crate) async fn refresh_files(
     client: domain::client::GitlabClient,
     scope: crate::scope::Scope,
     picked: Option<u64>,

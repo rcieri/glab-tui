@@ -244,6 +244,9 @@ fn open_pipeline_picker(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Eff
 }
 
 /// Lists the artifacts of the chosen pipeline, which later refreshes keep.
+/// While the tab's own initial fetch is still in flight, that fetch is
+/// superseded and its secure files would be dropped with it, so this also
+/// refetches them instead of leaving the section empty for the session.
 pub fn pick_pipeline(
     app: &mut App,
     pipeline_id: u64,
@@ -254,16 +257,27 @@ pub fn pick_pipeline(
     let Some(client) = app.gitlab_client.clone() else {
         return;
     };
-    let project = app.scope.as_str().to_string();
+    let refetch_secure_files = app.tab_fetches.is_loading(Tab::Files);
+    let scope = app.scope.clone();
+    let project = scope.as_str().to_string();
     let tx = app.start_tab_fetch(Tab::Files, tx.clone());
-    fx.spawn(async move {
-        let artifacts =
-            crate::fetch::fetch_pipeline_artifacts(&client, &project, Some(pipeline_id)).await;
-        let _ = tx.send(Event::FilesFetched {
-            secure_files: None,
-            artifacts,
+    if refetch_secure_files {
+        fx.spawn(crate::fetch::refresh_files(
+            client,
+            scope,
+            Some(pipeline_id),
+            tx,
+        ));
+    } else {
+        fx.spawn(async move {
+            let artifacts =
+                crate::fetch::fetch_pipeline_artifacts(&client, &project, Some(pipeline_id)).await;
+            let _ = tx.send(Event::FilesFetched {
+                secure_files: None,
+                artifacts,
+            });
         });
-    });
+    }
 }
 
 /// Applies a refresh of the Files tab. A section that failed keeps its old

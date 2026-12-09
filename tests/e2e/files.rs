@@ -229,6 +229,26 @@ fn picking_a_pipeline_lists_its_artifacts() {
 }
 
 #[test]
+fn picking_a_pipeline_before_the_initial_fetch_lands_still_lists_secure_files() {
+    let mut session = files_session(false, &[("TEST_GLAB_HANG_MATCH", "ci list --output json")]);
+
+    session.press_keys(b"p");
+    session
+        .wait_for_screen_contains("#12345", WAIT_MS)
+        .expect("the selector lists the project's pipelines");
+    session.send_input(b"\r");
+
+    session
+        .wait_for_screen_contains("pipeline #12345", WAIT_MS)
+        .expect("the picked pipeline's artifacts are shown");
+    let screen = session.emulator.get_text();
+    assert!(
+        screen.contains("ios-distribution.p12") && screen.contains("gcp-sa.json"),
+        "the still-outstanding initial fetch's secure files must not be lost: {screen}"
+    );
+}
+
+#[test]
 fn github_lists_the_artifacts_of_the_run_without_secure_files() {
     let mut session = files_session(true, &[]);
 
@@ -266,7 +286,7 @@ fn github_downloads_an_artifact_by_run_and_name_and_leaves_gitlab_only_keys_alon
     wait_until_exists(&mut session, &downloaded);
     let calls = session.get_cli_calls();
     assert!(
-        calls.contains("run download 12345 -R test-owner/test-repo -n dist"),
+        calls.contains("run download 12345 -R test-owner/test-repo -n dist --dir dist"),
         "{calls}"
     );
     assert!(!calls.contains("keep"), "{calls}");

@@ -113,8 +113,8 @@ mod tests {
     fn failed_client_build_clears_loading_marks_of_tabs_left_while_it_ran() {
         let mut app = App::default();
         app.scope = Scope::Group("grp".to_string());
-        app.tab_fetches.start(crate::app::Tab::Issues);
-        app.active_tab = crate::app::Tab::MergeRequests;
+        app.tab_fetches.start(crate::tab::Tab::Issues);
+        app.active_tab = crate::tab::Tab::MergeRequests;
         let scope = app.scope.clone();
         let tx = app.tx.clone();
 
@@ -133,8 +133,8 @@ mod tests {
     fn installing_a_client_that_cannot_list_the_active_tab_clears_its_loading_mark() {
         let mut app = App::default();
         app.scope = Scope::Group("grp".to_string());
-        app.active_tab = crate::app::Tab::Branches;
-        app.tab_fetches.start(crate::app::Tab::Branches);
+        app.active_tab = crate::tab::Tab::Branches;
+        app.tab_fetches.start(crate::tab::Tab::Branches);
         let scope = app.scope.clone();
         let tx = app.tx.clone();
         let client = GitlabClient {

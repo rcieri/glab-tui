@@ -15,13 +15,14 @@
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app::{App, ConfirmAction, Selector, SubmitDialog, Tab};
+use crate::app::{App, ConfirmAction, Selector, SubmitDialog};
 use crate::backend::WebTarget;
 use crate::effect::Effects;
 use crate::event::{CommandOutcome, Event};
 use crate::keybinding::KeyPress;
 use crate::keymap::Action;
 use crate::project_board::ProjectView;
+use crate::tab::Tab;
 
 const NO_CARD: &str = "No card is selected";
 const NO_STATUS_FIELD: &str = "This project has no Status field to move cards by";

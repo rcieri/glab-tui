@@ -5,10 +5,12 @@
 //! cursor holding the selected row's natural key. The view is rebuilt only
 //! when the rows or the view inputs (search query, visible columns, column
 //! filters, sort, scope, the key of a `RowFilter` passed to
-//! `refresh_filtered`, the ages a search, filter or sort reads) change, so
-//! renderers and handlers read it instead of re-running the pipeline.
+//! `refresh_filtered` or of the tab state `refresh_with_extra` searches and
+//! sorts by, the ages a search, filter or sort reads) change, so renderers
+//! and handlers read it instead of re-running the pipeline.
 //!
-//! `ColumnDef::Extra` hands a cell the tab state it reads beyond its row.
+//! `ColumnDef::Extra` hands a cell, `extra_search_texts` or `extra_sort_key`
+//! the tab state it reads beyond its row.
 //!
 //! The Dashboard queue preview draws the Issues or MRs view while that tab
 //! is hidden: `TableContext::show_cursor` draws it without its cursor, and
@@ -18,6 +20,9 @@ pub mod branches;
 pub mod environments;
 pub mod issues;
 pub mod jobs;
+pub mod milestones;
+pub mod mrs;
+pub mod pipelines;
 pub mod project_items;
 pub mod releases;
 pub mod runners;
@@ -180,10 +185,24 @@ pub trait ColumnDef: Copy + Eq + 'static {
         self.text(row, kind)
     }
 
+    /// Texts the search matches besides `search_text`, read from the tab's
+    /// own state and each matched on its own. Only `ListTab::refresh_with_extra`
+    /// reads them.
+    fn extra_search_texts<'e>(self, _row: &Self::Row, _extra: &'e Self::Extra<'_>) -> Vec<&'e str> {
+        Vec::new()
+    }
+
     fn cell(self, row: &Self::Row, ctx: &CellContext<'_, Self::Extra<'_>>) -> Cell<'static>;
 
     fn sort_key(self, row: &Self::Row, kind: BackendKind) -> SortKey {
         SortKey::Text(self.text(row, kind).into_owned())
+    }
+
+    /// The sort key of a column whose value is read from the tab's own
+    /// state; `None` sorts by `sort_key`. Only `ListTab::refresh_with_extra`
+    /// reads it.
+    fn extra_sort_key(self, _row: &Self::Row, _extra: &Self::Extra<'_>) -> Option<SortKey> {
+        None
     }
 
     fn searchable(self) -> bool {
@@ -290,10 +309,18 @@ struct ViewSpec {
     ages: Vec<String>,
     /// The `RowFilter` key, hashed.
     row_filter: Option<u64>,
+    /// The key of the tab state `extra_search_texts` and `extra_sort_key`
+    /// read, hashed.
+    extra: Option<u64>,
 }
 
 impl ViewSpec {
-    fn from_inputs(inputs: ViewInputs, ages: Vec<String>, row_filter: Option<u64>) -> Self {
+    fn from_inputs(
+        inputs: ViewInputs,
+        ages: Vec<String>,
+        row_filter: Option<u64>,
+        extra: Option<u64>,
+    ) -> Self {
         Self {
             kind: inputs.kind,
             is_group: inputs.is_group,
@@ -304,11 +331,13 @@ impl ViewSpec {
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
             ages,
             row_filter,
+            extra,
         }
     }
 
-    fn matches(&self, inputs: ViewInputs, row_filter: Option<u64>) -> bool {
+    fn matches(&self, inputs: ViewInputs, row_filter: Option<u64>, extra: Option<u64>) -> bool {
         self.row_filter == row_filter
+            && self.extra == extra
             && self.kind == inputs.kind
             && self.is_group == inputs.is_group
             && self.query == inputs.query
@@ -437,7 +466,33 @@ impl<C: ColumnDef> ListTab<C> {
         inputs: ViewInputs,
         row_filter: Option<RowFilter<'_, C::Row>>,
     ) {
+        self.rebuild(inputs, row_filter, None);
+    }
+
+    /// `refresh`, with the search also matching the texts
+    /// `ColumnDef::extra_search_texts` reads from `extra` and the sort
+    /// reading `ColumnDef::extra_sort_key` from it. `key` holds what those
+    /// texts and sort keys are read from: the view is rebuilt when it
+    /// changes, and only then, like a `RowFilter` key.
+    pub fn refresh_with_extra(
+        &mut self,
+        inputs: ViewInputs,
+        extra: &C::Extra<'_>,
+        key: &impl Hash,
+    ) {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        self.rebuild(inputs, None, Some((extra, hasher.finish())));
+    }
+
+    fn rebuild(
+        &mut self,
+        inputs: ViewInputs,
+        row_filter: Option<RowFilter<'_, C::Row>>,
+        extra: Option<(&C::Extra<'_>, u64)>,
+    ) {
         let key = row_filter.as_ref().map(|filter| filter.key);
+        let extra_key = extra.map(|(_, key)| key);
         let keeps_cursor = row_filter
             .as_ref()
             .is_some_and(|filter| filter.keeps_cursor);
@@ -445,12 +500,13 @@ impl<C: ColumnDef> ListTab<C> {
         if self
             .spec
             .as_ref()
-            .is_some_and(|spec| spec.matches(inputs, key) && spec.ages == ages)
+            .is_some_and(|spec| spec.matches(inputs, key, extra_key) && spec.ages == ages)
         {
             return;
         }
-        let spec = ViewSpec::from_inputs(inputs, ages, key);
-        self.view = build_view::<C>(&self.items, &spec, row_filter);
+        let spec = ViewSpec::from_inputs(inputs, ages, key, extra_key);
+        let extra = extra.map(|(extra, _)| extra);
+        self.view = build_view::<C>(&self.items, &spec, row_filter, extra);
         self.spec = Some(spec);
         self.settle_cursor(keeps_cursor);
     }
@@ -552,10 +608,23 @@ impl<C: ColumnDef> ListTab<C> {
         area: Rect,
         table: TableContext<'_, C::Row, C::Extra<'_>>,
     ) {
+        self.render_with_trailing_rows(f, area, table, &[]);
+    }
+
+    /// `render`, with `trailing` drawn under the view: rows that the
+    /// search, the column filters, the sort and the cursor never reach.
+    pub fn render_with_trailing_rows(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        table: TableContext<'_, C::Row, C::Extra<'_>>,
+        trailing: &[C::Row],
+    ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
         let cursor_pos = self.cursor_pos.filter(|_| table.show_cursor);
-        let rows = self.view.iter().enumerate().map(|(pos, &idx)| {
+        let view_rows = self.view.iter().map(|&idx| &self.items[idx]);
+        let rows = view_rows.chain(trailing).enumerate().map(|(pos, row)| {
             let is_highlighted = cursor_pos == Some(pos);
             let row_style = if is_highlighted {
                 table.highlight_style
@@ -571,7 +640,6 @@ impl<C: ColumnDef> ListTab<C> {
                 row_style,
                 extra: &table.extra,
             };
-            let row = &self.items[idx];
             let mut cells: Vec<Cell> = columns.iter().map(|col| col.cell(row, &ctx)).collect();
             if let Some(is_checked_fn) = table.is_checked {
                 let is_checked = is_checked_fn(row);
@@ -675,6 +743,7 @@ fn build_view<C: ColumnDef>(
     items: &[C::Row],
     spec: &ViewSpec,
     row_filter: Option<RowFilter<'_, C::Row>>,
+    extra: Option<&C::Extra<'_>>,
 ) -> Vec<usize> {
     let query = spec.query.trim();
     let searchable: Vec<C> = C::ALL
@@ -699,13 +768,19 @@ fn build_view<C: ColumnDef>(
                 Some((idx, None))
             } else {
                 let mut best: Option<i64> = None;
-                for col in &searchable {
-                    if let Some(score) = fuzzy_matcher::FuzzyMatcher::fuzzy_match(
-                        matcher,
-                        &col.search_text(row, spec.kind),
-                        query,
-                    ) {
+                let mut check = |text: &str| {
+                    if let Some(score) =
+                        fuzzy_matcher::FuzzyMatcher::fuzzy_match(matcher, text, query)
+                    {
                         best = Some(best.map_or(score, |b| b.max(score)));
+                    }
+                };
+                for col in &searchable {
+                    check(&col.search_text(row, spec.kind));
+                    if let Some(extra) = extra {
+                        for text in col.extra_search_texts(row, extra) {
+                            check(text);
+                        }
                     }
                 }
                 best.map(|score| (idx, Some(score)))
@@ -730,7 +805,13 @@ fn build_view<C: ColumnDef>(
     if let Some((col, ascending)) = sort {
         let mut keyed: Vec<(SortKey, usize)> = view
             .into_iter()
-            .map(|idx| (col.sort_key(&items[idx], spec.kind), idx))
+            .map(|idx| {
+                let row = &items[idx];
+                let key = extra
+                    .and_then(|extra| col.extra_sort_key(row, extra))
+                    .unwrap_or_else(|| col.sort_key(row, spec.kind));
+                (key, idx)
+            })
             .collect();
         keyed.sort_by(|(a, _), (b, _)| {
             let order = a.cmp(b);
@@ -1257,6 +1338,61 @@ mod tests {
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct RankColumn;
+
+    impl ColumnDef for RankColumn {
+        type Row = Numbered;
+        type Extra<'a> = &'a HashMap<u64, u64>;
+
+        const ALL: &'static [Self] = &[Self];
+
+        fn label(self) -> &'static str {
+            "Rank"
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, _row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            Cow::Borrowed("")
+        }
+
+        fn extra_sort_key(self, row: &Numbered, ranks: &&HashMap<u64, u64>) -> Option<SortKey> {
+            ranks.get(&row.0).copied().map(SortKey::Number)
+        }
+
+        fn cell(self, row: &Numbered, _ctx: &CellContext<'_, &HashMap<u64, u64>>) -> Cell<'static> {
+            Cell::from(row.0.to_string())
+        }
+    }
+
+    #[test]
+    fn a_column_sorts_by_the_state_the_view_hands_it_and_again_when_its_key_changes() {
+        let mut list: ListTab<RankColumn> = ListTab::default();
+        list.set_items((1..=3).map(Numbered).collect());
+        let shown = |list: &ListTab<RankColumn>| -> Vec<u64> {
+            list.view_rows().map(|row| row.0).collect()
+        };
+        let by_rank = inputs("", None, Some(("Rank", true)));
+
+        let ranks = HashMap::from([(1, 3), (2, 1), (3, 2)]);
+        list.refresh_with_extra(by_rank, &&ranks, &1);
+        assert_eq!(shown(&list), [2, 3, 1]);
+
+        let reranked = HashMap::from([(1, 1), (2, 2), (3, 3)]);
+        list.refresh_with_extra(by_rank, &&reranked, &1);
+        assert_eq!(shown(&list), [2, 3, 1], "an unchanged key reuses the view");
+
+        list.refresh_with_extra(by_rank, &&reranked, &2);
+        assert_eq!(shown(&list), [1, 2, 3]);
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum TieredColumn {
         Name,
         Rest,
@@ -1335,6 +1471,52 @@ mod tests {
 
         assert_eq!(list.cursor_row().map(|row| row.0), Some(9));
         assert_eq!(drawn(&mut list, 12, ()), with_cursor);
+    }
+
+    #[test]
+    fn trailing_rows_are_drawn_under_the_view_out_of_the_cursors_reach() {
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1), Numbered(2)]);
+        list.refresh(inputs("", None, None));
+        list.last();
+        list.next();
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(1));
+        list.previous();
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(2));
+
+        let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(12, 5)).expect("terminal");
+        terminal
+            .draw(|f| {
+                list.render_with_trailing_rows(
+                    f,
+                    f.area(),
+                    TableContext {
+                        kind: BackendKind::GitLab,
+                        block: Block::default(),
+                        header_style: Style::default(),
+                        highlight_style: Style::default(),
+                        theme: &ctx.theme,
+                        icons: ctx.icons,
+                        query: "",
+                        is_checked: None,
+                        show_cursor: true,
+                        extra: (),
+                    },
+                    &[Numbered(9)],
+                );
+            })
+            .expect("draw");
+        let lines: Vec<String> = (0..5)
+            .map(|y| {
+                (0..12)
+                    .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                    .collect()
+            })
+            .collect();
+        assert!(lines[3].contains('9'), "{lines:?}");
+        assert_eq!(list.cursor_row().map(|row| row.0), Some(2));
     }
 
     #[test]

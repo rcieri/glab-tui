@@ -137,7 +137,7 @@ async fn main() -> Result<()> {
         app.set_terminal_appearance(crate::terminal_appearance::detect());
     }
     if let Some(ref tab_str) = cli.tab {
-        match crate::app::Tab::from_str(tab_str) {
+        match crate::tab::Tab::from_str(tab_str) {
             Some(tab) => {
                 app.active_tab = tab;
                 app.land_on_available_tab();

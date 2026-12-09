@@ -6172,16 +6172,13 @@ impl App {
                 (latest, latest.files.first())
             }
         };
-        let command = install_command(&InstallTarget {
+        install_command(&InstallTarget {
             package,
             version,
             file,
             project: self.scope.as_str(),
         })
-        .ok_or_else(|| {
-            anyhow::anyhow!("no install command for {} packages", package.kind.label())
-        })?;
-        Ok(crate::utils::format::sanitize_untrusted(&command).into_owned())
+        .ok_or_else(|| anyhow::anyhow!("no install command for {} packages", package.kind.label()))
     }
 
     pub fn copy_to_clipboard(&mut self, text: String) -> anyhow::Result<()> {

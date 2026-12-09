@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::command_log::shell_quote;
 use crate::domain::client::GitlabClient;
 use crate::scope::Scope;
+use crate::utils::format::sanitize_untrusted;
 
 /// The registry host GitHub serves container images from.
 const GITHUB_CONTAINER_REGISTRY: &str = "ghcr.io";
@@ -255,17 +256,19 @@ pub struct InstallTarget<'a> {
 }
 
 /// The command that installs the version of a package, or `None` for a type
-/// without a one-line install. Every value is quoted as one shell word, since
-/// names and versions come from whoever published the package and the
-/// command is copied to be pasted into a shell.
+/// without a one-line install. Every value is cleaned of escape sequences,
+/// then quoted as one shell word, since names and versions come from whoever
+/// published the package and the command is copied to be pasted into a
+/// shell. Cleaning comes first: stripping an escape sequence from quoted
+/// text can remove the closing quote with it.
 pub fn install_command(target: &InstallTarget) -> Option<String> {
-    let name = &target.package.name;
-    let version = &target.version.name;
+    let name = sanitize_untrusted(&target.package.name);
+    let version = sanitize_untrusted(&target.version.name);
     let word = |text: String| shell_quote(&text).into_owned();
     Some(match &target.package.kind {
         PackageKind::Npm => format!("npm install {}", word(format!("{name}@{version}"))),
         PackageKind::Maven => {
-            let (group, artifact) = maven_coordinates(name);
+            let (group, artifact) = maven_coordinates(&name);
             format!(
                 "mvn dependency:get {}",
                 word(format!("-Dartifact={group}:{artifact}:{version}"))
@@ -274,14 +277,14 @@ pub fn install_command(target: &InstallTarget) -> Option<String> {
         PackageKind::Pypi => format!("pip install {}", word(format!("{name}=={version}"))),
         PackageKind::Nuget => format!(
             "dotnet add package {} --version {}",
-            shell_quote(name),
-            shell_quote(version)
+            shell_quote(&name),
+            shell_quote(&version)
         ),
         PackageKind::Rubygems => {
             format!(
                 "gem install {} -v {}",
-                shell_quote(name),
-                shell_quote(version)
+                shell_quote(&name),
+                shell_quote(&version)
             )
         }
         PackageKind::Composer => format!("composer require {}", word(format!("{name}:{version}"))),
@@ -291,8 +294,8 @@ pub fn install_command(target: &InstallTarget) -> Option<String> {
         ),
         PackageKind::Debian => format!("apt-get install {}", word(format!("{name}={version}"))),
         PackageKind::Golang => format!("go get {}", word(format!("{name}@{version}"))),
-        PackageKind::Generic => generic_download_command(target),
-        PackageKind::Container | PackageKind::Docker => container_pull_command(target)?,
+        PackageKind::Generic => generic_download_command(target, &name, &version),
+        PackageKind::Container | PackageKind::Docker => container_pull_command(target, &version)?,
         PackageKind::Helm | PackageKind::TerraformModule | PackageKind::Other(_) => return None,
     })
 }
@@ -313,24 +316,26 @@ fn maven_coordinates(name: &str) -> (String, String) {
     }
 }
 
-fn generic_download_command(target: &InstallTarget) -> String {
-    let filename = target
-        .file
-        .map_or(Cow::Borrowed("<filename>"), |file| shell_quote(&file.name));
+fn generic_download_command(target: &InstallTarget, name: &str, version: &str) -> String {
+    let filename = target.file.map_or(Cow::Borrowed("<filename>"), |file| {
+        Cow::Owned(shell_quote(&sanitize_untrusted(&file.name)).into_owned())
+    });
     let mut command = format!(
         "glab packages download --name {} --version {} --filename {filename}",
-        shell_quote(&target.package.name),
-        shell_quote(&target.version.name),
+        shell_quote(name),
+        shell_quote(version),
     );
     if !target.project.is_empty() {
-        command.push_str(&format!(" -R {}", shell_quote(target.project)));
+        command.push_str(&format!(
+            " -R {}",
+            shell_quote(&sanitize_untrusted(target.project))
+        ));
     }
     command
 }
 
-fn container_pull_command(target: &InstallTarget) -> Option<String> {
-    let location = target.package.location.as_deref()?;
-    let version = &target.version.name;
+fn container_pull_command(target: &InstallTarget, version: &str) -> Option<String> {
+    let location = sanitize_untrusted(target.package.location.as_deref()?);
     let separator = if target.version.is_untagged_digest() {
         '@'
     } else {
@@ -1076,6 +1081,36 @@ mod tests {
         assert_eq!(
             install(&image, "1`id`", None).as_deref(),
             Some("docker pull 'registry.example.com/runner:1`id`'")
+        );
+    }
+
+    #[test]
+    fn install_commands_drop_escape_sequences_before_quoting_so_none_eats_a_quote() {
+        let nuget = package(PackageKind::Nuget, "Foo\u{1b}[");
+        assert_eq!(
+            install(&nuget, "1.0; touch /tmp/x #", None).as_deref(),
+            Some("dotnet add package Foo --version '1.0; touch /tmp/x #'")
+        );
+
+        let generic = package(PackageKind::Generic, "tool");
+        let file = PackageFile {
+            id: 1,
+            name: "a\u{1b}[ -v ;id".to_string(),
+            size_bytes: 1,
+        };
+        assert_eq!(
+            install(&generic, "1.0", Some(&file)).as_deref(),
+            Some(
+                "glab packages download --name tool --version 1.0 \
+                 --filename 'a ;id' -R acme/widgets"
+            )
+        );
+
+        let mut image = package(PackageKind::Container, "runner");
+        image.location = Some("registry.example.com/runner\u{1b}[ ".to_string());
+        assert_eq!(
+            install(&image, "1;id", None).as_deref(),
+            Some("docker pull 'registry.example.com/runner:1;id'")
         );
     }
 

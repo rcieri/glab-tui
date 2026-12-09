@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Bug Fixes
 - **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
+- **Mouse clicks select the clicked row**: Clicking a table row now highlights that row on every tab. Before, a click selected the row above it, and the first row could not be clicked (#859).
 
 ## [0.10.0] - 2026-12-05
 

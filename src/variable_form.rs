@@ -608,6 +608,24 @@ mod tests {
     }
 
     #[test]
+    fn a_github_value_gh_would_trim_is_refused_but_its_other_whitespace_is_kept() {
+        let (host, scope) = github_repository();
+        let mut overlay = VariableForm::edit(
+            Variable::new("REGION", VariableKind::Variable),
+            &SecretText::new("abc\r\n".to_string()),
+            host,
+            &scope,
+        );
+        assert_eq!(
+            overlay.to_write().unwrap_err(),
+            "gh drops the line breaks at the end of the value: remove them first"
+        );
+
+        overlay.set_value(" abc ");
+        assert_eq!(overlay.to_write().unwrap().value.expose(), " abc ");
+    }
+
+    #[test]
     fn a_new_github_secret_takes_the_kind_and_environment_that_were_picked() {
         let (host, scope) = github_repository();
         let mut overlay = VariableForm::create(host, &scope);

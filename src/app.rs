@@ -971,7 +971,7 @@ impl TerminalInspector {
 
 /// The review threads overlay opened from the diff view. `threads` is a
 /// snapshot of the MR's notes classified against the loaded diff; it is
-/// rebuilt whenever the diff and its notes are re-fetched.
+/// rebuilt with the diff's threads (`App::refresh_diff_threads`).
 #[derive(Debug, Default)]
 pub struct ReviewThreadsOverview {
     pub threads: Vec<ReviewThread>,
@@ -5566,15 +5566,26 @@ impl App {
         }
     }
 
-    /// Rebuilds the open diff's threads from `current_comments`. Every change
-    /// to `current_comments` calls it, or `DiffView::refresh_threads` on a
-    /// diff taken off the modal stack.
+    /// Rebuilds the open diff's threads, and those of the threads overview
+    /// open over it, from `current_comments`. Every change to
+    /// `current_comments` calls it, or `DiffView::refresh_threads` on a diff
+    /// taken off the modal stack.
     pub fn refresh_diff_threads(&mut self) {
         let comments = &self.current_comments;
+        let mut open_diff = None;
+        let mut overview = None;
         for modal in &mut self.modal_stack {
-            if let Modal::Diff(diff_view) = modal {
-                diff_view.refresh_threads(comments);
+            match modal {
+                Modal::Diff(diff_view) => {
+                    diff_view.refresh_threads(comments);
+                    open_diff = Some(&**diff_view);
+                }
+                Modal::ReviewThreads(threads) => overview = Some(&mut **threads),
+                _ => {}
             }
+        }
+        if let (Some(overview), Some(diff_view)) = (overview, open_diff) {
+            overview.refresh(comments, diff_view);
         }
     }
 

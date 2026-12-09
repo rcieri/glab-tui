@@ -760,18 +760,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 let messages: Vec<String> = set_aside.into_iter().chain(failures).collect();
                 app.show_cli_error(messages.join(". "));
             }
-            let mut diff_ref: Option<&crate::app::DiffView> = None;
-            let mut overview_mut: Option<&mut crate::app::ReviewThreadsOverview> = None;
-            for m in &mut app.modal_stack {
-                match m {
-                    crate::app::Modal::Diff(d) => diff_ref = Some(&**d),
-                    crate::app::Modal::ReviewThreads(r) => overview_mut = Some(&mut **r),
-                    _ => {}
-                }
-            }
-            if let (Some(overview), Some(diff_view)) = (overview_mut, diff_ref) {
-                overview.refresh(&app.current_comments, diff_view);
-            }
             app.last_fetched_mr_iid = Some(mr_iid);
             app.in_review_mode = true;
             if let Some(row) = app

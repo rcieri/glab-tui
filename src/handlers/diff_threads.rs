@@ -408,4 +408,31 @@ diff --git a/b.rs b/b.rs
             Some("Thread is already resolved.")
         );
     }
+
+    #[test]
+    fn the_open_threads_overview_follows_the_optimistic_flip_and_its_rollback() {
+        let mut app = app_with_threads();
+        let overview =
+            crate::app::ReviewThreadsOverview::new(&app.current_comments, app.diff_view().unwrap());
+        app.open_review_threads(overview);
+        let state_in_overview = |app: &App| {
+            app.review_threads()
+                .and_then(|overview| overview.threads.iter().find(|thread| thread.id == "a"))
+                .map(|thread| thread.resolution_state())
+        };
+
+        set_resolved(&mut app.current_comments, "a", true);
+        app.refresh_diff_threads();
+        assert_eq!(state_in_overview(&app), Some(ResolutionState::Resolved));
+
+        crate::update::update(
+            &mut app,
+            Event::ThreadResolutionFinished {
+                thread_id: "a".to_string(),
+                was_resolved: false,
+                result: Err("refused".to_string()),
+            },
+        );
+        assert_eq!(state_in_overview(&app), Some(ResolutionState::Unresolved));
+    }
 }

@@ -1,15 +1,14 @@
 # Packaging & Distribution
 
-This document tracks in-repo packaging metadata and live upstream package repositories (see [issue #871](https://github.com/rcieri/glab-tui/issues/871)).
+This document tracks live distribution channels and upstream package repositories (see [issue #871](https://github.com/rcieri/glab-tui/issues/871)).
 
-## In-Repo Packaging Metadata
+## Self-Managed Channels
 
-- **`cargo-binstall`** (`[package.metadata.binstall]` in [`Cargo.toml`](../Cargo.toml)): maps the 7 Rust target triples built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) to their GitHub Release archive names (`glab-tui-linux-{amd64,arm64}-ubuntu-22.04.tar.gz`, `glab-tui-linux-{amd64,arm64}-musl.tar.gz`, `glab-tui-macos-{amd64,arm64}.tar.gz`, and `glab-tui-windows-amd64.zip`).
-- **`cargo-deb` & `cargo-generate-rpm`** (`[package.metadata.deb]` and `[package.metadata.generate-rpm]` in [`Cargo.toml`](../Cargo.toml)): build `.deb` and `.rpm` packages installing `glab-tui` to `/usr/bin/glab-tui` and `README.md` to `/usr/share/doc/glab-tui/README.md`, with `git` and `glibc >= 2.35` as runtime dependencies and `gh` / `glab` as suggested packages.
-- **Self-managed channels** (automated by [`scripts/release.sh`](../scripts/release.sh) and [`.github/workflows/release.yml`](../.github/workflows/release.yml)):
-  - crates.io (`glab-tui-crate`)
-  - Docker image (`ghcr.io/rcieri/glab-tui`, built from [`Dockerfile`](../Dockerfile))
-  - Prebuilt GitHub Release archives, `.deb`/`.rpm` packages, `.sha256` checksums, [`install.sh`](../install.sh), and [`install.ps1`](../install.ps1)
+Automated by [`scripts/release.sh`](../scripts/release.sh) and [`.github/workflows/release.yml`](../.github/workflows/release.yml):
+
+- crates.io (`glab-tui-crate`)
+- Docker image (`ghcr.io/rcieri/glab-tui`, built from [`Dockerfile`](../Dockerfile))
+- Prebuilt GitHub Release archives, `.sha256` checksums, [`install.sh`](../install.sh), and [`install.ps1`](../install.ps1)
 
 ## Upstream Repositories
 

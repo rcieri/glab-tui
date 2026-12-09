@@ -25,7 +25,6 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
   - [From source](#from-source)
   - [Install script (Linux / macOS)](#install-script-linux--macos)
   - [Install script (Windows)](#install-script-windows)
-  - [Debian / Ubuntu (.deb) & Fedora / RHEL (.rpm)](#debian--ubuntu-deb--fedora--rhel-rpm)
   - [Docker](#docker)
 - [Configuration](#configuration)
   - [Authentication](#authentication)
@@ -143,12 +142,9 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 | Package Manager / Channel | Version | Installation Command |
 |---|---|---|
 | [**Crates.io**](https://crates.io/crates/glab-tui-crate) | [![Crates.io](https://img.shields.io/crates/v/glab-tui-crate?label=)](https://crates.io/crates/glab-tui-crate) | `cargo install glab-tui-crate` |
-| [**cargo-binstall**](https://github.com/cargo-bins/cargo-binstall) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `cargo binstall glab-tui-crate` |
 | [**Homebrew**](https://formulae.brew.sh/formula/glab-tui) | [![Homebrew](https://img.shields.io/homebrew/v/glab-tui?label=)](https://formulae.brew.sh/formula/glab-tui) | `brew install glab-tui` |
 | [**Nix**](https://search.nixos.org/packages?query=glab-tui) | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/glab-tui.svg?header=)](https://search.nixos.org/packages?query=glab-tui) | `nix profile install nixpkgs#glab-tui` |
 | [**Scoop**](https://scoop.sh/#/apps?q=glab-tui) | [![Scoop](https://img.shields.io/scoop/v/glab-tui?bucket=extras&label=)](https://scoop.sh/#/apps?q=glab-tui) | `scoop bucket add extras && scoop install glab-tui` |
-| [**Debian / Ubuntu (`.deb`)**](#debian--ubuntu-deb--fedora--rhel-rpm) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `sudo apt install ./glab-tui-linux-amd64.deb` |
-| [**Fedora / RHEL (`.rpm`)**](#debian--ubuntu-deb--fedora--rhel-rpm) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | `sudo dnf install ./glab-tui-linux-x86_64.rpm` |
 | [**Docker**](#docker) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/pkgs/container/glab-tui) | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
 | [**GitHub Releases**](#install-script-linux--macos) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | Manual / Self-update (`glab-tui -u`) |
 
@@ -193,18 +189,6 @@ iwr -useb https://raw.githubusercontent.com/rcieri/glab-tui/main/install.ps1 | i
 ```
 
 The binary is installed to `$env:USERPROFILE\.local\bin\` (configurable via `-Prefix` parameter). The script verifies the archive against the release's published `.sha256` before installing and aborts on a mismatch.
-
-### Debian / Ubuntu (.deb) & Fedora / RHEL (.rpm)
-
-Prebuilt `.deb` (`amd64`, `arm64`) and `.rpm` (`x86_64`, `aarch64`) packages are attached to each [GitHub Release](https://github.com/rcieri/glab-tui/releases/latest) along with `.sha256` checksums:
-
-```sh
-# Debian / Ubuntu
-sudo apt install ./glab-tui-linux-amd64.deb
-
-# Fedora / RHEL
-sudo dnf install ./glab-tui-linux-x86_64.rpm
-```
 
 ### Docker
 

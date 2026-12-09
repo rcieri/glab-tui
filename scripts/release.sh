@@ -41,10 +41,6 @@ REQUIRED_ASSETS_STATIC=(
   glab-tui-macos-amd64.tar.gz
   glab-tui-macos-arm64.tar.gz
   glab-tui-windows-amd64.zip
-  glab-tui-linux-amd64.deb
-  glab-tui-linux-arm64.deb
-  glab-tui-linux-x86_64.rpm
-  glab-tui-linux-aarch64.rpm
 )
 
 # The ubuntu-latest runner builds produce ubuntu-<VERSION_ID> assets whose

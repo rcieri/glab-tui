@@ -555,23 +555,43 @@ impl ProjectFieldEdit {
     /// editor that picks one, else `typed`.
     pub fn edit_with(&self, choice: usize, typed: &str) -> Result<ProjectItemEdit, String> {
         let input = match &self.editor {
-            FieldEditor::Choice(options) => options
-                .get(choice)
-                .map(|option| FieldInput::Choice(option.id.clone())),
-            FieldEditor::Iteration(options) => options
-                .get(choice)
-                .map(|option| FieldInput::Iteration(option.id.clone())),
-            FieldEditor::Text | FieldEditor::Number | FieldEditor::Date => {
-                Some(self.editor.parse_input(typed)?)
+            FieldEditor::Choice(options) => {
+                self.choice_input(options, choice, FieldInput::Choice)?
             }
-        }
-        .ok_or_else(|| "pick one of the options".to_string())?;
+            FieldEditor::Iteration(options) => {
+                self.choice_input(options, choice, FieldInput::Iteration)?
+            }
+            FieldEditor::Text | FieldEditor::Number | FieldEditor::Date => {
+                self.editor.parse_input(typed)?
+            }
+        };
         Ok(ProjectItemEdit {
             project_id: self.project_id.clone(),
             item_id: self.item_id.clone(),
             field_id: self.field.id.clone(),
             input,
         })
+    }
+
+    /// `choice` against a radio's options: index 0 clears the field unless
+    /// the dialog is the `Status` move, which offers no Clear entry because
+    /// every card belongs to some column.
+    fn choice_input(
+        &self,
+        options: &[FieldOption],
+        choice: usize,
+        make: impl Fn(String) -> FieldInput,
+    ) -> Result<FieldInput, String> {
+        let option = if self.is_move {
+            options.get(choice)
+        } else if choice == 0 {
+            return Ok(FieldInput::Clear);
+        } else {
+            options.get(choice - 1)
+        };
+        option
+            .map(|option| make(option.id.clone()))
+            .ok_or_else(|| "pick one of the options".to_string())
     }
 }
 
@@ -1104,6 +1124,25 @@ mod tests {
         assert_eq!(
             call.cli_args()[8..],
             ["--single-select-option-id", "o_done"]
+        );
+    }
+
+    #[test]
+    fn a_non_move_choice_field_can_be_cleared_and_shifts_its_option_index() {
+        let board = board();
+        let priority = board.fields.iter().find(|f| f.name == "Priority").unwrap();
+        let editor = board.editor(priority).unwrap();
+        let edit = board.field_edit(&board.items[0], priority, editor);
+        assert!(!edit.is_move);
+        assert_eq!(edit.current, "P1");
+        assert_eq!(edit.edit_with(0, "").unwrap().input, FieldInput::Clear);
+        assert_eq!(
+            edit.edit_with(1, "").unwrap().input,
+            FieldInput::Choice("p0".to_string())
+        );
+        assert_eq!(
+            edit.edit_with(2, "").unwrap().input,
+            FieldInput::Choice("p1".to_string())
         );
     }
 

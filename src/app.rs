@@ -4430,7 +4430,7 @@ impl SubmitDialog {
             crate::utils::format::sanitize_untrusted(current)
         );
         let value = match &edit.editor {
-            FieldEditor::Choice(options) | FieldEditor::Iteration(options) => {
+            FieldEditor::Choice(options) | FieldEditor::Iteration(options) if edit.is_move => {
                 let selected = options
                     .iter()
                     .position(|option| option.name == edit.current)
@@ -4440,6 +4440,18 @@ impl SubmitDialog {
                     .map(|option| {
                         crate::utils::format::sanitize_untrusted(&option.name).into_owned()
                     })
+                    .collect();
+                Group::new(GroupKind::Radio(Radio::new(choices, selected)))
+            }
+            FieldEditor::Choice(options) | FieldEditor::Iteration(options) => {
+                let selected = options
+                    .iter()
+                    .position(|option| option.name == edit.current)
+                    .map_or(0, |index| index + 1);
+                let choices = std::iter::once("Clear".to_string())
+                    .chain(options.iter().map(|option| {
+                        crate::utils::format::sanitize_untrusted(&option.name).into_owned()
+                    }))
                     .collect();
                 Group::new(GroupKind::Radio(Radio::new(choices, selected)))
             }
@@ -17852,10 +17864,11 @@ mod project_tab_tests {
     const PROJECT: &str = r#"{"id":"PVT_1","number":1,"title":"P","items":{"totalCount":2}}"#;
     const FIELDS: &str = r#"{"fields":[
         {"id":"F_status","name":"Status","type":"ProjectV2SingleSelectField","options":[{"id":"o_todo","name":"Todo"},{"id":"o_done","name":"Done"}]},
+        {"id":"F_priority","name":"Priority","type":"ProjectV2SingleSelectField","options":[{"id":"p_high","name":"High"},{"id":"p_low","name":"Low"}]},
         {"id":"F_due","name":"Due","type":"ProjectV2Field"}
     ]}"#;
     const ITEMS: &str = r#"{"items":[
-        {"id":"I1","content":{"type":"Issue","number":1,"title":"one"},"status":"Done","due":"2026-12-24"}
+        {"id":"I1","content":{"type":"Issue","number":1,"title":"one"},"status":"Done","priority":"High","due":"2026-12-24"}
     ]}"#;
 
     fn board() -> ProjectBoard {
@@ -17915,6 +17928,17 @@ mod project_tab_tests {
         assert_eq!(dialog.form.title, "Move #1 one");
         let edit = dialog.project_item_edit().unwrap().unwrap();
         assert_eq!(edit.input, FieldInput::Choice("o_done".to_string()));
+    }
+
+    #[test]
+    fn a_non_move_choice_dialog_offers_a_clear_entry_before_its_options() {
+        let dialog = dialog_for("Priority", None);
+        assert_eq!(dialog.form.title, "Set Priority of #1 one");
+        let radio = dialog.form.radio(SubmitDialog::PROJECT_VALUE).unwrap();
+        assert_eq!(radio.choices, ["Clear", "High", "Low"]);
+        assert_eq!(radio.selected, 1);
+        let edit = dialog.project_item_edit().unwrap().unwrap();
+        assert_eq!(edit.input, FieldInput::Choice("p_high".to_string()));
     }
 
     #[test]

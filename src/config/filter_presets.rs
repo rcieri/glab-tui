@@ -19,8 +19,8 @@
 //! keeps the rest of the file as written, comments and key order included.
 //! The comments above a preset's table stay with it while it keeps its name.
 
-use crate::app::Tab;
 use crate::custom_commands::ConfigProblem;
+use crate::tab::Tab;
 use crate::utils::private_fs;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};

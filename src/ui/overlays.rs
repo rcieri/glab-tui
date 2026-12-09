@@ -1,9 +1,10 @@
 use super::form::{Backdrop, Extent, FormFrame, FormSize, render_form};
 use super::helpers::highlight_fuzzy_match;
+use crate::app::App;
 use crate::app::SaveMenu;
-use crate::app::{App, Tab};
 use crate::config::Icons;
 use crate::keymap::{Action, KeyContext, Keymap};
+use crate::tab::Tab;
 use crate::ui::render_ctx::RenderCtx;
 use crate::utils::format::sanitize_untrusted;
 use ratatui::{
@@ -1715,8 +1716,9 @@ command = "true"
         use crate::domain::mr::{MergeMethod, MergeMethods};
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut app = App::default();
-        app.mrs.items =
-            serde_json::from_str(include_str!("../../tests/fixtures/mrs.json")).unwrap();
+        app.mrs.set_items(
+            serde_json::from_str(include_str!("../../tests/fixtures/mrs.json")).unwrap(),
+        );
         app.merge_methods.insert(
             app.scope.as_str().to_string(),
             MergeMethods::new(&[MergeMethod::Merge, MergeMethod::Squash], None).unwrap(),

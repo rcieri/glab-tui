@@ -59,10 +59,11 @@ fn may_move_highlight(event: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Tab, TextInput, TextInputAction};
+    use crate::app::{TextInput, TextInputAction};
     use crate::effect::{EditPurpose, ForegroundJob};
     use crate::event::CommandOutcome;
     use crate::keybinding::KeyPress;
+    use crate::tab::Tab;
     use crate::tab_fetches::minutes;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -724,20 +725,20 @@ mod tests {
         let _env = crate::config::EnvGuard::isolate_home(home.path());
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 7, "status": "failed", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         let effects = update(&mut app, Event::Tick(std::time::Instant::now()));
 
         assert_eq!(spawned(&effects), 0);
         assert!(app.fetching_pipelines.is_empty());
 
-        let pipelines = app.pipelines.items.clone();
+        let pipelines = app.pipelines.items().to_vec();
         update(&mut app, Event::PipelinesFetched(pipelines));
 
         assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
@@ -754,8 +755,8 @@ mod tests {
         };
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(1002, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.descend_into(
             1002,
             level(vec![pipeline(2001, "running"), pipeline(2002, "success")]),
@@ -774,7 +775,7 @@ mod tests {
 
         let cached: Vec<u64> = app.pipeline_jobs.keys().copied().collect();
         assert_eq!(cached, vec![2002]);
-        assert_eq!(app.pipelines.state.selected(), Some(0));
+        assert_eq!(app.pipelines.cursor_pos(), Some(0));
         assert_eq!(
             app.fetching_pipelines,
             std::collections::HashSet::from([2001])
@@ -798,8 +799,8 @@ mod tests {
         };
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(1002, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         update(&mut app, opened("running"));
         update(&mut app, Event::PipelineJobs(2001, Vec::new()));
         assert!(app.ascend());
@@ -1176,12 +1177,12 @@ mod tests {
     fn opening_a_pipeline_without_jobs_of_its_own_leaves_the_jobs_tab_alone() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
+        ]);
 
         update(
             &mut app,
@@ -1330,7 +1331,7 @@ mod tests {
     #[test]
     fn the_jobs_tab_title_names_the_opened_pipeline_and_its_descent() {
         let mut app = app_with_client();
-        app.pipelines.items = vec![pipeline(1002, "running")];
+        app.pipelines.set_items(vec![pipeline(1002, "running")]);
         assert_eq!(
             app.jobs_breadcrumb(),
             "",
@@ -1355,13 +1356,13 @@ mod tests {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         update(&mut app, Event::PipelineJobs(9, jobs(&[90])));
 
@@ -1478,13 +1479,13 @@ mod tests {
     fn opening_a_pipeline_ends_follow_mode_of_the_replaced_log() {
         let mut app = jobs_tab_following_job_71();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![
+        app.pipelines.set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
-        ];
-        app.pipelines.state.select(Some(0));
+        ]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
 
         update(
             &mut app,
@@ -1592,7 +1593,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(app.project_cache.data.issues.is_empty());
         assert!(app.tab_fetches.is_loading(Tab::Issues));
         assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
@@ -1606,7 +1607,7 @@ mod tests {
             ),
         );
 
-        let shown: Vec<u64> = app.issues.items.iter().map(|issue| issue.iid).collect();
+        let shown: Vec<u64> = app.issues.items().iter().map(|issue| issue.iid).collect();
         assert_eq!(shown, vec![2]);
         assert!(!app.tab_fetches.is_loading(Tab::Issues));
     }
@@ -1652,7 +1653,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(!app.tab_fetches.is_loading(Tab::Issues));
         assert!(!app.tab_fetches.is_refreshed(Tab::Issues));
         assert!(app.tab_fetches.is_due(
@@ -1685,7 +1686,7 @@ mod tests {
     fn issues_tab_whose_refresh_failed_over_cached_rows() -> (App, std::time::Instant) {
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![issue(1)];
+        app.issues.set_items(vec![issue(1)]);
         app.mark_cached_tabs_restored();
         let base = std::time::Instant::now();
         update(&mut app, Event::Tick(base));
@@ -1697,7 +1698,7 @@ mod tests {
     fn a_failed_refresh_keeps_the_cached_rows_stale_and_the_tab_unrefreshed() {
         let (app, _) = issues_tab_whose_refresh_failed_over_cached_rows();
 
-        assert_eq!(app.issues.items.len(), 1);
+        assert_eq!(app.issues.items().len(), 1);
         assert_eq!(
             app.tab_fetches.stale(Tab::Issues),
             Some(crate::app::StaleData::RefreshFailed)
@@ -1920,8 +1921,8 @@ mod tests {
     fn pipelines_tab_while_a_branch_jobs_fetch_runs() -> (App, crate::tab_fetches::RequestId) {
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(7, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(7, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         app.start_loading_tab(Tab::Jobs);
         let branch = app.tab_sender(Tab::Jobs, app.tx.clone()).request();
         (app, branch)
@@ -2060,8 +2061,8 @@ mod tests {
             .current_request(Tab::Jobs)
             .expect("the mutation refetches Jobs");
         app.active_tab = Tab::Pipelines;
-        app.pipelines.items = vec![pipeline(9, "running")];
-        app.pipelines.state.select(Some(0));
+        app.pipelines.set_items(vec![pipeline(9, "running")]);
+        app.pipelines.select(&app.pipelines.items()[0].id());
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         assert!(
             app.opening_pipeline
@@ -2175,7 +2176,7 @@ mod tests {
     fn a_deleted_issue_is_refetched_once() {
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![issue(1), issue(2)];
+        app.issues.set_items(vec![issue(1), issue(2)]);
         let refetch = update(
             &mut app,
             Event::CommandCompleted(Tab::Issues, Ok(CommandOutcome::Mutated)),
@@ -2188,7 +2189,7 @@ mod tests {
         assert_eq!(spawned(&deleted), 0);
         assert_eq!(app.tab_fetches.current_request(Tab::Issues), request);
         assert!(app.tab_fetches.is_loading(Tab::Issues));
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
     }
 
     #[test]
@@ -2338,7 +2339,7 @@ mod tests {
             ),
         );
 
-        assert!(app.issues.items.is_empty());
+        assert!(app.issues.items().is_empty());
         assert!(app.tab_fetches.is_loading(Tab::Issues));
     }
 
@@ -2407,7 +2408,7 @@ mod tests {
             ),
         );
 
-        assert!(app.mrs.items.is_empty());
+        assert!(app.mrs.items().is_empty());
         assert!(app.tab_fetches.is_loading(Tab::MergeRequests));
     }
 
@@ -2566,10 +2567,10 @@ mod tests {
         use crossterm::event::MouseEventKind;
         let mut app = app_with_client();
         app.active_tab = Tab::Issues;
-        app.issues.items = vec![
+        app.issues.set_items(vec![
             serde_json::from_str(r#"{"iid": 1, "title": "Test Issue", "state": "opened", "updated_at": "2026-01-01T00:00:00Z", "author": {"username": "user"}}"#).unwrap(),
-        ];
-        app.issues.state.select(Some(0));
+        ]);
+        app.refresh_list_view(Tab::Issues);
         let content_area = ratatui::layout::Rect::new(0, 5, 80, 20);
         app.content_rect = Some(content_area);
         app.layout = Some(crate::ui::layout::LayoutPlan {
@@ -2589,7 +2590,7 @@ mod tests {
 
         update(&mut app, click_event);
 
-        assert_eq!(app.issues.state.selected(), Some(0));
+        assert_eq!(app.issues.cursor_pos(), Some(0));
     }
 
     #[test]

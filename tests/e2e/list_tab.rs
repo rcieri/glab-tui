@@ -1,8 +1,9 @@
-//! End-to-end coverage for the generic list-tab model on the Jobs, Todos,
-//! Runners, Releases, Branches and Environments tabs: exact rendered cells,
-//! search running through the cached view, search reaching the Release Notes
-//! column under the label the table shows, the Jobs columns only one host
-//! has, and the Todos cells that read the host.
+//! End-to-end coverage for the generic list-tab model on the Issues, MRs/PRs,
+//! Pipelines, Jobs, Todos, Milestones, Runners, Releases, Branches and
+//! Environments tabs: exact rendered cells, search running through the cached
+//! view, search reaching the Release Notes column under the label the table
+//! shows, the Issues, MRs/PRs, Pipelines and Jobs columns only one host or the
+//! group scope has, and the Todos cells that read the host.
 
 use crate::{Sandbox, TestSession};
 
@@ -189,4 +190,289 @@ fn github_todos_tab_marks_an_issue_with_a_hash_and_searches_through_the_view() {
     session
         .wait_for_screen_without("Todo Item 1", 5000)
         .expect("search must filter the notifications view");
+}
+
+/// The Issues columns of both hosts and the group scope, Project first.
+const ISSUES_WITH_PROJECT: &str =
+    "active_tab = \"issues\"\n[issues]\ncolumns = [\"Project\", \"ID\", \"Title\", \"Due Date\"]\n";
+
+fn issues_session(is_github: bool, args: &[&str]) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), ISSUES_WITH_PROJECT).unwrap();
+    TestSession::launch_with_args(sandbox, 24, 140, args, &[])
+}
+
+#[test]
+fn gitlab_issues_tab_shows_the_due_date_column_and_searches_through_the_view() {
+    // The mock lists issue #7 (Worktree for seven) and #8 (Worktree for eight).
+    let mut session = issues_session(false, &[]);
+    session
+        .wait_for_screen_contains("Worktree for eight", 15000)
+        .expect("the issues fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(
+        screen.contains("Due Date"),
+        "Due Date header missing: {screen}"
+    );
+    assert!(
+        !screen.contains("Project"),
+        "the group-scope Project column drawn in a repository: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"eight");
+    session
+        .wait_for_screen_without("Worktree for seven", 5000)
+        .expect("search must filter the issues view");
+    assert!(session.emulator.get_text().contains("Worktree for eight"));
+}
+
+#[test]
+fn github_issues_tab_leaves_out_the_gitlab_only_due_date_column() {
+    // The mock lists issue #7 (Bug: Crash on startup).
+    let mut session = issues_session(true, &[]);
+    session
+        .wait_for_screen_contains("Crash on startup", 15000)
+        .expect("the issues fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("#7"), "ID cell missing: {screen}");
+    assert!(
+        !screen.contains("Due Date"),
+        "the GitLab-only Due Date column drawn on GitHub: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"no such issue");
+    session
+        .wait_for_screen_without("Crash on startup", 5000)
+        .expect("search must filter the issues view");
+}
+
+#[test]
+fn group_scope_issues_tab_shows_each_issues_project() {
+    // The mock lists issue #5 in test-group/alpha and in test-group/beta.
+    let mut session = issues_session(false, &["-g", "test-group"]);
+    session
+        .wait_for_screen_contains("Beta crash", 15000)
+        .expect("the group issues fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(
+        screen.contains("Project"),
+        "Project header missing: {screen}"
+    );
+    // The Project column is too narrow for the whole path at this width.
+    for project in ["test-group/alp", "test-group/bet"] {
+        assert!(screen.contains(project), "{project} cell missing: {screen}");
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"alpha");
+    session
+        .wait_for_screen_without("Beta crash", 5000)
+        .expect("search must filter the group issues view");
+}
+
+/// The MRs/PRs columns of both hosts and both scopes, Project first.
+const MRS_WITH_PROJECT: &str = "active_tab = \"mrs\"\n[mrs]\ncolumns = [\"Project\", \"ID\", \"Title\", \"Pipeline\", \"Stack\"]\n";
+
+fn mrs_session(is_github: bool, args: &[&str]) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), MRS_WITH_PROJECT).unwrap();
+    TestSession::launch_with_args(sandbox, 24, 140, args, &[])
+}
+
+#[test]
+fn gitlab_mrs_tab_shows_the_pipeline_column_and_searches_through_the_view() {
+    // The mock lists MR !2 (Feature: Add pagination support).
+    let mut session = mrs_session(false, &[]);
+    session
+        .wait_for_screen_contains("Add pagination support", 15000)
+        .expect("the MRs fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("!2"), "ID cell missing: {screen}");
+    assert!(
+        screen.contains("Pipeline"),
+        "Pipeline header missing: {screen}"
+    );
+    for absent in ["Project", "Stack"] {
+        assert!(
+            !screen.contains(absent),
+            "the {absent} column drawn in a GitLab repository: {screen}"
+        );
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"no such merge request");
+    session
+        .wait_for_screen_without("Add pagination support", 5000)
+        .expect("search must filter the MRs view");
+}
+
+#[test]
+fn github_prs_tab_names_the_pipeline_column_action_and_shows_the_stack_column() {
+    // The mock lists PRs #11 (Stack top), #10, #12 (Lone change) and #1.
+    let mut session = mrs_session(true, &[]);
+    session
+        .wait_for_screen_contains("Lone change", 15000)
+        .expect("the PRs fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("!12"), "ID cell missing: {screen}");
+    for header in ["Action", "Stack"] {
+        assert!(screen.contains(header), "{header} header missing: {screen}");
+    }
+    assert!(
+        !screen.contains("Project"),
+        "the group-scope Project column drawn in a repository: {screen}"
+    );
+
+    session.send_input(b"/");
+    session.send_input(b"lone");
+    session
+        .wait_for_screen_without("Stack top", 5000)
+        .expect("search must filter the PRs view");
+    assert!(session.emulator.get_text().contains("Lone change"));
+}
+
+#[test]
+fn group_scope_mrs_tab_shows_each_mrs_project() {
+    // The mock lists MR !5 in test-group/alpha and in test-group/beta.
+    let mut session = mrs_session(false, &["-g", "test-group"]);
+    session
+        .wait_for_screen_contains("Beta feature", 15000)
+        .expect("the group MRs fixture loads");
+    let screen = session.emulator.get_text();
+    assert!(
+        screen.contains("Project"),
+        "Project header missing: {screen}"
+    );
+    // The Project column is too narrow for the whole path at this width.
+    for project in ["test-group/alp", "test-group/bet"] {
+        assert!(screen.contains(project), "{project} cell missing: {screen}");
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"alpha");
+    session
+        .wait_for_screen_without("Beta feature", 5000)
+        .expect("search must filter the group MRs view");
+}
+
+/// Every Pipelines column of both hosts and both scopes.
+const PIPELINES_WITH_EVERY_COLUMN: &str = "active_tab = \"pipelines\"\n[pipelines]\ncolumns = \
+    [\"Project\", \"ID\", \"Status\", \"Stages\", \"Source\", \"Name\", \"Event\", \"SHA\", \
+    \"Actor\", \"Created\", \"Duration\", \"Ref\"]\n";
+
+fn pipelines_session(is_github: bool, args: &[&str]) -> TestSession {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(conf_dir.join("config.toml"), PIPELINES_WITH_EVERY_COLUMN).unwrap();
+    TestSession::launch_with_args(sandbox, 24, 160, args, &[])
+}
+
+#[test]
+fn gitlab_pipelines_tab_leaves_out_the_github_only_columns_and_searches_through_the_view() {
+    // The mock lists pipeline #12345 on main.
+    let mut session = pipelines_session(false, &[]);
+    session
+        .wait_for_screen_contains("#12345", 15000)
+        .expect("the pipelines fixture loads");
+    let screen = session.emulator.get_text();
+    for header in ["Stages", "Source"] {
+        assert!(screen.contains(header), "{header} header missing: {screen}");
+    }
+    for absent in ["Project", "Event", "SHA"] {
+        assert!(
+            !screen.contains(absent),
+            "the {absent} column drawn in a GitLab repository: {screen}"
+        );
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"no such pipeline");
+    session
+        .wait_for_screen_without("#12345", 5000)
+        .expect("search must filter the pipelines view");
+}
+
+#[test]
+fn github_actions_tab_leaves_out_the_gitlab_only_columns_and_searches_through_the_view() {
+    // The mock lists run #12345 (Bump parser), pushed to main.
+    let mut session = pipelines_session(true, &[]);
+    session
+        .wait_for_screen_contains("#12345", 15000)
+        .expect("the workflow runs fixture loads");
+    let screen = session.emulator.get_text();
+    for cell in ["Event", "SHA", "push", "a1b2c3d4"] {
+        assert!(screen.contains(cell), "{cell} missing: {screen}");
+    }
+    for absent in ["Project", "Stages", "Source"] {
+        assert!(
+            !screen.contains(absent),
+            "the {absent} column drawn in a GitHub repository: {screen}"
+        );
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"no such run");
+    session
+        .wait_for_screen_without("#12345", 5000)
+        .expect("search must filter the runs view");
+}
+
+#[test]
+fn github_org_actions_tab_shows_each_runs_repository() {
+    // The org mock lists one repository, acme/project-b, with run #12345.
+    let mut session = pipelines_session(true, &["-g", "acme"]);
+    session
+        .wait_for_screen_contains("#12345", 15000)
+        .expect("the org's run is listed");
+    let screen = session.emulator.get_text();
+    for cell in ["Project", "acme/project-b"] {
+        assert!(screen.contains(cell), "{cell} missing: {screen}");
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"no such run");
+    session
+        .wait_for_screen_without("#12345", 5000)
+        .expect("search must filter the org's runs view");
+}
+
+fn milestones_session(is_github: bool) -> TestSession {
+    let config = "active_tab = \"milestones\"\n";
+    TestSession::with_config(is_github, 24, 140, Some(config))
+}
+
+/// The fixture of both hosts lists two active milestones, `v1.0 Milestone`
+/// (%1, due 2026-07-31) and `v2.0 Roadmap` (%2, due 2026-08-31). The search
+/// is checked by the due date, since the Terminal pane logs the titles.
+fn assert_milestones_cells_and_search(mut session: TestSession) {
+    session
+        .wait_for_screen_contains("v2.0 Roadmap", 15000)
+        .expect("the milestones fixture loads");
+    let screen = session.emulator.get_text();
+    for cell in ["%1", "%2", "ACTIVE", "2026-07-31", "2026-08-31", "Progress"] {
+        assert!(screen.contains(cell), "{cell} missing: {screen}");
+    }
+
+    session.send_input(b"/");
+    session.send_input(b"Roadmap");
+    session
+        .wait_for_screen_without("2026-07-31", 5000)
+        .expect("search must filter the milestones view");
+}
+
+#[test]
+fn gitlab_milestones_tab_renders_its_cells_and_searches_through_the_view() {
+    assert_milestones_cells_and_search(milestones_session(false));
+}
+
+#[test]
+fn github_milestones_tab_renders_its_cells_and_searches_through_the_view() {
+    assert_milestones_cells_and_search(milestones_session(true));
 }

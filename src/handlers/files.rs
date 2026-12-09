@@ -196,10 +196,11 @@ pub fn pipeline_choice_id(choice: &str) -> Option<u64> {
         .ok()
 }
 
-/// Opens the pipeline selector: the pipelines the Pipelines tab holds, or
+/// Opens the pipeline selector: the project's root pipelines (the saved
+/// root list while the Pipelines tab is descended into a pipeline), or
 /// when it holds none, the project's pipelines fetched for it.
 fn open_pipeline_picker(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    let items: Vec<String> = app.pipelines.items().iter().map(pipeline_choice).collect();
+    let items: Vec<String> = app.root_pipelines().iter().map(pipeline_choice).collect();
     let shown_id = app.files.pipeline.as_ref().map(|pipeline| pipeline.id);
     let cursor_idx = shown_id
         .and_then(|id| {

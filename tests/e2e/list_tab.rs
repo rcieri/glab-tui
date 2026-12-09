@@ -267,11 +267,16 @@ fn group_scope_issues_tab_shows_each_issues_project() {
         assert!(screen.contains(project), "{project} cell missing: {screen}");
     }
 
+    // Only the Project cell holds the path, so this finds the row through it.
     session.send_input(b"/");
-    session.send_input(b"alpha");
+    session.send_input(b"test-group/alpha");
     session
         .wait_for_screen_without("Beta crash", 5000)
         .expect("search must filter the group issues view");
+    assert!(
+        session.emulator.get_text().contains("Alpha crash"),
+        "search by project must keep the alpha issue"
+    );
 }
 
 /// The MRs/PRs columns of both hosts and both scopes, Project first.
@@ -354,11 +359,16 @@ fn group_scope_mrs_tab_shows_each_mrs_project() {
         assert!(screen.contains(project), "{project} cell missing: {screen}");
     }
 
+    // Only the Project cell holds the path, so this finds the row through it.
     session.send_input(b"/");
-    session.send_input(b"alpha");
+    session.send_input(b"test-group/alpha");
     session
         .wait_for_screen_without("Beta feature", 5000)
         .expect("search must filter the group MRs view");
+    assert!(
+        session.emulator.get_text().contains("Alpha feature"),
+        "search by project must keep the alpha MR"
+    );
 }
 
 /// Every Pipelines column of both hosts and both scopes.

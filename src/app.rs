@@ -4150,6 +4150,26 @@ impl SubmitDialog {
 }
 
 #[cfg(test)]
+impl App {
+    /// Replaces the system clipboard with one that keeps the last text
+    /// copied, in the returned cell.
+    pub(crate) fn record_clipboard(&mut self) -> std::rc::Rc<std::cell::RefCell<Option<String>>> {
+        struct RecordingClipboard(std::rc::Rc<std::cell::RefCell<Option<String>>>);
+
+        impl ClipboardWriter for RecordingClipboard {
+            fn set_text(&mut self, text: String) -> anyhow::Result<()> {
+                *self.0.borrow_mut() = Some(text);
+                Ok(())
+            }
+        }
+
+        let copied = std::rc::Rc::new(std::cell::RefCell::new(None));
+        self.clipboard = Box::new(RecordingClipboard(copied.clone()));
+        copied
+    }
+}
+
+#[cfg(test)]
 impl SubmitDialog {
     pub(crate) fn is_on_submit(&self) -> bool {
         self.form.focused_button() == Some(Self::SUBMIT_BUTTON_INDEX)
@@ -6588,6 +6608,12 @@ impl App {
             Tab::Environments => Some(&mut self.environments),
             _ => None,
         }
+    }
+
+    /// Whether `tab` is a list with a highlighted row.
+    pub fn has_cursor_row(&self, tab: Tab) -> bool {
+        self.list_navigation(tab)
+            .is_some_and(|list| list.has_cursor_row())
     }
 
     fn list_navigation(&self, tab: Tab) -> Option<&dyn ListNavigation> {

@@ -9,9 +9,9 @@
 //! `[keybindings.<table>] <field> = "key"` (or a list of keys) replaces an
 //! action's default keys in its context: the old keys stop triggering it.
 
-use crate::app::Tab;
 use crate::custom_commands::ConfigProblem;
 use crate::keybinding::{KeyPress, is_readable_binding, keybinding_matches};
+use crate::tab::Tab;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -210,6 +210,7 @@ registry! {
     GlobalLeaveScope => ActionSpec::new(Global, "leave_scope", &["Esc"], "Return from a project narrowed with G to its group");
     GlobalToggleNav => ActionSpec::new(Global, "toggle_nav", &["Alt+n"], "Show / hide the navigation sidebar");
     GlobalToggleTerminalPane => ActionSpec::new(Global, "toggle_terminal_pane", &["Alt+t"], "Show / hide the terminal pane");
+    GlobalFilterPresets => ActionSpec::new(Global, "filter_presets", &["F"], "Filter presets: switch the tab to a saved search, column filters and grouping, or save the current ones under a name");
     EditMenuSubmit => ActionSpec::new(EditMenu, "submit_edit", &["Ctrl+x"], "Submit active edit form");
 
     ListNextRow => ActionSpec::new(ListView, "next_row", &["j", "Down"], "Select the next row (scroll a zoomed pane)");
@@ -291,7 +292,7 @@ registry! {
     JobsToggleTraceWrap => ActionSpec::new(JOBS, "toggle_trace_wrap", &["w"], "Toggle trace word wrap / clipped view");
     JobsTraceSearch => ActionSpec::new(JOBS, "trace_search", &["/"], "Search within job trace");
     JobsClearTraceSearch => ActionSpec::new(JOBS, "clear_trace_search", &["Esc"], "Clear the job trace search");
-    JobsToggleTraceFollow => ActionSpec::new(JOBS, "toggle_trace_follow", &["f", "F"], "Toggle trace auto-follow mode").only(Support::GitLab);
+    JobsToggleTraceFollow => ActionSpec::new(JOBS, "toggle_trace_follow", &["f"], "Toggle trace auto-follow mode").only(Support::GitLab);
     JobsJumpToFailure => ActionSpec::new(JOBS, "jump_to_failure", &["E"], "Jump to the next failure line in the job trace");
     JobsCopyUrl => ActionSpec::new(JOBS, "copy_url", &["y"], "Copy job web URL");
     JobsCopyId => ActionSpec::new(JOBS, "copy_id", &["Y"], "Copy job ID");
@@ -399,6 +400,8 @@ registry! {
     SelectorConfirm => ActionSpec::new(Selector, "confirm", &["Enter"], "Confirm selection");
     SelectorFilter => ActionSpec::new(Selector, "filter", &["f", "/", "i"], "Type to fuzzy filter the options");
     SelectorClose => ActionSpec::new(Selector, "close", &["Esc"], "Clear the filter, then close the selector");
+    SelectorDelete => ActionSpec::new(Selector, "delete", &["d"], "Filter presets: delete the highlighted preset");
+    SelectorRename => ActionSpec::new(Selector, "rename", &["r"], "Filter presets: rename the highlighted preset");
 
     DialogNextField => ActionSpec::new(Dialog, "next_field", &["j", "Down"], "Next option / button row");
     DialogPreviousField => ActionSpec::new(Dialog, "previous_field", &["k", "Up"], "Previous option / button row");

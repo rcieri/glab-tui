@@ -3,7 +3,8 @@
 //! keys. Each table is a `ListTab`, so the column picker, the search, the
 //! sort and the cursor work as on every list tab, and only the focused
 //! table draws its cursor row. The highlighted row's details go to the shared
-//! preview pane.
+//! preview pane. On a pane too short for both tables, `plan_sections` gives
+//! up the footer, then the unfocused table, then the section titles.
 
 use ratatui::{
     Frame,
@@ -13,6 +14,7 @@ use ratatui::{
     widgets::{Block, Paragraph},
 };
 
+use super::compaction::compact;
 use super::list_tab::{Cursor, TableContext};
 use super::render_ctx::RenderCtx;
 use super::tabs::{group_scope_unavailable, render_list_preview};
@@ -28,6 +30,71 @@ use crate::utils::format::{sanitize_untrusted, time_ago};
 const SECURE_FILES_MAX_SHARE: u16 = 2;
 /// Rows a table needs to show anything: its header and one row.
 const MIN_TABLE_ROWS: u16 = 2;
+
+/// What the two-table layout keeps of itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Sections {
+    footer: bool,
+    titles: bool,
+    secure_files: bool,
+    artifacts: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SectionRule {
+    DropFooter,
+    HideUnfocusedTable,
+    DropTitles,
+}
+
+const SECTION_RULES: &[SectionRule] = &[
+    SectionRule::DropFooter,
+    SectionRule::HideUnfocusedTable,
+    SectionRule::DropTitles,
+];
+
+impl Sections {
+    fn tables(self) -> u16 {
+        u16::from(self.secure_files) + u16::from(self.artifacts)
+    }
+
+    /// Rows left for the tables once the titles and the footer are drawn.
+    fn table_rows(self, height: u16) -> u16 {
+        height
+            .saturating_sub(self.tables() * u16::from(self.titles))
+            .saturating_sub(u16::from(self.footer))
+    }
+}
+
+/// The parts of the two-table layout that fit in `height` rows, each shown
+/// table keeping `MIN_TABLE_ROWS`. The focused table is never given up.
+fn plan_sections(height: u16, focus: FilesSection) -> Sections {
+    compact(
+        Sections {
+            footer: true,
+            titles: true,
+            secure_files: true,
+            artifacts: true,
+        },
+        SECTION_RULES,
+        |sections| sections.table_rows(height) >= sections.tables() * MIN_TABLE_ROWS,
+        |sections, rule| match rule {
+            SectionRule::DropFooter => Sections {
+                footer: false,
+                ..sections
+            },
+            SectionRule::HideUnfocusedTable => Sections {
+                secure_files: focus == FilesSection::SecureFiles,
+                artifacts: focus == FilesSection::Artifacts,
+                ..sections
+            },
+            SectionRule::DropTitles => Sections {
+                titles: false,
+                ..sections
+            },
+        },
+    )
+}
 
 pub(crate) fn render_tab_files(
     f: &mut Frame,
@@ -60,12 +127,31 @@ pub(crate) fn render_tab_files(
     f.render_widget(main_block, content_area);
     let has_secure_files = app.capabilities().contains(Capabilities::SECURE_FILES);
     if has_secure_files {
+        let sections = plan_sections(inner.height, app.files.focus);
         let secure_rows = u16::try_from(app.files.secure_files.view_rows().count())
             .unwrap_or(u16::MAX)
             .saturating_add(1)
             .max(MIN_TABLE_ROWS);
-        let secure_height =
-            secure_rows.min((inner.height / SECURE_FILES_MAX_SHARE).max(MIN_TABLE_ROWS));
+        let secure_height = secure_rows
+            .min((inner.height / SECURE_FILES_MAX_SHARE).max(MIN_TABLE_ROWS))
+            .min(
+                sections
+                    .table_rows(inner.height)
+                    .saturating_sub(MIN_TABLE_ROWS),
+            );
+        let title_rows = u16::from(sections.titles);
+        let shown = |is_shown: bool, constraint: Constraint| {
+            if is_shown {
+                constraint
+            } else {
+                Constraint::Length(0)
+            }
+        };
+        let secure_table_rows = if sections.artifacts {
+            Constraint::Length(secure_height)
+        } else {
+            Constraint::Fill(1)
+        };
         let [
             secure_title,
             secure_table,
@@ -73,18 +159,24 @@ pub(crate) fn render_tab_files(
             artifacts_table,
             footer,
         ] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(secure_height),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-            Constraint::Length(1),
+            shown(sections.secure_files, Constraint::Length(title_rows)),
+            shown(sections.secure_files, secure_table_rows),
+            shown(sections.artifacts, Constraint::Length(title_rows)),
+            shown(sections.artifacts, Constraint::Fill(1)),
+            shown(sections.footer, Constraint::Length(1)),
         ])
         .areas(inner);
-        app.files.layout.secure_files = secure_table;
-        app.files.layout.artifacts = artifacts_table;
-        render_secure_files(f, ctx, app, secure_title, secure_table);
-        render_artifacts(f, ctx, app, artifacts_title, artifacts_table);
-        render_footer(f, ctx, app, footer);
+        if sections.secure_files {
+            app.files.layout.secure_files = secure_table;
+            render_secure_files(f, ctx, app, secure_title, secure_table);
+        }
+        if sections.artifacts {
+            app.files.layout.artifacts = artifacts_table;
+            render_artifacts(f, ctx, app, artifacts_title, artifacts_table);
+        }
+        if sections.footer {
+            render_footer(f, ctx, app, footer);
+        }
     } else {
         let [artifacts_title, artifacts_table, footer] = Layout::vertical([
             Constraint::Length(1),
@@ -292,4 +384,63 @@ fn render_footer(f: &mut Frame, ctx: &RenderCtx<'_>, app: &App, area: Rect) {
         spans.push(muted(ctx, format!(" {label}   ")));
     }
     f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVERYTHING: Sections = Sections {
+        footer: true,
+        titles: true,
+        secure_files: true,
+        artifacts: true,
+    };
+
+    #[test]
+    fn a_tall_pane_keeps_the_whole_layout() {
+        assert_eq!(plan_sections(30, FilesSection::Artifacts), EVERYTHING);
+    }
+
+    #[test]
+    fn the_smallest_left_nav_pane_drops_only_the_footer() {
+        assert_eq!(
+            plan_sections(6, FilesSection::Artifacts),
+            Sections {
+                footer: false,
+                ..EVERYTHING
+            }
+        );
+    }
+
+    #[test]
+    fn a_pane_too_short_for_both_tables_keeps_the_focused_one_with_its_title() {
+        let artifacts_only = Sections {
+            footer: false,
+            secure_files: false,
+            ..EVERYTHING
+        };
+        assert_eq!(plan_sections(5, FilesSection::Artifacts), artifacts_only);
+        assert_eq!(
+            plan_sections(5, FilesSection::SecureFiles),
+            Sections {
+                secure_files: true,
+                artifacts: false,
+                ..artifacts_only
+            }
+        );
+    }
+
+    #[test]
+    fn the_last_rows_go_to_the_focused_table_without_its_title() {
+        assert_eq!(
+            plan_sections(2, FilesSection::Artifacts),
+            Sections {
+                footer: false,
+                titles: false,
+                secure_files: false,
+                artifacts: true,
+            }
+        );
+    }
 }

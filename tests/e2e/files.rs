@@ -109,6 +109,19 @@ fn gitlab_lists_secure_files_and_the_artifacts_of_the_branch_pipeline() {
 }
 
 #[test]
+fn the_smallest_terminal_shows_both_tables_without_the_footer() {
+    let sandbox = Sandbox::new(false).expect("a sandbox");
+    let mut session = TestSession::launch_with_args(sandbox, 10, 54, &["--tab", "files"], &[]);
+
+    session
+        .wait_for_screen_contains("artifacts.zip", WAIT_MS)
+        .expect("the focused artifacts table keeps a row at 54x10");
+    let screen = session.emulator.get_text();
+    assert!(screen.contains("Secure files"), "{screen}");
+    assert!(screen.contains("3f9a\u{2026}c21e"), "{screen}");
+}
+
+#[test]
 fn downloads_run_one_after_another_into_the_current_directory() {
     let mut session = files_session(false, &[]);
     session

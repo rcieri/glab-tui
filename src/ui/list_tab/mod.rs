@@ -835,6 +835,7 @@ pub trait ListNavigation {
     fn step(&mut self, down: bool);
     /// Move `rows` rows without wrapping.
     fn move_by(&mut self, down: bool, rows: usize);
+    fn has_cursor_row(&self) -> bool;
     fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String>;
 }
 
@@ -902,6 +903,10 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
             rows,
         );
         self.move_cursor_to(pos);
+    }
+
+    fn has_cursor_row(&self) -> bool {
+        self.cursor_row().is_some()
     }
 
     fn distinct_filter_values(&self, column: &str, kind: BackendKind) -> Vec<String> {

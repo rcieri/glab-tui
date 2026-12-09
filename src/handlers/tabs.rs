@@ -772,11 +772,13 @@ fn apply_list_half_page(app: &mut App, key_event: &KeyPress, tx: &UnboundedSende
         return false;
     };
     // The table loses four rows to its borders, header and header gap.
-    let rows = (rect.height.saturating_sub(4) / 2).max(1) as usize;
+    let lines = rect.height.saturating_sub(4);
     if let Some(list) = app.list_navigation_mut(app.active_tab) {
+        let rows = (lines / list.row_height() / 2).max(1) as usize;
         list.move_by(down, rows);
         close_log_left_behind(app);
     } else {
+        let rows = (lines / 2).max(1) as usize;
         match app.active_tab {
             crate::app::Tab::MergeRequests => app.mrs.move_by(app.filtered_mrs().len(), down, rows),
             crate::app::Tab::Pipelines => {
@@ -4702,6 +4704,37 @@ pub(crate) mod tests {
             app.selected_branch_name().as_deref(),
             Some("branch-00"),
             "stops on the first row"
+        );
+    }
+
+    /// Snippet rows take two lines, so half a page holds half as many rows.
+    #[tokio::test]
+    async fn ctrl_d_moves_two_line_snippet_rows_by_half_of_the_rows_shown() {
+        let mut app = App::default();
+        app.active_tab = crate::app::Tab::Snippets;
+        let snippets: Vec<serde_json::Value> = (1..=25)
+            .map(|id| serde_json::json!({"id": id, "title": "t", "visibility": "private"}))
+            .collect();
+        app.snippets.set_items(
+            crate::domain::snippets::parse_gitlab_snippets(
+                &serde_json::Value::from(snippets).to_string(),
+                None,
+            )
+            .expect("snippet fixture parses"),
+        );
+        app.sync_list_views();
+        // 4 rows of table chrome leave 20 lines, ten two-line rows.
+        app.content_rect = Some(ratatui::layout::Rect::new(0, 0, 80, 24));
+        app.detail_visible = false;
+
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+        );
+
+        assert_eq!(
+            app.snippets.cursor_row().map(|snippet| snippet.id.as_str()),
+            Some("6")
         );
     }
 

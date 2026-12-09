@@ -368,6 +368,12 @@ impl SelectorPurpose {
                 | SelectorPurpose::LinkedIssues
         )
     }
+
+    /// Whether a search no entry matches offers a `+ Create "<query>"` row.
+    /// A picker over the host's own entries has nothing to create.
+    pub fn offers_create(&self) -> bool {
+        !matches!(self, SelectorPurpose::ArtifactPipeline)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -506,7 +512,7 @@ impl Selector {
                         items.push((format!("+ Fetch {label} from API"), None));
                     }
                 }
-            } else {
+            } else if self.purpose.offers_create() {
                 items.push((format!("+ Create \"{query}\""), None));
             }
         }

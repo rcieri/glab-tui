@@ -69,23 +69,8 @@ pub(crate) fn render_tab_keys(
     ])
     .areas(inner);
 
-    app.keys.ssh_rect = ssh_area;
-    app.keys.gpg_rect = gpg_area;
-    let section = app.keys.section;
-    let ssh_count = app.ssh_keys.items().len();
-    let gpg_count = app.gpg_keys.items().len();
-    f.render_widget(
-        section_title(ctx, KeysSection::Ssh, ssh_count, section),
-        ssh_title,
-    );
-    f.render_widget(
-        section_title(ctx, KeysSection::Gpg, gpg_count, section),
-        gpg_title,
-    );
-
     let ssh_error = app.keys.ssh_error.clone();
     let gpg_error = app.keys.gpg_error.clone();
-    let query = app.search_query.clone();
     let (ssh_note, gpg_note) = (
         empty_note(
             &app.ssh_keys,
@@ -98,6 +83,32 @@ pub(crate) fn render_tab_keys(
             "No GPG keys on the account",
         ),
     );
+    // A section showing a note in place of its table keeps its rows (a
+    // failed refresh), so its area must take no clicks: they would select
+    // a row that is not on screen.
+    app.keys.ssh_rect = if ssh_note.is_none() {
+        ssh_area
+    } else {
+        Rect::default()
+    };
+    app.keys.gpg_rect = if gpg_note.is_none() {
+        gpg_area
+    } else {
+        Rect::default()
+    };
+    let section = app.keys.section;
+    let ssh_count = app.ssh_keys.items().len();
+    let gpg_count = app.gpg_keys.items().len();
+    f.render_widget(
+        section_title(ctx, KeysSection::Ssh, ssh_count, section),
+        ssh_title,
+    );
+    f.render_widget(
+        section_title(ctx, KeysSection::Gpg, gpg_count, section),
+        gpg_title,
+    );
+
+    let query = app.search_query.clone();
     match ssh_note {
         Some(note) => f.render_widget(muted_note(ctx, &note, ssh_error.is_some()), ssh_area),
         None => app.ssh_keys.render(
@@ -410,6 +421,19 @@ mod tests {
                 .any(|row| row.trim_end() == " Could not list: HTTP 404"),
             "{rows:#?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_click_on_a_section_showing_its_error_selects_nothing() {
+        let mut app = app_with_keys();
+        app.keys.gpg_error = Some("HTTP 404".to_string());
+        rendered_rows(&mut app);
+        // Below the SSH table come the GPG title line and its header row.
+        let first_former_gpg_row = app.keys.ssh_rect.bottom() + 2;
+        let column = app.keys.ssh_rect.x + 1;
+
+        assert!(!app.click_keys_row(first_former_gpg_row, column));
+        assert_eq!(app.keys.section, KeysSection::Ssh);
     }
 
     #[tokio::test]

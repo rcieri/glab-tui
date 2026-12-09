@@ -506,8 +506,15 @@ impl PackageList {
         !self.files_in_flight.is_empty()
     }
 
-    /// Forgets the listings still running, whose replies a scope change drops.
-    pub fn forget_files_in_flight(&mut self) {
+    /// Forgets which packages are open, where the cursor sat under them and
+    /// the listings still running, whose replies a scope change drops. A
+    /// package of another repository can share a key with one of this
+    /// repository, whose open state and cursor line do not carry over.
+    pub fn reset_for_scope(&mut self) {
+        self.rows.reset_cursor();
+        self.expanded.clear();
+        self.shows_every_version.clear();
+        self.cursor = None;
         self.files_in_flight.clear();
     }
 
@@ -743,18 +750,22 @@ mod tests {
         }
     }
 
-    fn list(packages: Vec<Package>) -> PackageList {
-        let mut list = PackageList::default();
-        list.set_items(packages);
-        list.rows.refresh(ViewInputs {
+    fn sorted_by_name(query: &str) -> ViewInputs<'_> {
+        ViewInputs {
             kind: BackendKind::GitLab,
             is_group: false,
-            query: "",
+            query,
             enabled_columns: None,
             column_order: None,
             column_filters: None,
             sort: Some(("Name", true)),
-        });
+        }
+    }
+
+    fn list(packages: Vec<Package>) -> PackageList {
+        let mut list = PackageList::default();
+        list.set_items(packages);
+        list.rows.refresh(sorted_by_name(""));
         list
     }
 
@@ -925,6 +936,34 @@ mod tests {
 
         list.set_items(vec![package("beta", vec![version("2.0", &[])])]);
         assert!(!list.is_open(&(PackageKind::Generic, "alpha".to_string())));
+    }
+
+    #[test]
+    fn a_scope_reset_closes_packages_so_a_same_named_one_elsewhere_opens_on_its_row() {
+        let versions = |newer: u64, older: u64, prefix: &str| {
+            vec![
+                PackageVersion {
+                    id: Some(newer),
+                    ..version(&format!("{prefix}.1"), &[])
+                },
+                PackageVersion {
+                    id: Some(older),
+                    ..version(&format!("{prefix}.0"), &[])
+                },
+            ]
+        };
+        let mut list = list(vec![package("tool", versions(7, 6, "1"))]);
+        list.toggle_expanded();
+        list.next();
+        list.next();
+        assert_eq!(describe(&list), "version 1.0 ");
+
+        list.reset_for_scope();
+        list.set_items(vec![package("tool", versions(17, 16, "2"))]);
+        list.rows.refresh(sorted_by_name(""));
+
+        assert_eq!(describe(&list), "package tool");
+        assert!(!list.is_open(&(PackageKind::Generic, "tool".to_string())));
     }
 
     #[test]

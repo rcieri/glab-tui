@@ -15,5 +15,5 @@ Automated by [`scripts/release.sh`](../scripts/release.sh) and [`.github/workflo
 | Registry | Target Repository | Notes |
 |---|---|---|
 | **Homebrew Core** | `Homebrew/homebrew-core` | Packaged in `homebrew-core` (`brew install glab-tui`), replacing the deprecated `rcieri/homebrew-glab-tui` tap. |
-| **Scoop Extras** | `ScoopInstaller/Extras` | Packaged in Scoop's `extras` bucket (`scoop bucket add extras && scoop install glab-tui`), replacing the deprecated `rcieri/scoop-glab-tui` bucket ([ScoopInstaller/Main#8929](https://github.com/ScoopInstaller/Main/pull/8929) was closed because it did not meet Main bucket criteria). |
-| **Nix / nixpkgs** | `NixOS/nixpkgs` | Packaged at `pkgs/by-name/gl/glab-tui/package.nix` (`nix profile install nixpkgs#glab-tui`). |
+| **Scoop Extras** | `ScoopInstaller/Extras` | Packaged in Scoop's `extras` bucket (`scoop bucket add extras` then `scoop install glab-tui`), replacing the deprecated `rcieri/scoop-glab-tui` bucket ([ScoopInstaller/Main#8929](https://github.com/ScoopInstaller/Main/pull/8929) was closed because it did not meet Main bucket criteria). |
+| **Nix / nixpkgs** | `NixOS/nixpkgs` | Packaged at `pkgs/by-name/gl/glab-tui/package.nix` (`nix --extra-experimental-features 'nix-command flakes' profile install nixpkgs#glab-tui`). |

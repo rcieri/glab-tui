@@ -30,7 +30,7 @@ use crate::utils::format::{format_size, sanitize_untrusted, time_ago};
 
 /// Versions an open package shows before its "more versions" line.
 const COLLAPSED_VERSION_LIMIT: usize = 3;
-/// Versions one pass lists the files of: each version takes a call.
+/// Versions whose files are listed at once: each version takes a call.
 const FILES_REQUEST_LIMIT: usize = 20;
 const INDENT: &str = "  ";
 
@@ -498,10 +498,11 @@ impl PackageList {
     }
 
     /// The versions drawn under open generic packages whose files are not
-    /// listed yet, at most `FILES_REQUEST_LIMIT` in all. They count as being
-    /// listed until `apply_files` settles them. A failed listing is left out.
+    /// listed yet, as many as keep the listings in flight, these included, at
+    /// `FILES_REQUEST_LIMIT`. They count as being listed until `apply_files`
+    /// settles them. A failed listing is left out.
     pub fn take_files_requests(&mut self) -> Vec<FilesRequest> {
-        let mut budget = FILES_REQUEST_LIMIT;
+        let mut budget = FILES_REQUEST_LIMIT.saturating_sub(self.files_in_flight.len());
         let mut requests = Vec::new();
         for package in self.rows.items() {
             if !package.is_generic() || !self.is_expanded(package) || budget == 0 {
@@ -1131,6 +1132,40 @@ mod tests {
             "2 KB"
         );
         assert_eq!(PackageColumn::Size.text(&without, BackendKind::GitLab), "");
+    }
+
+    #[test]
+    fn listings_in_flight_count_against_the_limit_of_a_later_pass() {
+        let numbered = |ids: std::ops::RangeInclusive<u64>| -> Vec<PackageVersion> {
+            ids.map(|id| PackageVersion {
+                id: Some(id),
+                ..version(&format!("1.{id}"), &[])
+            })
+            .collect()
+        };
+        let mut list = list(vec![
+            package("alpha", numbered(1..=21)),
+            package("beta", numbered(100..=100)),
+        ]);
+        let alpha = (PackageKind::Generic, "alpha".to_string());
+        let requested = |list: &mut PackageList| -> Vec<Vec<u64>> {
+            list.take_files_requests()
+                .into_iter()
+                .map(|request| request.package_ids)
+                .collect()
+        };
+        list.toggle_expanded();
+        list.show_every_version();
+        assert_eq!(requested(&mut list), [(1..=20).collect::<Vec<_>>()]);
+
+        list.last();
+        list.toggle_expanded();
+        assert_eq!(requested(&mut list), Vec::<Vec<u64>>::new());
+
+        for id in 1..=20 {
+            list.apply_files(&alpha, 1, vec![(id, Ok(Vec::new()))]);
+        }
+        assert_eq!(requested(&mut list), [vec![21], vec![100]]);
     }
 
     #[test]

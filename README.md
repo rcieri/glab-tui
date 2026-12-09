@@ -8,8 +8,8 @@
 <a href="https://github.com/rcieri/glab-tui/actions/workflows/rust.yml"><img src="https://github.com/rcieri/glab-tui/actions/workflows/rust.yml/badge.svg" alt="CI Status"></a>
 <a href="https://crates.io/crates/glab-tui-crate"><img src="https://img.shields.io/crates/v/glab-tui-crate.svg" alt="Crates.io"></a>
 <a href="https://github.com/rcieri/glab-tui/releases/latest"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui.svg" alt="GitHub Release"></a>
-<a href="https://github.com/rcieri/homebrew-glab-tui"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui?label=homebrew" alt="Homebrew"></a>
-<a href="https://github.com/rcieri/scoop-glab-tui"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui?label=scoop" alt="Scoop"></a>
+<a href="https://formulae.brew.sh/formula/glab-tui"><img src="https://img.shields.io/homebrew/v/glab-tui" alt="Homebrew"></a>
+<a href="https://scoop.sh/#/apps?q=glab-tui"><img src="https://img.shields.io/scoop/v/glab-tui?bucket=extras" alt="Scoop"></a>
 <a href="https://github.com/rcieri/glab-tui/pkgs/container/glab-tui"><img src="https://img.shields.io/badge/docker-ghcr.io%2Frcieri%2Fglab--tui-blue" alt="Docker"></a>
 <a href="LICENSE.md"><img src="https://img.shields.io/github/license/rcieri/glab-tui.svg" alt="License"></a>
 </p>
@@ -149,8 +149,8 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 |---|---|
 | **Crates.io** | `cargo install glab-tui-crate` |
 | **GitHub Releases (Binaries)** | Manual / Self-update (`glab-tui -u`) |
-| **Homebrew** | `brew install rcieri/glab-tui/glab-tui` |
-| **Scoop (Windows)** | `scoop install glab-tui` |
+| **Homebrew** | `brew install glab-tui` |
+| **Scoop (Windows)** | `scoop bucket add extras && scoop install glab-tui` |
 | **Docker Container** | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
 
 ### From source
@@ -218,20 +218,19 @@ The image includes both `glab` and `gh` CLIs and expects a Git repository mounte
 ### Homebrew
 
 ```sh
-brew tap rcieri/glab-tui
 brew install glab-tui
 ```
 
-Installs the `glab-tui` binary on macOS (Intel and Apple Silicon) and Linux (x86_64 and ARM64) from the [homebrew-glab-tui](https://github.com/rcieri/homebrew-glab-tui) tap. Requires either `gh` or `glab` (only the CLI matching the repository hosting service you use is needed).
+Installs `glab-tui` from [Homebrew Core](https://formulae.brew.sh/formula/glab-tui) on macOS and Linux. Requires either `gh` or `glab` (only the CLI matching the repository hosting service you use is needed).
 
 ### Scoop (Windows)
 
 ```powershell
-scoop bucket add glab-tui https://github.com/rcieri/scoop-glab-tui.git
+scoop bucket add extras
 scoop install glab-tui
 ```
 
-Installs `glab-tui` from the [scoop-glab-tui](https://github.com/rcieri/scoop-glab-tui) bucket. The manifest uses Scoop's `autoupdate` — version bumps are pulled automatically from GitHub releases.
+Installs `glab-tui` from Scoop's official [Extras](https://github.com/ScoopInstaller/Extras) bucket.
 
 ---
 

@@ -5170,6 +5170,8 @@ impl App {
         }
         self.dashboard.reset_for_scope(person);
         self.pipeline_jobs.clear();
+        self.pipeline_nav.clear();
+        self.pending_triggers.clear();
         self.fetching_pipelines.clear();
         self.fetching_related_mrs.clear();
         self.pending_related_mrs_iid = None;
@@ -15417,6 +15419,38 @@ index 123456..789012 100644
         assert!(
             !app.ascend(),
             "at the top level there is nothing to ascend to"
+        );
+    }
+
+    #[test]
+    fn a_scope_switch_forgets_the_pipeline_descent_of_the_previous_scope() {
+        let mut app = App::default();
+        app.pipelines
+            .set_items(vec![nav_pipe(1001), nav_pipe(1002)]);
+        app.descend_into(
+            1002,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![nav_pipe(2001)],
+                pending: vec![crate::domain::pipelines::PendingTrigger {
+                    bridge_id: 92,
+                    name: "trigger:deploy".to_string(),
+                    status: "manual".to_string(),
+                }],
+            },
+        );
+
+        app.reset_on_scope_change();
+        app.pipelines.set_items(vec![nav_pipe(3001)]);
+
+        assert_eq!(app.nav_depth(), 0);
+        assert!(app.pending_triggers.is_empty());
+        assert_eq!(
+            app.root_pipelines()
+                .iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>(),
+            vec![3001],
+            "the new scope's pipelines, not the saved roots of the old one"
         );
     }
 

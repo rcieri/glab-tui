@@ -1192,6 +1192,33 @@ mod tests {
     }
 
     #[test]
+    fn a_pipeline_opens_on_the_first_failed_job_the_search_leaves() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.search_query = "deploy".to_string();
+        let named = |id: u64, name: &str, status: &str| -> crate::domain::pipelines::Job {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "status": status, "stage": "test", "name": name
+            }))
+            .expect("job fixture")
+        };
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(
+                8,
+                vec![
+                    named(80, "deploy-docs", "success"),
+                    named(81, "lint", "failed"),
+                    named(82, "deploy-app", "failed"),
+                ],
+            ),
+        );
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(82));
+    }
+
+    #[test]
     fn a_pipeline_without_failures_opens_on_its_first_job() {
         let mut app = jobs_tab_showing_pipeline_7();
 

@@ -6083,15 +6083,17 @@ impl App {
     }
 
     /// Starts the Jobs tab over for a pipeline it was not showing: every
-    /// stage unfolded, the cursor on the first failed job, or on the first
-    /// job when none failed. It is the start over `jobs_opened_afresh` asks
-    /// for, so it settles that request.
+    /// stage unfolded, the cursor on the first failed job the search and the
+    /// filters leave, or on the first row they leave when none of those
+    /// failed. It is the start over `jobs_opened_afresh` asks for, so it
+    /// settles that request.
     pub fn open_jobs_on_first_failure(&mut self) {
         self.jobs_opened_afresh = false;
         self.jobs.unfold_groups();
         self.jobs.reset_cursor();
+        self.refresh_list_view(Tab::Jobs);
         let first_failed =
-            crate::domain::pipelines::first_failed_job(self.jobs.items()).map(|job| job.id);
+            crate::domain::pipelines::first_failed_job(self.jobs.view_rows()).map(|job| job.id);
         if let Some(id) = first_failed {
             self.jobs.select(&id);
         }

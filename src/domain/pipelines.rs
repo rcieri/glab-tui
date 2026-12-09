@@ -205,8 +205,8 @@ impl Job {
 
 /// The job a pipeline opens on: the first failed one in the order the Jobs
 /// tab lists them, or `None` when nothing failed.
-pub fn first_failed_job(jobs: &[Job]) -> Option<&Job> {
-    jobs.iter().find(|job| job.is_failed())
+pub fn first_failed_job<'a>(jobs: impl IntoIterator<Item = &'a Job>) -> Option<&'a Job> {
+    jobs.into_iter().find(|job| job.is_failed())
 }
 
 /// What started a pipeline or run, in words. `source` is GitLab's pipeline

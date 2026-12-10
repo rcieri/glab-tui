@@ -4355,6 +4355,11 @@ pub struct App {
     pub pipeline_nav: Vec<NavFrame>,
     pub pending_triggers: Vec<crate::domain::pipelines::PendingTrigger>,
     pub fetching_pipelines: std::collections::HashSet<u64>,
+    jobs_requests_begun: u64,
+    /// Per pipeline, the last jobs request begun before its cached jobs were
+    /// last forgotten. A reply to that request or an earlier one was read
+    /// before what made them stale.
+    jobs_forgotten_after: std::collections::HashMap<u64, JobsRequest>,
     /// Issue iids whose `related_mrs` is currently being fetched. Distinct
     /// from `Issue::related_mrs == None` (genuinely not fetched) — only set
     /// once a `spawn_fetch_related_mrs` task is in flight.
@@ -4513,6 +4518,8 @@ pub struct App {
     /// still go out, and a reopened diff waits for the request the closed one
     /// sent.
     pub viewed_syncs: HashMap<String, PullRequestViewedSync>,
+    /// Pipelines watched with `w`, for the session: a scope switch keeps them.
+    pub pipeline_watches: crate::pipeline_watch::PipelineWatches,
     /// Viewed-sync requests settled this session, across pull requests. A
     /// diff fetch carries the count it started at back on `DiffFetched`.
     pub viewed_settles: SettleCount,
@@ -4620,6 +4627,8 @@ impl App {
             pipeline_nav: Vec::new(),
             pending_triggers: Vec::new(),
             fetching_pipelines: std::collections::HashSet::new(),
+            jobs_requests_begun: 0,
+            jobs_forgotten_after: std::collections::HashMap::new(),
             fetching_related_mrs: std::collections::HashSet::new(),
             pending_related_mrs_iid: None,
             pending_related_mrs_since: None,
@@ -4697,6 +4706,7 @@ impl App {
             hide_reviewed_files: false,
             diff_layout: DiffLayout::Auto,
             viewed_syncs: HashMap::new(),
+            pipeline_watches: crate::pipeline_watch::PipelineWatches::default(),
             viewed_settles: SettleCount::default(),
             draft_comments: Vec::new(),
             stale_draft_comments: Vec::new(),
@@ -4808,6 +4818,10 @@ pub(crate) fn column_filter_matches(
 pub(crate) fn runner_active_display(active: bool) -> &'static str {
     if active { "YES" } else { "NO" }
 }
+
+/// One fetch of a pipeline's jobs. Numbers grow through the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct JobsRequest(u64);
 
 fn ids_with_changed_status<'a>(
     listed: &'a [crate::domain::pipelines::Pipeline],
@@ -6642,6 +6656,7 @@ impl App {
             ref mut branches,
             ref mut environments,
             ref pipeline_jobs,
+            ref pipeline_watches,
             ref milestone_progress_cache,
             ref milestone_issues_cache,
             ref selected_milestone_iid,
@@ -6700,7 +6715,10 @@ impl App {
                 None => mrs.refresh(inputs),
             },
             Tab::Pipelines => {
-                let cells = PipelineCells { pipeline_jobs };
+                let cells = PipelineCells {
+                    pipeline_jobs,
+                    watches: pipeline_watches,
+                };
                 let key = if search_query.trim().is_empty() {
                     0
                 } else {
@@ -7135,6 +7153,30 @@ impl App {
             .map_or(self.pipelines.items(), |root| &root.items)
     }
 
+    /// Numbers a new fetch of a pipeline's jobs. Its `Event::PipelineJobs`
+    /// carries the number back.
+    pub fn begin_jobs_request(&mut self) -> JobsRequest {
+        self.jobs_requests_begun += 1;
+        JobsRequest(self.jobs_requests_begun)
+    }
+
+    /// Forgets the cached jobs of `pipeline_id` and every reply to a jobs
+    /// request begun so far, so the highlight prefetch loads them again and
+    /// no reply in flight puts the stale jobs back.
+    pub fn forget_pipeline_jobs(&mut self, pipeline_id: u64) {
+        self.pipeline_jobs.remove(&pipeline_id);
+        self.fetching_pipelines.remove(&pipeline_id);
+        self.jobs_forgotten_after
+            .insert(pipeline_id, JobsRequest(self.jobs_requests_begun));
+    }
+
+    /// Whether `request` began before `pipeline_id`'s jobs were last forgotten.
+    pub fn predates_forgotten_jobs(&self, pipeline_id: u64, request: JobsRequest) -> bool {
+        self.jobs_forgotten_after
+            .get(&pipeline_id)
+            .is_some_and(|&last| request <= last)
+    }
+
     /// Forgets the cached jobs of every listed pipeline whose status differs in
     /// `fetched`, so the highlight prefetch loads the jobs of its new outcome.
     pub fn drop_jobs_of_changed_pipelines(
@@ -7145,8 +7187,9 @@ impl App {
             .pipeline_nav
             .first()
             .map_or(self.pipelines.items(), |frame| &frame.items);
-        for id in ids_with_changed_status(root, fetched) {
-            self.pipeline_jobs.remove(&id);
+        let changed: Vec<u64> = ids_with_changed_status(root, fetched).collect();
+        for id in changed {
+            self.forget_pipeline_jobs(id);
         }
     }
 
@@ -7156,8 +7199,9 @@ impl App {
         &mut self,
         fetched: &[crate::domain::pipelines::Pipeline],
     ) {
-        for id in ids_with_changed_status(self.pipelines.items(), fetched) {
-            self.pipeline_jobs.remove(&id);
+        let changed: Vec<u64> = ids_with_changed_status(self.pipelines.items(), fetched).collect();
+        for id in changed {
+            self.forget_pipeline_jobs(id);
         }
     }
 
@@ -7196,7 +7240,7 @@ impl App {
     /// against, and one may have changed since its jobs were fetched.
     pub fn descend_into(&mut self, parent_id: u64, level: crate::domain::pipelines::ChildLevel) {
         for child in &level.children {
-            self.pipeline_jobs.remove(&child.id());
+            self.forget_pipeline_jobs(child.id());
         }
         self.pipeline_nav.push(NavFrame {
             parent_id,

@@ -1180,17 +1180,19 @@ fn prefetch_pipeline_jobs(
         {
             app.fetching_pipelines.insert(pipe_id);
             let client_clone = client.clone();
+            let request = app.begin_jobs_request();
             let project_context = app.project_path_for_pipeline(pipe_id);
             let tx = app.scoped_sender(tx.clone());
             fx.spawn(async move {
-                if let Ok(jobs) =
+                let jobs =
                     domain::pipelines::list_pipeline_jobs(&client_clone, &project_context, pipe_id)
                         .await
-                {
-                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
-                } else {
-                    let _ = tx.send(Event::PipelineJobs(pipe_id, vec![]));
-                }
+                        .unwrap_or_default();
+                let _ = tx.send(Event::PipelineJobs {
+                    pipeline_id: pipe_id,
+                    request,
+                    jobs,
+                });
             });
         }
     }
@@ -1231,6 +1233,7 @@ fn prefetch_mr_head_jobs(
             {
                 app.fetching_pipelines.insert(pipe_id);
                 let client_clone = client.clone();
+                let request = app.begin_jobs_request();
                 let project_context = if !mr_project_path.is_empty() {
                     mr_project_path
                 } else {
@@ -1238,17 +1241,18 @@ fn prefetch_mr_head_jobs(
                 };
                 let tx = app.scoped_sender(tx.clone());
                 fx.spawn(async move {
-                    if let Ok(jobs) = domain::pipelines::list_pipeline_jobs(
+                    let jobs = domain::pipelines::list_pipeline_jobs(
                         &client_clone,
                         &project_context,
                         pipe_id,
                     )
                     .await
-                    {
-                        let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
-                    } else {
-                        let _ = tx.send(Event::PipelineJobs(pipe_id, vec![]));
-                    }
+                    .unwrap_or_default();
+                    let _ = tx.send(Event::PipelineJobs {
+                        pipeline_id: pipe_id,
+                        request,
+                        jobs,
+                    });
                 });
             }
         }

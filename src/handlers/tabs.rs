@@ -234,8 +234,8 @@ fn spawn_pipeline_retry(
         .map(|&id| (id, app.project_path_for_pipeline(id)))
         .collect();
     let rows = flip_pipeline_statuses(app, &pipe_ids, "running");
-    for id in &pipe_ids {
-        app.pipeline_jobs.remove(id);
+    for &id in &pipe_ids {
+        app.forget_pipeline_jobs(id);
     }
     fx.spawn(async move {
         run_optimistic_mutation(
@@ -259,12 +259,14 @@ fn spawn_pipeline_retry(
     });
 }
 
-/// Cancels `rows`' jobs, then refreshes the pipeline's job list.
+/// Cancels `rows`' jobs, then refreshes the pipeline's job list as the jobs
+/// fetch numbered `request`.
 pub(crate) fn spawn_cancel_jobs(
     client: crate::domain::client::GitlabClient,
     tx: ScopedSender,
     project_path: String,
     pipeline_id: u64,
+    request: crate::app::JobsRequest,
     rows: Vec<OptimisticRow>,
     fx: &mut Effects,
 ) {
@@ -277,7 +279,11 @@ pub(crate) fn spawn_cancel_jobs(
         if let Ok(jobs) =
             crate::domain::pipelines::list_pipeline_jobs(&client, &project_path, pipeline_id).await
         {
-            let _ = tx.send(Event::PipelineJobs(pipeline_id, jobs));
+            let _ = tx.send(Event::PipelineJobs {
+                pipeline_id,
+                request,
+                jobs,
+            });
         }
     });
 }
@@ -1551,6 +1557,13 @@ pub fn handle_active_tab_key(
                             ));
                         });
                     }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesToggleWatch, key_event) =>
+                    {
+                        crate::handlers::pipeline_watch::toggle(app, pipe_id);
+                    }
                     _ => handled = false,
                 }
             } else {
@@ -1632,6 +1645,7 @@ pub fn handle_active_tab_key(
                                 app.selected_jobs.drain().collect()
                             };
                             let rows = flip_job_statuses(app, &job_ids, "running");
+                            let request = app.begin_jobs_request();
                             fx.spawn(async move {
                                 run_optimistic_mutation(
                                     OptimisticTable::Jobs,
@@ -1649,7 +1663,11 @@ pub fn handle_active_tab_key(
                                 )
                                 .await
                                 {
-                                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
+                                    let _ = tx.send(Event::PipelineJobs {
+                                        pipeline_id: pipe_id,
+                                        request,
+                                        jobs,
+                                    });
                                 }
                             });
                         }
@@ -1665,6 +1683,7 @@ pub fn handle_active_tab_key(
                             && let Some(client) = &app.gitlab_client
                         {
                             let client_clone = client.clone();
+                            let request = app.begin_jobs_request();
                             let pipe_id = app.active_pipeline_id.unwrap_or(0);
                             let project_context = app.project_path_for_pipeline(pipe_id);
                             let tx = app.scoped_sender(tx.clone());
@@ -1695,7 +1714,11 @@ pub fn handle_active_tab_key(
                                 )
                                 .await
                                 {
-                                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
+                                    let _ = tx.send(Event::PipelineJobs {
+                                        pipeline_id: pipe_id,
+                                        request,
+                                        jobs,
+                                    });
                                 }
                             });
                         }
@@ -2297,6 +2320,7 @@ pub fn handle_active_tab_key(
                     }
                 } else if app.active_tab == crate::tab::Tab::Pipelines && app.nav_depth() > 0 {
                     app.ascend();
+                    app.update_filter_selection();
                 } else if app.dashboard.queue_table.is_some() && !app.search_query.is_empty() {
                     app.clear_search_query();
                 } else if app.close_queue_table()

@@ -1,5 +1,11 @@
 //! Reusable card-grid layout, card chrome, stat-line rendering, and embedded
 //! tab-table wrapper shared by the Dashboard and drill-down card views.
+//!
+//! * **Compaction:** `card_grid` steps from 3 cards per line to 2, then 1
+//!   while a card would get fewer than `CARD_MIN_WIDTH` columns, then drops the
+//!   item list below the cards when fewer than `LIST_MIN_HEIGHT` rows remain.
+//!   `visible_card_lines` scrolls cards by whole lines so the selected card is
+//!   always drawn.
 
 use std::ops::Range;
 
@@ -32,65 +38,6 @@ pub(crate) const QUEUE_LABEL_INDENT: usize = 2 + COUNT_WIDTH + 4;
 /// borders.
 pub(crate) const CARD_MIN_WIDTH: u16 = (QUEUE_LABEL_INDENT + BLOCKED_QUEUE_LABEL.len() + 2) as u16;
 
-/// Shared 3-level drill-down focus for card-grid views (`Cards` -> `Rows` -> `List`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CardFocus {
-    /// Moving between cards (`h`/`l` or `h`/`j`/`k`/`l`). `Enter` enters `Rows`.
-    #[default]
-    Cards,
-    /// Picking a stat/queue row inside the focused card (`j`/`k`). `Enter` opens `List`, `Esc` returns to `Cards`.
-    Rows,
-    /// Working inside the bottom table (`Esc` returns to `Rows`).
-    List,
-}
-
-impl CardFocus {
-    pub const fn is_cards(self) -> bool {
-        matches!(self, Self::Cards)
-    }
-
-    pub const fn is_rows(self) -> bool {
-        matches!(self, Self::Rows)
-    }
-
-    pub const fn is_list(self) -> bool {
-        matches!(self, Self::List)
-    }
-
-    /// Steps one level deeper (`Cards` -> `Rows` when `has_rows`, else `List`; `Rows` -> `List`).
-    pub const fn enter(self, has_rows: bool) -> Self {
-        match self {
-            Self::Cards => {
-                if has_rows {
-                    Self::Rows
-                } else {
-                    Self::List
-                }
-            }
-            Self::Rows | Self::List => Self::List,
-        }
-    }
-
-    /// Steps one level back (`List` -> `Rows`, `Rows` -> `Cards`, `Cards` -> `None`).
-    pub const fn back(self) -> Option<Self> {
-        match self {
-            Self::List => Some(Self::Rows),
-            Self::Rows => Some(Self::Cards),
-            Self::Cards => None,
-        }
-    }
-
-    /// Background style for a selected row inside a card: only highlighted while
-    /// `Rows` has the keys.
-    pub fn row_background(self, selected: bool, theme: &Theme) -> Style {
-        if selected && self.is_rows() {
-            Style::default().bg(theme.highlight_bg)
-        } else {
-            Style::default()
-        }
-    }
-}
-
 /// How the cards share the tab: how many sit on a line, and whether the
 /// item list keeps its rows below them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,14 +61,11 @@ enum GridHeightRule {
 
 const GRID_HEIGHT_RULES: &[GridHeightRule] = &[GridHeightRule::DropList];
 
-#[cfg(test)]
-pub(crate) fn card_grid(inner: Rect, card_count: usize) -> CardGrid {
-    card_grid_for(inner, card_count, CARD_HEIGHT)
-}
-
-/// Same as `card_grid`, parameterized by `card_height` for views whose cards
-/// have a different fixed height than `CARD_HEIGHT`.
-pub(crate) fn card_grid_for(inner: Rect, card_count: usize, card_height: u16) -> CardGrid {
+/// Three cards to a line while each keeps `CARD_MIN_WIDTH` columns, then two,
+/// then one. The item list then keeps `LIST_MIN_HEIGHT` rows below the card
+/// lines while they all fit, and is dropped otherwise. Fewer columns would
+/// only add card lines, so the width alone picks them.
+pub(crate) fn card_grid(inner: Rect, card_count: usize, card_height: u16) -> CardGrid {
     let columns = compact(
         3,
         GRID_WIDTH_RULES,
@@ -158,13 +102,7 @@ pub(crate) fn card_rows_for(card_lines: usize, card_height: u16) -> u16 {
 
 /// Range of card rows visible in `height` terminal rows while keeping
 /// `selected_line` in view.
-#[cfg(test)]
-pub(crate) fn visible_card_lines(total: usize, selected_line: usize, height: u16) -> Range<usize> {
-    visible_card_lines_for(total, selected_line, height, CARD_HEIGHT)
-}
-
-/// Same as `visible_card_lines`, parameterized by `card_height`.
-pub(crate) fn visible_card_lines_for(
+pub(crate) fn visible_card_lines(
     total: usize,
     selected_line: usize,
     height: u16,
@@ -209,7 +147,7 @@ pub(crate) fn layout_card_grid(
         };
     }
 
-    let grid = card_grid_for(inner, card_count, card_height);
+    let grid = card_grid(inner, card_count, card_height);
     if list_focused && !grid.shows_list {
         return CardGridLayout {
             grid,
@@ -227,7 +165,7 @@ pub(crate) fn layout_card_grid(
     let [grid_area, list_area] =
         Layout::vertical([Constraint::Length(grid_height), Constraint::Min(0)]).areas(inner);
     let selected_line = selected_card.min(card_count - 1) / grid.columns;
-    let shown = visible_card_lines_for(total_lines, selected_line, grid_area.height, card_height);
+    let shown = visible_card_lines(total_lines, selected_line, grid_area.height, card_height);
     let row_areas =
         Layout::vertical(vec![Constraint::Length(card_height); shown.len()]).split(grid_area);
 
@@ -282,27 +220,25 @@ pub(crate) fn pane_block<'a>(
         .title(Line::styled(hint, Style::default().fg(theme.text_muted)).right_aligned())
 }
 
+/// Border treatment for a dashboard-style card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardBorder {
+    Unfocused,
+    Focused,
+    FocusedThick,
+}
+
 /// Bordered chrome for a dashboard-style card.
-pub(crate) fn card_block<'a>(
-    title: Line<'a>,
-    focused: bool,
-    thick: bool,
-    theme: &Theme,
-) -> Block<'a> {
-    let border_type = if thick {
-        BorderType::Thick
-    } else {
-        BorderType::Rounded
-    };
-    let border_style = if focused {
-        Style::default().fg(theme.border_focused)
-    } else {
-        Style::default().fg(theme.border)
+pub(crate) fn card_block<'a>(title: Line<'a>, border: CardBorder, theme: &Theme) -> Block<'a> {
+    let (border_type, border_color) = match border {
+        CardBorder::Unfocused => (BorderType::Rounded, theme.border),
+        CardBorder::Focused => (BorderType::Rounded, theme.border_focused),
+        CardBorder::FocusedThick => (BorderType::Thick, theme.border_focused),
     };
     Block::default()
         .borders(Borders::ALL)
         .border_type(border_type)
-        .border_style(border_style)
+        .border_style(Style::default().fg(border_color))
         .title(title)
 }
 
@@ -367,24 +303,16 @@ pub(crate) enum EmbeddedTableKind {
 }
 
 /// Renders an existing tab's table and preview inside an embedded drill-down
-/// area. When `!is_open`, the tab's selection state is temporarily taken so
-/// hovering a card row does not draw an active table highlight.
-#[allow(clippy::too_many_arguments)]
+/// area. `areas` holds `[list_area, detail_rect]`.
 pub(crate) fn render_embedded_table(
     f: &mut Frame,
     render: &RenderCtx,
     app: &mut App,
     kind: EmbeddedTableKind,
-    list_area: Rect,
-    detail_rect: Rect,
+    areas: [Rect; 2],
     list_block: Block<'_>,
-    is_open: bool,
 ) {
-    let state = match kind {
-        EmbeddedTableKind::MergeRequests => &mut app.mrs.state,
-        EmbeddedTableKind::Issues => &mut app.issues.state,
-    };
-    let kept_state = (!is_open).then(|| std::mem::take(state));
+    let [list_area, detail_rect] = areas;
     match kind {
         EmbeddedTableKind::MergeRequests => super::tabs::render_tab_merge_requests(
             f,
@@ -398,12 +326,6 @@ pub(crate) fn render_embedded_table(
             super::tabs::render_tab_issues(f, render, app, list_area, detail_rect, list_block)
         }
     }
-    if let Some(kept_state) = kept_state {
-        match kind {
-            EmbeddedTableKind::MergeRequests => app.mrs.state = kept_state,
-            EmbeddedTableKind::Issues => app.issues.state = kept_state,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -413,14 +335,14 @@ mod tests {
     #[test]
     fn cards_sit_three_to_a_line_while_each_keeps_its_minimum_width() {
         assert_eq!(
-            card_grid(Rect::new(0, 0, 3 * CARD_MIN_WIDTH, 30), 6),
+            card_grid(Rect::new(0, 0, 3 * CARD_MIN_WIDTH, 30), 6, CARD_HEIGHT),
             CardGrid {
                 columns: 3,
                 shows_list: true
             }
         );
         assert_eq!(
-            card_grid(Rect::new(0, 0, 3 * CARD_MIN_WIDTH - 1, 30), 6),
+            card_grid(Rect::new(0, 0, 3 * CARD_MIN_WIDTH - 1, 30), 6, CARD_HEIGHT),
             CardGrid {
                 columns: 2,
                 shows_list: true
@@ -431,7 +353,7 @@ mod tests {
     #[test]
     fn an_80_by_24_terminal_stacks_the_cards_one_to_a_line_without_the_list() {
         assert_eq!(
-            card_grid(Rect::new(0, 0, 56, 14), 6),
+            card_grid(Rect::new(0, 0, 56, 14), 6, CARD_HEIGHT),
             CardGrid {
                 columns: 1,
                 shows_list: false
@@ -440,25 +362,26 @@ mod tests {
     }
 
     #[test]
-    fn visible_card_lines_scrolls_to_keep_the_selected_card_drawn() {
-        assert_eq!(visible_card_lines(6, 0, 18), 0..2);
-        assert_eq!(visible_card_lines(6, 1, 18), 0..2);
-        assert_eq!(visible_card_lines(6, 2, 18), 1..3);
-        assert_eq!(visible_card_lines(6, 5, 18), 4..6);
-        assert_eq!(visible_card_lines(3, 2, 30), 0..3);
+    fn the_item_list_gives_way_when_the_card_lines_leave_it_too_few_rows() {
+        let cards_height = 2 * CARD_HEIGHT;
+        assert_eq!(
+            card_grid(
+                Rect::new(0, 0, 3 * CARD_MIN_WIDTH, cards_height + LIST_MIN_HEIGHT - 1),
+                6,
+                CARD_HEIGHT,
+            ),
+            CardGrid {
+                columns: 3,
+                shows_list: false
+            }
+        );
     }
 
     #[test]
-    fn card_focus_steps_between_cards_rows_and_list() {
-        let focus = CardFocus::default();
-        assert!(focus.is_cards());
-        let rows = focus.enter(true);
-        assert!(rows.is_rows());
-        let list = rows.enter(true);
-        assert!(list.is_list());
-        assert_eq!(list.back(), Some(CardFocus::Rows));
-        assert_eq!(rows.back(), Some(CardFocus::Cards));
-        assert_eq!(CardFocus::Cards.back(), None);
-        assert_eq!(CardFocus::Cards.enter(false), CardFocus::List);
+    fn a_grid_taller_than_its_rows_scrolls_to_keep_the_selected_line_drawn() {
+        assert_eq!(visible_card_lines(2, 1, 30, CARD_HEIGHT), 0..2);
+        assert_eq!(visible_card_lines(6, 4, 14, CARD_HEIGHT), 4..5);
+        assert_eq!(visible_card_lines(6, 5, 3 * CARD_HEIGHT, CARD_HEIGHT), 3..6);
+        assert_eq!(visible_card_lines(6, 0, CARD_HEIGHT - 4, CARD_HEIGHT), 0..1);
     }
 }

@@ -1,12 +1,9 @@
 //! Rendering for the Dashboard tab (`render_tab_dashboard` and
 //! `render_queue_table`).
 //!
-//! * **Compaction:** `card_grid` steps from 3 cards per line to 2, then 1
-//!   while a card would get fewer than `CARD_MIN_WIDTH` columns, then drops the
-//!   item list below the cards when fewer than `LIST_MIN_HEIGHT` rows remain.
-//!   `visible_card_lines` scrolls cards by whole lines so the selected card is
-//!   always drawn. `ListColumns::fit` drops updated, note, people, then author
-//!   to keep the title at least `LIST_TITLE_MIN_WIDTH` cells.
+//! * **Compaction:** Card-grid compaction lives in `super::cards`.
+//!   `ListColumns::fit` drops updated, note, people, then author to keep the
+//!   title at least `LIST_TITLE_MIN_WIDTH` cells.
 //! * **Cards & notes:** `contributors_availability` waits on MR/PR or Issues
 //!   in open-work view and shows `Loading`, feed errors, or scope-unavailable
 //!   in activity views. `card_note` draws `CountCut` notes in yellow after the
@@ -25,9 +22,9 @@ use ratatui::{
 };
 
 use super::cards::{
-    BLOCKED_QUEUE_LABEL, CARD_BODY_LINES, CARD_HEIGHT, EmbeddedTableKind, card_block, header_title,
-    issue_queue_style, layout_card_grid, mr_queue_style, pane_block, render_embedded_table,
-    stat_line,
+    BLOCKED_QUEUE_LABEL, CARD_BODY_LINES, CARD_HEIGHT, CardBorder, EmbeddedTableKind, card_block,
+    header_title, issue_queue_style, layout_card_grid, mr_queue_style, pane_block,
+    render_embedded_table, stat_line,
 };
 use super::helpers::{
     PROGRESS_BAR_WIDTH, badge_style_for, progress_bar, sort_header_label, status_dot,
@@ -250,16 +247,7 @@ pub(crate) fn render_queue_table(
         QueueTable::Mrs(_) => EmbeddedTableKind::MergeRequests,
         QueueTable::Issues(_) => EmbeddedTableKind::Issues,
     };
-    render_embedded_table(
-        f,
-        render,
-        app,
-        kind,
-        list_area,
-        detail_rect,
-        list_block,
-        is_open,
-    );
+    render_embedded_table(f, render, app, kind, [list_area, detail_rect], list_block);
 }
 
 /// The keys the item list's border names at each focus level.
@@ -401,13 +389,16 @@ fn card_note(ctx: &Context, card: DashboardCard) -> Option<Line<'static>> {
 
 fn render_card(f: &mut Frame, ctx: &Context, card: DashboardCard, area: Rect) {
     let theme = ctx.theme;
-    let has_keys = ctx.is_card_focused(card);
-    let mut block = card_block(
-        card_title(ctx, card),
-        has_keys,
-        has_keys && ctx.focus == DashboardFocus::Cards,
-        theme,
-    );
+    let border = if ctx.is_card_focused(card) {
+        if ctx.focus == DashboardFocus::Cards {
+            CardBorder::FocusedThick
+        } else {
+            CardBorder::Focused
+        }
+    } else {
+        CardBorder::Unfocused
+    };
+    let mut block = card_block(card_title(ctx, card), border, theme);
     if let Some(note) = card_note(ctx, card) {
         block = block.title_bottom(note);
     }
@@ -1518,9 +1509,7 @@ fn issue_note(ctx: &Context, issue: &Issue) -> Vec<Span<'static>> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::cards::{
-        CARD_MIN_WIDTH, CardGrid, LIST_MIN_HEIGHT, card_grid, visible_card_lines,
-    };
+    use super::super::cards::CARD_MIN_WIDTH;
     use super::*;
     use crate::domain::contributions::ContributionHistory;
 
@@ -1656,58 +1645,6 @@ mod tests {
     }
 
     #[test]
-    fn cards_sit_three_to_a_line_while_each_keeps_its_minimum_width() {
-        assert_eq!(
-            card_grid(Rect::new(0, 0, 3 * CARD_MIN_WIDTH, 30), 6),
-            CardGrid {
-                columns: 3,
-                shows_list: true
-            }
-        );
-        assert_eq!(
-            card_grid(Rect::new(0, 0, 3 * CARD_MIN_WIDTH - 1, 30), 6),
-            CardGrid {
-                columns: 2,
-                shows_list: true
-            }
-        );
-    }
-
-    #[test]
-    fn an_80_by_24_terminal_stacks_the_cards_one_to_a_line_without_the_list() {
-        assert_eq!(
-            card_grid(Rect::new(0, 0, 56, 14), 6),
-            CardGrid {
-                columns: 1,
-                shows_list: false
-            }
-        );
-    }
-
-    #[test]
-    fn the_item_list_gives_way_when_the_card_lines_leave_it_too_few_rows() {
-        let cards_height = 2 * CARD_HEIGHT;
-        assert_eq!(
-            card_grid(
-                Rect::new(0, 0, 3 * CARD_MIN_WIDTH, cards_height + LIST_MIN_HEIGHT - 1),
-                6
-            ),
-            CardGrid {
-                columns: 3,
-                shows_list: false
-            }
-        );
-    }
-
-    #[test]
-    fn a_grid_taller_than_its_rows_scrolls_to_keep_the_selected_line_drawn() {
-        assert_eq!(visible_card_lines(2, 1, 30), 0..2);
-        assert_eq!(visible_card_lines(6, 4, 14), 4..5);
-        assert_eq!(visible_card_lines(6, 5, 3 * CARD_HEIGHT), 3..6);
-        assert_eq!(visible_card_lines(6, 0, CARD_HEIGHT - 4), 0..1);
-    }
-
-    #[test]
     fn the_item_list_drops_updated_first_to_keep_the_title_its_minimum() {
         let reference_width = 7;
         let all_columns = LIST_ICON_WIDTH
@@ -1806,5 +1743,29 @@ mod tests {
             ),
             "@dee, Dev Team"
         );
+    }
+
+    #[test]
+    fn item_list_title_prefixes_mr_and_issue_queue_rows_with_tab_name() {
+        let app = dashboard_app(repository());
+        let (theme, icons) = (Theme::default(), Icons::ascii());
+        let now = app.dashboard_now();
+        let mut ctx = Context {
+            app: &app,
+            kind: BackendKind::GitLab,
+            icons: &icons,
+            theme: &theme,
+            now,
+            signed_in: None,
+            person: Person::Everyone,
+            rows: app.dashboard_rows(now),
+            selected: Some(DashboardRow::Mr(MrQueue::AwaitingReview)),
+            selected_card: None,
+            focus: DashboardFocus::Rows,
+        };
+        assert_eq!(item_list_title(&ctx), "! MRs: Waiting for review");
+
+        ctx.selected = Some(DashboardRow::Issue(IssueQueue::Overdue));
+        assert_eq!(item_list_title(&ctx), "# Issues: Overdue");
     }
 }

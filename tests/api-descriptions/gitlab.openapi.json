@@ -7418,7 +7418,8 @@
           }
         },
         "x-read-at": [
-          "GlabBackend::get_pipeline, GiPipeline"
+          "GlabBackend::get_pipeline, GiPipeline",
+          "GlabBackend::get_pipeline_status, parse_pipeline_status"
         ]
       }
     },

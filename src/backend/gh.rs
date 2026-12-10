@@ -3499,7 +3499,7 @@ impl CiOps for GhBackend {
             serde_json::from_str(raw.trim()).context("parsing `gh run list` output")?;
         Ok(runs.into_iter().next().map(|run| Pipeline {
             id: run.database_id,
-            status: github_status(&run.status, run.conclusion.as_deref()),
+            status: github_run_status(&run.status, run.conclusion.as_deref()).to_string(),
             r#ref: run.head_branch,
             duration_seconds: run
                 .started_at
@@ -3528,6 +3528,23 @@ impl CiOps for GhBackend {
             pipeline.project_path = project.to_string();
         }
         Ok(pipeline)
+    }
+
+    async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String> {
+        #[derive(Deserialize)]
+        struct RunStatus {
+            status: String,
+            #[serde(default)]
+            conclusion: Option<String>,
+        }
+        let endpoint = format!("repos/{project}/actions/runs/{pipeline_id}");
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Run Status")
+            .await?;
+        let run: RunStatus =
+            serde_json::from_str(raw.trim()).context("parsing the workflow run status")?;
+        Ok(github_run_status(&run.status, run.conclusion.as_deref()).to_string())
     }
 
     async fn list_pipeline_jobs(
@@ -3591,13 +3608,14 @@ impl CiOps for GhBackend {
         let all_jobs: Vec<Job> = jobs
             .into_iter()
             .map(|j| {
-                let status = github_status(&j.status, j.conclusion.as_deref());
+                let status = github_run_status(&j.status, j.conclusion.as_deref()).to_string();
                 let steps: Vec<JobStep> = j
                     .steps
                     .iter()
                     .map(|step| JobStep {
                         name: step.name.clone(),
-                        status: github_status(&step.status, step.conclusion.as_deref()),
+                        status: github_run_status(&step.status, step.conclusion.as_deref())
+                            .to_string(),
                         duration_seconds: match (&step.started_at, &step.completed_at) {
                             (Some(start), Some(end)) => chrono_duration(start, end),
                             _ => None,
@@ -4795,25 +4813,6 @@ fn github_milestone_url(project: &str, iid: u64) -> Result<String> {
     Ok(format!("https://github.com/{project}/milestone/{iid}"))
 }
 
-/// The status word glab-tui uses for a GitHub job or step, from the
-/// `status` and `conclusion` `gh run view --json jobs` reports.
-fn github_status(status: &str, conclusion: Option<&str>) -> String {
-    match status {
-        "completed" | "COMPLETED" => match conclusion {
-            Some("success") | Some("SUCCESS") => "success",
-            Some("failure") | Some("FAILURE") => "failed",
-            Some("cancelled") | Some("CANCELLED") | Some("canceled") | Some("CANCELED") => {
-                "canceled"
-            }
-            Some("skipped") | Some("SKIPPED") => "skipped",
-            _ => "failed",
-        },
-        "in_progress" | "IN_PROGRESS" => "running",
-        _ => "pending",
-    }
-    .to_string()
-}
-
 /// Why a failed GitHub job failed: its timeout, else the first failed step.
 /// A job that fails before any step runs (a bad runner label) has neither.
 fn github_job_failure_reason<'a>(
@@ -4826,6 +4825,23 @@ fn github_job_failure_reason<'a>(
     steps
         .find(|(_, conclusion)| conclusion.is_some_and(|c| c.eq_ignore_ascii_case("failure")))
         .map(|(name, _)| format!("step \"{name}\" failed"))
+}
+
+/// A GitHub run's or job's `status` and `conclusion` as one status in
+/// GitLab's vocabulary, the one every backend reports.
+fn github_run_status(status: &str, conclusion: Option<&str>) -> &'static str {
+    match status {
+        "completed" | "COMPLETED" => match conclusion {
+            Some("success") | Some("SUCCESS") => "success",
+            Some("cancelled") | Some("CANCELLED") | Some("canceled") | Some("CANCELED") => {
+                "canceled"
+            }
+            Some("skipped") | Some("SKIPPED") => "skipped",
+            _ => "failed",
+        },
+        "in_progress" | "IN_PROGRESS" => "running",
+        _ => "pending",
+    }
 }
 
 /// Parse the JSON response from `gh api repos/{owner}/{repo}/actions/runs`.
@@ -4896,24 +4912,7 @@ struct GhActor {
 
 impl From<GhRun> for Pipeline {
     fn from(r: GhRun) -> Self {
-        let status = match r.status.as_str() {
-            "completed" | "COMPLETED" => match r.conclusion.as_deref() {
-                Some("success") | Some("SUCCESS") => "success",
-                Some("failure") | Some("FAILURE") | Some("timed_out") | Some("TIMED_OUT") => {
-                    "failed"
-                }
-                Some("cancelled") | Some("CANCELLED") | Some("canceled") | Some("CANCELED") => {
-                    "canceled"
-                }
-                Some("skipped") | Some("SKIPPED") => "skipped",
-                _ => "failed",
-            },
-            "in_progress" | "IN_PROGRESS" => "running",
-            "queued" | "QUEUED" | "waiting" | "WAITING" | "requested" | "REQUESTED" | "pending"
-            | "PENDING" => "pending",
-            _ => "pending",
-        }
-        .to_string();
+        let status = github_run_status(&r.status, r.conclusion.as_deref()).to_string();
         let duration = r
             .run_started_at
             .as_deref()
@@ -4956,6 +4955,20 @@ impl From<GhRun> for Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_view_status_maps_to_gitlab_vocabulary_whatever_its_empty_conclusion() {
+        let cases = [
+            ("in_progress", Some(""), "running"),
+            ("queued", Some(""), "pending"),
+            ("completed", Some("timed_out"), "failed"),
+            ("completed", Some("cancelled"), "canceled"),
+            ("completed", Some("success"), "success"),
+        ];
+        for (status, conclusion, expected) in cases {
+            assert_eq!(github_run_status(status, conclusion), expected, "{status}");
+        }
+    }
 
     #[test]
     fn a_requested_team_keeps_its_name_and_is_marked_a_team() {

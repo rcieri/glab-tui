@@ -147,7 +147,8 @@
       "method": "get",
       "path": "/repos/{owner}/{repo}/actions/runs/{run_id}",
       "code": [
-        "GhBackend::get_pipeline, GhRun"
+        "GhBackend::get_pipeline, GhRun",
+        "GhBackend::get_pipeline_status, RunStatus"
       ],
       "read": {
         "id": {},

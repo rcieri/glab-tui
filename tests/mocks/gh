@@ -349,9 +349,22 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/deployments"* ]]; then
         cat "$FIXTURES_DIR/gh_deployments.json"
     elif [[ "$*" =~ /actions/runs/[0-9]+$ ]]; then
-        cat "$FIXTURES_DIR/gh_workflow_run.json"
+        if [[ -n "$TEST_GH_RUN_IN_PROGRESS" ]]; then
+            # A watched run that has finished since it was listed.
+            sed -e 's/"conclusion": "success"/"conclusion": "failure"/' \
+                -e 's/"updated_at": "[^"]*"/"updated_at": "2026-07-06T12:05:00Z"/' \
+                "$FIXTURES_DIR/gh_workflow_run.json"
+        else
+            cat "$FIXTURES_DIR/gh_workflow_run.json"
+        fi
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
-        cat "$FIXTURES_DIR/gh_workflow_runs.json"
+        # TEST_GH_RUN_IN_PROGRESS lists the fixture run as in progress, for
+        # tests that watch it.
+        if [[ -n "$TEST_GH_RUN_IN_PROGRESS" ]]; then
+            sed 's/"status": "completed"/"status": "in_progress"/' "$FIXTURES_DIR/gh_workflow_runs.json"
+        else
+            cat "$FIXTURES_DIR/gh_workflow_runs.json"
+        fi
     elif [[ "$*" == *"/runners"* ]] || [[ "$*" == *"/actions/runners"* ]]; then
         cat "$FIXTURES_DIR/gh_runners.json"
     elif [[ "$*" == *"notifications"* && " $* " == *" -X "* ]]; then

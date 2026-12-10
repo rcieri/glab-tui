@@ -1290,17 +1290,19 @@ fn prefetch_pipeline_jobs(
         {
             app.fetching_pipelines.insert(pipe_id);
             let client_clone = client.clone();
+            let request = app.begin_jobs_request();
             let project_context = app.project_path_for_pipeline(pipe_id);
             let tx = app.scoped_sender(tx.clone());
             fx.spawn(async move {
-                if let Ok(jobs) =
+                let jobs =
                     domain::pipelines::list_pipeline_jobs(&client_clone, &project_context, pipe_id)
                         .await
-                {
-                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
-                } else {
-                    let _ = tx.send(Event::PipelineJobs(pipe_id, vec![]));
-                }
+                        .unwrap_or_default();
+                let _ = tx.send(Event::PipelineJobs {
+                    pipeline_id: pipe_id,
+                    request,
+                    jobs,
+                });
             });
         }
     }
@@ -1313,6 +1315,7 @@ fn prefetch_mr_head_jobs(
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    app.refresh_list_view(Tab::MergeRequests);
     if let Some(client) = &app.gitlab_client {
         let mr_info = app.mrs.cursor_row().map(|m| {
             (
@@ -1340,6 +1343,7 @@ fn prefetch_mr_head_jobs(
             {
                 app.fetching_pipelines.insert(pipe_id);
                 let client_clone = client.clone();
+                let request = app.begin_jobs_request();
                 let project_context = if !mr_project_path.is_empty() {
                     mr_project_path
                 } else {
@@ -1347,17 +1351,18 @@ fn prefetch_mr_head_jobs(
                 };
                 let tx = app.scoped_sender(tx.clone());
                 fx.spawn(async move {
-                    if let Ok(jobs) = domain::pipelines::list_pipeline_jobs(
+                    let jobs = domain::pipelines::list_pipeline_jobs(
                         &client_clone,
                         &project_context,
                         pipe_id,
                     )
                     .await
-                    {
-                        let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
-                    } else {
-                        let _ = tx.send(Event::PipelineJobs(pipe_id, vec![]));
-                    }
+                    .unwrap_or_default();
+                    let _ = tx.send(Event::PipelineJobs {
+                        pipeline_id: pipe_id,
+                        request,
+                        jobs,
+                    });
                 });
             }
         }
@@ -1516,6 +1521,32 @@ mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         }
+    }
+
+    #[test]
+    fn mr_prefetch_reads_the_row_the_changed_view_highlights() {
+        let mut app = app::App::default();
+        app.gitlab_client = Some(dummy_client());
+        app.active_tab = Tab::MergeRequests;
+        let mr = |iid: u64, title: &str, pipeline: u64| -> crate::domain::mr::MergeRequest {
+            serde_json::from_value(serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u" }, "target_branch": "main", "draft": false,
+                "head_pipeline": { "id": pipeline, "status": "success", "ref": "main",
+                                   "updated_at": "" }
+            }))
+            .expect("merge request fixture")
+        };
+        app.mrs
+            .set_items(vec![mr(1, "alpha", 10), mr(2, "beta", 20)]);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.pipeline_jobs.insert(10, vec![]);
+        app.search_query = "beta".to_string();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+        prefetch_highlighted(&mut app, &tx, &mut crate::effect::Effects::default());
+
+        assert!(app.fetching_pipelines.contains(&20));
     }
 
     #[test]

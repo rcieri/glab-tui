@@ -457,6 +457,17 @@ pub async fn get_pipeline(
     client.backend.get_pipeline(project_path, pipeline_id).await
 }
 
+pub async fn get_pipeline_status(
+    client: &GitlabClient,
+    project_path: &str,
+    pipeline_id: u64,
+) -> Result<String> {
+    client
+        .backend
+        .get_pipeline_status(project_path, pipeline_id)
+        .await
+}
+
 pub async fn list_pipeline_jobs(
     client: &GitlabClient,
     project_path: &str,

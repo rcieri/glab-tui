@@ -261,8 +261,12 @@ EOF
         fi
         echo "$record"
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
+        # TEST_GLAB_PIPELINE_RUNNING lists the fixture pipeline as running,
+        # for tests that watch it.
         if [[ -n "$TEST_GLAB_MR_PIPELINE" ]]; then
             cat "$FIXTURES_DIR/pipelines_merge_request.json"
+        elif [[ -n "$TEST_GLAB_PIPELINE_RUNNING" ]]; then
+            sed 's/"status": "success"/"status": "running"/' "$FIXTURES_DIR/pipelines.json"
         else
             cat "$FIXTURES_DIR/pipelines.json"
         fi

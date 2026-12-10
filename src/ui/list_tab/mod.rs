@@ -438,6 +438,11 @@ pub struct ListTab<C: ColumnDef> {
     /// The cursor's position in `view`, kept so a cursor whose row leaves
     /// the view lands on the row now at the same position.
     cursor_pos: Option<usize>,
+    /// The row a visual selection range starts at, set by `anchor_at_cursor`.
+    anchor: Option<<C::Row as Row>::Key>,
+    /// Set by `clear_cursor`: a refresh leaves the cursor empty instead of
+    /// selecting a row, until `select` or a cursor key places it.
+    cursor_cleared: bool,
     /// `None` until built, and again whenever `items` changes or the cursor
     /// is reset.
     spec: Option<ViewSpec>,
@@ -455,6 +460,8 @@ impl<C: ColumnDef> Default for ListTab<C> {
             line_positions: Vec::new(),
             cursor: None,
             cursor_pos: None,
+            anchor: None,
+            cursor_cleared: false,
             spec: None,
             table_state: TableState::default(),
         }
@@ -527,6 +534,7 @@ impl<C: ColumnDef> ListTab<C> {
             return false;
         }
         self.cursor = Some(key.clone());
+        self.cursor_cleared = false;
         self.spec = None;
         true
     }
@@ -588,6 +596,20 @@ impl<C: ColumnDef> ListTab<C> {
         self.view = self.fold_groups();
         self.spec = Some(spec);
         self.settle_cursor(keeps_cursor);
+        self.settle_anchor();
+    }
+
+    /// Moves an anchor whose row the view lacks to the cursor row, so the
+    /// range starts where the cursor stood when the anchor row left. Without
+    /// a cursor (an empty view) the anchor stays until the rows return.
+    fn settle_anchor(&mut self) {
+        let listed = self
+            .anchor
+            .as_ref()
+            .is_some_and(|key| self.view.iter().any(|&idx| self.items[idx].has_key(key)));
+        if self.anchor.is_some() && self.cursor.is_some() && !listed {
+            self.anchor = self.cursor.clone();
+        }
     }
 
     /// `keeps_cursor` leaves a cursor whose row the view lacks on that row's
@@ -607,7 +629,7 @@ impl<C: ColumnDef> ListTab<C> {
                     .checked_sub(1)
                     .map(|last| self.cursor_pos.unwrap_or(0).min(last));
             }
-            None if self.view.is_empty() => {
+            None if self.view.is_empty() || self.cursor_cleared => {
                 self.cursor = None;
                 self.cursor_pos = None;
             }
@@ -622,12 +644,52 @@ impl<C: ColumnDef> ListTab<C> {
     pub fn reset_cursor(&mut self) {
         self.cursor = None;
         self.cursor_pos = None;
+        self.cursor_cleared = false;
         self.spec = None;
         self.table_state = TableState::default();
     }
 
+    /// Forget the selection and select no row until `select` or a cursor
+    /// key places the cursor, for a row the list does not hold yet.
+    pub fn clear_cursor(&mut self) {
+        self.reset_cursor();
+        self.cursor_cleared = true;
+    }
+
     pub fn cursor_pos(&self) -> Option<usize> {
         self.cursor_pos
+    }
+
+    /// Start a visual selection range at the cursor row.
+    pub fn anchor_at_cursor(&mut self) {
+        self.anchor = self.cursor.clone();
+    }
+
+    /// The view positions from the anchored row to the cursor, smaller
+    /// first. The anchor follows its row through a re-sort; once its row
+    /// leaves the view, the next rebuild moves it to the cursor row.
+    pub fn visual_range(&mut self) -> Option<std::ops::RangeInclusive<usize>> {
+        let curr = self.cursor_pos?;
+        let anchored = self.anchor.as_ref().and_then(|key| {
+            self.view
+                .iter()
+                .position(|&idx| self.items[idx].has_key(key))
+        });
+        let anchor = anchored.unwrap_or_else(|| {
+            self.anchor = self.cursor.clone();
+            curr
+        });
+        Some(anchor.min(curr)..=anchor.max(curr))
+    }
+
+    /// The rows on screen at `range`, positions in `displayed_rows` like
+    /// `cursor_pos`.
+    pub fn displayed_rows_in(
+        &self,
+        range: std::ops::RangeInclusive<usize>,
+    ) -> impl Iterator<Item = &C::Row> + '_ {
+        let (start, end) = range.into_inner();
+        self.displayed_rows().take(end + 1).skip(start)
     }
 
     pub fn cursor_row(&self) -> Option<&C::Row> {
@@ -759,6 +821,7 @@ impl<C: ColumnDef> ListTab<C> {
         };
         self.cursor = Some(self.items[idx].key());
         self.cursor_pos = Some(pos);
+        self.cursor_cleared = false;
     }
 
     /// Distinct column-filter values over every row, not just the view, so
@@ -1096,7 +1159,7 @@ fn build_view<C: ColumnDef>(
                 .all(|(col, selected)| col.matches_filter(row, selected, spec.kind))
         })
         .collect();
-    if spec.sort.is_none() && !query.is_empty() {
+    if !query.is_empty() {
         scored.sort_by_key(|a| std::cmp::Reverse(a.1));
     }
     let mut view: Vec<usize> = scored.into_iter().map(|(idx, _)| idx).collect();
@@ -1346,6 +1409,18 @@ mod tests {
     }
 
     #[test]
+    fn a_sort_keeps_the_better_search_match_first_among_equal_keys() {
+        let mut list = releases(serde_json::json!([
+            {"name": "a-b", "tag_name": "v1", "released_at": "", "author_name": "bob"},
+            {"name": "ab", "tag_name": "v2", "released_at": "", "author_name": "bob"}
+        ]));
+
+        list.refresh(inputs("ab", None, Some(("Author", true))));
+
+        assert_eq!(view_tags(&list), ["v2", "v1"]);
+    }
+
+    #[test]
     fn selection_stays_on_the_same_release_when_the_sort_reorders_rows() {
         let mut list = releases(release_fixture());
         list.refresh(inputs("", None, None));
@@ -1408,6 +1483,24 @@ mod tests {
         list.refresh(inputs("", None, None));
 
         assert_eq!(cursor_tag(&list), Some("v2.0.0"));
+    }
+
+    #[test]
+    fn a_cleared_cursor_stays_empty_until_a_row_is_chosen() {
+        let mut list = releases(release_fixture());
+        list.refresh(inputs("", None, None));
+
+        list.clear_cursor();
+        list.refresh(inputs("", None, None));
+        list.refresh(inputs("a", None, None));
+        assert_eq!(cursor_tag(&list), None);
+
+        list.next();
+        assert!(cursor_tag(&list).is_some());
+        list.clear_cursor();
+        assert!(list.select(&"v1.0.0".to_string()));
+        list.refresh(inputs("", None, None));
+        assert_eq!(cursor_tag(&list), Some("v1.0.0"));
     }
 
     #[test]

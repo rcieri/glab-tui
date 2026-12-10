@@ -276,3 +276,50 @@ fn gitlab_pipelines_tab_opens_the_pipeline_page() {
         )
         .expect("o opens the pipeline's page through the browser mock");
 }
+
+/// A watched pipeline is polled on its own, from the pipeline API, and once it
+/// stopped running its row, the header and the desktop notifier say how.
+#[test]
+fn a_watched_gitlab_pipeline_is_announced_once_it_stops_running() {
+    let mut session = session_on_pipelines(&[("TEST_GLAB_PIPELINE_RUNNING", "1")]);
+    session
+        .wait_for_screen_contains("RUNNING", 5000)
+        .expect("the pipeline is listed as running");
+
+    session.press_keys(b"w");
+    session
+        .wait_for_cli_call("api /projects/test-owner%2Ftest-repo/pipelines/12345", 5000)
+        .expect("the watched pipeline is polled");
+    session
+        .wait_for_cli_call(
+            "Pipeline #12345 on main succeeded test-owner/test-repo",
+            5000,
+        )
+        .expect("the desktop notifier announces the outcome");
+    session
+        .wait_for_screen_contains("Pipeline #12345 on main succeeded", 5000)
+        .expect("the header announces the outcome");
+    session
+        .wait_for_screen_contains("SUCCESS", 5000)
+        .expect("the row shows the status the poll read");
+}
+
+#[test]
+fn a_watched_github_run_is_announced_once_it_stops_running() {
+    let mut session = TestSession::with_envs(true, 40, 200, &[("TEST_GH_RUN_IN_PROGRESS", "1")]);
+    session
+        .wait_for_screen_contains("Issues", 5000)
+        .expect("app starts");
+    session.press_keys(b"ll");
+    session
+        .wait_for_screen_contains("RUNNING", 5000)
+        .expect("the run is listed as in progress");
+
+    session.press_keys(b"w");
+    session
+        .wait_for_cli_call("api repos/test-owner/test-repo/actions/runs/12345", 5000)
+        .expect("the watched run is polled");
+    session
+        .wait_for_cli_call("Action #12345 on main failed test-owner/test-repo", 5000)
+        .expect("the desktop notifier announces the outcome");
+}

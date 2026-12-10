@@ -384,7 +384,8 @@
       "method": "get",
       "path": "/api/v4/projects/{id}/pipelines/{pipeline_id}",
       "code": [
-        "GlabBackend::get_pipeline, GiPipeline"
+        "GlabBackend::get_pipeline, GiPipeline",
+        "GlabBackend::get_pipeline_status, parse_pipeline_status"
       ],
       "read": {
         "id": {},

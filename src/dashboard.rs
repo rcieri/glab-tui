@@ -622,10 +622,13 @@ impl App {
     }
 
     /// The tab the sidebar and the title show: the Dashboard while one of
-    /// its queues is listed in the MRs/PRs or Issues table.
+    /// its queues is listed in the MRs/PRs or Issues table, or Milestones
+    /// while a milestone drill-down is open.
     pub fn shown_tab(&self) -> Tab {
         if self.dashboard.queue_table.is_some() {
             Tab::Dashboard
+        } else if self.milestone_drill.is_some() {
+            Tab::Milestones
         } else {
             self.active_tab
         }
@@ -707,6 +710,7 @@ impl App {
     pub fn table_area(&self) -> Option<Rect> {
         self.dashboard
             .queue_table_area
+            .or(self.milestone_drill.as_ref().and_then(|d| d.table_area))
             .or(self.content_rect)
             .or_else(|| self.layout.as_ref().map(|l| l.content_area))
     }

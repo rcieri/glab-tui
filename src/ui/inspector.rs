@@ -424,7 +424,7 @@ pub(crate) struct FieldList<'a> {
 }
 
 impl<'a> FieldList<'a> {
-    fn read_only(fields: &'a [Field], label_colors: &'a HashMap<String, Color>) -> Self {
+    pub(crate) fn read_only(fields: &'a [Field], label_colors: &'a HashMap<String, Color>) -> Self {
         Self {
             fields,
             selected_idx: None,
@@ -746,18 +746,59 @@ pub(crate) fn build_field_list_items(
                         ));
                     }
                     FieldType::Date => {
-                        let display = if val == "Set" {
-                            "Not set".to_string()
+                        if val == "Set" {
+                            val_spans.push(Span::styled(
+                                " Not set",
+                                Style::default()
+                                    .fg(theme.text_muted)
+                                    .bg(item_bg)
+                                    .add_modifier(Modifier::ITALIC),
+                            ));
+                        } else if !interactive && label == "Due Date" {
+                            let is_closed = fields.iter().any(|fld| {
+                                fld.label == "State" && fld.value.eq_ignore_ascii_case("closed")
+                            });
+                            let today = chrono::Local::now().date_naive();
+                            let urgency = if is_closed {
+                                crate::domain::milestones::DueUrgency::Closed
+                            } else {
+                                match crate::domain::dashboard::days_until(Some(val), today) {
+                                    Some(days) if days < 0 => {
+                                        crate::domain::milestones::DueUrgency::Overdue(-days)
+                                    }
+                                    Some(0) => crate::domain::milestones::DueUrgency::DueToday,
+                                    Some(days)
+                                        if days <= crate::domain::milestones::DUE_SOON_DAYS =>
+                                    {
+                                        crate::domain::milestones::DueUrgency::DueSoon(days)
+                                    }
+                                    Some(days) => {
+                                        crate::domain::milestones::DueUrgency::Upcoming(days)
+                                    }
+                                    None => crate::domain::milestones::DueUrgency::NoDueDate,
+                                }
+                            };
+                            let fg = crate::ui::helpers::due_urgency_color(urgency, theme);
+                            let display = match urgency.short_label() {
+                                Some(short) => format!(" {val} ({short})"),
+                                None => format!(" {val}"),
+                            };
+                            val_spans.push(Span::styled(
+                                display,
+                                Style::default()
+                                    .fg(fg)
+                                    .bg(item_bg)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
                         } else {
-                            val.clone()
-                        };
-                        val_spans.push(Span::styled(
-                            format!(" {display}"),
-                            Style::default()
-                                .fg(theme.yellow)
-                                .bg(item_bg)
-                                .add_modifier(Modifier::BOLD),
-                        ));
+                            val_spans.push(Span::styled(
+                                format!(" {val}"),
+                                Style::default()
+                                    .fg(theme.yellow)
+                                    .bg(item_bg)
+                                    .add_modifier(Modifier::BOLD),
+                            ));
+                        }
                     }
                     FieldType::Ref => {
                         val_spans.push(Span::styled(
@@ -1321,8 +1362,22 @@ pub(crate) fn render_inspector_content(
             if !lines.is_empty() {
                 lines.push(Line::from(""));
             }
+            let header_text = match issues {
+                Some(iss) if !iss.is_empty() => {
+                    let closed = iss
+                        .iter()
+                        .filter(|i| {
+                            i.state.eq_ignore_ascii_case("closed")
+                                || i.state.eq_ignore_ascii_case("close")
+                        })
+                        .count();
+                    let open = iss.len().saturating_sub(closed);
+                    format!("Related Issues ({open} open, {closed} closed)")
+                }
+                _ => "Related Issues".to_string(),
+            };
             lines.push(Line::from(vec![Span::styled(
-                "Related Issues",
+                header_text,
                 Style::default()
                     .fg(theme.header_fg)
                     .add_modifier(Modifier::BOLD),
@@ -1347,6 +1402,13 @@ pub(crate) fn render_inspector_content(
                     )));
                 }
             }
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "Enter: drill down",
+                Style::default()
+                    .fg(theme.text_muted)
+                    .add_modifier(Modifier::ITALIC),
+            )));
             let total_lines = rendered_line_count(&lines, area.width as usize, true);
             let max_scroll =
                 u16::try_from(total_lines.saturating_sub(area.height as usize)).unwrap_or(u16::MAX);
@@ -2020,8 +2082,12 @@ mod tests {
             .join("\n");
 
         assert!(
-            rendered.contains("Related Issues"),
-            "preview should contain the Related Issues header: got\n{rendered}"
+            rendered.contains("Related Issues (1 open, 1 closed)"),
+            "preview should contain the Related Issues header with counts: got\n{rendered}"
+        );
+        assert!(
+            rendered.contains("Enter: drill down"),
+            "preview should contain the drill-down hint: got\n{rendered}"
         );
         assert!(
             rendered.contains("[OPEN]")

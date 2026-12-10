@@ -262,6 +262,31 @@ fn milestones_tab_opens_the_selected_milestone_in_the_browser() {
 }
 
 #[test]
+fn milestones_tab_drills_down_into_issues_and_mrs() {
+    let mut session = session_on_tab(7, "v1.0 Milestone");
+
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("Description", 5000)
+        .expect("Enter should open milestone drill-down on the Milestone card with Description");
+
+    session.press_keys(b"l");
+    session
+        .wait_for_screen_contains("# Issues", 5000)
+        .expect("l should move right to the Issues card and table");
+
+    session.press_keys(b"\t");
+    session
+        .wait_for_screen_contains("! Merge Requests", 5000)
+        .expect("Tab should switch milestone drill-down to Merge Requests");
+
+    session.press_keys(b"\x1b");
+    session
+        .wait_for_screen_contains("v2.0 Roadmap", 5000)
+        .expect("Esc should return to the Milestones table");
+}
+
+#[test]
 fn branches_tab_lists_filters_and_deletes_the_matching_branch() {
     let mut session = session_on_tab(8, "feature/pagination");
     wait_for_list_pane(

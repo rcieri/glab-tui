@@ -5,6 +5,7 @@ pub mod editor_result;
 pub mod list_actions;
 pub mod mouse;
 pub mod overlays;
+pub mod pipeline_watch;
 pub mod projects;
 pub mod refresh;
 pub mod review_submit;

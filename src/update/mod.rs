@@ -783,6 +783,72 @@ mod tests {
         );
     }
 
+    fn finish_highlighted_watch(app: &mut App) {
+        crate::handlers::pipeline_watch::toggle(app, 7);
+        let interval = app.config.watch_interval();
+        let polls: Vec<_> = app
+            .pipeline_watches
+            .take_due_polls(std::time::Instant::now(), interval)
+            .map(|poll| poll.number)
+            .collect();
+        let [poll] = polls[..] else {
+            panic!("expected one due poll, got {} polls", polls.len());
+        };
+        update(
+            app,
+            Event::WatchedPipelinePolled(crate::pipeline_watch::PollReply {
+                pipeline_id: 7,
+                poll,
+                result: Ok("success".to_string()),
+            }),
+        );
+    }
+
+    fn app_highlighting_running_pipeline_7() -> App {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipelines.set_items(vec![pipeline(7, "running")]);
+        app.refresh_list_view(Tab::Pipelines);
+        app
+    }
+
+    #[test]
+    fn a_highlighted_watched_pipeline_that_finished_refetches_its_jobs_at_once() {
+        let _guard = crate::config::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(home.path());
+        let mut app = app_highlighting_running_pipeline_7();
+        app.pipeline_jobs.insert(7, Vec::new());
+
+        finish_highlighted_watch(&mut app);
+
+        assert!(!app.pipeline_jobs.contains_key(&7));
+        assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
+    }
+
+    #[test]
+    fn a_jobs_reply_read_before_a_watched_pipeline_finished_is_dropped_for_a_fresh_fetch() {
+        let _guard = crate::config::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(home.path());
+        let mut app = app_highlighting_running_pipeline_7();
+        let stale = app.begin_jobs_request();
+        app.fetching_pipelines.insert(7);
+
+        finish_highlighted_watch(&mut app);
+        update(
+            &mut app,
+            Event::PipelineJobs {
+                pipeline_id: 7,
+                request: stale,
+                jobs: Vec::new(),
+            },
+        );
+
+        assert!(!app.pipeline_jobs.contains_key(&7));
+        assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
+    }
+
     #[test]
     fn entering_a_pipeline_again_drops_the_cached_jobs_of_its_children() {
         let _guard = crate::config::lock_test_env();
@@ -803,7 +869,15 @@ mod tests {
         app.pipelines.set_items(vec![pipeline(1002, "running")]);
         app.pipelines.select(&app.pipelines.items()[0].id());
         update(&mut app, opened("running"));
-        update(&mut app, Event::PipelineJobs(2001, Vec::new()));
+        let request = app.begin_jobs_request();
+        update(
+            &mut app,
+            Event::PipelineJobs {
+                pipeline_id: 2001,
+                request,
+                jobs: Vec::new(),
+            },
+        );
         assert!(app.ascend());
 
         update(&mut app, opened("failed"));
@@ -1365,11 +1439,39 @@ mod tests {
         ]);
         app.pipelines.select(&app.pipelines.items()[0].id());
 
-        update(&mut app, Event::PipelineJobs(9, jobs(&[90])));
+        let request = app.begin_jobs_request();
+        update(
+            &mut app,
+            Event::PipelineJobs {
+                pipeline_id: 9,
+                request,
+                jobs: jobs(&[90]),
+            },
+        );
 
         let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);
         assert!(app.pipeline_jobs.contains_key(&9));
+    }
+
+    #[test]
+    fn a_jobs_tab_mutation_refresh_dropped_by_a_finished_watch_refetches_the_jobs_tab() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        let mutation_refresh = app.begin_jobs_request();
+        app.forget_pipeline_jobs(7);
+
+        update(
+            &mut app,
+            Event::PipelineJobs {
+                pipeline_id: 7,
+                request: mutation_refresh,
+                jobs: jobs(&[72]),
+            },
+        );
+
+        let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
+        assert_eq!(shown, vec![70, 71]);
+        assert!(app.tab_fetches.is_loading(Tab::Jobs));
     }
 
     #[test]
@@ -2665,12 +2767,12 @@ mod tests {
     fn clicking_another_job_closes_the_log_and_ends_follow_mode() {
         let mut app = jobs_list_drawn_beside_the_followed_log();
 
-        // The first job row is drawn three rows below the top of the content area.
+        // The first job row is drawn two rows below the top of the content area.
         update(
             &mut app,
             mouse(
                 crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                3,
+                2,
             ),
         );
 

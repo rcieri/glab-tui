@@ -955,9 +955,14 @@ pub(crate) fn render_milestone_drill_down(
         content_area
     };
 
+    app.refresh_list_view(Tab::Issues);
+    if show_mrs {
+        app.refresh_list_view(Tab::MergeRequests);
+    }
+
     let milestone = app
         .milestones
-        .items
+        .items()
         .iter()
         .find(|m| m.iid == drill.milestone_iid)
         .cloned();
@@ -969,7 +974,7 @@ pub(crate) fn render_milestone_drill_down(
         .map(|cached| cached.to_vec())
         .unwrap_or_else(|| {
             app.issues
-                .items
+                .items()
                 .iter()
                 .filter(|i| {
                     i.milestone.as_ref().map(|ms| ms.title.as_str())
@@ -978,11 +983,11 @@ pub(crate) fn render_milestone_drill_down(
                 .cloned()
                 .collect()
         });
-    let issue_count = app.filtered_issues().len();
+    let issue_count = app.issues.view_rows().count();
 
     let milestone_mrs: Vec<crate::domain::mr::MergeRequest> = if show_mrs {
         app.mrs
-            .items
+            .items()
             .iter()
             .filter(|m| {
                 m.milestone.as_ref().map(|ms| ms.title.as_str())
@@ -994,7 +999,7 @@ pub(crate) fn render_milestone_drill_down(
         Vec::new()
     };
     let mr_count = if show_mrs {
-        app.filtered_mrs().len()
+        app.mrs.view_rows().count()
     } else {
         0
     };
@@ -1043,7 +1048,8 @@ pub(crate) fn render_milestone_drill_down(
                 progress,
                 ctx.kind.is_github(),
             );
-            let field_list = super::inspector::FieldList::read_only(&doc.fields, &app.label_colors);
+            let field_list = super::inspector::FieldList::read_only(&doc.fields, &app.label_colors)
+                .with_due_urgency();
             super::inspector::build_field_list_items(ctx, &field_list, inner.width)
         } else {
             Vec::new()
@@ -1063,7 +1069,7 @@ pub(crate) fn render_milestone_drill_down(
         let is_selected =
             !drill.on_milestone && focused_kind == crate::app::MilestoneItemsKind::Issues;
         let mut body: Vec<Line<'static>> = Vec::new();
-        if app.issues.items.is_empty() && app.tab_fetches.is_loading(Tab::Issues) {
+        if app.issues.items().is_empty() && app.tab_fetches.is_loading(Tab::Issues) {
             body.push(Line::styled(
                 format!(" {} Loading...", icons.label_loading),
                 Style::default().fg(theme.text_muted),
@@ -1097,13 +1103,21 @@ pub(crate) fn render_milestone_drill_down(
                 ));
             }
         }
+        let border = if is_selected {
+            if drill.focus.is_cards() {
+                super::cards::CardBorder::FocusedThick
+            } else {
+                super::cards::CardBorder::Focused
+            }
+        } else {
+            super::cards::CardBorder::Unfocused
+        };
         let card_block = super::cards::card_block(
             Line::from(super::cards::header_title(
                 format!(" {} Issues ", icons.tab_issue),
                 theme,
             )),
-            is_selected,
-            is_selected && drill.focus.is_cards(),
+            border,
             theme,
         );
         f.render_widget(Paragraph::new(body).block(card_block), issues_rect);
@@ -1113,7 +1127,7 @@ pub(crate) fn render_milestone_drill_down(
         let is_selected =
             !drill.on_milestone && focused_kind == crate::app::MilestoneItemsKind::MergeRequests;
         let mut body: Vec<Line<'static>> = Vec::new();
-        if app.mrs.items.is_empty() && app.tab_fetches.is_loading(Tab::MergeRequests) {
+        if app.mrs.items().is_empty() && app.tab_fetches.is_loading(Tab::MergeRequests) {
             body.push(Line::styled(
                 format!(" {} Loading...", icons.label_loading),
                 Style::default().fg(theme.text_muted),
@@ -1137,13 +1151,21 @@ pub(crate) fn render_milestone_drill_down(
                 ));
             }
         }
+        let border = if is_selected {
+            if drill.focus.is_cards() {
+                super::cards::CardBorder::FocusedThick
+            } else {
+                super::cards::CardBorder::Focused
+            }
+        } else {
+            super::cards::CardBorder::Unfocused
+        };
         let card_block = super::cards::card_block(
             Line::from(super::cards::header_title(
                 format!(" {} {} ", icons.tab_pr, mr_label),
                 theme,
             )),
-            is_selected,
-            is_selected && drill.focus.is_cards(),
+            border,
             theme,
         );
         f.render_widget(Paragraph::new(body).block(card_block), mrs_rect);
@@ -1160,60 +1182,16 @@ pub(crate) fn render_milestone_drill_down(
         return;
     };
 
-    // 2. Modular bottom pane: Milestone description/URL when Milestone card is selected,
-    // else live Issues or MRs/PRs table for the selected card/stat.
     if drill.on_milestone && !in_pane {
-        let desc_block = super::cards::pane_block(
-            format!(" {} Description ", icons.label_details),
-            milestone_focus_hint(true, drill.focus, show_mrs),
-            false,
-            theme,
-        );
-        let desc_inner = desc_block.inner(list_area);
-        let mut lines: Vec<Line<'static>> = Vec::new();
-        if let Some(url) = milestone
-            .as_ref()
-            .and_then(|m| m.web_url.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{} ", icons.link), Style::default().fg(theme.blue)),
-                Span::styled("URL  ", Style::default().fg(theme.text_muted)),
-                Span::styled(url.to_string(), Style::default().fg(theme.blue)),
-            ]));
-            lines.push(Line::default());
-        }
-        let desc_text = milestone
-            .as_ref()
-            .and_then(|m| m.description.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        match desc_text {
-            Some(md) => lines.extend(crate::utils::markdown::render_markdown(
-                md,
-                theme,
-                desc_inner.width,
-            )),
-            None => lines.push(Line::styled(
-                "(no description)",
-                Style::default()
-                    .fg(theme.text_muted)
-                    .add_modifier(Modifier::ITALIC),
-            )),
-        }
-        let total_lines =
-            super::helpers::rendered_line_count(&lines, desc_inner.width as usize, true);
-        let max_scroll = u16::try_from(total_lines.saturating_sub(desc_inner.height as usize))
-            .unwrap_or(u16::MAX);
-        f.render_widget(
-            Paragraph::new(lines)
-                .block(desc_block)
-                .wrap(ratatui::widgets::Wrap { trim: false })
-                .scroll((app.detail_scroll.min(max_scroll), 0)),
+        render_milestone_description(
+            f,
+            ctx,
+            app,
+            milestone.as_ref(),
             list_area,
+            drill.focus,
+            show_mrs,
         );
-        settle_detail_scroll(app, max_scroll);
         return;
     }
 
@@ -1258,15 +1236,77 @@ pub(crate) fn render_milestone_drill_down(
         ctx,
         app,
         table_kind,
-        list_area,
-        if in_pane {
-            detail_rect
-        } else {
-            Rect::default()
-        },
+        [
+            list_area,
+            if in_pane {
+                detail_rect
+            } else {
+                Rect::default()
+            },
+        ],
         table_block,
-        in_pane,
     );
+}
+
+fn render_milestone_description(
+    f: &mut Frame,
+    ctx: &RenderCtx<'_>,
+    app: &mut App,
+    milestone: Option<&crate::domain::milestones::Milestone>,
+    area: Rect,
+    focus: super::cards::CardFocus,
+    show_mrs: bool,
+) {
+    let theme = &ctx.theme;
+    let icons = ctx.icons;
+    let desc_block = super::cards::pane_block(
+        format!(" {} Description ", icons.label_details),
+        milestone_focus_hint(true, focus, show_mrs),
+        false,
+        theme,
+    );
+    let desc_inner = desc_block.inner(area);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if let Some(url) = milestone
+        .and_then(|m| m.web_url.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        lines.push(Line::from(vec![
+            Span::styled(format!("{} ", icons.link), Style::default().fg(theme.blue)),
+            Span::styled("URL  ", Style::default().fg(theme.text_muted)),
+            Span::styled(url.to_string(), Style::default().fg(theme.blue)),
+        ]));
+        lines.push(Line::default());
+    }
+    let desc_text = milestone
+        .and_then(|m| m.description.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match desc_text {
+        Some(md) => lines.extend(crate::utils::markdown::render_markdown(
+            md,
+            theme,
+            desc_inner.width,
+        )),
+        None => lines.push(Line::styled(
+            "(no description)",
+            Style::default()
+                .fg(theme.text_muted)
+                .add_modifier(Modifier::ITALIC),
+        )),
+    }
+    let total_lines = super::helpers::rendered_line_count(&lines, desc_inner.width as usize, true);
+    let max_scroll =
+        u16::try_from(total_lines.saturating_sub(desc_inner.height as usize)).unwrap_or(u16::MAX);
+    f.render_widget(
+        Paragraph::new(lines)
+            .block(desc_block)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .scroll((app.detail_scroll.min(max_scroll), 0)),
+        area,
+    );
+    settle_detail_scroll(app, max_scroll);
 }
 
 pub(crate) fn render_tab_milestones(
@@ -1298,7 +1338,7 @@ pub(crate) fn render_tab_milestones(
             .alignment(Alignment::Center)
             .block(main_block.clone())
             .style(Style::default().fg(theme.text_muted)),
-            table_area,
+            content_area,
         );
     } else {
         app.milestones.render(
@@ -2221,7 +2261,7 @@ mod tests {
         let backend = TestBackend::new(160, 40);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![
+        app.milestones.set_items(vec![
             Milestone {
                 id: 1,
                 iid: 7,
@@ -2246,10 +2286,11 @@ mod tests {
                 project_path: String::new(),
                 web_url: None,
             },
-        ];
+        ]);
         app.milestone_progress_cache.insert(7, (3, 5));
-        app.milestones.state.select(Some(0));
         app.active_tab = Tab::Milestones;
+        app.refresh_list_view(Tab::Milestones);
+        app.milestones.reset_cursor();
 
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -3074,7 +3115,7 @@ mod tests {
         let backend = TestBackend::new(180, 40);
         let mut terminal = Terminal::new(backend).unwrap();
         let mut app = App::default();
-        app.milestones.items = vec![Milestone {
+        app.milestones.set_items(vec![Milestone {
             iid: 5,
             title: "v5.0".to_string(),
             description: Some("Ship the split drill-down view".to_string()),
@@ -3082,8 +3123,8 @@ mod tests {
             start_date: Some("2026-01-01".to_string()),
             due_date: Some("2026-12-31".to_string()),
             ..Milestone::default()
-        }];
-        app.issues.items = vec![Issue {
+        }]);
+        app.issues.set_items(vec![Issue {
             iid: 11,
             title: "Fix milestone issue".to_string(),
             state: "opened".to_string(),
@@ -3106,7 +3147,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
-        }];
+        }]);
         let mut mr: MergeRequest = serde_json::from_value(serde_json::json!({
             "iid": 22,
             "title": "Implement milestone PR",
@@ -3122,7 +3163,7 @@ mod tests {
             title: "v5.0".to_string(),
         });
         mr.description = Some("MR preview body".to_string());
-        app.mrs.items = vec![mr];
+        app.mrs.set_items(vec![mr]);
 
         app.open_milestone_drill(
             5,

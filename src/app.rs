@@ -4220,8 +4220,6 @@ impl StaleData {
     }
 }
 
-/// Deployments fetched for one environment, shown in the Environments detail
-/// pane only while that environment stays highlighted.
 /// Which kind of items a milestone drill-down currently lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MilestoneItemsKind {
@@ -4323,6 +4321,8 @@ pub struct MilestoneDrillDown {
     pub table_area: Option<Rect>,
 }
 
+/// Deployments fetched for one environment, shown in the Environments detail
+/// pane only while that environment stays highlighted.
 pub struct EnvironmentDeployments {
     pub environment: String,
     pub table: StatefulTable<crate::domain::deployments::Deployment>,
@@ -4642,6 +4642,9 @@ pub struct App {
     /// Milestones progress column to avoid per-row API calls.
     pub milestone_progress_cache: std::collections::HashMap<u64, (usize, usize)>,
     pub milestone_drill: Option<MilestoneDrillDown>,
+    /// Repo-wide issues saved while `milestone_drill` temporarily swaps
+    /// `issues` to a milestone's cached issues.
+    pub saved_repo_issues: Option<Vec<crate::domain::issues::Issue>>,
     pub terminal_scroll: usize,
     pub dashboard: crate::dashboard::DashboardState,
     /// The moment the Dashboard's cards and queue tables count from, moved
@@ -4820,6 +4823,7 @@ impl App {
             milestone_issues_cache: std::collections::HashMap::new(),
             milestone_progress_cache: std::collections::HashMap::new(),
             milestone_drill: None,
+            saved_repo_issues: None,
             terminal_scroll: 0,
             dashboard: crate::dashboard::DashboardState::default(),
             dashboard_clock: crate::domain::dashboard::Now::current(config.dashboard.idle_days()),
@@ -4852,13 +4856,16 @@ impl App {
 /// Map a milestone's raw `state` field to the uppercase display text the
 /// Milestones State column shows, filters and searches by.
 pub(crate) fn milestone_state_display(raw: &str) -> &'static str {
-    if raw.eq_ignore_ascii_case("active") || raw.eq_ignore_ascii_case("open") {
-        "ACTIVE"
-    } else if raw.eq_ignore_ascii_case("closed") {
-        "CLOSED"
-    } else {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         // Unknown or missing states (very old cached data may lack the
         // field) render as an empty cell.
+        ""
+    } else if crate::domain::milestones::milestone_is_active(trimmed) {
+        "ACTIVE"
+    } else if trimmed.eq_ignore_ascii_case("closed") {
+        "CLOSED"
+    } else {
         ""
     }
 }
@@ -5396,8 +5403,9 @@ impl App {
             mrs_area: None,
             table_area: None,
         });
-        self.issues.state.select(Some(0));
-        self.mrs.state.select(Some(0));
+        self.issues.reset_cursor();
+        self.mrs.reset_cursor();
+        self.sync_milestone_drill_issues();
         self.update_filter_selection();
     }
 
@@ -5569,6 +5577,25 @@ impl App {
             }
         }
         self.update_filter_selection();
+    }
+
+    /// Swaps `issues` to the active milestone's cached issues when available,
+    /// saving the repo-wide list in `saved_repo_issues`.
+    pub fn sync_milestone_drill_issues(&mut self) {
+        let Some(iid) = self.milestone_drill.as_ref().map(|d| d.milestone_iid) else {
+            return;
+        };
+        let Some(cached) = self
+            .milestone_issues(iid)
+            .filter(|c| !c.is_empty())
+            .map(<[crate::domain::issues::Issue]>::to_vec)
+        else {
+            return;
+        };
+        if self.saved_repo_issues.is_none() {
+            self.saved_repo_issues = Some(self.issues.items().to_vec());
+        }
+        self.issues.set_items(cached);
     }
 
     /// Keeps only the issues belonging to the currently drilled-down milestone
@@ -6950,6 +6977,11 @@ impl App {
         {
             self.refresh_list_view(queue.tab());
         }
+        if let Some(kind) = self.milestone_drill.as_ref().map(|d| d.kind)
+            && kind.tab() != self.active_tab
+        {
+            self.refresh_list_view(kind.tab());
+        }
     }
 
     /// Rebuild `tab`'s `ListTab` view if its rows or view inputs changed,
@@ -6969,6 +7001,18 @@ impl App {
         let mr_queue = (tab == Tab::MergeRequests)
             .then(|| self.shown_mr_queue())
             .flatten();
+        let milestone_drill = self.milestone_drill.as_ref().map(|d| {
+            (
+                d.milestone_title.clone(),
+                d.in_pane,
+                d.issue_row,
+                d.mr_row,
+                self.selected_milestone_issue_stat(),
+                self.selected_milestone_mr_stat(),
+            )
+        });
+        let dashboard_now = self.dashboard_now();
+        let signed_in = self.dashboard_signed_in_user().map(str::to_owned);
         // The Dashboard previews a queue without the cursor until `Enter`
         // opens its table.
         let previews_queue = self.dashboard.queue_table.is_none();
@@ -7010,6 +7054,8 @@ impl App {
             ref scope,
             ..
         } = *self;
+        let hide_column_filters =
+            milestone_drill.is_some() && matches!(tab, Tab::Issues | Tab::MergeRequests);
         let inputs = ViewInputs {
             kind,
             is_group: scope.is_group(),
@@ -7018,15 +7064,35 @@ impl App {
                 .as_ref()
                 .or_else(|| enabled_columns.get(&tab)),
             column_order: column_order.get(&tab).map(Vec::as_slice),
-            column_filters: column_filters.get(&tab),
+            column_filters: if hide_column_filters {
+                None
+            } else {
+                column_filters.get(&tab)
+            },
             sort: group_by_column
                 .get(&tab)
                 .and_then(Option::as_deref)
                 .map(|col| (col, group_ascending.get(&tab).copied().unwrap_or(true))),
         };
         match tab {
-            Tab::Issues => match &issue_queue {
-                Some(queue) => {
+            Tab::Issues => match (&milestone_drill, &issue_queue) {
+                (Some((title, in_pane, issue_row, _, stat, _)), _) => {
+                    let key = (title.as_str(), *issue_row);
+                    let holds = |issue: &crate::domain::issues::Issue| {
+                        issue.milestone.as_ref().map(|ms| ms.title.as_str()) == Some(title.as_str())
+                            && stat.holds(issue, dashboard_now)
+                    };
+                    let filter = RowFilter::new(&key, &holds);
+                    issues.refresh_filtered(
+                        inputs,
+                        Some(if *in_pane {
+                            filter
+                        } else {
+                            filter.keeping_cursor()
+                        }),
+                    );
+                }
+                (None, Some(queue)) => {
                     let holds = |issue: &crate::domain::issues::Issue| queue.holds(issue);
                     let filter = RowFilter::new(queue, &holds);
                     issues.refresh_filtered(
@@ -7038,10 +7104,31 @@ impl App {
                         }),
                     );
                 }
-                None => issues.refresh(inputs),
+                (None, None) => issues.refresh(inputs),
             },
-            Tab::MergeRequests => match &mr_queue {
-                Some(queue) => {
+            Tab::MergeRequests => match (&milestone_drill, &mr_queue) {
+                (Some((title, in_pane, _, mr_row, _, queue)), _) => {
+                    let key = (title.as_str(), *mr_row);
+                    let holds = |mr: &crate::domain::mr::MergeRequest| {
+                        mr.milestone.as_ref().map(|ms| ms.title.as_str()) == Some(title.as_str())
+                            && queue.holds(
+                                mr,
+                                crate::domain::dashboard::Person::Everyone,
+                                signed_in.as_deref(),
+                                dashboard_now,
+                            )
+                    };
+                    let filter = RowFilter::new(&key, &holds);
+                    mrs.refresh_filtered(
+                        inputs,
+                        Some(if *in_pane {
+                            filter
+                        } else {
+                            filter.keeping_cursor()
+                        }),
+                    );
+                }
+                (None, Some(queue)) => {
                     let holds = |mr: &crate::domain::mr::MergeRequest| queue.holds(mr);
                     let filter = RowFilter::new(queue, &holds);
                     mrs.refresh_filtered(
@@ -7053,7 +7140,7 @@ impl App {
                         }),
                     );
                 }
-                None => mrs.refresh(inputs),
+                (None, None) => mrs.refresh(inputs),
             },
             Tab::Pipelines => {
                 let cells = PipelineCells {
@@ -8186,6 +8273,9 @@ impl App {
         }
         if self.milestone_drill.is_some() {
             self.milestone_drill = None;
+            if let Some(saved) = self.saved_repo_issues.take() {
+                self.issues.set_items(saved);
+            }
         }
         if tab == self.active_tab {
             return;
@@ -8690,7 +8780,7 @@ impl App {
     }
 
     pub fn is_milestone_drill_switch_key(&self, key: &crate::keybinding::KeyPress) -> bool {
-        self.active_tab == Tab::Milestones
+        self.shown_tab() == Tab::Milestones
             && self.milestone_drill.is_some()
             && self
                 .config
@@ -9830,7 +9920,7 @@ mod tests {
         let mut closed_issue = issue_with_milestone(2, "closed", 5);
         closed_issue.milestone.as_mut().unwrap().title = "v5.0".to_string();
 
-        app.issues.items = vec![open_issue.clone()];
+        app.issues.set_items(vec![open_issue.clone()]);
         app.milestone_issues_cache
             .insert(5, vec![open_issue, closed_issue]);
         app.apply_column_filter_picker(
@@ -9846,7 +9936,7 @@ mod tests {
             MilestoneIssueStat::Closed
         );
 
-        let closed: Vec<u64> = app.filtered_issues().iter().map(|i| i.iid).collect();
+        let closed: Vec<u64> = app.issues.view_rows().map(|i| i.iid).collect();
         assert_eq!(closed, vec![2]);
     }
 

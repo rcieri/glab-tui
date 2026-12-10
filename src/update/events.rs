@@ -166,7 +166,13 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::IssuesFetched(listed, issues) => {
             app.tab_fetches.succeed(Tab::Issues);
-            app.issues.set_items(issues);
+            if app.saved_repo_issues.is_some() {
+                app.project_cache.data.issues = issues.clone();
+                app.saved_repo_issues = Some(issues);
+            } else {
+                app.issues.set_items(issues);
+                app.project_cache.data.issues = app.issues.items().to_vec();
+            }
             app.sync_linked_references();
             if let Some(target_iid) = app.pending_issue_select.take() {
                 app.select_visible_issue(None, target_iid);
@@ -174,7 +180,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.rebuild_milestone_progress_cache();
             app.update_filter_selection();
             crate::handlers::tabs::maybe_fetch_related_mrs(app, tx);
-            app.project_cache.data.issues = app.issues.items().to_vec();
             app.project_cache.data.issues_state_query = listed;
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
@@ -424,6 +429,14 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let closed = issues.iter().filter(|i| i.state == "closed").count();
             app.milestone_progress_cache.insert(iid, (closed, total));
             app.milestone_issues_cache.insert(iid, issues.clone());
+            if app
+                .milestone_drill
+                .as_ref()
+                .is_some_and(|d| d.milestone_iid == iid)
+            {
+                app.sync_milestone_drill_issues();
+                app.update_filter_selection();
+            }
             if app.selected_milestone_iid == Some(iid) {
                 app.selected_milestone_issues = Some(issues.clone());
             }

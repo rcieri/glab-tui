@@ -11,7 +11,6 @@ use ratatui::{
 
 use crate::app::{EditMenu, EntityDocument, Field, FieldTone, FieldType, InspectorContent};
 use crate::config::Theme;
-use crate::domain::issues::Issue;
 use crate::ui::helpers::{get_label_color, rendered_line_count};
 use crate::ui::render_ctx::RenderCtx;
 use crate::utils::format::sanitize_untrusted;
@@ -138,18 +137,28 @@ pub(crate) fn render_entity_inspector(
                 label_colors,
                 skip_description: true,
                 interactive: true,
+                show_due_urgency: false,
             },
         ),
-        InspectorMode::ReadOnly { .. } => (
-            match &doc.content {
-                InspectorContent::Empty(_) => false,
-                InspectorContent::Markdown(m) => !m.trim().is_empty(),
-                InspectorContent::MilestoneRelated { .. } => true,
-                InspectorContent::PipelineStages(jobs) => !jobs.is_empty(),
-                InspectorContent::Custom(lines) => !lines.is_empty(),
-            },
-            FieldList::read_only(&doc.fields, label_colors),
-        ),
+        InspectorMode::ReadOnly { .. } => {
+            let field_list = FieldList::read_only(&doc.fields, label_colors);
+            (
+                match &doc.content {
+                    InspectorContent::Empty(_) => false,
+                    InspectorContent::Markdown(m) => !m.trim().is_empty(),
+                    InspectorContent::MilestoneRelated { description, .. } => {
+                        !description.trim().is_empty()
+                    }
+                    InspectorContent::PipelineStages(jobs) => !jobs.is_empty(),
+                    InspectorContent::Custom(lines) => !lines.is_empty(),
+                },
+                if matches!(&doc.content, InspectorContent::MilestoneRelated { .. }) {
+                    field_list.with_due_urgency()
+                } else {
+                    field_list
+                },
+            )
+        }
     };
 
     let has_fields = !doc.fields.is_empty();
@@ -421,6 +430,7 @@ pub(crate) struct FieldList<'a> {
     pub label_colors: &'a HashMap<String, Color>,
     pub skip_description: bool,
     pub interactive: bool,
+    pub show_due_urgency: bool,
 }
 
 impl<'a> FieldList<'a> {
@@ -433,7 +443,13 @@ impl<'a> FieldList<'a> {
             label_colors,
             skip_description: false,
             interactive: false,
+            show_due_urgency: false,
         }
+    }
+
+    pub(crate) fn with_due_urgency(mut self) -> Self {
+        self.show_due_urgency = true;
+        self
     }
 }
 
@@ -467,6 +483,7 @@ pub(crate) fn build_field_list_items(
         label_colors,
         skip_description,
         interactive,
+        show_due_urgency,
     } = *field_list;
     let icons = ctx.icons;
     let theme = &ctx.theme;
@@ -754,30 +771,19 @@ pub(crate) fn build_field_list_items(
                                     .bg(item_bg)
                                     .add_modifier(Modifier::ITALIC),
                             ));
-                        } else if !interactive && label == "Due Date" {
-                            let is_closed = fields.iter().any(|fld| {
-                                fld.label == "State" && fld.value.eq_ignore_ascii_case("closed")
-                            });
+                        } else if !interactive && show_due_urgency && label == "Due Date" {
+                            let is_active = fields
+                                .iter()
+                                .find(|fld| fld.label == "State")
+                                .is_none_or(|fld| {
+                                    crate::domain::milestones::milestone_is_active(&fld.value)
+                                });
                             let today = chrono::Local::now().date_naive();
-                            let urgency = if is_closed {
-                                crate::domain::milestones::DueUrgency::Closed
-                            } else {
-                                match crate::domain::dashboard::days_until(Some(val), today) {
-                                    Some(days) if days < 0 => {
-                                        crate::domain::milestones::DueUrgency::Overdue(-days)
-                                    }
-                                    Some(0) => crate::domain::milestones::DueUrgency::DueToday,
-                                    Some(days)
-                                        if days <= crate::domain::milestones::DUE_SOON_DAYS =>
-                                    {
-                                        crate::domain::milestones::DueUrgency::DueSoon(days)
-                                    }
-                                    Some(days) => {
-                                        crate::domain::milestones::DueUrgency::Upcoming(days)
-                                    }
-                                    None => crate::domain::milestones::DueUrgency::NoDueDate,
-                                }
-                            };
+                            let urgency = crate::domain::milestones::DueUrgency::classify(
+                                is_active,
+                                Some(val),
+                                today,
+                            );
                             let fg = crate::ui::helpers::due_urgency_color(urgency, theme);
                             let display = match urgency.short_label() {
                                 Some(short) => format!(" {val} ({short})"),
@@ -1252,71 +1258,6 @@ fn wrap_text_with_offsets(text: &str, max_width: usize) -> Vec<(usize, String)> 
 }
 
 /// One styled line per related milestone issue: `[STATE] #iid Title`. Mirrors
-/// the bulk-edit descriptor (`#iid` purple-bold, title plain) but adds a
-/// colored state badge that matches the Progress column on the left side of
-/// the preview. Issue titles occasionally carry a `#NN` prefix from the backend
-/// projection — strip it so the row doesn't read `#12 #12 Fix thing`.
-fn milestone_related_issue_lines(issues: &[Issue], theme: &Theme) -> Vec<Line<'static>> {
-    issues
-        .iter()
-        .map(|i| {
-            let (badge_text, badge_style) =
-                if i.state.eq_ignore_ascii_case("opened") || i.state.eq_ignore_ascii_case("open") {
-                    (
-                        "OPEN",
-                        Style::default()
-                            .fg(theme.green)
-                            .add_modifier(Modifier::BOLD),
-                    )
-                } else if i.state.eq_ignore_ascii_case("closed")
-                    || i.state.eq_ignore_ascii_case("close")
-                {
-                    (
-                        "CLOSED",
-                        Style::default().fg(theme.red).add_modifier(Modifier::BOLD),
-                    )
-                } else {
-                    (i.state.as_str(), Style::default().fg(theme.text_normal))
-                };
-            Line::from(vec![
-                Span::styled(format!("[{badge_text}] "), badge_style),
-                Span::styled(
-                    format!("#{} ", i.iid),
-                    Style::default()
-                        .fg(theme.purple)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    strip_leading_issue_marker(&i.title),
-                    Style::default().fg(theme.text_normal),
-                ),
-            ])
-        })
-        .collect()
-}
-
-fn strip_leading_issue_marker(title: &str) -> String {
-    let trimmed = title.trim_start();
-    let bytes = trimmed.as_bytes();
-    if bytes.first() == Some(&b'#')
-        && bytes
-            .iter()
-            .skip(1)
-            .take_while(|b| b.is_ascii_digit())
-            .any(|_| true)
-    {
-        let digits_end = bytes
-            .iter()
-            .skip(1)
-            .take_while(|b| b.is_ascii_digit())
-            .count()
-            + 1;
-        trimmed[digits_end..].trim_start().to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
 pub(crate) fn render_inspector_content(
     f: &mut Frame,
     ctx: &RenderCtx<'_>,
@@ -1350,65 +1291,11 @@ pub(crate) fn render_inspector_content(
             );
             max_scroll
         }
-        InspectorContent::MilestoneRelated {
-            description,
-            issues,
-        } => {
-            let mut lines: Vec<Line<'static>> = if description.trim().is_empty() {
-                Vec::new()
-            } else {
-                render_markdown(description, theme, area.width)
-            };
-            if !lines.is_empty() {
-                lines.push(Line::from(""));
+        InspectorContent::MilestoneRelated { description, .. } => {
+            if description.trim().is_empty() {
+                return 0;
             }
-            let header_text = match issues {
-                Some(iss) if !iss.is_empty() => {
-                    let closed = iss
-                        .iter()
-                        .filter(|i| {
-                            i.state.eq_ignore_ascii_case("closed")
-                                || i.state.eq_ignore_ascii_case("close")
-                        })
-                        .count();
-                    let open = iss.len().saturating_sub(closed);
-                    format!("Related Issues ({open} open, {closed} closed)")
-                }
-                _ => "Related Issues".to_string(),
-            };
-            lines.push(Line::from(vec![Span::styled(
-                header_text,
-                Style::default()
-                    .fg(theme.header_fg)
-                    .add_modifier(Modifier::BOLD),
-            )]));
-            match issues {
-                Some(iss) if !iss.is_empty() => {
-                    lines.push(Line::from(""));
-                    lines.extend(milestone_related_issue_lines(iss, theme));
-                }
-                Some(_) => {
-                    lines.push(Line::from(""));
-                    lines.push(Line::from(Span::styled(
-                        "No issues in this milestone.",
-                        Style::default().fg(theme.text_muted),
-                    )));
-                }
-                None => {
-                    lines.push(Line::from(""));
-                    lines.push(Line::from(Span::styled(
-                        "(loading issues…)",
-                        Style::default().fg(theme.text_muted),
-                    )));
-                }
-            }
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(
-                "Enter: drill down",
-                Style::default()
-                    .fg(theme.text_muted)
-                    .add_modifier(Modifier::ITALIC),
-            )));
+            let lines = render_markdown(description, theme, area.width);
             let total_lines = rendered_line_count(&lines, area.width as usize, true);
             let max_scroll =
                 u16::try_from(total_lines.saturating_sub(area.height as usize)).unwrap_or(u16::MAX);
@@ -1584,6 +1471,7 @@ mod tests {
             label_colors,
             skip_description: true,
             interactive: true,
+            show_due_urgency: false,
         }
     }
 
@@ -1600,6 +1488,7 @@ mod tests {
             label_colors,
             skip_description: true,
             interactive: true,
+            show_due_urgency: false,
         }
     }
 
@@ -2015,175 +1904,6 @@ mod tests {
         assert!(
             rendered.contains("!519"),
             "Pull requests in issue preview must render with !: got '{rendered}'"
-        );
-    }
-
-    #[test]
-    fn render_milestone_related_renders_issues_with_state_badges() {
-        let backend = TestBackend::new(80, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let open = crate::domain::issues::Issue {
-            iid: 12,
-            title: "#12 Fix login flow".into(),
-            state: "opened".into(),
-            description: None,
-            author: crate::domain::issues::Author {
-                username: "alice".into(),
-            },
-            assignees: vec![],
-            labels: vec![],
-            milestone: None,
-            due_date: None,
-            created_at: None,
-            closed_at: None,
-            updated_at: String::new(),
-            project_path: "owner/repo".into(),
-            web_url: String::new(),
-            related_mrs: None,
-        };
-        let closed = crate::domain::issues::Issue {
-            iid: 34,
-            title: "Update docs".into(),
-            state: "closed".into(),
-            description: None,
-            author: crate::domain::issues::Author {
-                username: "bob".into(),
-            },
-            assignees: vec![],
-            labels: vec![],
-            milestone: None,
-            due_date: None,
-            created_at: None,
-            closed_at: None,
-            updated_at: String::new(),
-            project_path: "owner/repo".into(),
-            web_url: String::new(),
-            related_mrs: None,
-        };
-        let content = InspectorContent::MilestoneRelated {
-            description: "Release 1.0".to_string(),
-            issues: Some(vec![open, closed]),
-        };
-
-        let ctx = &crate::ui::render_ctx::RenderCtx::for_tests();
-        terminal
-            .draw(|f| {
-                render_inspector_content(f, ctx, &content, f.area(), 0);
-            })
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        let width = buffer.area().width as usize;
-        let rendered = buffer
-            .content()
-            .chunks(width)
-            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        assert!(
-            rendered.contains("Related Issues (1 open, 1 closed)"),
-            "preview should contain the Related Issues header with counts: got\n{rendered}"
-        );
-        assert!(
-            rendered.contains("Enter: drill down"),
-            "preview should contain the drill-down hint: got\n{rendered}"
-        );
-        assert!(
-            rendered.contains("[OPEN]")
-                && rendered.contains("#12")
-                && rendered.contains("Fix login flow"),
-            "preview should render the open row once with stripped title: got\n{rendered}"
-        );
-        assert!(
-            !rendered.contains("#12 #12"),
-            "preview should not double-print the leading #NN marker: got\n{rendered}"
-        );
-        assert!(
-            rendered.contains("[CLOSED]")
-                && rendered.contains("#34")
-                && rendered.contains("Update docs"),
-            "preview should render the closed row: got\n{rendered}"
-        );
-    }
-
-    #[test]
-    fn render_milestone_related_renders_loading_state() {
-        let backend = TestBackend::new(80, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let content = InspectorContent::MilestoneRelated {
-            description: String::new(),
-            issues: None,
-        };
-
-        let ctx = &crate::ui::render_ctx::RenderCtx::for_tests();
-        terminal
-            .draw(|f| {
-                render_inspector_content(f, ctx, &content, f.area(), 0);
-            })
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        let width = buffer.area().width as usize;
-        let rendered = buffer
-            .content()
-            .chunks(width)
-            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        assert!(
-            rendered.contains("(loading issues…)"),
-            "preview should advertise the in-flight fetch: got\n{rendered}"
-        );
-    }
-
-    #[test]
-    fn render_entity_inspector_renders_milestone_related_even_with_empty_description() {
-        let backend = TestBackend::new(80, 24);
-        let mut terminal = Terminal::new(backend).unwrap();
-        let doc = EntityDocument {
-            title: "Milestone %19".into(),
-            fields: vec![Field::read_only("State", "ACTIVE".into())],
-            content: InspectorContent::MilestoneRelated {
-                description: String::new(),
-                issues: Some(vec![]),
-            },
-        };
-
-        let ctx = &crate::ui::render_ctx::RenderCtx::for_tests();
-        terminal
-            .draw(|f| {
-                render_entity_inspector(
-                    f,
-                    ctx,
-                    &doc,
-                    f.area(),
-                    InspectorMode::ReadOnly {
-                        scroll: 0,
-                        title_suffix: "",
-                    },
-                    &HashMap::new(),
-                );
-            })
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        let width = buffer.area().width as usize;
-        let rendered = buffer
-            .content()
-            .chunks(width)
-            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        assert!(
-            rendered.contains("Related Issues"),
-            "inspector should render Related Issues header even with empty description: got\n{rendered}"
-        );
-        assert!(
-            rendered.contains("No issues in this milestone."),
-            "inspector should render issues state even with empty description: got\n{rendered}"
         );
     }
 }

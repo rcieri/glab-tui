@@ -5088,6 +5088,7 @@ pub(crate) mod tests {
                 }]))
                 .expect("environment fixture"),
             ),
+            Tab::Cache => app = app_with_caches(true),
             other => panic!("no list fixture for {other:?}"),
         }
         app.list_navigation_mut(tab).expect("a list tab").first();

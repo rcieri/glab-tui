@@ -414,6 +414,7 @@ pub(crate) fn render_tab_pipelines(
                 show_cursor: true,
                 extra: PipelineCells {
                     pipeline_jobs: &app.pipeline_jobs,
+                    watches: &app.pipeline_watches,
                 },
             },
             &pending_rows,

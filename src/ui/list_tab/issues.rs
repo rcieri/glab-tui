@@ -165,6 +165,7 @@ impl IssueColumn {
             Some(RelatedMrsState::Items(items)) => items,
         };
         let icons = ctx.icons;
+        let prefix = ctx.kind.mr_reference_prefix();
         let mut parts: Vec<String> = items
             .iter()
             .take(2)
@@ -185,9 +186,9 @@ impl IssueColumn {
                     _ => "",
                 };
                 if symbol.is_empty() {
-                    format!("!{}", related.iid)
+                    format!("{prefix}{}", related.iid)
                 } else {
-                    format!("!{} {symbol}", related.iid)
+                    format!("{prefix}{} {symbol}", related.iid)
                 }
             })
             .collect();
@@ -206,7 +207,11 @@ impl IssueColumn {
             return vec![format!("No {term}"), NO_RELATED_MRS.to_string()];
         }
         std::iter::once(format!("Has {term}"))
-            .chain(related.iter().map(|r| format!("!{}", r.iid)))
+            .chain(
+                related
+                    .iter()
+                    .map(|r| format!("{}{}", kind.mr_reference_prefix(), r.iid)),
+            )
             .collect()
     }
 }
@@ -352,7 +357,6 @@ impl ColumnDef for IssueColumn {
     /// its API name, Epic by its title and its shown reference.
     fn search_text(self, row: &Issue, kind: BackendKind) -> Cow<'_, str> {
         match self {
-            Self::Id => Cow::Owned(format!("#{} {}", row.iid, row.iid)),
             Self::State if is_open(row) => Cow::Borrowed("OPEN opened open"),
             Self::State if row.state.eq_ignore_ascii_case("closed") => {
                 Cow::Borrowed("CLOSED closed")
@@ -585,6 +589,61 @@ mod tests {
                 .collect(),
         ));
         issue
+    }
+
+    #[test]
+    fn the_id_matches_with_and_without_its_prefix_but_not_doubled_digits() {
+        let mut row = issue("opened", &[]);
+        row.iid = 12;
+        let text = IssueColumn::Id.search_text(&row, BackendKind::GitLab);
+        let matches = |query: &str| {
+            fuzzy_matcher::FuzzyMatcher::fuzzy_match(&*crate::app::FUZZY_MATCHER, &text, query)
+                .is_some()
+        };
+        assert!(matches("12"));
+        assert!(matches("#12"));
+        assert!(!matches("1212"));
+    }
+
+    #[test]
+    fn related_prs_on_github_read_with_a_hash() {
+        let row = issue("opened", &[42]);
+        let (theme, icons) = (
+            crate::config::Theme::default(),
+            crate::config::Icons::ascii(),
+        );
+        let (colors, fetching) = (HashMap::new(), HashSet::new());
+        let extra = IssueCells {
+            label_colors: &colors,
+            fetching_related_mrs: &fetching,
+            mrs: &[],
+        };
+        let cell_text = |kind: BackendKind| {
+            let ctx = CellContext {
+                kind,
+                theme: &theme,
+                icons: &icons,
+                query: "",
+                is_highlighted: false,
+                row_style: Style::default(),
+                extra: &extra,
+            };
+            IssueColumn::related_mrs_text(&row, &ctx)
+        };
+        assert!(cell_text(BackendKind::GitHub).starts_with("#42"));
+        assert!(cell_text(BackendKind::GitLab).starts_with("!42"));
+        assert!(
+            IssueColumn::Prs
+                .filter_values(&row, BackendKind::GitHub)
+                .contains(&"#42".to_string())
+        );
+        assert!(
+            IssueColumn::Mrs
+                .filter_values(&row, BackendKind::GitLab)
+                .contains(&"!42".to_string())
+        );
+        let saved = HashSet::from(["!42".to_string()]);
+        assert!(IssueColumn::Prs.matches_filter(&row, &saved, BackendKind::GitHub));
     }
 
     #[test]

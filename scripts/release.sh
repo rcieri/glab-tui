@@ -12,8 +12,7 @@ set -euo pipefail
 # release: bumps the crate version, regenerates docs and demo GIFs locally
 # (where `gh` is authenticated), opens a prepare PR, waits for you to review
 # it, squash-merges it, tags and pushes the version, waits for the CI release
-# build, then writes the release notes and pushes the Homebrew formula, Scoop
-# manifest, Docker image, and crate.
+# build, then writes the release notes and pushes the Docker image and crate.
 #
 # You may resume from any phase by answering the "start from" prompt that
 # appears after the banner. Phases that require state set by earlier phases
@@ -311,7 +310,7 @@ select_start_phase() {
     "$PHASE_REVIEW"$'\t'"3 · Review & merge       (squash-merge an existing PR and tag)"
     "$PHASE_WAIT_CI"$'\t'"4 · Wait for CI build    (poll release assets for an already-tagged version)"
     "$PHASE_POST_RELEASE"$'\t'"5 · Post-release         (generate & upload release notes)"
-    "$PHASE_PUBLISH"$'\t'"6 · Publish              (Homebrew formula, Scoop manifest, Docker image → GHCR, crate → crates.io)"
+    "$PHASE_PUBLISH"$'\t'"6 · Publish              (Docker image → GHCR, crate → crates.io)"
   )
 
   note "Where would you like to start?"
@@ -326,8 +325,8 @@ select_start_phase() {
 
 # True when the current build targets a nightly tag (ends in `-nightly` or
 # the `INCREMENT=nightly` CLI arg / menu pick was used). Nightlies skip the
-# Cargo.toml bump, the prepare PR, Homebrew/Scoop syncs, and crates.io
-# publish; they still get release notes and a `:nightly` Docker image.
+# Cargo.toml bump, the prepare PR, Docker push, and crates.io publish; they
+# still get release notes.
 is_nightly() {
   [[ "${INCREMENT:-}" == "nightly" ]] || [[ "${NEW_TAG:-}" == *-nightly* ]]
 }
@@ -420,12 +419,8 @@ preflight() {
   require ttyd "apt install ttyd / brew install ttyd"
   require ffmpeg "apt install ffmpeg / brew install ffmpeg"
   require unzip "apt install unzip"
-  if ! spinner "Checking gh auth, push access, and fonts" bash -c '
+  if ! spinner "Checking gh auth and fonts" bash -c '
     gh auth status >/dev/null 2>&1 || { echo "not authenticated with gh; run gh auth login first"; exit 1; }
-    for repo in rcieri/homebrew-glab-tui rcieri/scoop-glab-tui; do
-      gh api "repos/$repo" --jq ".permissions.push" | grep -q true || \
-        { echo "no push access to $repo; grant your token write permission"; exit 1; }
-    done
     if command -v fc-list >/dev/null 2>&1; then
       if ! fc-list 2>/dev/null | grep -qi "JetBrainsMono.*Nerd"; then
         echo "warning: JetBrainsMono Nerd Font not detected; demo GIF generation may fall back to system font" >&2
@@ -729,135 +724,16 @@ Use the content from CHANGELOG.md for the current version as the source material
 }
 
 # ---------------------------------------------------------------------------
-# Phase 6: publish (Homebrew, Scoop, Docker image, crate)
+# Phase 6: publish (Docker image, crate)
 # ---------------------------------------------------------------------------
-update_homebrew() {
-  (
-    local macos_amd64 macos_arm64
-
-    spinner "Cloning rcieri/homebrew-glab-tui" gh repo clone rcieri/homebrew-glab-tui "$TMP_DIR/homebrew-glab-tui"
-    cd "$TMP_DIR/homebrew-glab-tui"
-
-    fetch_sha() {
-      local name="$1"
-      spinner "Fetching ${name}" \
-        curl -sL "https://github.com/$REPO/releases/download/${NEW_TAG}/${name}" -o "$TMP_DIR/${name}"
-      sha256sum "$TMP_DIR/${name}" | cut -d' ' -f1
-    }
-
-    macos_amd64=$(fetch_sha glab-tui-macos-amd64.tar.gz)
-    macos_arm64=$(fetch_sha glab-tui-macos-arm64.tar.gz)
-
-    # Use the fully static musl Linux builds: they run on any Linux distro
-    # regardless of glibc version, matching Homebrew's minimum glibc baseline
-    # and passing the CI static-link + Alpine smoke test. (The ubuntu-XX.YY
-    # assets are glibc-linked and should not be preferred here.)
-    linux_amd64=$(fetch_sha glab-tui-linux-amd64-musl.tar.gz)
-    linux_arm64=$(fetch_sha glab-tui-linux-arm64-musl.tar.gz)
-
-    cat > "$TMP_DIR/glab-tui.rb" <<EOF
-class GlabTui < Formula
-  desc "Terminal user interface for GitLab and GitHub"
-  homepage "https://github.com/rcieri/glab-tui"
-  license "MIT"
-
-  depends_on "gh"
-  depends_on "glab" => :recommended
-
-  on_macos do
-    on_intel do
-      url "https://github.com/rcieri/glab-tui/releases/download/${NEW_TAG}/glab-tui-macos-amd64.tar.gz"
-      sha256 "${macos_amd64}"
-    end
-    on_arm do
-      url "https://github.com/rcieri/glab-tui/releases/download/${NEW_TAG}/glab-tui-macos-arm64.tar.gz"
-      sha256 "${macos_arm64}"
-    end
-  end
-
-  # Fully static musl builds: run on any Linux distro regardless of glibc
-  # version, matching Homebrew's minimum glibc support baseline.
-  on_linux do
-    on_intel do
-      url "https://github.com/rcieri/glab-tui/releases/download/${NEW_TAG}/glab-tui-linux-amd64-musl.tar.gz"
-      sha256 "${linux_amd64}"
-    end
-    on_arm do
-      url "https://github.com/rcieri/glab-tui/releases/download/${NEW_TAG}/glab-tui-linux-arm64-musl.tar.gz"
-      sha256 "${linux_arm64}"
-    end
-  end
-
-  livecheck do
-    url :stable
-    strategy :github_latest
-  end
-
-  def install
-    bin.install "glab-tui"
-  end
-
-  test do
-    system "#{bin}/glab-tui", "--help"
-  end
-end
-EOF
-
-    mv "$TMP_DIR/glab-tui.rb" Formula/glab-tui.rb
-
-    git add Formula/glab-tui.rb
-    if git diff --cached --quiet; then
-      note "Homebrew formula already up to date"
-    else
-      git -c user.name="${AI_TOOL:-release}-release[bot]" \
-          -c user.email="${AI_TOOL:-release}-release[bot]@users.noreply.github.com" \
-          commit -m "Update to ${NEW_TAG}" >/dev/null
-      spinner "Pushing Homebrew formula" git push
-      ok "Homebrew formula updated and pushed"
-    fi
-  )
-}
-
-update_scoop() {
-  (
-    local version sha
-    spinner "Cloning rcieri/scoop-glab-tui" gh repo clone rcieri/scoop-glab-tui "$TMP_DIR/scoop-glab-tui"
-    cd "$TMP_DIR/scoop-glab-tui"
-
-    version="${NEW_TAG#v}"
-    spinner "Fetching glab-tui-windows-amd64.zip" \
-      curl -sL "https://github.com/$REPO/releases/download/$NEW_TAG/glab-tui-windows-amd64.zip" -o "$TMP_DIR/glab-tui-windows-amd64.zip"
-    sha="$(sha256sum "$TMP_DIR/glab-tui-windows-amd64.zip" | cut -d' ' -f1)"
-
-    jq --arg v "$version" --arg sha "$sha" \
-      '.version = $v | .architecture."64bit".url = "https://github.com/rcieri/glab-tui/releases/download/v\($v)/glab-tui-windows-amd64.zip" | .architecture."64bit".hash = $sha' \
-      bucket/glab-tui.json > bucket/glab-tui.json.tmp
-    mv bucket/glab-tui.json.tmp bucket/glab-tui.json
-
-    git add bucket/glab-tui.json
-    if git diff --cached --quiet; then
-      note "Scoop manifest already up to date"
-    else
-      git -c user.name="${AI_TOOL:-release}-release[bot]" \
-          -c user.email="${AI_TOOL:-release}-release[bot]@users.noreply.github.com" \
-          commit -m "Update to ${NEW_TAG}" >/dev/null
-      spinner "Pushing Scoop manifest" git push
-      ok "Scoop manifest updated and pushed"
-    fi
-  )
-}
-
 publish() {
   ensure_version
 
   if is_nightly; then
-    note "Skipping Homebrew/Scoop manifest updates, Docker push, and crates.io publish for nightly $NEW_TAG"
-    note "(pre-release versions are rejected by crates.io, and nightly Docker images / package managers are intentionally not pushed)"
+    note "Skipping Docker push and crates.io publish for nightly $NEW_TAG"
+    note "(pre-release versions are rejected by crates.io, and nightly Docker images are intentionally not pushed)"
     return 0
   fi
-
-  update_homebrew
-  update_scoop
 
   local package_version tag_version user
   package_version="$(cargo metadata --format-version 1 --no-deps 2>/dev/null | jq -r '.packages[0].version')"
@@ -930,7 +806,7 @@ main() {
     post_release
   fi
 
-  # ── Phase 6: Publish (Homebrew, Scoop, Docker, crate) ─────────────────────
+  # ── Phase 6: Publish (Docker, crate) ───────────────────────────────────────
   if [[ "$START_PHASE" -le "$PHASE_PUBLISH" ]]; then
     phase 7 "Publish"
     publish

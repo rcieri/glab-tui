@@ -196,6 +196,44 @@ impl IssueUpdate {
             && self.severity.is_none()
             && self.epic.is_none()
     }
+    /// Writes this update into `issue` the way the host applies it, so the
+    /// listed row shows the edit before the refetch replaces it.
+    pub fn apply_to(&self, issue: &mut Issue) {
+        if let Some(title) = &self.title {
+            issue.title = title.clone();
+        }
+        if let Some(description) = &self.description {
+            issue.description = Some(description.clone());
+        }
+        apply_list_change(
+            &mut issue.labels,
+            &self.add_labels,
+            &self.remove_labels,
+            |label| label.as_str(),
+            |label| label.to_string(),
+        );
+        apply_list_change(
+            &mut issue.assignees,
+            &self.add_assignees,
+            &self.remove_assignees,
+            |assignee| assignee.username.as_str(),
+            |username| crate::domain::issues::Assignee {
+                username: username.to_string(),
+            },
+        );
+        if let Some(milestone) = &self.milestone {
+            issue.milestone =
+                milestone_title(milestone).map(|title| crate::domain::issues::Milestone {
+                    title: title.to_string(),
+                    iid: 0,
+                    id: 0,
+                    state: String::new(),
+                });
+        }
+        if let Some(due_date) = &self.due_date {
+            issue.due_date = Some(due_date.clone());
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -227,6 +265,76 @@ impl MrUpdate {
             && self.target_branch.is_none()
             && self.draft.is_none()
     }
+    /// Writes this update into `mr` the way the host applies it, so the
+    /// listed row shows the edit before the refetch replaces it.
+    pub fn apply_to(&self, mr: &mut MergeRequest) {
+        if let Some(title) = &self.title {
+            mr.title = title.clone();
+        }
+        if let Some(description) = &self.description {
+            mr.description = Some(description.clone());
+        }
+        apply_list_change(
+            &mut mr.labels,
+            &self.add_labels,
+            &self.remove_labels,
+            |label| label.as_str(),
+            |label| label.to_string(),
+        );
+        apply_list_change(
+            &mut mr.assignees,
+            &self.add_assignees,
+            &self.remove_assignees,
+            |assignee| assignee.username.as_str(),
+            |username| crate::domain::mr::Assignee {
+                username: username.to_string(),
+            },
+        );
+        apply_list_change(
+            &mut mr.reviewers,
+            &self.add_reviewers,
+            &self.remove_reviewers,
+            |reviewer| reviewer.username.as_str(),
+            |username| crate::domain::mr::Reviewer {
+                username: username.to_string(),
+                is_team: false,
+            },
+        );
+        if let Some(milestone) = &self.milestone {
+            mr.milestone = milestone_title(milestone).map(|title| crate::domain::mr::Milestone {
+                title: title.to_string(),
+            });
+        }
+        if let Some(target_branch) = &self.target_branch {
+            mr.target_branch = target_branch.clone();
+        }
+        if let Some(draft) = self.draft {
+            mr.draft = draft;
+        }
+    }
+}
+
+/// Removes the `remove` names from `items`, then appends each `add` name
+/// not listed yet.
+fn apply_list_change<T>(
+    items: &mut Vec<T>,
+    add: &[String],
+    remove: &[String],
+    name: impl Fn(&T) -> &str,
+    make: impl Fn(&str) -> T,
+) {
+    items.retain(|item| !remove.iter().any(|r| r == name(item)));
+    for added in add {
+        if !items.iter().any(|item| name(item) == added) {
+            items.push(make(added));
+        }
+    }
+}
+
+/// The milestone an edit sets: `None` for the empty and `--` values that
+/// clear it.
+fn milestone_title(value: &str) -> Option<&str> {
+    (!value.is_empty() && value != "--").then_some(value)
 }
 
 /// What `WebTarget::View` opens. Each backend maps it to its CLI's
@@ -757,6 +865,10 @@ pub trait CiOps: Send + Sync {
     /// MR whose source branch it is. `Ok(None)` when no pipeline exists.
     async fn find_branch_pipeline_id(&self, project: &str, branch: &str) -> Result<Option<u64>>;
 
+    /// The status of one pipeline, in GitLab's vocabulary (`running`,
+    /// `success`, `canceled`, ...) like `list_pipelines` reports it.
+    async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String>;
+
     async fn list_pipeline_jobs(
         &self,
         project: &str,
@@ -1023,6 +1135,87 @@ pub(crate) fn encode_path_segment(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_issue_update_shows_every_changed_field_on_the_issue() {
+        let mut issue: Issue = serde_json::from_value(serde_json::json!({
+            "iid": 7,
+            "title": "Old",
+            "state": "opened",
+            "labels": ["bug", "ui"],
+            "updated_at": "2026-01-01T00:00:00Z",
+            "author": {"username": "ann"},
+            "milestone": {"title": "v1"},
+            "assignees": [{"username": "ann"}],
+            "description": "old text"
+        }))
+        .unwrap();
+        let update = IssueUpdate {
+            title: Some("New".to_string()),
+            description: Some("new text".to_string()),
+            add_labels: vec!["docs".to_string(), "ui".to_string()],
+            remove_labels: vec!["bug".to_string()],
+            add_assignees: vec!["bob".to_string()],
+            remove_assignees: vec!["ann".to_string()],
+            milestone: Some("--".to_string()),
+            due_date: Some("2026-12-24".to_string()),
+            ..IssueUpdate::default()
+        };
+
+        update.apply_to(&mut issue);
+
+        assert_eq!(issue.title, "New");
+        assert_eq!(issue.description.as_deref(), Some("new text"));
+        assert_eq!(issue.labels, ["ui", "docs"]);
+        let assignees: Vec<&str> = issue
+            .assignees
+            .iter()
+            .map(|a| a.username.as_str())
+            .collect();
+        assert_eq!(assignees, ["bob"]);
+        assert!(issue.milestone.is_none());
+        assert_eq!(issue.due_date.as_deref(), Some("2026-12-24"));
+    }
+
+    #[test]
+    fn an_mr_update_shows_every_changed_field_on_the_mr() {
+        let mut mr: MergeRequest = serde_json::from_value(serde_json::json!({
+            "iid": 2,
+            "title": "Old",
+            "state": "opened",
+            "labels": ["bug"],
+            "updated_at": "2026-01-01T00:00:00Z",
+            "author": {"username": "ann"},
+            "reviewers": [{"username": "carl"}],
+            "target_branch": "main",
+            "draft": true,
+            "description": "old text"
+        }))
+        .unwrap();
+        let update = MrUpdate {
+            add_labels: vec!["ui".to_string()],
+            add_assignees: vec!["ann".to_string()],
+            add_reviewers: vec!["dora".to_string()],
+            remove_reviewers: vec!["carl".to_string()],
+            milestone: Some("v2".to_string()),
+            target_branch: Some("release".to_string()),
+            draft: Some(false),
+            ..MrUpdate::default()
+        };
+
+        update.apply_to(&mut mr);
+
+        assert_eq!(mr.title, "Old");
+        assert_eq!(mr.description.as_deref(), Some("old text"));
+        assert_eq!(mr.labels, ["bug", "ui"]);
+        let assignees: Vec<&str> = mr.assignees.iter().map(|a| a.username.as_str()).collect();
+        assert_eq!(assignees, ["ann"]);
+        let reviewers: Vec<&str> = mr.reviewers.iter().map(|r| r.username.as_str()).collect();
+        assert_eq!(reviewers, ["dora"]);
+        assert_eq!(mr.milestone.map(|m| m.title).as_deref(), Some("v2"));
+        assert_eq!(mr.target_branch, "release");
+        assert!(!mr.draft);
+    }
 
     #[test]
     fn path_segment_encoding_escapes_everything_but_unreserved_bytes() {

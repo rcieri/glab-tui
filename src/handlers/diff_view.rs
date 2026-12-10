@@ -54,6 +54,30 @@ pub(crate) fn post_review_comment(
     });
 }
 
+/// Moves the open diff's cursor onto the thread anchored at `position`.
+/// Returns whether the diff now shows it: a file that left the diff is
+/// reported instead.
+pub(crate) fn jump_to_anchor(app: &mut App, position: &crate::domain::mr::NotePosition) -> bool {
+    let Some(diff_view) = app.diff_view_mut() else {
+        return false;
+    };
+    let was_hiding_reviewed = diff_view.hide_reviewed;
+    if diff_view.jump_to_anchor(position) {
+        if was_hiding_reviewed && !diff_view.hide_reviewed {
+            app.hide_reviewed_files = false;
+            app.show_notice("Showing reviewed files to reach the thread");
+        }
+        return true;
+    }
+    let file_path = position
+        .new_path
+        .as_deref()
+        .or(position.old_path.as_deref())
+        .unwrap_or_default();
+    app.show_error(format!("{file_path} is no longer part of this diff."));
+    false
+}
+
 /// The local file under the diff cursor and the line to open it at: in the
 /// MR/PR's worktree once one was added, else in the project's checkout.
 fn local_file_at_cursor(

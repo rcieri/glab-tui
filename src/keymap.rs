@@ -29,6 +29,8 @@ pub enum KeyContext {
     /// The confirmation dialog in front of a mutating action.
     Dialog,
     EditMenu,
+    /// The comments panel opened on an issue or MR/PR.
+    Comments,
 }
 
 impl KeyContext {
@@ -43,6 +45,7 @@ impl KeyContext {
             KeyContext::DiffView => "diff",
             KeyContext::Selector => "selector",
             KeyContext::Dialog => "dialog",
+            KeyContext::Comments => "comments",
         }
     }
 }
@@ -171,7 +174,7 @@ macro_rules! registry {
     };
 }
 
-use KeyContext::{Dialog, DiffView, EditMenu, Global, ListView, Selector};
+use KeyContext::{Comments, Dialog, DiffView, EditMenu, Global, ListView, Selector};
 const ISSUES: KeyContext = KeyContext::Tab(Tab::Issues);
 const MRS: KeyContext = KeyContext::Tab(Tab::MergeRequests);
 const PIPELINES: KeyContext = KeyContext::Tab(Tab::Pipelines);
@@ -235,6 +238,7 @@ registry! {
     IssuesSelectAll => ActionSpec::new(ISSUES, "select_all", &["Ctrl+a"], "Select all filtered issues (in select mode)");
     IssuesDrillIntoScope => ActionSpec::new(ISSUES, "drill_into_scope", &["G"], "Narrow a group scope to the selected issue's project");
     IssuesJumpRelatedMrs => ActionSpec::new(ISSUES, "jump_related_mrs", &["M"], "Jump to related {merge_request}s");
+    IssuesViewComments => ActionSpec::new(ISSUES, "view_comments", &["C"], "Open the comments panel of the selected Issue");
 
     MrsCreateMr => ActionSpec::new(MRS, "create_mr", &["n"], "Create new {merge_request}");
     MrsApproveMr => ActionSpec::new(MRS, "approve_mr", &["a"], "Approve selected {mr}");
@@ -256,6 +260,7 @@ registry! {
     MrsCopyReference => ActionSpec::new(MRS, "copy_reference", &["y"], "Copy selected {mr} as Markdown link");
     MrsViewStack => ActionSpec::new(MRS, "view_stack", &["Y"], "Browse the stack of the selected stacked PR").only(Support::GitHub);
     MrsJumpLinkedIssues => ActionSpec::new(MRS, "jump_linked_issues", &["I"], "Jump to linked Issues");
+    MrsViewComments => ActionSpec::new(MRS, "view_comments", &["C"], "Open the comments panel of the selected {mr} (conversation and review threads, no diff needed)");
     MrsAddWorktree => ActionSpec::new(MRS, "add_worktree", &[], "Check out the selected {mr}'s head into a git worktree beside the checkout");
 
     PipelinesTriggerPipeline => ActionSpec::new(PIPELINES, "trigger_pipeline", &["p"], "Trigger a new pipeline from the current branch");
@@ -390,6 +395,20 @@ registry! {
     DiffCommentActions => ActionSpec::new(DiffView, "comment_actions", &["a"], "Interact with comments on the current line (reply, resolve, edit, delete)");
     DiffReviewThreads => ActionSpec::new(DiffView, "review_threads", &["T"], "Review threads overview (general, outdated, unresolved)");
     DiffSubmitReview => ActionSpec::new(DiffView, "submit_review", &["r"], "Submit review (comment / approve / request changes / keep as draft)");
+
+    CommentsNextThread => ActionSpec::new(Comments, "next_thread", &["j", "Down"], "Select the next thread");
+    CommentsPreviousThread => ActionSpec::new(Comments, "previous_thread", &["k", "Up"], "Select the previous thread");
+    CommentsFirstThread => ActionSpec::new(Comments, "first_thread", &["Home"], "Select the first thread");
+    CommentsLastThread => ActionSpec::new(Comments, "last_thread", &["End"], "Select the last thread");
+    CommentsScrollDown => ActionSpec::new(Comments, "scroll_down", &["J"], "Scroll the panel down");
+    CommentsScrollUp => ActionSpec::new(Comments, "scroll_up", &["K"], "Scroll the panel up");
+    CommentsReply => ActionSpec::new(Comments, "reply", &["r"], "Reply to the selected thread inline (a new comment where the host takes no replies)");
+    CommentsReplyInEditor => ActionSpec::new(Comments, "reply_in_editor", &["e"], "Write the reply to the selected thread in $EDITOR");
+    CommentsNewComment => ActionSpec::new(Comments, "new_comment", &["n"], "Start a new general comment");
+    CommentsToggleResolved => ActionSpec::new(Comments, "toggle_resolved", &["x"], "Resolve the selected thread, or reopen it when resolved");
+    CommentsOpenDiff => ActionSpec::new(Comments, "open_diff", &["Enter"], "Open the diff at the selected thread's line");
+    CommentsToggleResolvedVisible => ActionSpec::new(Comments, "toggle_resolved_visible", &["u"], "Hide / show resolved threads");
+    CommentsClose => ActionSpec::new(Comments, "close", &["c", "Esc"], "Close the comments panel");
 
     SelectorNext => ActionSpec::new(Selector, "next", &["j", "Down"], "Next option");
     SelectorPrevious => ActionSpec::new(Selector, "previous", &["k", "Up"], "Previous option");

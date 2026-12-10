@@ -1257,12 +1257,16 @@ struct GiNotePosition {
     line_range: Option<serde_json::Value>,
 }
 
-/// Flattens the discussions `glab mr note list` prints into notes, each
-/// tagged with the id of the discussion it belongs to.
-fn parse_mr_discussions(raw: &str) -> Result<Vec<DiscussionNote>> {
+/// Flattens the discussions `glab mr note list` and the issue discussions API
+/// print into notes, each tagged with the id of the discussion it belongs to.
+fn parse_discussions(raw: &str) -> Result<Vec<DiscussionNote>> {
     let discussions: Vec<GiDiscussion> =
-        serde_json::from_str(raw).context("parsing MR discussions")?;
-    Ok(discussions
+        serde_json::from_str(raw).context("parsing discussions")?;
+    Ok(flatten_discussions(discussions))
+}
+
+fn flatten_discussions(discussions: Vec<GiDiscussion>) -> Vec<DiscussionNote> {
+    discussions
         .into_iter()
         .flat_map(|discussion| {
             let discussion_id = discussion.id;
@@ -1291,7 +1295,7 @@ fn parse_mr_discussions(raw: &str) -> Result<Vec<DiscussionNote>> {
                     kind: crate::domain::mr::NoteKind::Discussion,
                 })
         })
-        .collect())
+        .collect()
 }
 
 #[async_trait]
@@ -1560,6 +1564,54 @@ impl IssueOps for GlabBackend {
         }
         let args_refs: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
         self.cli.run(&args_refs, "UPDATING ISSUE").await?;
+        Ok(())
+    }
+
+    /// `glab issue view --comments` prints flat notes without discussion ids,
+    /// so the threads come from the discussions API. `glab api --paginate`
+    /// follows the server's next-page link because GitLab drops unreadable
+    /// notes after paging, so a short page can precede a populated one.
+    async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>> {
+        let encoded = Self::encode_path(project);
+        let endpoint =
+            format!("projects/{encoded}/issues/{iid}/discussions?per_page={GITLAB_MAX_PER_PAGE}");
+        let raw = self
+            .cli
+            .run(&["api", "--paginate", &endpoint], "Fetching Issue Notes")
+            .await?;
+        let mut notes = Vec::new();
+        for page in serde_json::Deserializer::from_str(&raw).into_iter::<Vec<GiDiscussion>>() {
+            notes.extend(flatten_discussions(
+                page.context("parsing issue discussions")?,
+            ));
+        }
+        Ok(notes)
+    }
+
+    async fn add_issue_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        let endpoint = format!("projects/{}/issues/{iid}/notes", Self::encode_path(project));
+        let payload = serde_json::json!({ "body": body }).to_string();
+        self.cli
+            .raw_api(&endpoint, "POST", Some(&payload), "ADDING ISSUE COMMENT")
+            .await?;
+        Ok(())
+    }
+
+    async fn reply_to_issue_thread(
+        &self,
+        project: &str,
+        iid: u64,
+        thread_id: &str,
+        body: &str,
+    ) -> Result<()> {
+        let endpoint = format!(
+            "projects/{}/issues/{iid}/discussions/{thread_id}/notes",
+            Self::encode_path(project)
+        );
+        let payload = serde_json::json!({ "body": body }).to_string();
+        self.cli
+            .raw_api(&endpoint, "POST", Some(&payload), "REPLYING TO THREAD")
+            .await?;
         Ok(())
     }
 }
@@ -2255,7 +2307,7 @@ impl ReviewOps for GlabBackend {
                 "Fetching MR Notes",
             )
             .await?;
-        parse_mr_discussions(&raw)
+        parse_discussions(&raw)
     }
 
     async fn list_viewed_files(
@@ -2409,6 +2461,18 @@ impl ReviewOps for GlabBackend {
             .raw_api(&endpoint, "DELETE", None, "Deleting Comment")
             .await
             .map(|_| ())
+    }
+
+    async fn add_mr_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        let endpoint = format!(
+            "projects/{}/merge_requests/{iid}/notes",
+            Self::encode_path(project)
+        );
+        let payload = serde_json::json!({ "body": body }).to_string();
+        self.cli
+            .raw_api(&endpoint, "POST", Some(&payload), "ADDING MR COMMENT")
+            .await?;
+        Ok(())
     }
 }
 
@@ -5055,7 +5119,7 @@ mod tests {
                  "resolvable":false,"resolved":false}
             ]}
         ]"#;
-        let notes = parse_mr_discussions(raw).unwrap();
+        let notes = parse_discussions(raw).unwrap();
         let summary: Vec<_> = notes
             .iter()
             .map(|n| {

@@ -719,6 +719,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.diff_loading = false;
             let mut diff_view = *diff_view;
             let mr_iid = diff_view.mr_iid;
+            let project_path = diff_view.project_path.clone();
             let held_back = app.restore_draft_comments(&diff_view);
             let reopened = app.diff_view().is_none_or(|v| v.mr_iid != mr_iid);
             let (server_state, viewed_error) = match viewed_files {
@@ -787,6 +788,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             if let (Some(overview), Some(diff_view)) = (overview_mut, diff_ref) {
                 overview.refresh(&app.current_comments, diff_view);
             }
+            handlers::comments::land_in_diff(app, &project_path, mr_iid);
             app.last_fetched_mr_iid = Some(mr_iid);
             app.in_review_mode = true;
             if let Some(row) = app
@@ -801,7 +803,26 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::DiffFetchFailed(err_msg) => {
             app.diff_loading = false;
+            if let Some(panel) = app.comments_panel_mut() {
+                panel.awaiting_diff = None;
+            }
             app.show_cli_error(err_msg);
+        }
+        Event::CommentsFetched { request, result } => {
+            handlers::comments::apply_fetched(app, request, result);
+        }
+        Event::CommentPosted { target, result } => {
+            handlers::comments::settle_post(app, &target, &result);
+            match result {
+                Ok(()) => {
+                    if let Some(row) = app.latest_running_cli_command() {
+                        app.terminal_commands.set_status(row, "Success".to_string());
+                    }
+                    let tab = handlers::comments::tab_of(target.entity);
+                    refetch_after_mutation(app, tab, tx, fx);
+                }
+                Err(err) => app.show_cli_error(err),
+            }
         }
         Event::ViewedSyncFlush(pull_request_id) => {
             let Some(entry) = app.viewed_syncs.get_mut(&pull_request_id) else {
@@ -960,6 +981,7 @@ fn refetch_after_mutation(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, 
     if let Some(client) = app.gitlab_client.clone() {
         refetch_tab(app, &client.muted(), tab, tx, fx);
     }
+    handlers::comments::refetch_open_panel(app, fx, tx);
     let (Some((project_context, mr_iid)), Some(client)) = (
         app.diff_view().map(|d| (d.project_path.clone(), d.mr_iid)),
         app.gitlab_client.clone(),

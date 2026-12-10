@@ -586,6 +586,23 @@ impl GhBackend {
         name.replace('/', "%2F")
     }
 
+    /// A pull request's conversation comments are issue comments, so this
+    /// one endpoint posts on issues and pull requests alike.
+    async fn post_issue_comment(
+        &self,
+        project: &str,
+        iid: u64,
+        body: &str,
+        description: &str,
+    ) -> Result<()> {
+        let endpoint = format!("/repos/{project}/issues/{iid}/comments");
+        let payload = serde_json::json!({ "body": body }).to_string();
+        self.cli
+            .raw_api(&endpoint, "POST", Some(&payload), description)
+            .await
+            .map(|_| ())
+    }
+
     /// The method is always passed explicitly so `gh pr merge` never falls
     /// back to the repository's default.
     pub(crate) fn merge_args(
@@ -1670,6 +1687,48 @@ impl GhPrReview {
     }
 }
 
+/// One comment of `GET repos/{}/issues/{}/comments`.
+#[derive(Deserialize)]
+struct GhIssueComment {
+    id: u64,
+    node_id: String,
+    user: Option<GhReviewCommentUser>,
+    body: Option<String>,
+    created_at: String,
+}
+
+impl GhIssueComment {
+    /// A general note keyed by its node id, the same shape a PR's
+    /// conversation comments take.
+    fn into_note(self) -> DiscussionNote {
+        DiscussionNote {
+            id: Some(self.id),
+            body: self.body.unwrap_or_default(),
+            author: crate::domain::mr::Author {
+                username: self.user.map(|user| user.login).unwrap_or_default(),
+            },
+            created_at: self.created_at,
+            system: false,
+            position: None,
+            discussion_id: Some(self.node_id),
+            resolved: None,
+            resolvable: Some(false),
+            kind: NoteKind::Conversation,
+        }
+    }
+}
+
+/// Builds an issue's comments from every array `gh api --paginate` printed:
+/// it may print one array per page instead of a single merged one.
+fn parse_issue_comments(raw: &str) -> Result<Vec<DiscussionNote>> {
+    let mut notes = Vec::new();
+    for page in serde_json::Deserializer::from_str(raw).into_iter::<Vec<GhIssueComment>>() {
+        let page = page.context("parsing issue comments")?;
+        notes.extend(page.into_iter().map(GhIssueComment::into_note));
+    }
+    Ok(notes)
+}
+
 /// Builds a PR's conversation comments and review summaries as notes with no
 /// position, so they group as general threads keyed by their node id.
 fn parse_pr_conversation(raw: &str) -> Result<Vec<DiscussionNote>> {
@@ -2289,6 +2348,32 @@ impl IssueOps for GhBackend {
         let args_refs: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
         self.cli.run(&args_refs, "UPDATING ISSUE").await?;
         Ok(())
+    }
+
+    async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>> {
+        let endpoint = format!("/repos/{project}/issues/{iid}/comments?per_page=100");
+        let raw = self
+            .cli
+            .run(&["api", "--paginate", &endpoint], "Fetching Issue Comments")
+            .await?;
+        parse_issue_comments(&raw)
+    }
+
+    async fn add_issue_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        self.post_issue_comment(project, iid, body, "ADDING ISSUE COMMENT")
+            .await
+    }
+
+    async fn reply_to_issue_thread(
+        &self,
+        _project: &str,
+        _iid: u64,
+        thread_id: &str,
+        _body: &str,
+    ) -> Result<()> {
+        anyhow::bail!(
+            "cannot reply to '{thread_id}': GitHub issue comments are not threads, post a new comment instead"
+        )
     }
 }
 
@@ -3348,6 +3433,11 @@ impl ReviewOps for GhBackend {
             .raw_api(&endpoint, "DELETE", None, "Deleting Comment")
             .await
             .map(|_| ())
+    }
+
+    async fn add_mr_comment(&self, project: &str, iid: u64, body: &str) -> Result<()> {
+        self.post_issue_comment(project, iid, body, "ADDING PR COMMENT")
+            .await
     }
 }
 

@@ -161,6 +161,23 @@ if [[ "$*" == *"api"* ]]; then
         else
             echo "[]"
         fi
+    elif [[ "$*" == *"/issues/"*"/discussions/"*"/notes"* ]]; then
+        # Answering an issue discussion.
+        echo '{"id": 1}'
+    elif [[ " $* " == *" -X POST "* && ( "$*" == *"/issues/"*"/notes"* || "$*" == *"/merge_requests/"*"/notes"* ) ]]; then
+        # A new comment on an issue or MR; glab-tui reads no reply.
+        echo '{"id": 1}'
+    elif [[ "$*" == *"/issues/"*"/discussions"* ]]; then
+        # glab prints one array per page: a short first page, then the fixture.
+        if [[ -n "$TEST_GLAB_ISSUE_DISCUSSION_PAGES" ]]; then
+            printf '['
+            for id in $(seq 401 499); do
+                [[ $id -gt 401 ]] && printf ','
+                printf '{"id": "disc-page-%s", "individual_note": true, "notes": [{"id": %s, "type": null, "body": "Filler %s", "author": {"id": 3, "username": "filler-user", "name": "Filler"}, "created_at": "2026-07-05T09:00:00Z", "system": false, "position": null, "resolvable": false, "resolved": false}]}' "$id" "$id" "$id"
+            done
+            printf ']\n'
+        fi
+        cat "$FIXTURES_DIR/issue_discussions.json"
     elif [[ "$*" == *"/closed_by"* ]]; then
         cat "$FIXTURES_DIR/closed_by_mrs.json"
     elif [[ "$*" == *"/closes_issues"* ]]; then
@@ -295,7 +312,9 @@ elif [[ "$*" == *"mr view"* ]]; then
     # TEST_GLAB_MR_HEAD_SHA replaces the MR's head commit in its diff refs.
     sed "s/\"head0000\"/\"${TEST_GLAB_MR_HEAD_SHA:-head0000}\"/" "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr note list"* ]]; then
-    cat "$FIXTURES_DIR/mr_notes.json"
+    # TEST_GLAB_MR_NOTES names another fixture, for tests that need a
+    # resolved thread.
+    cat "$FIXTURES_DIR/${TEST_GLAB_MR_NOTES:-mr_notes.json}"
 elif [[ "$*" == *"runner list"* ]]; then
     cat "$FIXTURES_DIR/runners.json"
 elif [[ "$*" == *"release list"* ]]; then
@@ -315,7 +334,9 @@ elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* 
         || "$*" == "ci cancel pipeline "* || "$*" == "release delete "* \
         || "$*" == "runner update "* || "$*" == "mr merge "* \
         || "$*" == "issue update "* || "$*" == "mr update "* \
-        || "$*" == "milestone edit "* || "$*" == "milestone delete "* ]]; then
+        || "$*" == "milestone edit "* || "$*" == "milestone delete "* \
+        || "$*" == "mr note create "* || "$*" == "mr note resolve "* \
+        || "$*" == "mr note reopen "* ]]; then
     # Mutations whose output glab-tui does not read.
     :
 else

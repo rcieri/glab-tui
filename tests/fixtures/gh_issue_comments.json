@@ -1,0 +1,20 @@
+[
+  {
+    "id": 801,
+    "node_id": "IC_issue_first",
+    "user": {
+      "login": "reviewer-user"
+    },
+    "body": "Can we reproduce this on main?",
+    "created_at": "2026-07-06T09:00:00Z"
+  },
+  {
+    "id": 802,
+    "node_id": "IC_issue_second",
+    "user": {
+      "login": "test-user"
+    },
+    "body": "Reproduced, bisecting now.",
+    "created_at": "2026-07-06T09:30:00Z"
+  }
+]

@@ -131,6 +131,12 @@ pub fn handle_mouse_event(
                         }
                         return;
                     }
+                    OverlayKind::Comments => {
+                        if let Some(panel) = app.comments_panel_mut() {
+                            panel.scroll_by(if scroll_down { 1 } else { -1 });
+                        }
+                        return;
+                    }
                     OverlayKind::TerminalInspector => {
                         if let Some(inspector) = &mut app.terminal_inspector {
                             inspector.scroll = if scroll_down {
@@ -219,6 +225,20 @@ pub fn handle_mouse_event(
                         {
                             let clicked = overview.state.offset() + (row - list.y) as usize;
                             overview.select(clicked);
+                        }
+                        return;
+                    }
+                    OverlayKind::Comments => {
+                        if let Some(panel) = app.comments_panel_mut() {
+                            let clicked = panel
+                                .geometry
+                                .threads
+                                .iter()
+                                .find(|(rect, _)| rect_contains(*rect, row, col))
+                                .map(|(_, index)| *index);
+                            if let Some(index) = clicked {
+                                panel.select(index);
+                            }
                         }
                         return;
                     }
@@ -536,6 +556,51 @@ mod tests {
 
         assert!(app.detail_visible);
     }
+
+    #[test]
+    fn wheel_over_the_comments_panel_scrolls_a_thread_taller_than_the_panel() {
+        use crate::comments_panel::CommentsPanel;
+        use crate::domain::comments::{CommentEntity, CommentTarget};
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        let mut app = App::default();
+        let mut panel = CommentsPanel::new(CommentTarget {
+            entity: CommentEntity::MergeRequest,
+            project: "group/repo".to_string(),
+            iid: 42,
+        });
+        let body = (1..=60)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let notes: Vec<crate::domain::mr::DiscussionNote> =
+            serde_json::from_value(serde_json::json!([{
+                "id": 1, "body": body, "author": {"username": "ana"},
+                "created_at": "2026-01-01T00:00:00Z", "system": false, "discussion_id": "d1"
+            }]))
+            .expect("notes parse");
+        panel.apply_notes(&notes);
+        app.open_comments_panel(panel);
+        terminal.draw(|f| crate::ui::render(f, &mut app)).unwrap();
+        let (_, area) = app
+            .overlay_stack
+            .iter()
+            .copied()
+            .find(|(kind, _)| *kind == crate::app::OverlayKind::Comments)
+            .expect("the panel is drawn");
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let wheel = MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: area.x + area.width / 2,
+            row: area.y + area.height / 2,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse_event(&mut app, &wheel, &tx, &mut Effects::default());
+        terminal.draw(|f| crate::ui::render(f, &mut app)).unwrap();
+
+        assert_eq!(app.comments_panel().map(|panel| panel.scroll), Some(1));
+    }
+
     fn issue(iid: u64, title: &str) -> crate::domain::issues::Issue {
         serde_json::from_value(serde_json::json!({
             "iid": iid,

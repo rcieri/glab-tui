@@ -103,24 +103,7 @@ fn jump_to_review_thread(app: &mut App, overview: &crate::app::ReviewThreadsOver
         }
         (_, Some(position)) => position,
     };
-    let Some(diff_view) = app.diff_view_mut() else {
-        return false;
-    };
-    let was_hiding_reviewed = diff_view.hide_reviewed;
-    if diff_view.jump_to_anchor(position) {
-        if was_hiding_reviewed && !diff_view.hide_reviewed {
-            app.hide_reviewed_files = false;
-            app.show_notice("Showing reviewed files to reach the thread");
-        }
-        return true;
-    }
-    let file_path = position
-        .new_path
-        .as_deref()
-        .or(position.old_path.as_deref())
-        .unwrap_or_default();
-    app.show_error(format!("{file_path} is no longer part of this diff."));
-    false
+    crate::handlers::diff_view::jump_to_anchor(app, position)
 }
 
 fn review_thread_actions_selector(

@@ -86,6 +86,19 @@ pub enum Event {
         fetched_at: crate::domain::viewed_files::SettleCount,
     },
     DiffFetchFailed(String),
+    /// The notes of the issue or MR/PR the comments panel shows, read when
+    /// it opened, on refresh and after each of its posts. `request` is the
+    /// tag the panel stored when it started the read.
+    CommentsFetched {
+        request: crate::notice::RequestTag,
+        result: Result<Vec<crate::domain::mr::DiscussionNote>, String>,
+    },
+    /// A comment the comments panel posted on `target` was accepted or
+    /// refused.
+    CommentPosted {
+        target: crate::domain::comments::CommentTarget,
+        result: Result<(), String>,
+    },
     /// The debounce window of the GitHub "Viewed" sync of this pull request,
     /// named by its GraphQL node id, closed.
     ViewedSyncFlush(String),

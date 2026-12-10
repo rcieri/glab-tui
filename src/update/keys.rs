@@ -77,6 +77,9 @@ pub(super) fn handle_key(
             Modal::ReviewThreads(_) => {
                 handle_review_threads(app, key_event);
             }
+            Modal::Comments(_) => {
+                handlers::comments::handle_key(app, key_event, tx, fx);
+            }
             Modal::Text(_) => {
                 overlays::text_input::handle_key(app, key_event, tx, fx);
             }

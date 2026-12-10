@@ -806,6 +806,45 @@
         },
         "type": "object"
       },
+      "APIEntitiesDiscussion": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "individual_note": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/APIEntitiesNote"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "resolvable": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "resolved": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "APIEntitiesDraftNote": {
         "additionalProperties": false,
         "properties": {
@@ -2145,7 +2184,16 @@
       "APIEntitiesNote": {
         "additionalProperties": false,
         "properties": {
-          "author": {},
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/APIEntitiesUserBasic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "body": {
             "type": [
               "string",
@@ -6376,6 +6424,204 @@
         ]
       }
     },
+    "/api/v4/projects/{id}/issues/{noteable_id}/discussions": {
+      "get": {
+        "operationId": "GetApiV4ProjectsIdIssuesNoteableIdDiscussions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "noteable_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/APIEntitiesDiscussion"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::list_issue_notes, GiDiscussion, GiNote"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/issues/{noteable_id}/discussions/{discussion_id}/notes": {
+      "post": {
+        "operationId": "PostApiV4ProjectsIdIssuesNoteableIdDiscussionsDiscussionIdNotes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "discussion_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "noteable_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "created_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::reply_to_issue_thread (glab api -X POST --input -, response not parsed)"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/issues/{noteable_id}/notes": {
+      "post": {
+        "operationId": "PostApiV4ProjectsIdIssuesNoteableIdNotes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "noteable_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "confidential": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "created_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "internal": {
+                    "type": "boolean"
+                  },
+                  "merge_request_diff_head_sha": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::add_issue_comment (glab api -X POST --input -, response not parsed)"
+        ]
+      }
+    },
     "/api/v4/projects/{id}/jobs/{job_id}/play": {
       "post": {
         "operationId": "PostApiV4ProjectsIdJobsJobIdPlay",
@@ -6991,6 +7237,81 @@
         },
         "x-read-at": [
           "GlabBackend::delete_draft_notes (response not parsed)"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/merge_requests/{noteable_id}/notes": {
+      "post": {
+        "operationId": "PostApiV4ProjectsIdMergeRequestsNoteableIdNotes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "noteable_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "confidential": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "created_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "internal": {
+                    "type": "boolean"
+                  },
+                  "merge_request_diff_head_sha": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::add_mr_comment (glab api -X POST --input -, response not parsed)"
         ]
       }
     },

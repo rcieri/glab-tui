@@ -428,7 +428,7 @@ name = "worktree + devbox shell"   # optional; shown in the help modal
 command = "tmux new-window -c {{.RepoPath}} 'lazyworktree create --from-pr {{.PrNumber}} --update-on-existing --exec \"devbox shell\"'"
 
 [[custom_keybindings.mrs]]
-key = "C"
+key = "E"
 name = "review in editor"
 command = "tmux new-window -c {{.RepoPath}} 'nvim -c \":DiffviewOpen {{.BaseRefName}}...{{.HeadRefName}}\"'"
 
@@ -669,6 +669,7 @@ These two sections apply to every tab.
 | `Space` | Select issue for bulk editing | `select_issue` |
 | `v` | Toggle select mode (yazi-style contiguous selection) | `selection_toggle` |
 | `M` | Jump to related Merge Requests / Pull Requests (single target jumps directly; multiple targets open a selector) | `jump_related_mrs` |
+| `C` | Open the [comments panel](#comments-panel) of the selected issue | `view_comments` |
 | `J` | Scroll description panel down | `scroll_down` |
 | `K` | Scroll description panel up | `scroll_up` |
 
@@ -702,6 +703,7 @@ These two sections apply to every tab.
 | `y` | Copy selected MR/PR as formatted Markdown link (`[!42: Title](URL)` / `[#42: Title](URL)`) | `copy_reference` |
 | `Y` | Browse and jump to PR in a GitHub stacked PR chain | `view_stack` |
 | `I` | Jump to linked issues from selected MR | `jump_linked_issues` |
+| `C` | Open the [comments panel](#comments-panel) of the selected MR/PR | `view_comments` |
 | `D` | View diff of selected MR in terminal | `view_diff` |
 | `P` | View related pipelines from MR detail | `view_related_pipelines` |
 | `Space` | Select MR for bulk editing | `select_mr` |
@@ -727,6 +729,30 @@ These two sections apply to every tab.
 | Target Branch | Inline text input |
 | Status (Draft/Ready) | Single-select |
 | Description | Opens `$EDITOR` (or press `Ctrl+E`) |
+
+---
+
+### Comments panel
+
+Press `C` on an issue or an MR/PR to read and answer its conversation without loading the diff. The panel opens on the right of the inspector and lists general comments and diff threads together: open threads first (oldest first), resolved ones dimmed at the bottom. The thread under the cursor shows its replies, the others show their first comment and a reply count. Issues work the same way (GitLab issue discussions, GitHub issue comments).
+
+> Remappable via `[keybindings.comments]` in `config.toml`. Typing an answer is a text field, so its keys are not remappable.
+
+| Key | Action | Config |
+|---|---|---|
+| `j` / `k` / `↓` / `↑` | Select the next / previous thread | `next_thread` / `previous_thread` |
+| `Home` / `End` | Select the first / last thread | `first_thread` / `last_thread` |
+| `J` / `K` | Scroll the panel | `scroll_down` / `scroll_up` |
+| `r` | Reply inline to the selected thread. Where the host takes no replies (GitHub conversation comments, review summaries and issue comments) the answer is posted as a new comment | `reply` |
+| `e` | Write the reply to the selected thread in `$EDITOR`, posted when the editor saves | `reply_in_editor` |
+| `n` | Start a new general comment | `new_comment` |
+| `x` | Resolve the selected thread, or reopen it when resolved. A plain comment has no resolved state. Resolving review threads is not supported on GitHub yet, so there the error is shown | `toggle_resolved` |
+| `Enter` | Open the diff at the selected thread's line (MR/PR threads anchored to a file) | `open_diff` |
+| `u` | Hide / show resolved threads | `toggle_resolved_visible` |
+| `c` / `Esc` | Close the panel | `close` |
+| `Enter` / `Esc` / `Ctrl+e` (in the input row) | Post / discard / continue in `$EDITOR` | — |
+
+`F5` reads the conversation again. A post, a reply or a resolve refetches the panel when it succeeds.
 
 ---
 

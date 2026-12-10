@@ -6174,6 +6174,28 @@ impl App {
         Ok(())
     }
 
+    pub fn copy_selected_snippet_url(&mut self) -> anyhow::Result<()> {
+        let url = self
+            .snippets
+            .cursor_row()
+            .map(|snippet| snippet.web_url.clone())
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("the snippet has no URL"))?;
+        self.clipboard.set_text(url)?;
+        Ok(())
+    }
+
+    pub fn copy_previewed_snippet_file(&mut self) -> anyhow::Result<()> {
+        let text = self
+            .snippet_viewer
+            .as_ref()
+            .and_then(|viewer| viewer.loaded_text())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("the file is not loaded yet"))?;
+        self.clipboard.set_text(text)?;
+        Ok(())
+    }
+
     pub fn copy_selected_runner_id(&mut self) -> anyhow::Result<()> {
         let id = self
             .runners

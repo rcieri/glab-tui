@@ -3,8 +3,10 @@
 //! * `handle_key` is the tab's arm of `handlers::tabs::handle_active_tab_key`.
 //!   Every action is a `keymap` row, `Delete` a destructive one that
 //!   `handlers::confirm` opens the dialog for (its confirmed form is
-//!   [`delete`]). The paging, edit and copy keys act on the preview
-//!   (`App::snippet_viewer`, see [`crate::snippet_viewer`]).
+//!   [`delete`]). The paging and edit keys act on the preview
+//!   (`App::snippet_viewer`, see [`crate::snippet_viewer`]). Opening in the
+//!   browser and the copy keys are shared list actions
+//!   (`handlers::list_actions`).
 //! * `e` hands the previewed file, as the host holds it, to `$EDITOR` through
 //!   `EditPurpose::SnippetFile`. The editor keeps the text as saved, and
 //!   [`push_edit`] pushes it back only when it differs from what was opened.
@@ -23,7 +25,6 @@
 //!   `updated_at` in the new listing reads the file again.
 
 use crate::app::{App, ConfirmAction, Selector, TextInput, TextInputAction};
-use crate::backend::WebTarget;
 use crate::domain::snippets::{NewSnippet, Snippet, SnippetVisibility};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
@@ -59,12 +60,6 @@ pub fn handle_key(
         page(app, -1, tx, fx);
     } else if keys.matches(Action::SnippetsEditFile, key_event) {
         edit_file(app, snippet, fx);
-    } else if keys.matches(Action::SnippetsOpenInBrowser, key_event) {
-        open_in_browser(app, snippet, tx, fx);
-    } else if keys.matches(Action::SnippetsCopyUrl, key_event) {
-        copy_url(app, snippet);
-    } else if keys.matches(Action::SnippetsCopyContent, key_event) {
-        copy_content(app);
     } else if keys.matches(Action::SnippetsSetVisibility, key_event) {
         choose_visibility(app, snippet);
     } else {
@@ -215,47 +210,6 @@ pub fn create_from_title(
             CommandOutcome::mutation(result),
         ));
     });
-}
-
-fn open_in_browser(app: &mut App, snippet: Snippet, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    let Some(client) = app.gitlab_client.clone() else {
-        return;
-    };
-    let tx = tx.clone();
-    fx.spawn(async move {
-        let result = client
-            .open_in_browser(WebTarget::Snippet {
-                web_url: &snippet.web_url,
-            })
-            .await;
-        let _ = tx.send(Event::CommandCompleted(
-            crate::tab::Tab::Snippets,
-            CommandOutcome::read_only(result),
-        ));
-    });
-}
-
-fn copy_url(app: &mut App, snippet: Snippet) {
-    if snippet.web_url.is_empty() {
-        app.show_error("The snippet has no URL".to_string());
-    } else if let Err(error) = app.copy_text(snippet.web_url) {
-        app.show_error(format!("Failed to copy the URL: {error}"));
-    }
-}
-
-fn copy_content(app: &mut App) {
-    let Some(text) = app
-        .snippet_viewer
-        .as_ref()
-        .and_then(|viewer| viewer.loaded_text())
-        .map(str::to_string)
-    else {
-        app.show_error("The file is not loaded yet".to_string());
-        return;
-    };
-    if let Err(error) = app.copy_text(text) {
-        app.show_error(format!("Failed to copy the file: {error}"));
-    }
 }
 
 fn choose_visibility(app: &mut App, snippet: Snippet) {

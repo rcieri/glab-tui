@@ -53,7 +53,8 @@ fn shared_action(action: Action) -> Option<SharedAction> {
         | Action::TodosOpenInBrowser
         | Action::MilestonesOpenInBrowser
         | Action::BranchesOpenInBrowser
-        | Action::EnvironmentsOpenInBrowser => OpenInBrowser,
+        | Action::EnvironmentsOpenInBrowser
+        | Action::SnippetsOpenInBrowser => OpenInBrowser,
         Action::IssuesCopyReference => Copy {
             what: "issue reference",
             copy: App::copy_selected_issue_reference,
@@ -110,6 +111,14 @@ fn shared_action(action: Action) -> Option<SharedAction> {
             what: "environment URL",
             copy: App::copy_selected_environment_url,
         },
+        Action::SnippetsCopyUrl => Copy {
+            what: "snippet URL",
+            copy: App::copy_selected_snippet_url,
+        },
+        Action::SnippetsCopyContent => Copy {
+            what: "file content",
+            copy: App::copy_previewed_snippet_file,
+        },
         Action::IssuesSelectionToggle
         | Action::MrsSelectionToggle
         | Action::PipelinesSelectionToggle
@@ -130,7 +139,7 @@ fn shared_action(action: Action) -> Option<SharedAction> {
 /// row is highlighted.
 fn needs_row(tab: Tab, shared: SharedAction) -> bool {
     match tab {
-        Tab::Issues | Tab::Releases | Tab::Milestones | Tab::Snippets => false,
+        Tab::Issues | Tab::Releases | Tab::Milestones => false,
         Tab::Todos => true,
         Tab::MergeRequests
         | Tab::Pipelines
@@ -138,6 +147,7 @@ fn needs_row(tab: Tab, shared: SharedAction) -> bool {
         | Tab::Runners
         | Tab::Branches
         | Tab::Environments
+        | Tab::Snippets
         | Tab::Dashboard
         | Tab::Terminal => matches!(
             shared,
@@ -217,6 +227,9 @@ enum BrowserTarget {
     Job {
         web_url: String,
     },
+    Snippet {
+        web_url: String,
+    },
 }
 
 impl BrowserTarget {
@@ -244,6 +257,7 @@ impl BrowserTarget {
                 WebTarget::Environment { project, name }
             }
             BrowserTarget::Job { web_url } => WebTarget::Job { web_url },
+            BrowserTarget::Snippet { web_url } => WebTarget::Snippet { web_url },
         }
     }
 }
@@ -321,7 +335,10 @@ fn browser_target(app: &App, tab: Tab) -> Option<Result<BrowserTarget, String>> 
             project: scope.as_str().to_string(),
             name: app.environments.cursor_row()?.name.clone(),
         },
-        Tab::Dashboard | Tab::Terminal | Tab::Snippets => return None,
+        Tab::Snippets => BrowserTarget::Snippet {
+            web_url: app.snippets.cursor_row()?.web_url.clone(),
+        },
+        Tab::Dashboard | Tab::Terminal => return None,
     };
     Some(Ok(target))
 }

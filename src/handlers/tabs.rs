@@ -4937,6 +4937,34 @@ pub(crate) mod tests {
                 }]))
                 .expect("environment fixture"),
             ),
+            Tab::Snippets => {
+                let snippet = crate::domain::snippets::Snippet {
+                    id: "1".to_string(),
+                    title: "Snippet 1".to_string(),
+                    visibility: crate::domain::snippets::SnippetVisibility::Private,
+                    files: vec!["a.rs".to_string()],
+                    file_count: 1,
+                    updated_at: String::new(),
+                    web_url: "https://gitlab.com/-/snippets/1".to_string(),
+                    project_path: None,
+                };
+                let mut viewer = crate::snippet_viewer::SnippetViewer::open(&snippet);
+                let request = viewer.start_read(&mut Default::default());
+                viewer.apply(
+                    request,
+                    &snippet.id,
+                    0,
+                    Ok(crate::snippet_viewer::ReadFile {
+                        files: snippet.files.clone(),
+                        file: crate::snippet_viewer::LoadedSnippetFile::new(
+                            "a.rs",
+                            "fn main() {}\n".to_string(),
+                        ),
+                    }),
+                );
+                app.snippets.set_items(vec![snippet]);
+                app.snippet_viewer = Some(viewer);
+            }
             other => panic!("no list fixture for {other:?}"),
         }
         app.list_navigation_mut(tab).expect("a list tab").first();
@@ -4988,6 +5016,8 @@ pub(crate) mod tests {
             Action::TodosCopyReference => "#1",
             Action::BranchesCopyBranch => "main",
             Action::EnvironmentsCopyUrl => "https://example.com",
+            Action::SnippetsCopyUrl => "https://gitlab.com/-/snippets/1",
+            Action::SnippetsCopyContent => "fn main() {}\n",
             other => panic!("no expected copy for {other:?}"),
         }
     }

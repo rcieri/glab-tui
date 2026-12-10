@@ -6,6 +6,7 @@ pub mod list_actions;
 pub mod mouse;
 pub mod overlays;
 pub mod packages;
+pub mod pipeline_watch;
 pub mod refresh;
 pub mod review_submit;
 pub mod scope;

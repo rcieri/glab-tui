@@ -35,7 +35,26 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 app.pending_triggers = level.pending;
             }
         }
-        Event::PipelineJobs(id, jobs) => {
+        Event::PipelineJobs {
+            pipeline_id,
+            request,
+            ..
+        } if app.predates_forgotten_jobs(pipeline_id, request) => {
+            // A Jobs-tab mutation numbers its refresh before the mutation runs,
+            // so its reply can be read after the jobs were forgotten. Nothing
+            // else replaces the optimistic rows it was meant to settle.
+            if app.active_tab == Tab::Jobs
+                && app.active_pipeline_id == Some(pipeline_id)
+                && let Some(client) = app.gitlab_client.clone()
+            {
+                refetch_tab(app, &client.muted(), Tab::Jobs, tx, fx);
+            }
+        }
+        Event::PipelineJobs {
+            pipeline_id: id,
+            jobs,
+            ..
+        } => {
             app.fetching_pipelines.remove(&id);
             app.pipeline_jobs.insert(id, jobs.clone());
 
@@ -924,6 +943,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::JobStatusRevert { job_id, status } => {
             app.jobs.update(&job_id, |job| job.status = status);
+        }
+        Event::WatchedPipelinePolled(reply) => {
+            handlers::pipeline_watch::apply_poll(app, reply, tx, fx);
         }
         Event::Mouse(mouse_event) => {
             handlers::mouse::handle_mouse_event(app, &mouse_event, tx, fx);

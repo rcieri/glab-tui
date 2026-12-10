@@ -419,6 +419,16 @@
     },
     {
       "method": "get",
+      "path": "/api/v4/projects/{id}/pipelines/{pipeline_id}",
+      "code": [
+        "GlabBackend::get_pipeline_status, parse_pipeline_status"
+      ],
+      "read": {
+        "status": {}
+      }
+    },
+    {
+      "method": "get",
       "path": "/api/v4/projects/{id}/pipelines/{pipeline_id}/bridges",
       "code": [
         "GlabBackend::list_pipeline_bridges, domain::pipelines::Bridge"

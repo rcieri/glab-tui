@@ -8,9 +8,6 @@
 <a href="https://github.com/rcieri/glab-tui/actions/workflows/rust.yml"><img src="https://github.com/rcieri/glab-tui/actions/workflows/rust.yml/badge.svg" alt="CI Status"></a>
 <a href="https://crates.io/crates/glab-tui-crate"><img src="https://img.shields.io/crates/v/glab-tui-crate.svg" alt="Crates.io"></a>
 <a href="https://github.com/rcieri/glab-tui/releases/latest"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui.svg" alt="GitHub Release"></a>
-<a href="https://github.com/rcieri/homebrew-glab-tui"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui?label=homebrew" alt="Homebrew"></a>
-<a href="https://github.com/rcieri/scoop-glab-tui"><img src="https://img.shields.io/github/v/release/rcieri/glab-tui?label=scoop" alt="Scoop"></a>
-<a href="https://github.com/rcieri/glab-tui/pkgs/container/glab-tui"><img src="https://img.shields.io/badge/docker-ghcr.io%2Frcieri%2Fglab--tui-blue" alt="Docker"></a>
 <a href="LICENSE.md"><img src="https://img.shields.io/github/license/rcieri/glab-tui.svg" alt="License"></a>
 </p>
 
@@ -26,12 +23,9 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - [Installation](#installation)
   - [Package Manager](#package-manager)
   - [From source](#from-source)
-  - [With cargo install (from crates.io)](#with-cargo-install-from-cratesio)
   - [Install script (Linux / macOS)](#install-script-linux--macos)
   - [Install script (Windows)](#install-script-windows)
   - [Docker](#docker)
-  - [Homebrew](#homebrew)
-  - [Scoop (Windows)](#scoop-windows)
 - [Configuration](#configuration)
   - [Authentication](#authentication)
   - [Config file](#config-file)
@@ -145,13 +139,14 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 
 ### Package Manager
 
-| Package Manager / Channel | Installation Command |
-|---|---|
-| **Crates.io** | `cargo install glab-tui-crate` |
-| **GitHub Releases (Binaries)** | Manual / Self-update (`glab-tui -u`) |
-| **Homebrew** | `brew install rcieri/glab-tui/glab-tui` |
-| **Scoop (Windows)** | `scoop install glab-tui` |
-| **Docker Container** | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
+| Package Manager / Channel | Version | Installation Command |
+|---|---|---|
+| [**Crates.io**](https://crates.io/crates/glab-tui-crate) | [![Crates.io](https://img.shields.io/crates/v/glab-tui-crate?label=)](https://crates.io/crates/glab-tui-crate) | `cargo install glab-tui-crate` |
+| [**Homebrew**](https://formulae.brew.sh/formula/glab-tui) | [![Homebrew](https://img.shields.io/homebrew/v/glab-tui?label=)](https://formulae.brew.sh/formula/glab-tui) | `brew install glab-tui` |
+| [**Nix**](https://search.nixos.org/packages?query=glab-tui) | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/glab-tui.svg?header=)](https://search.nixos.org/packages?query=glab-tui) | `nix --extra-experimental-features 'nix-command flakes' profile install nixpkgs#glab-tui` |
+| [**Scoop**](https://scoop.sh/#/apps?q=glab-tui) | [![Scoop](https://img.shields.io/scoop/v/glab-tui?bucket=extras&label=)](https://scoop.sh/#/apps?q=glab-tui) | `scoop bucket add extras` then `scoop install glab-tui` |
+| [**Docker**](#docker) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/pkgs/container/glab-tui) | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
+| [**GitHub Releases**](#install-script-linux--macos) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | Manual / Self-update (`glab-tui -u`) |
 
 ### From source
 
@@ -172,18 +167,6 @@ Copy the binary somewhere on your `$PATH`, e.g.:
   ```powershell
   Copy-Item target\release\glab-tui.exe $env:USERPROFILE\.local\bin\
   ```
-
-### With `cargo install` (from crates.io)
-
-```sh
-cargo install glab-tui-crate
-```
-
-### With `cargo install` (from the repo root)
-
-```sh
-cargo install --path .
-```
 
 ### Install script (Linux / macOS)
 
@@ -214,24 +197,6 @@ docker run --rm -it -v "$PWD:/workspace" ghcr.io/rcieri/glab-tui:latest
 ```
 
 The image includes both `glab` and `gh` CLIs and expects a Git repository mounted at `/workspace`.
-
-### Homebrew
-
-```sh
-brew tap rcieri/glab-tui
-brew install glab-tui
-```
-
-Installs the `glab-tui` binary on macOS (Intel and Apple Silicon) and Linux (x86_64 and ARM64) from the [homebrew-glab-tui](https://github.com/rcieri/homebrew-glab-tui) tap. Requires either `gh` or `glab` (only the CLI matching the repository hosting service you use is needed).
-
-### Scoop (Windows)
-
-```powershell
-scoop bucket add glab-tui https://github.com/rcieri/scoop-glab-tui.git
-scoop install glab-tui
-```
-
-Installs `glab-tui` from the [scoop-glab-tui](https://github.com/rcieri/scoop-glab-tui) bucket. The manifest uses Scoop's `autoupdate` — version bumps are pulled automatically from GitHub releases.
 
 ---
 
@@ -295,6 +260,18 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # Seconds one gh/glab call may run before it is killed and shown as an error.
 # Raise it for a slow self-hosted instance.
 # command_timeout_seconds = 120
+
+# Seconds between refreshes of the shown tab's list (Dashboard, Issues, MRs,
+# Pipelines, Jobs, Todos). Each refresh runs gh/glab; 0 turns it off. The
+# Dashboard reads its lists at most every five minutes.
+# refresh_interval_seconds = 60
+
+# A pipeline watched with `w` on the Pipelines tab is polled every
+# watch_interval_seconds until it stops running, then announced with the
+# terminal bell, a desktop notification (notify-send on Linux, osascript on
+# macOS, skipped where neither exists) or both.
+# watch_interval_seconds = 15
+# watch_notification = "both"   # bell | desktop | both
 
 # Label colors: use the real colors from `label list` (GitLab/GitHub) when
 # available, falling back to the theme palette. Set to false to always use the
@@ -855,6 +832,7 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 | `R` | Retry only the failed jobs of the selected pipeline (or all checked pipelines) | `retry_failed` |
 | `s` | Filter by status: All → Running → Failed → Success → All | `cycle_status_filter` |
 | `i` | Show / hide the inspector: triggering commit, who triggered it, and each failed job with its failure reason | `toggle_preview` |
+| `w` | Watch / unwatch the selected pipeline: it is polled every `watch_interval_seconds` (one API call per poll) and announced with the bell and a desktop notification (`watch_notification`) once it stops running. Watched rows show an eye (`@` in ASCII mode) in the Status column, and watches keep running after a group switch and after a repository switch on the same host (switching to a repository on another host stops the GitLab watches with an error, since `glab` would poll that host) | `toggle_watch` |
 | `d` | Cancel selected pipeline | `cancel` |
 | `y` | Copy selected pipeline URL | `copy_url` |
 | `Y` | Copy selected pipeline ID (`#123`) | `copy_id` |
@@ -1187,7 +1165,7 @@ Releases are prepared and distributed from a maintainer's machine; CI only build
 scripts/release.sh [patch|minor|major|nightly]   # default: patch
 ```
 
-`scripts/release.sh` walks the whole release in one pass: it bumps the crate version, regenerates `CHANGELOG.md`/`README.md` and the demo GIFs via a headless `opencode run`, opens a `chore: prepare release vX.Y.Z` PR, pauses for you to review it, squash-merges it, tags and pushes the version, waits for the CI release build, then writes the release notes and pushes the Homebrew formula, Scoop manifest, Docker image, and crate.
+`scripts/release.sh` walks the whole release in one pass: it bumps the crate version, regenerates `CHANGELOG.md`/`README.md` and the demo GIFs via a headless `opencode run`, opens a `chore: prepare release vX.Y.Z` PR, pauses for you to review it, squash-merges it, tags and pushes the version, waits for the CI release build, then writes the release notes and pushes the Docker image and crate.
 
 Prerequisites: `gh` (authenticated), `opencode`, `cargo` (`docker` for the final publish step), `jq`, and `vhs`/`ttyd`/`ffmpeg`/JetBrainsMono Nerd Font for the demo recordings. The script fails fast with a clear message when a prerequisite is missing.
 

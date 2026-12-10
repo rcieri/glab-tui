@@ -253,8 +253,17 @@ EOF
         else
             cat "$FIXTURES_DIR/pipeline_jobs.json"
         fi
+    elif [[ "$*" =~ /pipelines/([0-9]+)$ ]]; then
+        # A watched pipeline that has finished since it was listed.
+        echo "{\"id\": ${BASH_REMATCH[1]}, \"status\": \"success\"}"
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
-        cat "$FIXTURES_DIR/pipelines.json"
+        # TEST_GLAB_PIPELINE_RUNNING lists the fixture pipeline as running,
+        # for tests that watch it.
+        if [[ -n "$TEST_GLAB_PIPELINE_RUNNING" ]]; then
+            sed 's/"status": "success"/"status": "running"/' "$FIXTURES_DIR/pipelines.json"
+        else
+            cat "$FIXTURES_DIR/pipelines.json"
+        fi
     elif [[ "$*" == *"/runners"* ]] || [[ "$*" == *"/actions/runners"* ]]; then
         cat "$FIXTURES_DIR/runners.json"
     elif [[ "$*" == *"todos?state=done"* ]]; then

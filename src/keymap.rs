@@ -276,6 +276,7 @@ registry! {
     PipelinesCopyId => ActionSpec::new(PIPELINES, "copy_id", &["Y"], "Copy selected pipeline ID (#123)");
     PipelinesCycleStatusFilter => ActionSpec::new(PIPELINES, "cycle_status_filter", &["s"], "Filter by status: All / Running / Failed / Success");
     PipelinesTogglePreview => ActionSpec::new(PIPELINES, "toggle_preview", &["i"], "Show / hide the pipeline inspector (commit, failed jobs)");
+    PipelinesToggleWatch => ActionSpec::new(PIPELINES, "toggle_watch", &["w"], "Watch / unwatch the selected pipeline: poll it and notify when it stops running");
     PipelinesSelectPipeline => ActionSpec::new(PIPELINES, "select_pipeline", &["Space"], "Check / uncheck pipeline for bulk retry");
     PipelinesSelectionToggle => ActionSpec::new(PIPELINES, "selection_toggle", &["v"], "Toggle select mode (paint selection while navigating)");
     PipelinesSelectAll => ActionSpec::new(PIPELINES, "select_all", &["Ctrl+a"], "Select all filtered pipelines (in select mode)");

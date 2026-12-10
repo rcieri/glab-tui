@@ -704,11 +704,13 @@ fn run_submit_action(
             let rows = flip_job_statuses(app, &job_ids, "canceled");
             app.selected_jobs.clear();
             app.clear_info_notices();
+            let request = app.begin_jobs_request();
             spawn_cancel_jobs(
                 client,
                 app.scoped_sender(tx.clone()),
                 project_path,
                 pipeline_id,
+                request,
                 rows,
                 fx,
             );

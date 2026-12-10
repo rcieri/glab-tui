@@ -1107,31 +1107,6 @@ pub fn handle_key(
                         .map(|f| f.value.trim().to_string())
                         .unwrap_or_default();
 
-                    app.close_edit_menu();
-                    let new_milestone = if milestone.is_empty() || milestone == "--" {
-                        None
-                    } else {
-                        Some(milestone.clone())
-                    };
-                    app.issues.update_first(
-                        |i| i.iid == entity_iid,
-                        |item| {
-                            if !title.is_empty() {
-                                item.title = title.clone();
-                            }
-                            item.description = Some(description.clone());
-                            item.milestone =
-                                new_milestone
-                                    .clone()
-                                    .map(|t| crate::domain::issues::Milestone {
-                                        title: t,
-                                        iid: 0,
-                                        id: 0,
-                                        state: String::new(),
-                                    });
-                        },
-                    );
-
                     let initial_title = menu
                         .initial_fields
                         .get("Title")
@@ -1254,29 +1229,8 @@ pub fn handle_key(
                     };
 
                     app.close_edit_menu();
-                    let new_milestone = if milestone.is_empty() || milestone == "--" {
-                        None
-                    } else {
-                        Some(milestone.clone())
-                    };
-                    app.issues.update_first(
-                        |i| i.iid == entity_iid,
-                        |item| {
-                            if !title.is_empty() {
-                                item.title = title.clone();
-                            }
-                            item.description = Some(description.clone());
-                            item.milestone =
-                                new_milestone
-                                    .clone()
-                                    .map(|t| crate::domain::issues::Milestone {
-                                        title: t,
-                                        iid: 0,
-                                        id: 0,
-                                        state: String::new(),
-                                    });
-                        },
-                    );
+                    app.issues
+                        .update_first(|i| i.iid == entity_iid, |item| update.apply_to(item));
 
                     let client = app.gitlab_client.clone().unwrap();
                     let project = if !menu.entity_project.is_empty() {
@@ -1293,8 +1247,13 @@ pub fn handle_key(
                             return;
                         }
                         let res = client.update_issue(&project, entity_iid, &update).await;
+                        let failed = res.is_err();
                         let _ =
                             tx.send(Event::CommandCompleted(tab, CommandOutcome::mutation(res)));
+                        if failed {
+                            // The row already shows the edit: list it again as the host has it.
+                            let _ = tx.send(Event::RefreshAfterMutation(tab));
+                        }
                     });
                     return;
                 } else if crate::entity_editor::entity_is_mr(&entity_type) {
@@ -1483,23 +1442,8 @@ pub fn handle_key(
                     };
 
                     app.close_edit_menu();
-                    let new_milestone = if milestone.is_empty() || milestone == "--" {
-                        None
-                    } else {
-                        Some(milestone.clone())
-                    };
-                    app.mrs.update_first(
-                        |m| m.iid == entity_iid,
-                        |item| {
-                            if !title.is_empty() {
-                                item.title = title.clone();
-                            }
-                            item.description = Some(description.clone());
-                            item.milestone = new_milestone
-                                .clone()
-                                .map(|t| crate::domain::mr::Milestone { title: t });
-                        },
-                    );
+                    app.mrs
+                        .update_first(|m| m.iid == entity_iid, |item| update.apply_to(item));
 
                     let client = app.gitlab_client.clone().unwrap();
                     let project = if !menu.entity_project.is_empty() {
@@ -1516,8 +1460,13 @@ pub fn handle_key(
                             return;
                         }
                         let res = client.update_mr(&project, entity_iid, &update).await;
+                        let failed = res.is_err();
                         let _ =
                             tx.send(Event::CommandCompleted(tab, CommandOutcome::mutation(res)));
+                        if failed {
+                            // The row already shows the edit: list it again as the host has it.
+                            let _ = tx.send(Event::RefreshAfterMutation(tab));
+                        }
                     });
                     return;
                 } else if crate::entity_editor::entity_is_milestone(&entity_type) {
@@ -2477,6 +2426,72 @@ mod tests {
             Some("Milestone 3 is not listed; refresh the Milestones tab")
         );
         assert!(fx.into_vec().is_empty(), "no update may be sent");
+    }
+
+    #[tokio::test]
+    async fn submitting_an_issue_edit_shows_every_changed_field_in_its_row() {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 10,
+            api_per_page: 10,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.issues.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "iid": 7,
+                "title": "Title",
+                "state": "opened",
+                "labels": ["bug"],
+                "updated_at": "2026-01-01T00:00:00Z",
+                "author": {"username": "ann"},
+                "description": "Text"
+            }))
+            .unwrap(),
+        ]);
+        let initial_fields = [
+            ("Title", "Title"),
+            ("Description", "Text"),
+            ("Labels", "bug"),
+        ]
+        .into_iter()
+        .map(|(label, value)| (label.to_string(), value.to_string()))
+        .collect();
+        app.push_modal(crate::app::Modal::EditMenu(Box::new(
+            crate::app::EditMenu {
+                title: "Edit Issue #7".to_string(),
+                entity_project: "acme/alpha".to_string(),
+                fields: vec![
+                    crate::app::Field::text("Title", "Title".to_string()),
+                    crate::app::Field::text("Description", "Text".to_string()),
+                    crate::app::Field::multi_select("Labels", "bug, docs".to_string()),
+                ],
+                initial_fields,
+                selected_idx: 0,
+                entity_iid: 7,
+                entity_kind: crate::app::EditEntityKind::EditIssue,
+                state: ratatui::widgets::ListState::default(),
+                workflow_inputs: vec![],
+                cursor_pos: 0,
+                editing: false,
+                desc_scroll: 0,
+                source_on_forge: false,
+            },
+        )));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+        let ctrl_x = KeyPress::from(crossterm::event::KeyEvent::new(
+            KeyCode::Char('x'),
+            KeyModifiers::CONTROL,
+        ));
+
+        handle_key(&mut app, &ctrl_x, &tx, &mut fx);
+
+        assert!(app.edit_menu().is_none());
+        assert_eq!(app.issues.items()[0].labels, ["bug", "docs"]);
     }
 
     #[test]

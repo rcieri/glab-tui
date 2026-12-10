@@ -103,10 +103,10 @@ pub async fn delete_milestone(
         .await
 }
 
-/// Threshold in days within which an active milestone is considered "due soon".
-pub const DUE_SOON_DAYS: i64 = 7;
+use crate::domain::dashboard::DUE_SOON_DAYS;
 
 /// Whether a milestone's raw API state represents an open/active milestone.
+/// Missing/empty states (from very old cached data) are treated as active.
 pub fn milestone_is_active(state: &str) -> bool {
     let lower = state.trim().to_ascii_lowercase();
     lower.is_empty() || matches!(lower.as_str(), "active" | "opened" | "open")
@@ -130,18 +130,27 @@ pub enum DueUrgency {
 }
 
 impl DueUrgency {
-    /// Classify `milestone` relative to `today`.
-    pub fn of(milestone: &Milestone, today: NaiveDate) -> Self {
-        if !milestone_is_active(&milestone.state) {
+    /// Classify a due date relative to `today` given whether the milestone is active.
+    pub fn classify(is_active: bool, due_date: Option<&str>, today: NaiveDate) -> Self {
+        if !is_active {
             return Self::Closed;
         }
-        match days_until(milestone.due_date.as_deref(), today) {
+        match days_until(due_date, today) {
             Some(days) if days < 0 => Self::Overdue(-days),
             Some(0) => Self::DueToday,
             Some(days) if days <= DUE_SOON_DAYS => Self::DueSoon(days),
             Some(days) => Self::Upcoming(days),
             None => Self::NoDueDate,
         }
+    }
+
+    /// Classify `milestone` relative to `today`.
+    pub fn of(milestone: &Milestone, today: NaiveDate) -> Self {
+        Self::classify(
+            milestone_is_active(&milestone.state),
+            milestone.due_date.as_deref(),
+            today,
+        )
     }
 
     /// Short human-readable suffix for the due date cell/field (e.g. `"3d late"`).

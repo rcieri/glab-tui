@@ -171,10 +171,32 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  validate-version:
+    name: Validate release version
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install toolchain
+        run: rustup toolchain install
+
+      - name: Verify Cargo.toml version matches tag
+        shell: bash
+        run: |
+          pkg_ver="$(cargo metadata --format-version 1 --no-deps | jq -er '.packages[0].version')"
+          tag_ver="${GITHUB_REF_NAME#v}"
+          if [ "$pkg_ver" != "$tag_ver" ]; then
+            echo "::error::Cargo package version ($pkg_ver) does not match tag version ($tag_ver)"
+            exit 1
+          fi
+
   publish-docker:
     name: Publish Docker (GHCR)
-    needs: build-and-release
-    if: ${{ !contains(github.ref_name, '-') }}
+    needs: [build-and-release, validate-version]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -200,8 +222,7 @@ jobs:
 
   publish-crates:
     name: Publish Crate (crates.io)
-    needs: build-and-release
-    if: ${{ !contains(github.ref_name, '-') }}
+    needs: [build-and-release, validate-version]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -214,15 +235,6 @@ jobs:
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Verify Cargo.toml version matches tag
-        run: |
-          pkg_ver="$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[0].version')"
-          tag_ver="${GITHUB_REF_NAME#v}"
-          if [ "$pkg_ver" != "$tag_ver" ]; then
-            echo "::error::Cargo package version ($pkg_ver) does not match tag version ($tag_ver)"
-            exit 1
-          fi
 
       - name: Publish to crates.io
         env:

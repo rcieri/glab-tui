@@ -196,3 +196,30 @@ fn test_bulk_editing_assignees_adds_them_to_every_selected_issue() {
         assert_eq!(sorted_args(call), expected, "recorded call: {call}");
     }
 }
+
+#[test]
+fn test_a_failed_issue_edit_lists_the_issues_again() {
+    let mut session = TestSession::with_envs(
+        false,
+        40,
+        140,
+        &[
+            ("TEST_GLAB_ISSUES", "assigned_issues.json"),
+            ("TEST_GLAB_FAIL_MATCH", "issue update"),
+        ],
+    );
+    session
+        .wait_for_screen_contains(ASSIGNED_ISSUE_TITLE, 30000)
+        .expect("issue #7 listed");
+    session.press_keys(b"e");
+    session
+        .wait_for_screen_contains("Edit Issue #7", 5000)
+        .expect("e opens the edit menu");
+    toggle_people(&mut session, b"jj\r", "Select Assignees", &["other"]);
+
+    let before = session.get_cli_calls().matches("glab issue list").count();
+    session.press_keys(b"\x18"); // Ctrl+x
+    session
+        .wait_for_cli_call_count("glab issue list", before + 1, 5000)
+        .expect("the row shown before the failed update is listed again");
+}

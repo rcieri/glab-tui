@@ -29,6 +29,10 @@ pub fn confirmation(app: &mut App, action: Action) {
             selected_milestone(app, ConfirmAction::DeleteMilestone)
         }
         Action::BranchesDeleteBranch => delete_branch(app),
+        Action::CacheDeleteCaches => delete_caches(app),
+        Action::CacheClearRunnerCaches => {
+            app.open_submit_dialog(SubmitDialog::build(ConfirmAction::ClearRunnerCaches, app));
+        }
         Action::EnvironmentsStopEnvironment => stop_environment(app),
         Action::EnvironmentsRollbackDeployment => rollback_deployment(app),
         Action::TodosMarkAllAsRead => crate::handlers::todos::confirm_mark_all_read(app),
@@ -172,6 +176,24 @@ fn delete_branch(app: &mut App) {
             app,
         ));
     }
+}
+
+fn delete_caches(app: &mut App) {
+    let targets: Vec<_> = crate::domain::ci_caches::deletion_targets(
+        app.ci_caches.items(),
+        &app.selected_caches,
+        app.ci_caches.cursor_row(),
+    )
+    .into_iter()
+    .cloned()
+    .collect();
+    if targets.is_empty() {
+        return;
+    }
+    app.open_submit_dialog(SubmitDialog::build(
+        ConfirmAction::DeleteCaches(targets),
+        app,
+    ));
 }
 
 fn stop_environment(app: &mut App) {

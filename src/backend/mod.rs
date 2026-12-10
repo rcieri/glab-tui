@@ -13,6 +13,7 @@ pub use capabilities::Capabilities;
 pub(crate) use local_git::is_linked_worktree_of;
 
 use crate::domain::branches::Branch;
+use crate::domain::ci_caches::{CacheQuota, CiCache};
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{Issue, RelatedMrRef};
@@ -872,6 +873,18 @@ pub trait CiOps: Send + Sync {
         workflow_file: &str,
     ) -> Result<()>;
     async fn download_artifact(&self, project: &str, ref_name: &str, job_name: &str) -> Result<()>;
+
+    // ── CI caches ──
+    /// At most `limit` of the repository's caches, GitHub only (see
+    /// `Capabilities::LIST_CACHES`).
+    async fn list_ci_caches(&self, project: &str, limit: usize) -> Result<Vec<CiCache>>;
+    /// The repository's cache usage against its limit, GitHub only.
+    async fn ci_cache_quota(&self, project: &str) -> Result<CacheQuota>;
+    /// Deletes one cache by id, GitHub only.
+    async fn delete_ci_cache(&self, project: &str, cache_id: u64) -> Result<()>;
+    /// Clears every runner cache of the project, GitLab only (see
+    /// `Capabilities::CLEAR_RUNNER_CACHES`).
+    async fn clear_runner_caches(&self, project: &str) -> Result<()>;
 }
 
 #[async_trait]

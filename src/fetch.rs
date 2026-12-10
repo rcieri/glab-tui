@@ -757,6 +757,27 @@ async fn refresh_list(
                 ));
             }
         },
+        Tab::Cache => {
+            let listing = if client
+                .capabilities(&scope)
+                .contains(crate::backend::Capabilities::LIST_CACHES)
+            {
+                domain::ci_caches::list_caches(&client, &scope).await
+            } else {
+                Ok(domain::ci_caches::CacheListing::default())
+            };
+            match listing {
+                Ok(listing) => {
+                    let _ = tx.send(Event::CiCachesFetched(listing));
+                }
+                Err(e) => {
+                    let _ = tx.send(Event::FetchFailed(
+                        tab,
+                        format!("Failed to fetch CI caches: {e}"),
+                    ));
+                }
+            }
+        }
         Tab::Terminal => {}
     }
 }

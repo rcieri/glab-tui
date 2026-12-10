@@ -115,13 +115,15 @@ fn shared_action(action: Action) -> Option<SharedAction> {
         | Action::PipelinesSelectionToggle
         | Action::JobsSelectionToggle
         | Action::TodosSelectionToggle
-        | Action::BranchesSelectionToggle => SelectionToggle,
+        | Action::BranchesSelectionToggle
+        | Action::CacheSelectionToggle => SelectionToggle,
         Action::IssuesSelectAll
         | Action::MrsSelectAll
         | Action::PipelinesSelectAll
         | Action::JobsSelectAll
         | Action::TodosSelectAll
-        | Action::BranchesSelectAll => SelectAll,
+        | Action::BranchesSelectAll
+        | Action::CacheSelectAll => SelectAll,
         _ => return None,
     })
 }
@@ -138,6 +140,7 @@ fn needs_row(tab: Tab, shared: SharedAction) -> bool {
         | Tab::Runners
         | Tab::Branches
         | Tab::Environments
+        | Tab::Cache
         | Tab::Dashboard
         | Tab::Terminal => matches!(
             shared,
@@ -321,7 +324,7 @@ fn browser_target(app: &App, tab: Tab) -> Option<Result<BrowserTarget, String>> 
             project: scope.as_str().to_string(),
             name: app.environments.cursor_row()?.name.clone(),
         },
-        Tab::Dashboard | Tab::Terminal => return None,
+        Tab::Dashboard | Tab::Terminal | Tab::Cache => return None,
     };
     Some(Ok(target))
 }

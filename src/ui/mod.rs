@@ -1,3 +1,5 @@
+mod cache;
+pub(crate) use self::cache::table_area as cache_table_area;
 pub mod compaction;
 pub mod dashboard;
 mod diff;
@@ -704,6 +706,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 detail_rect,
                 main_block.clone(),
             ),
+            Tab::Cache => cache::render_tab_cache(f, ctx, app, content_area, main_block.clone()),
             Tab::Terminal => tabs::render_tab_terminal(f, ctx, app, content_area),
             Tab::Dashboard => {
                 dashboard::render_tab_dashboard(f, ctx, app, content_area, main_block.clone());

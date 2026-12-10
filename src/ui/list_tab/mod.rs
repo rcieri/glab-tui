@@ -17,6 +17,7 @@
 //! `RowFilter::keeping_cursor` leaves the cursor's key alone.
 
 pub mod branches;
+pub mod cache;
 pub mod environments;
 pub mod issues;
 pub mod jobs;

@@ -61,6 +61,7 @@ pub fn tab_table(tab: Tab) -> &'static str {
         Tab::Milestones => "milestones",
         Tab::Branches => "branches",
         Tab::Environments => "environments",
+        Tab::Cache => "cache",
         Tab::Terminal => "terminal",
     }
 }
@@ -182,6 +183,7 @@ const TODOS: KeyContext = KeyContext::Tab(Tab::Todos);
 const MILESTONES: KeyContext = KeyContext::Tab(Tab::Milestones);
 const BRANCHES: KeyContext = KeyContext::Tab(Tab::Branches);
 const ENVIRONMENTS: KeyContext = KeyContext::Tab(Tab::Environments);
+const CACHE: KeyContext = KeyContext::Tab(Tab::Cache);
 const TERMINAL: KeyContext = KeyContext::Tab(Tab::Terminal);
 const DASHBOARD: KeyContext = KeyContext::Tab(Tab::Dashboard);
 
@@ -347,6 +349,14 @@ registry! {
     EnvironmentsStopEnvironment => ActionSpec::new(ENVIRONMENTS, "stop_environment", &["d"], "Stop environment").destructive();
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
+
+    CacheSelectCache => ActionSpec::new(CACHE, "select_cache", &["Space"], "Toggle cache selection").only(Support::GitHub);
+    CacheSelectionToggle => ActionSpec::new(CACHE, "selection_toggle", &["v"], "Toggle select mode (paint selection while navigating)").only(Support::GitHub);
+    CacheSelectAll => ActionSpec::new(CACHE, "select_all", &["Ctrl+a"], "Select all filtered caches (in select mode)").only(Support::GitHub);
+    CacheSelectUnused => ActionSpec::new(CACHE, "select_unused", &["D"], "Select the caches in view unused for more than 7 days").only(Support::GitHub);
+    CacheDeleteCaches => ActionSpec::new(CACHE, "delete_caches", &["d"], "Delete the selected caches, or the highlighted one").destructive().only(Support::GitHub);
+    CacheCycleSort => ActionSpec::new(CACHE, "cycle_sort", &["s"], "Cycle the sort: Size, Used, Key").only(Support::GitHub);
+    CacheClearRunnerCaches => ActionSpec::new(CACHE, "clear_runner_caches", &["C"], "Clear every runner cache of the project").destructive().only(Support::GitLab);
 
     TerminalToggleWrap => ActionSpec::new(TERMINAL, "toggle_wrap", &["w"], "Toggle terminal line wrapping");
     TerminalClearLog => ActionSpec::new(TERMINAL, "clear_log", &["C"], "Clear the terminal log");

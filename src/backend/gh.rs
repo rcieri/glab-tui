@@ -8,6 +8,7 @@ use super::{
 };
 use crate::command_log::Program;
 use crate::domain::branches::Branch;
+use crate::domain::ci_caches::{CacheQuota, CiCache, DEFAULT_QUOTA_BYTES};
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{Issue, RelatedMrRef};
@@ -3727,6 +3728,68 @@ impl CiOps for GhBackend {
             .await?;
         Ok(())
     }
+
+    async fn list_ci_caches(&self, project: &str, limit: usize) -> Result<Vec<CiCache>> {
+        let limit = limit.to_string();
+        let raw = self
+            .cli
+            .run(
+                &[
+                    "cache",
+                    "list",
+                    "-R",
+                    project,
+                    "--json",
+                    CACHE_JSON_FIELDS,
+                    "-L",
+                    &limit,
+                    "--sort",
+                    "size_in_bytes",
+                ],
+                "Fetching CI Caches",
+            )
+            .await?;
+        parse_ci_caches(&raw)
+    }
+
+    async fn ci_cache_quota(&self, project: &str) -> Result<CacheQuota> {
+        let usage = self
+            .cli
+            .raw_api(
+                &format!("/repos/{project}/actions/cache/usage"),
+                "GET",
+                None,
+                "Fetching Cache Usage",
+            )
+            .await?;
+        // Reading the limit needs the admin:repository scope: without it the
+        // default limit stands in.
+        let limit = self
+            .cli
+            .raw_api(
+                &format!("/repos/{project}/actions/cache/storage-limit"),
+                "GET",
+                None,
+                "Fetching Cache Limit",
+            )
+            .await
+            .ok();
+        parse_cache_quota(&usage, limit.as_deref())
+    }
+
+    async fn delete_ci_cache(&self, project: &str, cache_id: u64) -> Result<()> {
+        self.cli
+            .run(
+                &["cache", "delete", &cache_id.to_string(), "-R", project],
+                "Deleting CI Cache",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn clear_runner_caches(&self, _project: &str) -> Result<()> {
+        anyhow::bail!("GitHub has no runner cache to clear: delete its Actions caches one by one")
+    }
 }
 
 #[async_trait]
@@ -4698,13 +4761,50 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 }
 
 /// Every listing works in a repository. An organization lists only its
-/// pipelines (plus issues, PRs and members, which need no capability), and
-/// GitHub's runner API cannot pause, resume or rename a runner anywhere.
+/// pipelines (plus issues, PRs and members, which need no capability).
+/// GitHub's runner API cannot pause, resume or rename a runner anywhere, and
+/// GitHub has no runner cache to clear.
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
-        Scope::Repository(_) => Capabilities::all() - Capabilities::MANAGE_RUNNERS,
+        Scope::Repository(_) => {
+            Capabilities::all() - Capabilities::MANAGE_RUNNERS - Capabilities::CLEAR_RUNNER_CACHES
+        }
         Scope::Group(_) => Capabilities::LIST_PIPELINES,
     }
+}
+
+/// The `gh cache list --json` fields `CiCache` reads.
+const CACHE_JSON_FIELDS: &str = "id,key,ref,sizeInBytes,createdAt,lastAccessedAt";
+
+fn parse_ci_caches(raw: &str) -> Result<Vec<CiCache>> {
+    serde_json::from_str(raw).context("reading the cache list")
+}
+
+/// The usage a repository's caches take against its limit, from the cache
+/// usage reply and, when it could be read, the storage limit reply. Without
+/// a readable limit the default one applies.
+fn parse_cache_quota(usage: &str, storage_limit: Option<&str>) -> Result<CacheQuota> {
+    #[derive(Deserialize)]
+    struct Usage {
+        active_caches_size_in_bytes: u64,
+        active_caches_count: u64,
+    }
+    #[derive(Deserialize)]
+    struct StorageLimit {
+        max_cache_size_gb: Option<u64>,
+    }
+    let usage: Usage = serde_json::from_str(usage).context("reading the cache usage")?;
+    let limit_gb = storage_limit
+        .and_then(|raw| serde_json::from_str::<StorageLimit>(raw).ok())
+        .and_then(|limit| limit.max_cache_size_gb)
+        .filter(|gb| *gb > 0);
+    Ok(CacheQuota {
+        used_bytes: usage.active_caches_size_in_bytes,
+        limit_bytes: limit_gb
+            .and_then(|gb| gb.checked_mul(1 << 30))
+            .unwrap_or(DEFAULT_QUOTA_BYTES),
+        count: usage.active_caches_count,
+    })
 }
 
 /// Compute duration in seconds between two ISO 8601 timestamps.
@@ -6726,5 +6826,73 @@ mod tests {
         );
         assert_eq!(clone_state(&clone), before);
         git(&clone, &["cat-file", "-e", &format!("{head}^{{commit}}")]);
+    }
+
+    #[test]
+    fn the_cache_list_reads_gh_json_field_names() {
+        let caches = parse_ci_caches(
+            r#"[{"id":7,"key":"cargo-x","ref":"refs/heads/main","sizeInBytes":2048,
+                 "createdAt":"2026-12-01T00:00:00Z","lastAccessedAt":"2026-12-02T00:00:00Z",
+                 "version":"abc"}]"#,
+        )
+        .unwrap();
+        assert_eq!(caches.len(), 1);
+        assert_eq!(caches[0].id, 7);
+        assert_eq!(caches[0].ref_name, "refs/heads/main");
+        assert_eq!(caches[0].size_in_bytes, 2048);
+        assert_eq!(caches[0].last_accessed_at, "2026-12-02T00:00:00Z");
+    }
+
+    #[test]
+    fn a_cache_list_that_is_not_a_json_array_is_an_error_naming_the_list() {
+        let error = parse_ci_caches("no caches").unwrap_err();
+        assert_eq!(
+            format!("{error:#}").split(':').next(),
+            Some("reading the cache list")
+        );
+    }
+
+    #[test]
+    fn the_cache_quota_uses_the_repositorys_storage_limit_when_it_is_readable() {
+        let quota = parse_cache_quota(
+            r#"{"full_name":"o/r","active_caches_size_in_bytes":9019431321,"active_caches_count":38}"#,
+            Some(r#"{"max_cache_size_gb":25}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            quota,
+            CacheQuota {
+                used_bytes: 9_019_431_321,
+                limit_bytes: 25 * (1 << 30),
+                count: 38,
+            }
+        );
+    }
+
+    #[test]
+    fn the_cache_quota_falls_back_to_the_default_limit_without_a_readable_one() {
+        let usage =
+            r#"{"full_name":"o/r","active_caches_size_in_bytes":5,"active_caches_count":1}"#;
+        for limit in [
+            None,
+            Some("not json"),
+            Some("{}"),
+            Some(r#"{"max_cache_size_gb":0}"#),
+        ] {
+            assert_eq!(
+                parse_cache_quota(usage, limit).unwrap().limit_bytes,
+                DEFAULT_QUOTA_BYTES,
+                "limit reply {limit:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn github_has_no_runner_cache_to_clear_and_lists_caches_only_in_a_repository() {
+        let repository = capabilities(&Scope::Repository("o/r".to_string()));
+        assert!(repository.contains(Capabilities::LIST_CACHES));
+        assert!(!repository.contains(Capabilities::CLEAR_RUNNER_CACHES));
+        let org = capabilities(&Scope::Group("acme".to_string()));
+        assert!(!org.intersects(Capabilities::LIST_CACHES | Capabilities::CLEAR_RUNNER_CACHES));
     }
 }

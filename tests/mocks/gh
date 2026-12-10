@@ -76,6 +76,23 @@ branches_json() {
     fi
 }
 
+# The cache list: tests/fixtures/gh_caches.json, one cache per line, minus the
+# caches a `cache delete` removed.
+caches_json() {
+    local kept=() line id
+    while IFS= read -r line; do
+        [[ "$line" == \{* ]] || continue
+        line=${line%,}
+        id=${line#\{\"id\":}
+        id=${id%%,*}
+        if [[ -f "$LOG_FILE.deleted_caches" ]] && grep -qx "$id" "$LOG_FILE.deleted_caches"; then
+            continue
+        fi
+        kept+=("$line")
+    done < <(cat_relative "$FIXTURES_DIR/gh_caches.json")
+    (IFS=,; echo "[${kept[*]}]")
+}
+
 # Match arguments to determine response
 if [[ "$*" == *"run view"* ]] && [[ "$*" == *"--log"* ]]; then
     echo "mock github job trace output"
@@ -101,6 +118,12 @@ elif [[ "$*" == "issue list"* ]]; then
     exit 0
 elif [[ "$*" == "label list"* ]]; then
     echo "[]"
+    exit 0
+elif [[ "$*" == "cache list "* ]]; then
+    caches_json
+    exit 0
+elif [[ "$*" == "cache delete "* ]]; then
+    echo "$3" >> "$LOG_FILE.deleted_caches"
     exit 0
 elif [[ "$*" == "auth status"* ]]; then
     # Logged in to github.com only, so other hosts resolve to GitLab.
@@ -336,6 +359,10 @@ if [[ "$*" == *"api"* ]]; then
         cat "$FIXTURES_DIR/gh_environments.json"
     elif [[ "$*" == *"/deployments"* ]]; then
         cat "$FIXTURES_DIR/gh_deployments.json"
+    elif [[ "$*" == *"/actions/cache/usage"* ]]; then
+        echo '{"full_name": "test-owner/test-repo", "active_caches_size_in_bytes": 9019431321, "active_caches_count": 38}'
+    elif [[ "$*" == *"/actions/cache/storage-limit"* ]]; then
+        echo '{"max_cache_size_gb": 10}'
     elif [[ "$*" =~ /actions/runs/([0-9]+)$ ]]; then
         # A watched run that has finished since it was listed: the fixture
         # run, since the run object requires the fields the listing reads.

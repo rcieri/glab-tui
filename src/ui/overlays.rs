@@ -845,6 +845,8 @@ fn submit_dialog_icon<'a>(action: &crate::app::ConfirmAction, icons: &'a Icons) 
         | ConfirmAction::DeleteRelease(_)
         | ConfirmAction::DeleteBranch(_)
         | ConfirmAction::BulkDeleteBranches(_)
+        | ConfirmAction::DeleteCaches(_)
+        | ConfirmAction::ClearRunnerCaches
         | ConfirmAction::DeleteIssue(_)
         | ConfirmAction::DeleteMr(_)
         | ConfirmAction::DeleteFilterPreset { .. } => &icons.action_delete,
@@ -890,6 +892,7 @@ fn help_category(context: KeyContext, is_github: bool) -> &'static str {
             Tab::Milestones => "Milestones",
             Tab::Branches => "Branches",
             Tab::Environments => "Environments",
+            Tab::Cache => "Cache",
             Tab::Terminal => "Terminal",
             Tab::Dashboard => "Dashboard",
         },
@@ -1110,6 +1113,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
             Tab::Todos => &["Global & Nav", "TODOs", CUSTOM_COMMANDS_CATEGORY],
             Tab::Branches => &["Global & Nav", "Branches", CUSTOM_COMMANDS_CATEGORY],
             Tab::Environments => &["Global & Nav", "Environments", CUSTOM_COMMANDS_CATEGORY],
+            Tab::Cache => &["Global & Nav", "Cache", CUSTOM_COMMANDS_CATEGORY],
             Tab::Terminal => &["Global & Nav", "Terminal", CUSTOM_COMMANDS_CATEGORY],
             Tab::Dashboard => &["Global & Nav", "Dashboard", CUSTOM_COMMANDS_CATEGORY],
         }

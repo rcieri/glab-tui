@@ -2764,7 +2764,7 @@ mod tests {
     fn clicking_another_job_closes_the_log_and_ends_follow_mode() {
         let mut app = jobs_list_drawn_beside_the_followed_log();
 
-        // The first job row is drawn two rows below the top of the content area.
+        // The first job row is drawn below the block's top border and the header row.
         update(
             &mut app,
             mouse(
@@ -2787,7 +2787,7 @@ mod tests {
             &mut app,
             mouse(
                 crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-                4,
+                3,
             ),
         );
 

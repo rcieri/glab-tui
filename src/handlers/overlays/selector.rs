@@ -505,6 +505,8 @@ pub fn handle_key(
                                         &client,
                                         fx,
                                     );
+                                } else {
+                                    app.focus_issue(None, issue_iid);
                                 }
                                 return;
                             }

@@ -4222,6 +4222,107 @@ impl StaleData {
 
 /// Deployments fetched for one environment, shown in the Environments detail
 /// pane only while that environment stays highlighted.
+/// Which kind of items a milestone drill-down currently lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MilestoneItemsKind {
+    Issues,
+    MergeRequests,
+}
+
+impl MilestoneItemsKind {
+    /// The tab whose table and actions back this kind.
+    pub fn tab(self) -> Tab {
+        match self {
+            MilestoneItemsKind::Issues => Tab::Issues,
+            MilestoneItemsKind::MergeRequests => Tab::MergeRequests,
+        }
+    }
+
+    /// Switches between Issues and Merge Requests.
+    pub fn toggle(self) -> Self {
+        match self {
+            MilestoneItemsKind::Issues => MilestoneItemsKind::MergeRequests,
+            MilestoneItemsKind::MergeRequests => MilestoneItemsKind::Issues,
+        }
+    }
+}
+
+/// The stat rows shown inside the Milestone drill-down's Issues card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MilestoneIssueStat {
+    Open,
+    Closed,
+    Overdue,
+    DueSoon,
+    Idle,
+    Unassigned,
+}
+
+impl MilestoneIssueStat {
+    const GITLAB_ROWS: [Self; 6] = [
+        Self::Open,
+        Self::Closed,
+        Self::Overdue,
+        Self::DueSoon,
+        Self::Idle,
+        Self::Unassigned,
+    ];
+    const GITHUB_ROWS: [Self; 4] = [Self::Open, Self::Closed, Self::Idle, Self::Unassigned];
+
+    pub fn rows(is_gitlab: bool) -> &'static [Self] {
+        if is_gitlab {
+            &Self::GITLAB_ROWS
+        } else {
+            &Self::GITHUB_ROWS
+        }
+    }
+
+    pub fn holds(
+        self,
+        issue: &crate::domain::issues::Issue,
+        now: crate::domain::dashboard::Now,
+    ) -> bool {
+        use crate::domain::dashboard::{IssueQueue, Person};
+        match self {
+            Self::Open => IssueQueue::Open.holds(issue, Person::Everyone, now),
+            Self::Closed => issue.state.eq_ignore_ascii_case("closed"),
+            Self::Overdue => IssueQueue::Overdue.holds(issue, Person::Everyone, now),
+            Self::DueSoon => IssueQueue::DueSoon.holds(issue, Person::Everyone, now),
+            Self::Idle => IssueQueue::Idle.holds(issue, Person::Everyone, now),
+            Self::Unassigned => IssueQueue::Unassigned.holds(issue, Person::Everyone, now),
+        }
+    }
+}
+
+pub const MILESTONE_MR_STATS: [crate::domain::dashboard::MrQueue; 7] = [
+    crate::domain::dashboard::MrQueue::Open,
+    crate::domain::dashboard::MrQueue::AwaitingReview,
+    crate::domain::dashboard::MrQueue::ChangesRequested,
+    crate::domain::dashboard::MrQueue::ReadyToMerge,
+    crate::domain::dashboard::MrQueue::Blocked,
+    crate::domain::dashboard::MrQueue::Idle,
+    crate::domain::dashboard::MrQueue::Drafts,
+];
+
+/// Embedded drill-down into a milestone's Issues or Merge Requests, keeping
+/// `App::shown_tab()` on `Tab::Milestones` while `App::active_tab` uses the
+/// focused section's tab, preview, and actions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MilestoneDrillDown {
+    pub milestone_iid: u64,
+    pub milestone_title: String,
+    pub kind: MilestoneItemsKind,
+    pub focus: crate::ui::cards::CardFocus,
+    pub in_pane: bool,
+    pub on_milestone: bool,
+    pub issue_row: usize,
+    pub mr_row: usize,
+    pub milestone_area: Option<Rect>,
+    pub issues_area: Option<Rect>,
+    pub mrs_area: Option<Rect>,
+    pub table_area: Option<Rect>,
+}
+
 pub struct EnvironmentDeployments {
     pub environment: String,
     pub table: StatefulTable<crate::domain::deployments::Deployment>,
@@ -4540,6 +4641,7 @@ pub struct App {
     /// Populated on every IssuesFetched and on cache load. Used by the
     /// Milestones progress column to avoid per-row API calls.
     pub milestone_progress_cache: std::collections::HashMap<u64, (usize, usize)>,
+    pub milestone_drill: Option<MilestoneDrillDown>,
     pub terminal_scroll: usize,
     pub dashboard: crate::dashboard::DashboardState,
     /// The moment the Dashboard's cards and queue tables count from, moved
@@ -4717,6 +4819,7 @@ impl App {
             milestone_prefetch: None,
             milestone_issues_cache: std::collections::HashMap::new(),
             milestone_progress_cache: std::collections::HashMap::new(),
+            milestone_drill: None,
             terminal_scroll: 0,
             dashboard: crate::dashboard::DashboardState::default(),
             dashboard_clock: crate::domain::dashboard::Now::current(config.dashboard.idle_days()),
@@ -4749,12 +4852,14 @@ impl App {
 /// Map a milestone's raw `state` field to the uppercase display text the
 /// Milestones State column shows, filters and searches by.
 pub(crate) fn milestone_state_display(raw: &str) -> &'static str {
-    match raw {
-        "active" => "ACTIVE",
-        "closed" => "CLOSED",
+    if raw.eq_ignore_ascii_case("active") || raw.eq_ignore_ascii_case("open") {
+        "ACTIVE"
+    } else if raw.eq_ignore_ascii_case("closed") {
+        "CLOSED"
+    } else {
         // Unknown or missing states (very old cached data may lack the
         // field) render as an empty cell.
-        _ => "",
+        ""
     }
 }
 
@@ -5175,6 +5280,9 @@ impl App {
         if self.dashboard.queue_table.is_some() {
             self.set_active_tab(Tab::Dashboard);
         }
+        if self.milestone_drill.is_some() {
+            self.set_active_tab(Tab::Milestones);
+        }
         self.dashboard.reset_for_scope(person);
         self.pipeline_jobs.clear();
         self.fetching_pipelines.clear();
@@ -5262,6 +5370,239 @@ impl App {
         self.switch_to_tab(Tab::Pipelines);
         self.refresh_list_view(Tab::Pipelines);
         self.pipelines.view_rows().any(|p| p.id() == id) && self.pipelines.select(&id)
+    }
+
+    /// Opens an embedded drill-down view for `milestone_title` at the Milestone
+    /// overview level (`in_pane = false`) while keeping `shown_tab()` on
+    /// `Tab::Milestones`.
+    pub fn open_milestone_drill(
+        &mut self,
+        milestone_iid: u64,
+        milestone_title: String,
+        kind: MilestoneItemsKind,
+    ) {
+        self.switch_to_tab(Tab::Milestones);
+        self.milestone_drill = Some(MilestoneDrillDown {
+            milestone_iid,
+            milestone_title,
+            kind,
+            focus: crate::ui::cards::CardFocus::Cards,
+            in_pane: false,
+            on_milestone: true,
+            issue_row: 0,
+            mr_row: 0,
+            milestone_area: None,
+            issues_area: None,
+            mrs_area: None,
+            table_area: None,
+        });
+        self.issues.state.select(Some(0));
+        self.mrs.state.select(Some(0));
+        self.update_filter_selection();
+    }
+
+    /// Focuses `kind` in the open milestone drill-down without resetting row
+    /// selections or recorded pane areas.
+    pub fn focus_milestone_drill_kind(
+        &mut self,
+        kind: MilestoneItemsKind,
+    ) -> Option<MilestoneItemsKind> {
+        let mut drill = self.milestone_drill.take()?;
+        if !kind.tab().is_listable_with(self.capabilities()) {
+            self.milestone_drill = Some(drill);
+            return None;
+        }
+        let target_tab = if drill.in_pane {
+            kind.tab()
+        } else {
+            Tab::Milestones
+        };
+        self.switch_to_tab(target_tab);
+        drill.kind = kind;
+        drill.on_milestone = false;
+        self.milestone_drill = Some(drill);
+        self.update_filter_selection();
+        Some(kind)
+    }
+
+    /// Enters the currently selected Issues or Merge Requests table in the
+    /// milestone drill-down, or returns to the Milestone overview card when
+    /// `enter` is false.
+    pub fn set_milestone_drill_in_pane(&mut self, enter: bool) -> bool {
+        let Some(mut drill) = self.milestone_drill.take() else {
+            return false;
+        };
+        if enter {
+            if !drill.kind.tab().is_listable_with(self.capabilities()) {
+                self.milestone_drill = Some(drill);
+                return false;
+            }
+            drill.focus = crate::ui::cards::CardFocus::List;
+            drill.in_pane = true;
+            self.switch_to_tab(drill.kind.tab());
+        } else {
+            if !drill.in_pane {
+                self.milestone_drill = Some(drill);
+                return false;
+            }
+            drill.focus = crate::ui::cards::CardFocus::Rows;
+            drill.in_pane = false;
+            self.switch_to_tab(Tab::Milestones);
+        }
+        self.milestone_drill = Some(drill);
+        self.update_filter_selection();
+        true
+    }
+
+    /// Toggles the selected item kind in the open milestone drill-down between
+    /// Issues and Merge Requests.
+    pub fn switch_milestone_drill_kind(&mut self) -> Option<MilestoneItemsKind> {
+        let next_kind = self.milestone_drill.as_ref()?.kind.toggle();
+        self.focus_milestone_drill_kind(next_kind)
+    }
+
+    /// Closes an open milestone drill-down, returning to `Tab::Milestones` with
+    /// the previously highlighted milestone preserved. Returns `false` when no
+    /// milestone drill-down is open.
+    pub fn close_milestone_drill(&mut self) -> bool {
+        if self.milestone_drill.is_none() {
+            return false;
+        }
+        self.switch_to_tab(Tab::Milestones);
+        true
+    }
+
+    pub fn selected_milestone_issue_stat(&self) -> MilestoneIssueStat {
+        let rows = MilestoneIssueStat::rows(!self.is_github());
+        let idx = self
+            .milestone_drill
+            .as_ref()
+            .map_or(0, |d| d.issue_row.min(rows.len().saturating_sub(1)));
+        rows[idx]
+    }
+
+    pub fn selected_milestone_mr_stat(&self) -> crate::domain::dashboard::MrQueue {
+        let idx = self
+            .milestone_drill
+            .as_ref()
+            .map_or(0, |d| d.mr_row.min(MILESTONE_MR_STATS.len() - 1));
+        MILESTONE_MR_STATS[idx]
+    }
+
+    pub fn set_milestone_drill_on_milestone(&mut self, on: bool) {
+        if on && self.milestone_drill.as_ref().is_some_and(|d| d.in_pane) {
+            self.set_milestone_drill_in_pane(false);
+        }
+        if let Some(drill) = &mut self.milestone_drill {
+            drill.on_milestone = on;
+            drill.focus = crate::ui::cards::CardFocus::Cards;
+        }
+    }
+
+    pub fn set_milestone_drill_focus(&mut self, focus: crate::ui::cards::CardFocus) -> bool {
+        if focus.is_list() {
+            return self.set_milestone_drill_in_pane(true);
+        }
+        if self.milestone_drill.as_ref().is_some_and(|d| d.in_pane) {
+            self.set_milestone_drill_in_pane(false);
+        }
+        let Some(drill) = &mut self.milestone_drill else {
+            return false;
+        };
+        drill.focus = focus;
+        true
+    }
+
+    /// Steps one focus level back in the milestone drill-down (`List` -> `Rows`
+    /// -> `Cards` -> closed).
+    pub fn leave_milestone_drill_level(&mut self) -> bool {
+        let Some(focus) = self.milestone_drill.as_ref().map(|d| d.focus) else {
+            return false;
+        };
+        match focus.back() {
+            Some(prev) => self.set_milestone_drill_focus(prev),
+            None => self.close_milestone_drill(),
+        }
+    }
+
+    pub fn step_milestone_drill_stat(&mut self, down: bool) {
+        let is_gitlab = !self.is_github();
+        let Some(drill) = &mut self.milestone_drill else {
+            return;
+        };
+        if drill.on_milestone || !drill.focus.is_rows() {
+            return;
+        }
+        let (slot, len) = match drill.kind {
+            MilestoneItemsKind::Issues => (
+                &mut drill.issue_row,
+                MilestoneIssueStat::rows(is_gitlab).len(),
+            ),
+            MilestoneItemsKind::MergeRequests => (&mut drill.mr_row, MILESTONE_MR_STATS.len()),
+        };
+        if len == 0 {
+            return;
+        }
+        *slot = if down {
+            (*slot + 1).min(len - 1)
+        } else {
+            slot.saturating_sub(1)
+        };
+        self.update_filter_selection();
+    }
+
+    pub fn select_milestone_drill_stat(&mut self, kind: MilestoneItemsKind, row: usize) {
+        let is_gitlab = !self.is_github();
+        if self.focus_milestone_drill_kind(kind).is_none() {
+            return;
+        }
+        if let Some(drill) = &mut self.milestone_drill {
+            drill.focus = crate::ui::cards::CardFocus::Rows;
+            match kind {
+                MilestoneItemsKind::Issues => {
+                    let len = MilestoneIssueStat::rows(is_gitlab).len();
+                    drill.issue_row = row.min(len.saturating_sub(1));
+                }
+                MilestoneItemsKind::MergeRequests => {
+                    drill.mr_row = row.min(MILESTONE_MR_STATS.len() - 1);
+                }
+            }
+        }
+        self.update_filter_selection();
+    }
+
+    /// Keeps only the issues belonging to the currently drilled-down milestone
+    /// and matching the selected stat row.
+    pub fn retain_milestone_issues(&self, issues: &mut Vec<&crate::domain::issues::Issue>) {
+        let Some(drill) = &self.milestone_drill else {
+            return;
+        };
+        let stat = self.selected_milestone_issue_stat();
+        let now = self.dashboard_now();
+        issues.retain(|i| {
+            i.milestone.as_ref().map(|ms| ms.title.as_str()) == Some(drill.milestone_title.as_str())
+                && stat.holds(i, now)
+        });
+    }
+
+    /// Keeps only the MRs/PRs belonging to the currently drilled-down milestone
+    /// and matching the selected stat row.
+    pub fn retain_milestone_mrs(&self, mrs: &mut Vec<&crate::domain::mr::MergeRequest>) {
+        let Some(drill) = &self.milestone_drill else {
+            return;
+        };
+        let queue = self.selected_milestone_mr_stat();
+        let signed_in = self.dashboard_signed_in_user();
+        let now = self.dashboard_now();
+        mrs.retain(|m| {
+            m.milestone.as_ref().map(|ms| ms.title.as_str()) == Some(drill.milestone_title.as_str())
+                && queue.holds(
+                    m,
+                    crate::domain::dashboard::Person::Everyone,
+                    signed_in,
+                    now,
+                )
+        });
     }
 
     /// Switch to the Milestones tab, drop filters that would hide the
@@ -7837,10 +8178,14 @@ impl App {
 
     /// Makes `tab` active, keeping each tab's preview visibility apart:
     /// the one being left is remembered and `tab`'s is restored. Any jump,
-    /// to the tab already active included, closes an open queue table.
+    /// to the tab already active included, closes an open queue table or
+    /// milestone drill-down.
     pub fn set_active_tab(&mut self, tab: Tab) {
         if self.dashboard.queue_table.is_some() {
             self.dashboard.leave();
+        }
+        if self.milestone_drill.is_some() {
+            self.milestone_drill = None;
         }
         if tab == self.active_tab {
             return;
@@ -8344,6 +8689,15 @@ impl App {
                 .matches(crate::keymap::Action::EnvironmentsFocusDeployments, key)
     }
 
+    pub fn is_milestone_drill_switch_key(&self, key: &crate::keybinding::KeyPress) -> bool {
+        self.active_tab == Tab::Milestones
+            && self.milestone_drill.is_some()
+            && self
+                .config
+                .keybindings
+                .matches(crate::keymap::Action::MilestonesSwitchDrillKind, key)
+    }
+
     /// Whether a keypress goes into a text field (a search, a filter, an
     /// inline edit) rather than to a binding.
     pub fn is_capturing_text(&self) -> bool {
@@ -8738,6 +9092,7 @@ mod tests {
     #[test]
     fn milestone_state_display_uppercases_known_states() {
         assert_eq!(milestone_state_display("active"), "ACTIVE");
+        assert_eq!(milestone_state_display("open"), "ACTIVE");
         assert_eq!(milestone_state_display("closed"), "CLOSED");
         assert_eq!(milestone_state_display(""), "");
     }
@@ -9465,6 +9820,34 @@ mod tests {
         assert_eq!(issues6[0].iid, 3);
 
         assert!(app.milestone_issues(7).is_none());
+    }
+
+    #[test]
+    fn milestone_drill_closed_stat_shows_closed_issues_even_when_issues_tab_filters_open() {
+        let mut app = App::default();
+        let mut open_issue = issue_with_milestone(1, "opened", 5);
+        open_issue.milestone.as_mut().unwrap().title = "v5.0".to_string();
+        let mut closed_issue = issue_with_milestone(2, "closed", 5);
+        closed_issue.milestone.as_mut().unwrap().title = "v5.0".to_string();
+
+        app.issues.items = vec![open_issue.clone()];
+        app.milestone_issues_cache
+            .insert(5, vec![open_issue, closed_issue]);
+        app.apply_column_filter_picker(
+            Tab::Issues,
+            "State".to_string(),
+            std::collections::HashSet::from(["OPEN".to_string()]),
+        );
+
+        app.open_milestone_drill(5, "v5.0".to_string(), MilestoneItemsKind::Issues);
+        app.select_milestone_drill_stat(MilestoneItemsKind::Issues, 1);
+        assert_eq!(
+            app.selected_milestone_issue_stat(),
+            MilestoneIssueStat::Closed
+        );
+
+        let closed: Vec<u64> = app.filtered_issues().iter().map(|i| i.iid).collect();
+        assert_eq!(closed, vec![2]);
     }
 
     #[test]

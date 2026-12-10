@@ -239,6 +239,7 @@ pub(super) fn handle_key(
         .keybindings
         .matches(Action::GlobalConfigure, key_event)
         && !app.is_deployments_focus_key(key_event)
+        && !app.is_milestone_drill_switch_key(key_event)
     {
         app.open_configure();
         return;

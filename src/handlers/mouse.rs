@@ -152,6 +152,21 @@ pub fn handle_mouse_event(
             }
 
             // Fallback: content area scrolling
+            if let Some(drill) = app.milestone_drill.as_ref()
+                && drill.on_milestone
+                && !drill.in_pane
+                && (drill
+                    .milestone_area
+                    .is_some_and(|r| rect_contains(r, row, col))
+                    || drill.table_area.is_some_and(|r| rect_contains(r, row, col)))
+            {
+                if scroll_down {
+                    app.detail_scroll = app.detail_scroll.saturating_add(1);
+                } else {
+                    app.detail_scroll = app.detail_scroll.saturating_sub(1);
+                }
+                return;
+            }
             let table_rect = app.table_area();
             if let Some(table_rect) = table_rect
                 && rect_contains(table_rect, row, col)
@@ -269,13 +284,48 @@ pub fn handle_mouse_event(
                 return;
             }
 
+            if let Some(drill) = app.milestone_drill.as_ref() {
+                if drill
+                    .milestone_area
+                    .is_some_and(|r| rect_contains(r, row, col))
+                {
+                    app.set_milestone_drill_on_milestone(true);
+                    return;
+                }
+                let clicked_card =
+                    if let Some(rect) = drill.issues_area.filter(|r| rect_contains(*r, row, col)) {
+                        Some((crate::app::MilestoneItemsKind::Issues, rect))
+                    } else {
+                        drill
+                            .mrs_area
+                            .filter(|r| rect_contains(*r, row, col))
+                            .map(|rect| (crate::app::MilestoneItemsKind::MergeRequests, rect))
+                    };
+                if let Some((kind, rect)) = clicked_card {
+                    let was_in_pane = drill.in_pane;
+                    let stat_idx = row.saturating_sub(rect.y + 1) as usize;
+                    app.select_milestone_drill_stat(kind, stat_idx);
+                    if was_in_pane {
+                        app.set_milestone_drill_in_pane(false);
+                    }
+                    return;
+                }
+            }
+
             let table_rect = app.table_area();
             if let Some(table_rect) = table_rect
                 && rect_contains(table_rect, row, col)
-                && row >= table_rect.y + 2
             {
-                let row_idx = (row - table_rect.y - 2) as usize;
-                app.click_active_table_row(row_idx);
+                if let Some(drill) = app.milestone_drill.as_ref().filter(|d| !d.in_pane) {
+                    if drill.on_milestone {
+                        return;
+                    }
+                    app.set_milestone_drill_in_pane(true);
+                }
+                if row >= table_rect.y + 2 {
+                    let row_idx = (row - table_rect.y - 2) as usize;
+                    app.click_active_table_row(row_idx);
+                }
             }
         }
         _ => {}

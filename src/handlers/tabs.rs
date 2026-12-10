@@ -444,25 +444,50 @@ fn spawn_deployment_log_fetch(app: &mut App, tx: &UnboundedSender<Event>, fx: &m
     });
 }
 
+/// Fetch `tab` unless it is already loading, fresh, or unlisted in the
+/// current scope.
+pub(crate) fn load_tab_if_needed(
+    app: &mut App,
+    tab: Tab,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    if !tab.is_listable_with(app.capabilities()) {
+        return;
+    }
+    if !app.tab_fetches.is_loading(tab)
+        && app
+            .tab_fetches
+            .is_due(tab, app.last_tick, crate::tab_fetches::Trigger::Unrefreshed)
+        && let Some(client) = app.gitlab_client.clone()
+    {
+        crate::fetch::spawn_tab_refresh(fx, &client, app, tab, tx);
+    }
+}
+
 /// After the user moved to another tab: fetch it unless it is loading,
 /// fresh, or failed within its backoff, and the related items its
 /// highlighted row previews.
 pub fn load_entered_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
-    if !app.tab_fetches.is_loading(app.active_tab)
-        && app.tab_fetches.is_due(
-            app.active_tab,
-            app.last_tick,
-            crate::tab_fetches::Trigger::Unrefreshed,
-        )
-        && let Some(client) = app.gitlab_client.clone()
-    {
-        crate::fetch::spawn_refresh_shown_tab(
-            fx,
-            &client,
-            app,
-            crate::dashboard::DashboardRefresh::Missing,
-            tx,
-        );
+    if app.shown_tab() == Tab::Dashboard {
+        if !app.tab_fetches.is_loading(app.active_tab)
+            && app.tab_fetches.is_due(
+                app.active_tab,
+                app.last_tick,
+                crate::tab_fetches::Trigger::Unrefreshed,
+            )
+            && let Some(client) = app.gitlab_client.clone()
+        {
+            crate::fetch::spawn_refresh_shown_tab(
+                fx,
+                &client,
+                app,
+                crate::dashboard::DashboardRefresh::Missing,
+                tx,
+            );
+        }
+    } else {
+        load_tab_if_needed(app, app.active_tab, tx, fx);
     }
     if app.active_tab == Tab::Issues {
         maybe_fetch_related_mrs(app, tx);
@@ -723,6 +748,23 @@ pub fn handle_active_tab_key(
         return true;
     }
     if list_actions::handle(app, key_event, tx, fx) {
+        return true;
+    }
+    if app.milestone_drill.is_some()
+        && app
+            .config
+            .keybindings
+            .matches(Action::MilestonesSwitchDrillKind, key_event)
+    {
+        if let Some(kind) = app.switch_milestone_drill_kind() {
+            load_tab_if_needed(app, kind.tab(), tx, fx);
+            match kind {
+                crate::app::MilestoneItemsKind::Issues => maybe_fetch_related_mrs(app, tx),
+                crate::app::MilestoneItemsKind::MergeRequests => {
+                    maybe_fetch_mr_related_issues(app, tx)
+                }
+            }
+        }
         return true;
     }
     let mut handled = true;
@@ -2231,21 +2273,26 @@ pub fn handle_active_tab_key(
 
     if !handled {
         let mut detail_scrolled = true;
-        if app.detail_visible
+        let can_scroll_detail = app.detail_visible
+            || app
+                .milestone_drill
+                .as_ref()
+                .is_some_and(|d| d.on_milestone && !d.in_pane);
+        if can_scroll_detail
             && app
                 .config
                 .keybindings
                 .matches(Action::GlobalScrollDown, key_event)
         {
             app.detail_scroll = app.detail_scroll.saturating_add(1);
-        } else if app.detail_visible
+        } else if can_scroll_detail
             && app
                 .config
                 .keybindings
                 .matches(Action::GlobalScrollUp, key_event)
         {
             app.detail_scroll = app.detail_scroll.saturating_sub(1);
-        } else if app.detail_visible
+        } else if can_scroll_detail
             && app
                 .config
                 .keybindings
@@ -2255,7 +2302,7 @@ pub fn handle_active_tab_key(
             // `max`, which no handler knows. `settle_detail_scroll` resolves
             // it in the same frame.
             app.detail_scroll_to_bottom = true;
-        } else if app.detail_visible
+        } else if can_scroll_detail
             && app
                 .config
                 .keybindings
@@ -2321,9 +2368,12 @@ pub fn handle_active_tab_key(
                 } else if app.active_tab == crate::tab::Tab::Pipelines && app.nav_depth() > 0 {
                     app.ascend();
                     app.update_filter_selection();
-                } else if app.dashboard.queue_table.is_some() && !app.search_query.is_empty() {
+                } else if (app.dashboard.queue_table.is_some() || app.milestone_drill.is_some())
+                    && !app.search_query.is_empty()
+                {
                     app.clear_search_query();
                 } else if app.close_queue_table()
+                    || app.leave_milestone_drill_level()
                     || (app.active_tab == crate::tab::Tab::Dashboard && app.leave_dashboard_level())
                 {
                 } else if !app.search_query.is_empty() {
@@ -2361,6 +2411,48 @@ pub fn handle_active_tab_key(
                                 pipeline_id,
                                 project_context,
                                 PipelineOpening::Descend,
+                                fx,
+                            );
+                        }
+                    }
+                    crate::app::Tab::Milestones => {
+                        if app
+                            .milestone_drill
+                            .as_ref()
+                            .is_some_and(|d| d.on_milestone && !d.in_pane)
+                        {
+                            app.set_milestone_drill_on_milestone(false);
+                        } else if app
+                            .milestone_drill
+                            .as_ref()
+                            .is_some_and(|d| d.focus.is_cards())
+                        {
+                            app.set_milestone_drill_focus(crate::ui::cards::CardFocus::Rows);
+                        } else if app
+                            .milestone_drill
+                            .as_ref()
+                            .is_some_and(|d| d.focus.is_rows())
+                        {
+                            if app.set_milestone_drill_in_pane(true) {
+                                match app.active_tab {
+                                    Tab::Issues => maybe_fetch_related_mrs(app, tx),
+                                    Tab::MergeRequests => maybe_fetch_mr_related_issues(app, tx),
+                                    _ => {}
+                                }
+                            }
+                        } else if let Some(milestone) = app
+                            .milestones
+                            .state
+                            .selected()
+                            .and_then(|idx| app.filtered_milestones().get(idx).copied())
+                            .cloned()
+                        {
+                            enter_milestone_drill(
+                                app,
+                                milestone.iid,
+                                milestone.title,
+                                milestone.project_path,
+                                tx,
                                 fx,
                             );
                         }
@@ -2507,7 +2599,34 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::GlobalNextTab, key_event) =>
             {
-                if app.tab_switch_enabled() && app.dashboard.queue_table.is_none() {
+                if app
+                    .milestone_drill
+                    .as_ref()
+                    .is_some_and(|d| d.focus.is_cards())
+                {
+                    let on_milestone = app.milestone_drill.as_ref().is_some_and(|d| d.on_milestone);
+                    if on_milestone {
+                        if app
+                            .focus_milestone_drill_kind(crate::app::MilestoneItemsKind::Issues)
+                            .is_some()
+                        {
+                            load_tab_if_needed(app, crate::app::Tab::Issues, tx, fx);
+                            maybe_fetch_related_mrs(app, tx);
+                        }
+                    } else if crate::app::Tab::MergeRequests.is_listable_with(app.capabilities())
+                        && app
+                            .focus_milestone_drill_kind(
+                                crate::app::MilestoneItemsKind::MergeRequests,
+                            )
+                            .is_some()
+                    {
+                        load_tab_if_needed(app, crate::app::Tab::MergeRequests, tx, fx);
+                        maybe_fetch_mr_related_issues(app, tx);
+                    }
+                } else if app.tab_switch_enabled()
+                    && app.dashboard.queue_table.is_none()
+                    && app.milestone_drill.is_none()
+                {
                     app.next_tab();
                     load_entered_tab(app, tx, fx);
                 }
@@ -2517,7 +2636,31 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::GlobalPrevTab, key_event) =>
             {
-                if app.tab_switch_enabled() && app.dashboard.queue_table.is_none() {
+                if app
+                    .milestone_drill
+                    .as_ref()
+                    .is_some_and(|d| d.focus.is_cards())
+                {
+                    let (on_milestone, kind) = app
+                        .milestone_drill
+                        .as_ref()
+                        .map(|d| (d.on_milestone, d.kind))
+                        .unwrap();
+                    if !on_milestone && kind == crate::app::MilestoneItemsKind::MergeRequests {
+                        if app
+                            .focus_milestone_drill_kind(crate::app::MilestoneItemsKind::Issues)
+                            .is_some()
+                        {
+                            load_tab_if_needed(app, crate::app::Tab::Issues, tx, fx);
+                            maybe_fetch_related_mrs(app, tx);
+                        }
+                    } else if !on_milestone {
+                        app.set_milestone_drill_on_milestone(true);
+                    }
+                } else if app.tab_switch_enabled()
+                    && app.dashboard.queue_table.is_none()
+                    && app.milestone_drill.is_none()
+                {
                     app.previous_tab();
                     load_entered_tab(app, tx, fx);
                 }
@@ -2527,14 +2670,22 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::ListNextRow, key_event) =>
             {
-                list_actions::move_cursor(app, CursorMove::Next, tx);
+                if !app.details_zoomed && app.milestone_drill.is_some() {
+                    step_milestone_drill(app, true, tx);
+                } else {
+                    list_actions::move_cursor(app, CursorMove::Next, tx);
+                }
             }
             _ if app
                 .config
                 .keybindings
                 .matches(Action::ListPreviousRow, key_event) =>
             {
-                list_actions::move_cursor(app, CursorMove::Previous, tx);
+                if !app.details_zoomed && app.milestone_drill.is_some() {
+                    step_milestone_drill(app, false, tx);
+                } else {
+                    list_actions::move_cursor(app, CursorMove::Previous, tx);
+                }
             }
             _ if app
                 .config
@@ -2573,9 +2724,18 @@ fn open_from_dashboard(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effe
             load_entered_tab(app, tx, fx);
         }
         DashboardAction::OpenMilestone(iid) => {
-            app.focus_milestone(iid);
-            app.detail_visible = true;
-            load_entered_tab(app, tx, fx);
+            if app.focus_milestone(iid)
+                && let Some((title, project_path)) = app
+                    .milestones
+                    .items
+                    .iter()
+                    .find(|m| m.iid == iid)
+                    .map(|m| (m.title.clone(), m.project_path.clone()))
+            {
+                enter_milestone_drill(app, iid, title, project_path, tx, fx);
+            } else {
+                load_entered_tab(app, tx, fx);
+            }
         }
         DashboardAction::OpenRelease(tag) => {
             app.focus_release(&tag);
@@ -2601,6 +2761,85 @@ fn open_from_dashboard(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effe
                 maybe_fetch_mr_related_issues(app, tx);
             }
             app.detail_visible = true;
+        }
+    }
+}
+
+/// Dashboard-style navigation in a milestone drill-down:
+/// - At the pane-selection level (`!in_pane`), `j`/`k` moves focus between the
+///   Milestone overview, Issues pane, and Merge Requests pane without entering
+///   a table until `Enter` is pressed.
+/// - Inside an entered pane (`in_pane`), `j`/`k` moves rows within that pane.
+fn enter_milestone_drill(
+    app: &mut App,
+    iid: u64,
+    title: String,
+    project_path: String,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    app.open_milestone_drill(iid, title.clone(), crate::app::MilestoneItemsKind::Issues);
+    load_tab_if_needed(app, crate::app::Tab::Issues, tx, fx);
+    load_tab_if_needed(app, crate::app::Tab::MergeRequests, tx, fx);
+    if !app.milestone_issues_cache.contains_key(&iid)
+        && let Some(client) = app.gitlab_client.clone()
+    {
+        let project_context = if !project_path.is_empty() {
+            project_path
+        } else {
+            app.scope.as_str().to_string()
+        };
+        let tx = app.scoped_sender(tx.clone());
+        fx.spawn(async move {
+            if let Ok(issues) = crate::domain::milestones::list_milestone_issues(
+                &client,
+                &project_context,
+                iid,
+                &title,
+            )
+            .await
+            {
+                let _ = tx.send(Event::MilestoneIssuesFetched(iid, issues));
+            }
+        });
+    }
+}
+
+fn step_milestone_drill(app: &mut App, down: bool, tx: &UnboundedSender<Event>) {
+    let Some((kind, in_pane)) = app.milestone_drill.as_ref().map(|d| (d.kind, d.in_pane)) else {
+        return;
+    };
+    app.detail_scroll = 0;
+
+    if !in_pane {
+        app.step_milestone_drill_stat(down);
+        return;
+    }
+
+    match kind {
+        crate::app::MilestoneItemsKind::Issues => {
+            let len = app.filtered_issues().len();
+            if down {
+                app.issues.next(len);
+            } else {
+                app.issues.previous(len);
+            }
+            if app.select_mode {
+                app.update_visual_selection();
+            }
+            maybe_fetch_related_mrs(app, tx);
+        }
+        crate::app::MilestoneItemsKind::MergeRequests => {
+            let len = app.filtered_mrs().len();
+            if down {
+                app.mrs.next(len);
+            } else {
+                app.mrs.previous(len);
+            }
+            if app.select_mode {
+                app.update_visual_selection();
+            }
+            maybe_fetch_mr_related_issues(app, tx);
         }
     }
 }
@@ -5026,5 +5265,273 @@ pub(crate) mod tests {
             Tab::Pipelines,
             "Pipelines cannot zoom so tab switching stays enabled"
         );
+    }
+
+    #[tokio::test]
+    async fn milestone_drill_down_enter_filters_switches_and_esc_returns() {
+        use crate::app::MilestoneItemsKind;
+        use crate::domain::issues::{Author, Issue};
+        use crate::domain::milestones::Milestone;
+
+        let make_issue = |iid: u64, title: &str, milestone: Option<&str>| Issue {
+            iid,
+            title: title.to_string(),
+            state: "opened".to_string(),
+            description: None,
+            author: Author {
+                username: "alice".to_string(),
+            },
+            assignees: vec![],
+            labels: vec![],
+            milestone: milestone.map(|t| crate::domain::issues::Milestone {
+                title: t.to_string(),
+                iid: 0,
+                id: 0,
+                state: String::new(),
+            }),
+            due_date: None,
+            created_at: None,
+            closed_at: None,
+            updated_at: String::new(),
+            project_path: String::new(),
+            web_url: String::new(),
+            related_mrs: None,
+        };
+        let make_mr = |iid: u64, title: &str, milestone: Option<&str>| {
+            let mut mr = mr_in("", iid, "alice");
+            mr.title = title.to_string();
+            mr.milestone = milestone.map(|t| crate::domain::mr::Milestone {
+                title: t.to_string(),
+            });
+            mr
+        };
+
+        let mut app = App::default();
+        app.active_tab = Tab::Milestones;
+        app.milestones.items = vec![
+            Milestone {
+                iid: 1,
+                title: "v1.0".to_string(),
+                state: "active".to_string(),
+                ..Milestone::default()
+            },
+            Milestone {
+                iid: 2,
+                title: "v2.0".to_string(),
+                state: "active".to_string(),
+                ..Milestone::default()
+            },
+        ];
+        app.milestones.state.select(Some(1));
+        app.issues.items = vec![
+            make_issue(10, "One", Some("v1.0")),
+            make_issue(20, "Two", Some("v2.0")),
+            make_issue(21, "Two-B", Some("v2.0")),
+        ];
+        app.mrs.items = vec![
+            make_mr(100, "MR One", Some("v1.0")),
+            make_mr(200, "MR Two", Some("v2.0")),
+        ];
+
+        // Enter drills down to the Milestone overview card with Issues selected (`!in_pane`)
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.shown_tab(), Tab::Milestones);
+        assert_eq!(app.active_tab, Tab::Milestones);
+        let drill = app
+            .milestone_drill
+            .as_ref()
+            .expect("drill-down should be open");
+        assert_eq!(drill.milestone_iid, 2);
+        assert_eq!(drill.milestone_title, "v2.0");
+        assert_eq!(drill.kind, MilestoneItemsKind::Issues);
+        assert!(!drill.in_pane);
+
+        let issue_iids: Vec<u64> = app.filtered_issues().iter().map(|i| i.iid).collect();
+        assert_eq!(issue_iids, vec![20, 21]);
+        let initial_mr_iids: Vec<u64> = app.filtered_mrs().iter().map(|m| m.iid).collect();
+        assert_eq!(initial_mr_iids, vec![200]);
+
+        // Drill-down opens on Card 1 (Milestone); `j` stays on Milestone, `l` moves right to Issues,
+        // `l` again moves right to MergeRequests, `h` moves left back to Issues and Milestone.
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| d.on_milestone),
+            Some(true)
+        );
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| d.on_milestone),
+            Some(true)
+        );
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.milestone_drill
+                .as_ref()
+                .map(|d| (d.on_milestone, d.kind, d.in_pane)),
+            Some((false, MilestoneItemsKind::Issues, false))
+        );
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE),
+        );
+        assert_eq!(app.shown_tab(), Tab::Milestones);
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| (d.kind, d.in_pane)),
+            Some((MilestoneItemsKind::MergeRequests, false))
+        );
+        assert_eq!(app.active_tab, Tab::Milestones);
+
+        // `h` moves left to Issues; `h` again moves left to Milestone; `l` back to Issues
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.milestone_drill
+                .as_ref()
+                .map(|d| (d.on_milestone, d.kind, d.in_pane)),
+            Some((false, MilestoneItemsKind::Issues, false))
+        );
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| d.on_milestone),
+            Some(true)
+        );
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.milestone_drill
+                .as_ref()
+                .map(|d| (d.on_milestone, d.kind, d.in_pane)),
+            Some((false, MilestoneItemsKind::Issues, false))
+        );
+        // In Cards focus, `j` does not pick stat rows until `Enter` enters Rows focus;
+        // then `Enter` opens the Issues pane (`List` focus).
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| (d.focus, d.issue_row)),
+            Some((crate::ui::cards::CardFocus::Cards, 0))
+        );
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.milestone_drill
+                .as_ref()
+                .map(|d| (d.focus, d.kind, d.in_pane)),
+            Some((
+                crate::ui::cards::CardFocus::Rows,
+                MilestoneItemsKind::Issues,
+                false
+            ))
+        );
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        );
+        assert_eq!(app.milestone_drill.as_ref().map(|d| d.issue_row), Some(1));
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE),
+        );
+        assert_eq!(app.milestone_drill.as_ref().map(|d| d.issue_row), Some(0));
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| (d.kind, d.in_pane)),
+            Some((MilestoneItemsKind::Issues, true))
+        );
+        assert_eq!(app.active_tab, Tab::Issues);
+        assert_eq!(app.issues.state.selected(), Some(0));
+
+        // Inside the entered Issues pane, `j` moves rows within Issues only
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        );
+        assert_eq!(app.issues.state.selected(), Some(1));
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        );
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| (d.kind, d.in_pane)),
+            Some((MilestoneItemsKind::Issues, true))
+        );
+
+        // Tab switches to Merge Requests inside the entered pane
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| (d.kind, d.in_pane)),
+            Some((MilestoneItemsKind::MergeRequests, true))
+        );
+        assert_eq!(app.active_tab, Tab::MergeRequests);
+
+        // Esc clears search_query first, then exits the entered pane back to pane-selection,
+        // then closes the drill-down back to Milestones
+        app.search_query = "MR Two".to_string();
+        assert_eq!(app.filtered_mrs().len(), 1);
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.search_query.is_empty());
+        assert_eq!(
+            app.milestone_drill.as_ref().map(|d| (d.kind, d.in_pane)),
+            Some((MilestoneItemsKind::MergeRequests, true))
+        );
+
+        // Esc steps List -> Rows -> Cards -> closed
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(
+            app.milestone_drill
+                .as_ref()
+                .map(|d| (d.focus, d.kind, d.in_pane)),
+            Some((
+                crate::ui::cards::CardFocus::Rows,
+                MilestoneItemsKind::MergeRequests,
+                false
+            ))
+        );
+        assert_eq!(app.active_tab, Tab::Milestones);
+
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(
+            app.milestone_drill
+                .as_ref()
+                .map(|d| (d.focus, d.kind, d.in_pane)),
+            Some((
+                crate::ui::cards::CardFocus::Cards,
+                MilestoneItemsKind::MergeRequests,
+                false
+            ))
+        );
+
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.milestone_drill.is_none());
+        assert_eq!(app.active_tab, Tab::Milestones);
+        assert_eq!(app.shown_tab(), Tab::Milestones);
+        assert_eq!(app.milestones.state.selected(), Some(1));
+    }
+
+    #[tokio::test]
+    async fn switching_tabs_closes_milestone_drill_down() {
+        use crate::app::MilestoneItemsKind;
+        let mut app = App::default();
+        app.open_milestone_drill(7, "v3.0".to_string(), MilestoneItemsKind::Issues);
+        assert!(app.milestone_drill.is_some());
+        assert_eq!(app.shown_tab(), Tab::Milestones);
+
+        app.switch_to_tab(Tab::Pipelines);
+        assert!(app.milestone_drill.is_none());
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        assert_eq!(app.shown_tab(), Tab::Pipelines);
     }
 }

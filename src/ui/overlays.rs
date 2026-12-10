@@ -431,12 +431,20 @@ fn selector_hints(selector: &crate::app::Selector, keys: &Keymap) -> String {
     };
     let toggle = first(Action::SelectorToggle).filter(|_| selector.multi_select);
     let filter = first(Action::SelectorFilter).filter(|_| selector.purpose.has_filter_bar());
+    let edits_presets = matches!(
+        selector.purpose,
+        crate::app::SelectorPurpose::FilterPresets { .. }
+    );
+    let delete = first(Action::SelectorDelete).filter(|_| edits_presets);
+    let rename = first(Action::SelectorRename).filter(|_| edits_presets);
     [
         first(Action::SelectorConfirm).map(|key| format!("{key} {confirm}")),
         first(Action::SelectorClose).map(|key| format!("{key} close")),
         movement.map(|keys| format!("{keys} move")),
         toggle.map(|key| format!("{key} select")),
         filter.map(|key| format!("{key} filter")),
+        rename.map(|key| format!("{key} rename")),
+        delete.map(|key| format!("{key} delete")),
     ]
     .into_iter()
     .flatten()
@@ -838,7 +846,8 @@ fn submit_dialog_icon<'a>(action: &crate::app::ConfirmAction, icons: &'a Icons) 
         | ConfirmAction::DeleteBranch(_)
         | ConfirmAction::BulkDeleteBranches(_)
         | ConfirmAction::DeleteIssue(_)
-        | ConfirmAction::DeleteMr(_) => &icons.action_delete,
+        | ConfirmAction::DeleteMr(_)
+        | ConfirmAction::DeleteFilterPreset { .. } => &icons.action_delete,
         ConfirmAction::CloseIssue(_)
         | ConfirmAction::CloseMr(_)
         | ConfirmAction::CloseMilestone(_)

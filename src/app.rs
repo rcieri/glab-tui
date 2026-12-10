@@ -1,6 +1,6 @@
 use crate::backend::{BackendKind, Capabilities};
 use crate::command_log::{CommandLog, Invocation, LogRow, StatusFilter, TerminalCommand};
-use crate::config::{Config, Icons, Theme};
+use crate::config::{Config, FilterPreset, FilterPresets, Icons, Theme, Upsert};
 use crate::custom_commands::ConfigProblem;
 use crate::domain::mr::{DiscussionNote, MergeMethod, NotePosition};
 use crate::domain::review::DraftComment;
@@ -349,6 +349,10 @@ pub enum SelectorPurpose {
     DraftActions {
         index: usize,
     },
+    /// The saved views of `tab`, after a row that saves the current one.
+    FilterPresets {
+        tab: Tab,
+    },
 }
 
 impl SelectorPurpose {
@@ -600,6 +604,21 @@ impl Selector {
         )
     }
 
+    /// `SAVE_FILTER_PRESET_ITEM`, then the names of `tab`'s saved views.
+    pub fn filter_presets<'a>(
+        title: String,
+        tab: Tab,
+        names: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let items = std::iter::once(SAVE_FILTER_PRESET_ITEM)
+            .chain(names)
+            .map(str::to_string)
+            .collect();
+        let mut picker = Self::single_choice(title, items, SelectorPurpose::FilterPresets { tab });
+        picker.state.select(Some(0));
+        picker
+    }
+
     /// Picker over several comments/drafts built from `comment_choice_item`
     /// and `draft_choice_item`, whose prefixes the
     /// [`SelectorPurpose::CommentChoice`] submit parses.
@@ -632,6 +651,10 @@ impl Selector {
 }
 
 const COMMENT_EXCERPT_CHARS: usize = 40;
+
+/// The filter preset selector's first row: it asks for a name and saves the
+/// tab's current view under it.
+pub const SAVE_FILTER_PRESET_ITEM: &str = "+ Save current view as…";
 
 /// The Terminal tab's detail modal over one log entry. It follows `row`, so
 /// it keeps showing the same entry while newer ones are logged, and closes
@@ -2972,6 +2995,15 @@ pub enum TextInputAction {
     },
     CreateBranch(String), // ref_branch name
     EditPageSize,
+    /// Names the active view of `tab` to save it as a filter preset.
+    SaveFilterPreset {
+        tab: Tab,
+    },
+    /// The new name of the preset `name` of `tab`.
+    RenameFilterPreset {
+        tab: Tab,
+        name: String,
+    },
 }
 
 /// Text being edited, with a cursor counted in characters so
@@ -3423,6 +3455,10 @@ pub enum ConfirmAction {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
     },
+    DeleteFilterPreset {
+        tab: Tab,
+        name: String,
+    },
 }
 
 impl ConfirmAction {
@@ -3447,6 +3483,7 @@ impl ConfirmAction {
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
                 | Self::RollbackDeployment { .. }
+                | Self::DeleteFilterPreset { .. }
         )
     }
 }
@@ -3993,6 +4030,19 @@ impl SubmitDialog {
                     vec![],
                 )
             }
+            ConfirmAction::DeleteFilterPreset { tab, name } => {
+                let name = crate::utils::format::sanitize_untrusted(name);
+                (
+                    "Delete Filter Preset".to_string(),
+                    format!(
+                        "Delete the {} filter preset \"{name}\"? It is removed from the config \
+                         file it was saved in.",
+                        tab.to_str()
+                    ),
+                    "Delete".to_string(),
+                    vec![],
+                )
+            }
         };
         let merge_projects: Vec<String> = match &action {
             ConfirmAction::MergeMr(_) | ConfirmAction::MergeStack(_) => vec![project_path.clone()],
@@ -4096,6 +4146,26 @@ impl SubmitDialog {
             })
             .collect();
         Group::new(GroupKind::ItemList(ItemList { entries }))
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// Replaces the system clipboard with one that keeps the last text
+    /// copied, in the returned cell.
+    pub(crate) fn record_clipboard(&mut self) -> std::rc::Rc<std::cell::RefCell<Option<String>>> {
+        struct RecordingClipboard(std::rc::Rc<std::cell::RefCell<Option<String>>>);
+
+        impl ClipboardWriter for RecordingClipboard {
+            fn set_text(&mut self, text: String) -> anyhow::Result<()> {
+                *self.0.borrow_mut() = Some(text);
+                Ok(())
+            }
+        }
+
+        let copied = std::rc::Rc::new(std::cell::RefCell::new(None));
+        self.clipboard = Box::new(RecordingClipboard(copied.clone()));
+        copied
     }
 }
 
@@ -4369,7 +4439,6 @@ pub struct App {
     /// item into the selection set (yazi-style "select mode"). `Space` still
     /// toggles the current item individually regardless of this flag.
     pub select_mode: bool,
-    pub select_anchor: Option<usize>,
     pub details_zoomed: bool,
     /// Captured when the edit menu opens so Esc can restore the previous
     /// zoom state (e.g. back to the zoomed PREVIEW if the user entered
@@ -4581,7 +4650,6 @@ impl App {
             failed_todo_details: std::collections::HashMap::new(),
             todo_detail_candidate: None,
             select_mode: false,
-            select_anchor: None,
             details_zoomed: false,
             prev_details_zoomed: false,
             detail_visible: false,
@@ -5086,7 +5154,6 @@ impl App {
         self.failed_todo_details.clear();
         self.todo_detail_candidate = None;
         self.select_mode = false;
-        self.select_anchor = None;
         self.tab_fetches.reset();
         self.opening_pipeline = None;
         self.observed_state_queries = None;
@@ -5648,28 +5715,24 @@ impl App {
         self.selected_branches.clear();
         self.selected_todos.clear();
         self.select_mode = false;
-        self.select_anchor = None;
         cleared
     }
 
-    /// Toggle visual select mode on or off. When enabled, anchors the start
-    /// index at the current cursor position and initializes the selection.
+    /// Toggle visual select mode on or off. When enabled, anchors the range
+    /// at the cursor row and initializes the selection.
     pub fn toggle_select_mode(&mut self) {
         self.select_mode = !self.select_mode;
         if self.select_mode {
-            let curr = match self.active_tab {
-                Tab::Issues => self.issues.cursor_pos(),
-                Tab::MergeRequests => self.mrs.cursor_pos(),
-                Tab::Pipelines => self.pipelines.cursor_pos(),
-                Tab::Jobs => self.jobs.cursor_pos(),
-                Tab::Branches => self.branches.cursor_pos(),
-                Tab::Todos => self.todos.cursor_pos(),
-                _ => None,
-            };
-            self.select_anchor = curr;
+            match self.active_tab {
+                Tab::Issues => self.issues.anchor_at_cursor(),
+                Tab::MergeRequests => self.mrs.anchor_at_cursor(),
+                Tab::Pipelines => self.pipelines.anchor_at_cursor(),
+                Tab::Jobs => self.jobs.anchor_at_cursor(),
+                Tab::Branches => self.branches.anchor_at_cursor(),
+                Tab::Todos => self.todos.anchor_at_cursor(),
+                _ => {}
+            }
             self.update_visual_selection();
-        } else {
-            self.select_anchor = None;
         }
     }
 
@@ -5681,94 +5744,52 @@ impl App {
         if !self.select_mode {
             return;
         }
-        let Some(anchor) = self.select_anchor else {
-            return;
-        };
         match self.active_tab {
             Tab::Issues => {
-                if let Some(curr) = self.issues.cursor_pos() {
-                    let rows: Vec<&crate::domain::issues::Issue> =
-                        self.issues.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_issues = rows[start..=end]
-                                .iter()
-                                .map(|i| (i.project_path.clone(), i.iid))
-                                .collect();
-                        }
-                    }
+                if let Some(range) = self.issues.visual_range() {
+                    self.selected_issues = self
+                        .issues
+                        .view_rows_in(range)
+                        .map(|i| (i.project_path.clone(), i.iid))
+                        .collect();
                 }
             }
             Tab::MergeRequests => {
-                if let Some(curr) = self.mrs.cursor_pos() {
-                    let rows: Vec<&crate::domain::mr::MergeRequest> =
-                        self.mrs.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_mrs = rows[start..=end]
-                                .iter()
-                                .map(|m| (m.project_path.clone(), m.iid))
-                                .collect();
-                        }
-                    }
+                if let Some(range) = self.mrs.visual_range() {
+                    self.selected_mrs = self
+                        .mrs
+                        .view_rows_in(range)
+                        .map(|m| (m.project_path.clone(), m.iid))
+                        .collect();
                 }
             }
             Tab::Pipelines => {
-                if let Some(curr) = self.pipelines.cursor_pos() {
-                    let rows: Vec<&crate::domain::pipelines::Pipeline> =
-                        self.pipelines.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_pipelines =
-                                rows[start..=end].iter().map(|p| p.id()).collect();
-                        }
-                    }
+                if let Some(range) = self.pipelines.visual_range() {
+                    self.selected_pipelines =
+                        self.pipelines.view_rows_in(range).map(|p| p.id()).collect();
                 }
             }
             Tab::Jobs => {
-                if let Some(curr) = self.jobs.cursor_pos() {
-                    let rows: Vec<&crate::domain::pipelines::Job> = self.jobs.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_jobs = rows[start..=end].iter().map(|j| j.id()).collect();
-                        }
-                    }
+                if let Some(range) = self.jobs.visual_range() {
+                    self.selected_jobs = self.jobs.view_rows_in(range).map(|j| j.id()).collect();
                 }
             }
             Tab::Branches => {
-                if let Some(curr) = self.branches.cursor_pos() {
-                    let rows: Vec<&crate::domain::branches::Branch> =
-                        self.branches.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_branches =
-                                rows[start..=end].iter().map(|b| b.name.clone()).collect();
-                        }
-                    }
+                if let Some(range) = self.branches.visual_range() {
+                    self.selected_branches = self
+                        .branches
+                        .view_rows_in(range)
+                        .map(|b| b.name.clone())
+                        .collect();
                 }
             }
             Tab::Todos => {
-                if let Some(curr) = self.todos.cursor_pos() {
-                    let rows: Vec<&crate::domain::notifications::Notification> =
-                        self.todos.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_todos =
-                                rows[start..=end].iter().map(|t| t.id.clone()).collect();
-                        }
-                    }
+                if let Some(range) = self.todos.visual_range() {
+                    self.selected_todos = self
+                        .todos
+                        .view_rows_in(range)
+                        .map(|t| t.id.clone())
+                        .collect();
                 }
             }
             _ => {}
@@ -6455,15 +6476,22 @@ impl App {
             .collect()
     }
 
-    /// Logs `problems` and what `Config::load` left out of `[layout]` (bad
-    /// values, unknown tab names) as failed Terminal-tab entries, with one
-    /// toast for all of them: a second toast would replace the first before
-    /// it is drawn.
+    /// Logs `problems`, what `Config::load` left out of `[layout]` (bad
+    /// values, unknown tab names) and the filter presets that cannot be
+    /// picked as failed Terminal-tab entries, with one toast for all of
+    /// them: a second toast would replace the first before it is drawn.
     pub fn report_config_problems(&mut self, mut problems: Vec<(&'static str, ConfigProblem)>) {
         problems.extend(
             std::mem::take(&mut self.config.layout.problems)
                 .into_iter()
                 .map(|problem| ("Layout", problem)),
+        );
+        problems.extend(
+            self.config
+                .filter_presets
+                .problems()
+                .into_iter()
+                .map(|problem| ("Filter preset", problem)),
         );
         if problems.is_empty() {
             return;
@@ -6533,6 +6561,12 @@ impl App {
         }
     }
 
+    /// Whether `tab` is a list with a highlighted row.
+    pub fn has_cursor_row(&self, tab: Tab) -> bool {
+        self.list_navigation(tab)
+            .is_some_and(|list| list.has_cursor_row())
+    }
+
     fn list_navigation(&self, tab: Tab) -> Option<&dyn ListNavigation> {
         match tab {
             Tab::Issues => Some(&self.issues),
@@ -6572,8 +6606,14 @@ impl App {
             return;
         }
         let kind = self.kind();
-        let issue_queue = self.shown_issue_queue();
-        let mr_queue = self.shown_mr_queue();
+        // Resolving a queue reads the Dashboard rows, so only the tab whose
+        // table can show it does.
+        let issue_queue = (tab == Tab::Issues)
+            .then(|| self.shown_issue_queue())
+            .flatten();
+        let mr_queue = (tab == Tab::MergeRequests)
+            .then(|| self.shown_mr_queue())
+            .flatten();
         // The Dashboard previews a queue without the cursor until `Enter`
         // opens its table.
         let previews_queue = self.dashboard.queue_table.is_none();
@@ -7279,6 +7319,132 @@ impl App {
         ));
     }
 
+    /// Opens the filter preset selector of the active tab.
+    pub fn open_filter_presets(&mut self) {
+        let tab = self.active_tab;
+        if !FilterPresets::supports(tab) {
+            self.show_notice("This tab has no filters to save as a preset");
+            return;
+        }
+        let title = format!(" Filter Presets: {} ", tab.title(self.kind(), &self.icons));
+        let names = self
+            .config
+            .filter_presets
+            .for_tab(tab)
+            .iter()
+            .map(|preset| preset.name.as_str())
+            .filter(|name| !FilterPresets::is_reserved_name(name));
+        let selector = Selector::filter_presets(title, tab, names);
+        self.open_selector(selector);
+    }
+
+    /// The active view of `tab`: the search text, the tab's column filters
+    /// and its grouping.
+    pub fn current_filter_preset(&self, tab: Tab, name: String) -> FilterPreset {
+        FilterPreset {
+            name,
+            search: self.search_query.clone(),
+            column_filters: self
+                .column_filters
+                .get(&tab)
+                .into_iter()
+                .flatten()
+                .filter(|(_, values)| !values.is_empty())
+                .map(|(column, values)| {
+                    let mut values: Vec<String> = values.iter().cloned().collect();
+                    values.sort();
+                    (column.clone(), values)
+                })
+                .collect(),
+            group_by_column: self.group_by_column.get(&tab).cloned().flatten(),
+            group_ascending: self.group_ascending.get(&tab).copied().unwrap_or(true),
+        }
+    }
+
+    /// Makes the saved view of `tab` named `name` the active one, replacing
+    /// the search text, every column filter of the tab and its grouping.
+    pub fn switch_to_filter_preset(&mut self, tab: Tab, name: &str) {
+        let Some(preset) = self.config.filter_presets.find(tab, name).cloned() else {
+            self.show_error(format!("No filter preset named \"{name}\""));
+            return;
+        };
+        let job = self.selected_job().map(|job| job.id);
+        self.search_query = preset.search;
+        self.column_filters.remove(&tab);
+        for (column, values) in preset.column_filters {
+            if !values.is_empty() {
+                self.set_column_filter(tab, &column, values.into_iter().collect());
+            }
+        }
+        self.group_by_column.insert(tab, preset.group_by_column);
+        self.group_ascending.insert(tab, preset.group_ascending);
+        self.update_filter_selection();
+        self.close_job_trace_if_highlight_moved(job);
+        self.show_notice(format!("Showing filter preset \"{name}\""));
+    }
+
+    /// Saves the active view of `tab` as the preset `name`, replacing one of
+    /// the same name, and writes the tab's presets to the config file.
+    pub fn save_filter_preset(&mut self, tab: Tab, name: &str) {
+        let name = match FilterPresets::check_name(name) {
+            Ok(name) => name,
+            Err(problem) => {
+                self.show_error(problem);
+                return;
+            }
+        };
+        let preset = self.current_filter_preset(tab, name.to_string());
+        let upsert = self.config.filter_presets.upsert(tab, preset);
+        let verb = match upsert {
+            Upsert::Added => "Saved",
+            Upsert::Replaced => "Replaced",
+        };
+        self.write_filter_presets(tab, format!("{verb} filter preset \"{name}\""));
+    }
+
+    /// Deletes the preset `name` of `tab` and writes the tab's presets to the
+    /// config file.
+    pub fn delete_filter_preset(&mut self, tab: Tab, name: &str) {
+        if !self.config.filter_presets.remove(tab, name) {
+            self.show_error(format!("No filter preset named \"{name}\""));
+            return;
+        }
+        self.write_filter_presets(tab, format!("Deleted filter preset \"{name}\""));
+    }
+
+    /// Renames the preset `from` of `tab` to `to` and writes the tab's
+    /// presets to the config file. Never replaces another preset.
+    pub fn rename_filter_preset(&mut self, tab: Tab, from: &str, to: &str) {
+        let to = match FilterPresets::check_name(to) {
+            Ok(to) => to,
+            Err(problem) => {
+                self.show_error(problem);
+                return;
+            }
+        };
+        if to == from {
+            return;
+        }
+        if self.config.filter_presets.find(tab, to).is_some() {
+            self.show_error(format!("A filter preset named \"{to}\" already exists"));
+            return;
+        }
+        if !self.config.filter_presets.rename(tab, from, to) {
+            self.show_error(format!("No filter preset named \"{from}\""));
+            return;
+        }
+        self.write_filter_presets(tab, format!("Renamed filter preset \"{from}\" to \"{to}\""));
+    }
+
+    /// Writes `tab`'s presets to their config file and reports `change`
+    /// with that file, or as holding for this session only.
+    fn write_filter_presets(&mut self, tab: Tab, change: String) {
+        match self.config.filter_presets.save(tab) {
+            Ok(path) => self.show_notice(format!("{change} in {}", path.display())),
+            Err(error) => self.show_error(format!("{change} for this session only: {error:#}")),
+        }
+    }
+
     /// Paints `theme` with the preset highlighted in the open theme picker,
     /// and with the configured one again once the picker closes, whichever
     /// key or click closed it. Runs before each draw.
@@ -7621,7 +7787,6 @@ impl App {
         self.selected_branches.clear();
         self.selected_todos.clear();
         self.select_mode = false;
-        self.select_anchor = None;
         self.details_zoomed = false;
         self.update_filter_selection();
     }
@@ -14531,7 +14696,7 @@ index 123456..789012 100644
         // Enter select mode anchored at index 0
         app.toggle_select_mode();
         assert!(app.select_mode);
-        assert_eq!(app.select_anchor, Some(0));
+        assert_eq!(app.issues.visual_range(), Some(0..=0));
         assert_eq!(app.selected_issues.len(), 1);
         assert!(app.selected_issues.contains(&("owner/repo".to_string(), 1)));
 
@@ -14571,7 +14736,105 @@ index 123456..789012 100644
         // Exit select mode
         app.toggle_select_mode();
         assert!(!app.select_mode);
-        assert_eq!(app.select_anchor, None);
+    }
+
+    #[test]
+    fn visual_selection_keeps_its_anchor_row_when_the_sort_reverses() {
+        let mut app = App {
+            active_tab: Tab::MergeRequests,
+            ..App::default()
+        };
+        let mr = |iid: u64, title: &str| -> crate::domain::mr::MergeRequest {
+            serde_json::from_value(serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u" }, "target_branch": "main", "draft": false,
+                "project_path": "owner/repo"
+            }))
+            .expect("merge request fixture")
+        };
+        app.mrs.set_items(vec![mr(1, "A"), mr(2, "B"), mr(3, "C")]);
+        app.group_by_column
+            .insert(Tab::MergeRequests, Some("Title".to_string()));
+        app.group_ascending.insert(Tab::MergeRequests, true);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.toggle_select_mode();
+
+        app.group_ascending.insert(Tab::MergeRequests, false);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.mrs.previous();
+        app.update_visual_selection();
+
+        let selected: HashSet<u64> = app.selected_mrs.iter().map(|(_, iid)| *iid).collect();
+        assert_eq!(selected, HashSet::from([1, 2]));
+    }
+
+    #[test]
+    fn visual_selection_keeps_its_anchor_row_through_a_search_that_matches_nothing() {
+        let mut app = App {
+            active_tab: Tab::MergeRequests,
+            ..App::default()
+        };
+        let mr = |iid: u64, title: &str| -> crate::domain::mr::MergeRequest {
+            serde_json::from_value(serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u" }, "target_branch": "main", "draft": false,
+                "project_path": "owner/repo"
+            }))
+            .expect("merge request fixture")
+        };
+        app.mrs.set_items(vec![mr(1, "A"), mr(2, "B")]);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.toggle_select_mode();
+
+        app.search_query = "zzz".to_string();
+        app.refresh_list_view(Tab::MergeRequests);
+        app.search_query.clear();
+        app.refresh_list_view(Tab::MergeRequests);
+        app.mrs.next();
+        app.update_visual_selection();
+
+        let selected: HashSet<u64> = app.selected_mrs.iter().map(|(_, iid)| *iid).collect();
+        assert_eq!(selected, HashSet::from([1, 2]));
+    }
+
+    #[test]
+    fn visual_selection_starts_at_the_cursor_when_a_filter_hides_its_anchor_row() {
+        let mut app = App {
+            active_tab: Tab::MergeRequests,
+            ..App::default()
+        };
+        let mr = |iid: u64, title: &str| -> crate::domain::mr::MergeRequest {
+            serde_json::from_value(serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u" }, "target_branch": "main", "draft": false,
+                "project_path": "owner/repo"
+            }))
+            .expect("merge request fixture")
+        };
+        app.mrs
+            .set_items(vec![mr(1, "A"), mr(2, "B"), mr(3, "C"), mr(4, "D")]);
+        app.group_by_column
+            .insert(Tab::MergeRequests, Some("Title".to_string()));
+        app.group_ascending.insert(Tab::MergeRequests, true);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.toggle_select_mode();
+        app.mrs.next();
+        app.mrs.next();
+        app.update_visual_selection();
+
+        app.column_filters
+            .entry(Tab::MergeRequests)
+            .or_default()
+            .insert(
+                "Title".to_string(),
+                HashSet::from(["B".to_string(), "C".to_string(), "D".to_string()]),
+            );
+        app.refresh_list_view(Tab::MergeRequests);
+        app.mrs.next();
+        app.update_visual_selection();
+
+        let selected: HashSet<u64> = app.selected_mrs.iter().map(|(_, iid)| *iid).collect();
+        assert_eq!(selected, HashSet::from([3, 4]));
     }
 
     #[test]
@@ -14607,7 +14870,7 @@ index 123456..789012 100644
         // Start visual select mode on Pipelines tab at index 2
         app.toggle_select_mode();
         assert!(app.select_mode);
-        assert_eq!(app.select_anchor, Some(2));
+        assert_eq!(app.pipelines.visual_range(), Some(2..=2));
         assert_eq!(app.selected_pipelines.len(), 1);
         assert!(app.selected_pipelines.contains(&102));
 
@@ -15541,7 +15804,7 @@ index 123456..789012 100644
         use crate::ui::list_tab::ColumnDef;
         let values_with_pr = IssueColumn::Prs.filter_values(&issue_with_pr, BackendKind::GitHub);
         assert!(values_with_pr.contains(&"Has PR".to_string()));
-        assert!(values_with_pr.contains(&"!101".to_string()));
+        assert!(values_with_pr.contains(&"#101".to_string()));
 
         let values_without_pr =
             IssueColumn::Prs.filter_values(&issue_without_pr, BackendKind::GitHub);

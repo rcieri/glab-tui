@@ -416,7 +416,6 @@ impl ColumnDef for MrColumn {
     /// Labels by each label.
     fn search_text(self, row: &MergeRequest, kind: BackendKind) -> Cow<'_, str> {
         match self {
-            Self::Id => Cow::Owned(format!("!{} {}", row.iid, row.iid)),
             Self::State => Cow::Borrowed(match row.state.as_str() {
                 "opened" => "OPEN",
                 "merged" => "MERGED",
@@ -454,12 +453,7 @@ impl ColumnDef for MrColumn {
                     .map(|s| format!("{:08}:{:04}", s.number, s.position))
                     .unwrap_or_default(),
             ),
-            Self::Closes => SortKey::Text(
-                linked_issues(row)
-                    .first()
-                    .map(|r| format!("{:05}", r.iid))
-                    .unwrap_or_default(),
-            ),
+            Self::Closes => SortKey::Number(linked_issues(row).first().map_or(0, |r| r.iid)),
             Self::Author => SortKey::Text(row.author.username.clone()),
             Self::Project | Self::Title | Self::Milestone | Self::Pipeline | Self::Action => {
                 SortKey::Text(self.text(row, kind).into_owned())
@@ -659,4 +653,51 @@ fn muted(text: &str, ctx: &CellContext<'_, MrCells<'_>>) -> Cell<'static> {
         Alignment::Center,
         ctx.theme,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mr(iid: u64) -> MergeRequest {
+        serde_json::from_value(serde_json::json!({
+            "iid": iid, "title": "t", "state": "opened", "updated_at": "",
+            "author": { "username": "u" }, "target_branch": "main", "draft": false
+        }))
+        .expect("merge request fixture")
+    }
+
+    #[test]
+    fn closes_sorts_by_issue_number_after_mrs_without_one() {
+        let key = |linked: &[u64]| {
+            let mut row = mr(1);
+            row.related_issues = Some(RelatedIssuesState::Items(
+                linked
+                    .iter()
+                    .map(|&iid| crate::domain::mr::RelatedIssueRef {
+                        iid,
+                        title: String::new(),
+                        state: "opened".to_string(),
+                        project_path: None,
+                    })
+                    .collect(),
+            ));
+            MrColumn::Closes.sort_key(&row, BackendKind::GitLab)
+        };
+        assert!(key(&[]) < key(&[7]));
+        assert!(key(&[99_999]) < key(&[100_000]));
+    }
+
+    #[test]
+    fn the_id_matches_with_and_without_its_prefix_but_not_doubled_digits() {
+        let row = mr(12);
+        let text = MrColumn::Id.search_text(&row, BackendKind::GitLab);
+        let matches = |query: &str| {
+            fuzzy_matcher::FuzzyMatcher::fuzzy_match(&*crate::app::FUZZY_MATCHER, &text, query)
+                .is_some()
+        };
+        assert!(matches("12"));
+        assert!(matches("!12"));
+        assert!(!matches("1212"));
+    }
 }

@@ -277,9 +277,9 @@ pub fn handle_mouse_event(
             let table_rect = app.table_area();
             if let Some(table_rect) = table_rect
                 && rect_contains(table_rect, row, col)
-                && row >= table_rect.y + 3
+                && row >= table_rect.y + 2
             {
-                let row_idx = (row - table_rect.y).saturating_sub(3) as usize;
+                let row_idx = (row - table_rect.y - 2) as usize;
                 app.click_active_table_row(row_idx);
             }
         }
@@ -540,5 +540,53 @@ mod tests {
         click_sidebar_tab(&mut app, Tab::Issues);
 
         assert!(app.detail_visible);
+    }
+    fn issue(iid: u64, title: &str) -> crate::domain::issues::Issue {
+        serde_json::from_value(serde_json::json!({
+            "iid": iid,
+            "title": title,
+            "state": "opened",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "author": {"username": "user"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn clicking_a_table_row_highlights_that_row() {
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        app.issues.set_items(vec![
+            issue(1, "first issue"),
+            issue(2, "second issue"),
+            issue(3, "third issue"),
+        ]);
+        app.refresh_list_view(Tab::Issues);
+        terminal.draw(|f| crate::ui::render(f, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row_of = |text: &str| {
+            (0..buffer.area.height)
+                .find(|&y| {
+                    (0..buffer.area.width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                        .contains(text)
+                })
+                .expect("issue drawn")
+        };
+        let clicked_row = row_of("second issue");
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 30,
+            row: clicked_row,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse_event(&mut app, &click, &tx, &mut fx);
+
+        assert_eq!(app.issues.cursor_pos(), Some(1));
     }
 }

@@ -18,7 +18,13 @@ pub enum Event {
     KeyPress(crate::keybinding::KeyPress),
     Mouse(MouseEvent),
     Resize(u16, u16),
-    PipelineJobs(u64, Vec<crate::domain::pipelines::Job>),
+    /// The jobs of `pipeline_id`, listed by the fetch `App::begin_jobs_request`
+    /// numbered `request`.
+    PipelineJobs {
+        pipeline_id: u64,
+        request: crate::app::JobsRequest,
+        jobs: Vec<crate::domain::pipelines::Job>,
+    },
     /// The children of the pipeline currently descended into, re-fetched.
     ChildLevelFetched(u64, crate::domain::pipelines::ChildLevel),
     /// What lies below a pipeline opened from the Pipelines tab.
@@ -219,6 +225,9 @@ pub enum Event {
         job_id: u64,
         status: String,
     },
+    /// A poll of a pipeline watched with `w`: its status, or why the poll
+    /// failed. Sent unscoped, since a watch outlives a scope switch.
+    WatchedPipelinePolled(crate::pipeline_watch::PollReply),
     /// A background fetch result, tagged with the scope generation that was
     /// current when the fetch started. Built only by `ScopedSender`.
     Scoped(ScopeGeneration, Box<Event>),

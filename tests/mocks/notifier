@@ -1,0 +1,4 @@
+#!/bin/bash
+# Stands in for the desktop notifier (`notify-send`, `osascript`, see
+# `Sandbox::new`), so a test logs the notification instead of showing it.
+echo "notify $*" >> "${TEST_LOG_PATH:-/tmp/glab_tui_test_calls.log}"

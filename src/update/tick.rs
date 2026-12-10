@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 
 const JOB_TRACE_POLL_INTERVAL: Duration = Duration::from_secs(5);
-const LIST_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const ATTRIBUTE_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 
 /// Work that waits for time to pass: key sequence timeouts, debounced
-/// preview fetches, the followed job log and the periodic list refresh.
+/// preview fetches, the followed job log, the watched pipelines and the
+/// periodic list refresh.
 pub(super) fn tick(app: &mut App, now: Instant, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     app.last_tick = now;
     app.expire_typed_keys();
@@ -19,6 +19,7 @@ pub(super) fn tick(app: &mut App, now: Instant, tx: &UnboundedSender<Event>, fx:
     app.advance_dashboard_clock();
     dispatch_debounced_fetches(app, tx, fx);
     poll_followed_job_trace(app, tx, fx);
+    crate::handlers::pipeline_watch::spawn_due_polls(app, tx, fx);
     refresh_periodically(app, now, tx, fx);
 }
 
@@ -72,11 +73,11 @@ fn poll_followed_job_trace(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut 
     });
 }
 
-/// Refreshes a high-churn tab's list every minute, and the labels and
-/// members every five, while no form or picker is open. A tab whose last
-/// fetch failed is refetched instead once its backoff
-/// (`TabFetches::is_due`) passed, whether high-churn or not. Switching
-/// tabs restarts both timers.
+/// Refreshes a high-churn tab's list every `refresh_interval_seconds`
+/// (unless that is zero), and the labels and members every five minutes,
+/// while no form or picker is open. A tab whose last fetch failed is
+/// refetched instead once its backoff (`TabFetches::is_due`) passed,
+/// whether high-churn or not. Switching tabs restarts both timers.
 fn refresh_periodically(
     app: &mut App,
     now: Instant,
@@ -93,7 +94,9 @@ fn refresh_periodically(
     let is_form_open =
         app.text_input().is_some() || app.edit_menu().is_some() || app.selector().is_some();
     let elapsed = shown_tab.is_high_churn()
-        && now.saturating_duration_since(app.last_list_refresh) >= LIST_REFRESH_INTERVAL;
+        && app.config.list_refresh_interval().is_some_and(|interval| {
+            now.saturating_duration_since(app.last_list_refresh) >= interval
+        });
     let is_list_refresh_due = app.tab_fetches.is_due(
         shown_tab,
         now,
@@ -126,5 +129,58 @@ fn refresh_periodically(
             );
         }
         app.last_attr_refresh = now;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app_due_for_a_refresh(refresh_interval_seconds: u64) -> App {
+        let mut app = App::default();
+        app.config.refresh_interval_seconds = refresh_interval_seconds;
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.active_tab = Tab::Issues;
+        app.refresh_timer_tab = Tab::Issues;
+        app.last_list_refresh = Instant::now() - Duration::from_secs(2);
+        app
+    }
+
+    #[test]
+    fn the_shown_tab_refreshes_once_the_configured_interval_passed() {
+        let mut app = app_due_for_a_refresh(1);
+        let tx = app.tx.clone();
+
+        refresh_periodically(&mut app, Instant::now(), &tx, &mut Effects::default());
+
+        assert!(app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn a_zero_interval_turns_the_periodic_refresh_off() {
+        let mut app = app_due_for_a_refresh(0);
+        let tx = app.tx.clone();
+
+        refresh_periodically(&mut app, Instant::now(), &tx, &mut Effects::default());
+
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
+    }
+
+    #[test]
+    fn the_shown_tab_waits_out_a_longer_interval() {
+        let mut app = app_due_for_a_refresh(60);
+        let tx = app.tx.clone();
+
+        refresh_periodically(&mut app, Instant::now(), &tx, &mut Effects::default());
+
+        assert!(!app.tab_fetches.is_loading(Tab::Issues));
     }
 }

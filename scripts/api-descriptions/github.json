@@ -194,6 +194,17 @@
     },
     {
       "method": "get",
+      "path": "/repos/{owner}/{repo}/actions/runs/{run_id}",
+      "code": [
+        "GhBackend::get_pipeline_status, RunStatus"
+      ],
+      "read": {
+        "status": {},
+        "conclusion": {}
+      }
+    },
+    {
+      "method": "get",
       "path": "/repos/{owner}/{repo}/assignees",
       "code": [
         "GhBackend::fetch_members, GhAsn"

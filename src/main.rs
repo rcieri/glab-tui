@@ -31,6 +31,11 @@ fn run_effects(app: &mut App, terminal: &mut AppTerminal, effects: Vec<Effect>) 
                 }
             }
             Effect::Quit => return false,
+            Effect::RingBell => {
+                use std::io::Write;
+                let backend = terminal.backend_mut();
+                let _ = backend.write_all(b"\x07").and_then(|()| backend.flush());
+            }
         }
     }
     true

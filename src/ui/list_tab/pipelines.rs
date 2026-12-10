@@ -26,6 +26,8 @@ pub struct PipelineCells<'a> {
     /// Jobs by pipeline id, drawn as the Stages cell's dots and searched
     /// by name, stage and status.
     pub pipeline_jobs: &'a HashMap<u64, Vec<Job>>,
+    /// The watched pipelines, whose Status cell leads with an eye.
+    pub watches: &'a crate::pipeline_watch::PipelineWatches,
 }
 
 impl PipelineCells<'_> {
@@ -241,6 +243,11 @@ impl ColumnDef for PipelineColumn {
             Self::Id => plain(&format!("#{}", row.id()), theme.text_normal),
             Self::Status => {
                 let (text, fg, badge_bg) = pipeline_status_badge(row.status(), ctx.icons, theme);
+                let text = if ctx.extra.watches.is_watched(row.id()) {
+                    format!("{} {text}", ctx.icons.watching)
+                } else {
+                    text
+                };
                 let bg = if ctx.is_highlighted {
                     theme.highlight_bg
                 } else {
@@ -348,8 +355,10 @@ mod tests {
     fn search_finds_a_pipeline_by_its_loaded_jobs() {
         let mut list = pipelines_view(BackendKind::GitLab, false, None);
         let search = |list: &mut ListTab<PipelineColumn>, jobs: &HashMap<u64, Vec<Job>>| {
+            let watches = crate::pipeline_watch::PipelineWatches::default();
             let cells = PipelineCells {
                 pipeline_jobs: jobs,
+                watches: &watches,
             };
             let key = cells.search_key(list.items());
             list.refresh_with_extra(

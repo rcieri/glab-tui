@@ -100,6 +100,18 @@ pub fn parse_group_projects(raw: &str) -> anyhow::Result<Vec<String>> {
         .collect())
 }
 
+/// The `status` of the pipeline `GET /projects/{id}/pipelines/{pipeline_id}`
+/// returns.
+fn parse_pipeline_status(raw: &str) -> Result<String> {
+    #[derive(Deserialize)]
+    struct PipelineStatus {
+        status: String,
+    }
+    let pipeline: PipelineStatus =
+        serde_json::from_str(raw).context("parsing the pipeline status")?;
+    Ok(pipeline.status)
+}
+
 /// `merge_method` of a GitLab project: whether a plain merge writes a merge
 /// commit, and whether the branch must be rebased onto its target first.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -2487,6 +2499,16 @@ impl CiOps for GlabBackend {
         Ok(branch_pipeline.max(mr_pipeline))
     }
 
+    async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String> {
+        let encoded = Self::encode_path(project);
+        let endpoint = format!("/projects/{encoded}/pipelines/{pipeline_id}");
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Pipeline Status")
+            .await?;
+        parse_pipeline_status(&raw)
+    }
+
     async fn list_pipeline_jobs(
         &self,
         project: &str,
@@ -3876,6 +3898,13 @@ mod tests {
             "environment": {"name": environment},
         }))
         .expect("a valid deployment")
+    }
+
+    #[test]
+    fn pipeline_status_is_read_from_the_pipeline() {
+        let raw = r#"{"id": 12345, "iid": 3, "project_id": 1, "status": "running",
+            "ref": "main", "sha": "abc123", "web_url": "https://gitlab.com/p/-/pipelines/12345"}"#;
+        assert_eq!(parse_pipeline_status(raw).unwrap(), "running");
     }
 
     #[test]

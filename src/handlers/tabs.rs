@@ -234,8 +234,8 @@ fn spawn_pipeline_retry(
         .map(|&id| (id, app.project_path_for_pipeline(id)))
         .collect();
     let rows = flip_pipeline_statuses(app, &pipe_ids, "running");
-    for id in &pipe_ids {
-        app.pipeline_jobs.remove(id);
+    for &id in &pipe_ids {
+        app.forget_pipeline_jobs(id);
     }
     fx.spawn(async move {
         run_optimistic_mutation(
@@ -259,12 +259,14 @@ fn spawn_pipeline_retry(
     });
 }
 
-/// Cancels `rows`' jobs, then refreshes the pipeline's job list.
+/// Cancels `rows`' jobs, then refreshes the pipeline's job list as the jobs
+/// fetch numbered `request`.
 pub(crate) fn spawn_cancel_jobs(
     client: crate::domain::client::GitlabClient,
     tx: ScopedSender,
     project_path: String,
     pipeline_id: u64,
+    request: crate::app::JobsRequest,
     rows: Vec<OptimisticRow>,
     fx: &mut Effects,
 ) {
@@ -277,7 +279,11 @@ pub(crate) fn spawn_cancel_jobs(
         if let Ok(jobs) =
             crate::domain::pipelines::list_pipeline_jobs(&client, &project_path, pipeline_id).await
         {
-            let _ = tx.send(Event::PipelineJobs(pipeline_id, jobs));
+            let _ = tx.send(Event::PipelineJobs {
+                pipeline_id,
+                request,
+                jobs,
+            });
         }
     });
 }
@@ -1551,6 +1557,13 @@ pub fn handle_active_tab_key(
                             ));
                         });
                     }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::PipelinesToggleWatch, key_event) =>
+                    {
+                        crate::handlers::pipeline_watch::toggle(app, pipe_id);
+                    }
                     _ => handled = false,
                 }
             } else {
@@ -1632,6 +1645,7 @@ pub fn handle_active_tab_key(
                                 app.selected_jobs.drain().collect()
                             };
                             let rows = flip_job_statuses(app, &job_ids, "running");
+                            let request = app.begin_jobs_request();
                             fx.spawn(async move {
                                 run_optimistic_mutation(
                                     OptimisticTable::Jobs,
@@ -1649,7 +1663,11 @@ pub fn handle_active_tab_key(
                                 )
                                 .await
                                 {
-                                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
+                                    let _ = tx.send(Event::PipelineJobs {
+                                        pipeline_id: pipe_id,
+                                        request,
+                                        jobs,
+                                    });
                                 }
                             });
                         }
@@ -1665,6 +1683,7 @@ pub fn handle_active_tab_key(
                             && let Some(client) = &app.gitlab_client
                         {
                             let client_clone = client.clone();
+                            let request = app.begin_jobs_request();
                             let pipe_id = app.active_pipeline_id.unwrap_or(0);
                             let project_context = app.project_path_for_pipeline(pipe_id);
                             let tx = app.scoped_sender(tx.clone());
@@ -1695,7 +1714,11 @@ pub fn handle_active_tab_key(
                                 )
                                 .await
                                 {
-                                    let _ = tx.send(Event::PipelineJobs(pipe_id, jobs));
+                                    let _ = tx.send(Event::PipelineJobs {
+                                        pipeline_id: pipe_id,
+                                        request,
+                                        jobs,
+                                    });
                                 }
                             });
                         }
@@ -2297,6 +2320,7 @@ pub fn handle_active_tab_key(
                     }
                 } else if app.active_tab == crate::tab::Tab::Pipelines && app.nav_depth() > 0 {
                     app.ascend();
+                    app.update_filter_selection();
                 } else if app.dashboard.queue_table.is_some() && !app.search_query.is_empty() {
                     app.clear_search_query();
                 } else if app.close_queue_table()
@@ -2596,7 +2620,7 @@ pub(crate) fn focus_or_fetch_issue(
     if app.focus_issue(Some(project), iid) {
         return true;
     }
-    app.issues.reset_cursor();
+    app.issues.clear_cursor();
     crate::fetch::spawn_fetch_issue(fx, client, project, iid, app.scoped_sender(tx.clone()));
     false
 }
@@ -2613,7 +2637,7 @@ pub(crate) fn focus_or_fetch_mr(
     if app.focus_mr(Some(project), iid) {
         return true;
     }
-    app.mrs.reset_cursor();
+    app.mrs.clear_cursor();
     crate::fetch::spawn_fetch_mr(
         fx,
         client,
@@ -4037,9 +4061,43 @@ pub(crate) mod tests {
         let mut fx = Effects::default();
 
         let is_listed = focus_or_fetch_mr(&mut app, &client, "acme/alpha", 9, &tx, &mut fx);
+        app.refresh_list_view(crate::tab::Tab::MergeRequests);
 
         assert!(!is_listed);
         assert_eq!(app.mrs.cursor_pos(), None);
+        assert!(app.mrs.cursor_row().is_none());
+        assert_eq!(fx.into_vec().len(), 1);
+    }
+
+    #[test]
+    fn opening_an_unlisted_issue_clears_the_selection_until_it_is_fetched() {
+        let mut app = App::default();
+        app.scope = crate::scope::Scope::Repository("acme/alpha".to_string());
+        app.issues.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "iid": 1, "title": "t", "state": "opened", "labels": [], "updated_at": "",
+                "author": { "username": "bob" }, "project_path": "acme/alpha"
+            }))
+            .expect("issue fixture"),
+        ]);
+        app.refresh_list_view(crate::tab::Tab::Issues);
+        let client = crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        };
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+
+        let is_listed = focus_or_fetch_issue(&mut app, &client, "acme/alpha", 9, &tx, &mut fx);
+        app.refresh_list_view(crate::tab::Tab::Issues);
+
+        assert!(!is_listed);
+        assert!(app.issues.cursor_row().is_none());
         assert_eq!(fx.into_vec().len(), 1);
     }
 

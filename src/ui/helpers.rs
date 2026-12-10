@@ -359,7 +359,7 @@ const PROGRESS_BAR_SEGMENTS: usize = 10;
 /// Width of `[██████████] 100%`, the widest progress bar.
 pub(crate) const PROGRESS_BAR_WIDTH: usize = PROGRESS_BAR_SEGMENTS + "[] 100%".len();
 
-/// `[████░░░░░░] 40%` for `closed` of `total` (non-zero) items, colored red up
+/// `[████░░░░░░] 40%` for `closed` of `total` items, colored red up
 /// to a third done, yellow up to two thirds, green above.
 pub(crate) fn progress_bar(
     closed: usize,
@@ -367,15 +367,19 @@ pub(crate) fn progress_bar(
     theme: &Theme,
     icons: &Icons,
 ) -> (String, Color) {
-    let pct = (closed as f32 / total as f32) * 100.0;
-    let color = if pct <= 33.0 {
-        theme.red
-    } else if pct <= 66.0 {
-        theme.yellow
-    } else {
-        theme.green
-    };
-    let filled_len = (closed * PROGRESS_BAR_SEGMENTS) / total;
+    if total == 0 {
+        return (
+            format!(
+                "[{}] 0%",
+                icons.progress_empty.repeat(PROGRESS_BAR_SEGMENTS)
+            ),
+            theme.text_muted,
+        );
+    }
+    let closed_clamped = closed.min(total);
+    let pct = (closed_clamped as f32 / total as f32) * 100.0;
+    let color = progress_bar_color(pct, theme);
+    let filled_len = (closed_clamped * PROGRESS_BAR_SEGMENTS) / total;
     let empty_len = PROGRESS_BAR_SEGMENTS - filled_len;
     (
         format!(
@@ -386,6 +390,84 @@ pub(crate) fn progress_bar(
         ),
         color,
     )
+}
+
+fn progress_bar_color(pct: f32, theme: &Theme) -> Color {
+    if pct <= 33.0 {
+        theme.red
+    } else if pct <= 66.0 {
+        theme.yellow
+    } else {
+        theme.green
+    }
+}
+
+/// Multi-span progress bar `[████░░░░] 50% (3/6)` with colored filled
+/// segments, muted empty segments, and optional `(closed/total)` counts.
+pub(crate) fn progress_bar_line(
+    closed: usize,
+    total: usize,
+    segments: usize,
+    include_counts: bool,
+    bg: Option<Color>,
+    theme: &Theme,
+    icons: &Icons,
+) -> Line<'static> {
+    let style_with_bg = |fg: Color| {
+        let s = Style::default().fg(fg);
+        match bg {
+            Some(b) => s.bg(b),
+            None => s,
+        }
+    };
+
+    let (pct, filled_len, bar_color) = if total == 0 {
+        (0.0, 0, theme.text_muted)
+    } else {
+        let closed_clamped = closed.min(total);
+        let pct = (closed_clamped as f32 / total as f32) * 100.0;
+        let filled = (closed_clamped * segments) / total;
+        (pct, filled, progress_bar_color(pct, theme))
+    };
+    let empty_len = segments.saturating_sub(filled_len);
+
+    let mut spans = vec![
+        Span::styled("[", style_with_bg(theme.text_muted)),
+        Span::styled(
+            icons.progress_filled.repeat(filled_len),
+            style_with_bg(bar_color),
+        ),
+        Span::styled(
+            icons.progress_empty.repeat(empty_len),
+            style_with_bg(theme.text_muted),
+        ),
+        Span::styled("] ", style_with_bg(theme.text_muted)),
+        Span::styled(
+            format!("{pct:.0}%"),
+            style_with_bg(bar_color).add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if include_counts {
+        spans.push(Span::styled(
+            format!(" ({closed}/{total})"),
+            style_with_bg(theme.text_muted),
+        ));
+    }
+    Line::from(spans)
+}
+
+/// Foreground color for a milestone due date based on its [`DueUrgency`].
+pub(crate) fn due_urgency_color(
+    urgency: crate::domain::milestones::DueUrgency,
+    theme: &Theme,
+) -> Color {
+    use crate::domain::milestones::DueUrgency;
+    match urgency {
+        DueUrgency::Overdue(_) => theme.red,
+        DueUrgency::DueToday | DueUrgency::DueSoon(_) => theme.yellow,
+        DueUrgency::Upcoming(_) => theme.blue,
+        DueUrgency::Closed | DueUrgency::NoDueDate => theme.text_muted,
+    }
 }
 
 pub(crate) fn append_stage_summaries(
@@ -683,7 +765,13 @@ pub(crate) fn badge_style_for(
     };
     match label {
         "State" => match val.to_lowercase().as_str() {
-            "opened" | "open" | "active" => (
+            "active" => (
+                theme.green,
+                active_bg(theme.green_bg),
+                true,
+                Some(format!(" {} ACTIVE ", icons.state_open)),
+            ),
+            "opened" | "open" => (
                 theme.green,
                 active_bg(theme.green_bg),
                 true,
@@ -1453,5 +1541,51 @@ mod tests {
         let lines = vec![Line::from("a"), Line::from(""), Line::from("b")];
 
         assert_eq!(rendered_line_count(&lines, 10, true), 3);
+    }
+
+    #[test]
+    fn progress_bar_handles_zero_total_without_panic() {
+        let theme = Theme::default();
+        let icons = Icons::ascii();
+        let (text, color) = progress_bar(0, 0, &theme, &icons);
+        assert!(text.contains("0%"));
+        assert_eq!(color, theme.text_muted);
+    }
+
+    #[test]
+    fn progress_bar_line_renders_segments_percentage_and_counts() {
+        let theme = Theme::default();
+        let icons = Icons::ascii();
+        let line = progress_bar_line(3, 5, 8, true, None, &theme, &icons);
+        let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(rendered.contains("60%"));
+        assert!(rendered.contains("(3/5)"));
+    }
+
+    #[test]
+    fn due_urgency_color_maps_severity() {
+        use crate::domain::milestones::DueUrgency;
+        let theme = Theme::default();
+        assert_eq!(due_urgency_color(DueUrgency::Overdue(2), &theme), theme.red);
+        assert_eq!(
+            due_urgency_color(DueUrgency::DueToday, &theme),
+            theme.yellow
+        );
+        assert_eq!(
+            due_urgency_color(DueUrgency::DueSoon(4), &theme),
+            theme.yellow
+        );
+        assert_eq!(
+            due_urgency_color(DueUrgency::Upcoming(15), &theme),
+            theme.blue
+        );
+        assert_eq!(
+            due_urgency_color(DueUrgency::Closed, &theme),
+            theme.text_muted
+        );
+        assert_eq!(
+            due_urgency_color(DueUrgency::NoDueDate, &theme),
+            theme.text_muted
+        );
     }
 }

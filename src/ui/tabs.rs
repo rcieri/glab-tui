@@ -827,6 +827,488 @@ pub(crate) fn render_tab_todos(
         }
     }
 }
+const MILESTONE_CARD_HEIGHT: u16 = 10;
+
+fn capitalize_first(mut s: String) -> String {
+    if let Some(first) = s.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    s
+}
+
+fn milestone_issue_stat_label(
+    stat: crate::app::MilestoneIssueStat,
+    now: crate::domain::dashboard::Now,
+) -> String {
+    use crate::app::MilestoneIssueStat;
+    match stat {
+        MilestoneIssueStat::Open => "open".to_string(),
+        MilestoneIssueStat::Closed => "closed".to_string(),
+        MilestoneIssueStat::Overdue => "overdue".to_string(),
+        MilestoneIssueStat::DueSoon => {
+            format!(
+                "due within {} days",
+                crate::domain::dashboard::DUE_SOON_DAYS
+            )
+        }
+        MilestoneIssueStat::Idle => format!("idle {}+ days", now.idle.issues),
+        MilestoneIssueStat::Unassigned => "unassigned".to_string(),
+    }
+}
+
+fn milestone_mr_stat_label(
+    queue: crate::domain::dashboard::MrQueue,
+    now: crate::domain::dashboard::Now,
+) -> String {
+    use crate::domain::dashboard::MrQueue;
+    match queue {
+        MrQueue::Open => "open".to_string(),
+        MrQueue::AwaitingReview => "waiting for review".to_string(),
+        MrQueue::ChangesRequested => "changes requested".to_string(),
+        MrQueue::ReadyToMerge => "ready to merge".to_string(),
+        MrQueue::Blocked => "blocked / conflict".to_string(),
+        MrQueue::Idle => format!("idle {}+ days", now.idle.mrs),
+        MrQueue::Drafts => "drafts".to_string(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn milestone_stat_line(
+    count: usize,
+    icon: &str,
+    label: String,
+    color: ratatui::style::Color,
+    selected: bool,
+    focus: super::cards::CardFocus,
+    theme: &crate::config::Theme,
+    icons: &crate::config::Icons,
+) -> Line<'static> {
+    let prefix = if selected {
+        format!("{} ", icons.highlight_arrow)
+    } else {
+        "  ".to_string()
+    };
+    let bg = focus.row_background(selected, theme);
+    super::cards::stat_line(
+        Span::styled(prefix, Style::default().fg(theme.header_fg)),
+        count,
+        icon,
+        label,
+        color,
+        bg,
+        theme,
+    )
+}
+
+/// Keys named on the bottom pane's top-right border, matching Dashboard's
+/// `focus_hint` placement.
+fn milestone_focus_hint(
+    on_milestone: bool,
+    focus: super::cards::CardFocus,
+    show_mrs: bool,
+) -> &'static str {
+    if focus.is_list() {
+        " Enter open · Esc back "
+    } else if on_milestone {
+        if show_mrs {
+            " e edit · c/r/d · o open · J/K scroll · l cards · Esc back "
+        } else {
+            " e edit · c/r/d · o open · J/K scroll · l issues · Esc back "
+        }
+    } else if focus.is_rows() {
+        " j/k pick · Enter list · Esc cards "
+    } else if show_mrs {
+        " h/l switch · Enter open card · Esc back "
+    } else {
+        " h milestone · Enter open card · Esc back "
+    }
+}
+
+pub(crate) fn render_milestone_drill_down(
+    f: &mut Frame,
+    ctx: &RenderCtx<'_>,
+    app: &mut App,
+    content_area: Rect,
+    detail_rect: Rect,
+    main_block: Block<'_>,
+) {
+    let Some(drill) = app.milestone_drill.clone() else {
+        return;
+    };
+    if super::render_edit_menu_if_active(f, ctx, app, detail_rect) {
+        return;
+    }
+    let theme = &ctx.theme;
+    let icons = ctx.icons;
+    let show_mrs = Tab::MergeRequests.is_listable_with(app.capabilities());
+    let focused_kind = if show_mrs {
+        drill.kind
+    } else {
+        crate::app::MilestoneItemsKind::Issues
+    };
+
+    let in_pane = drill.in_pane;
+    let use_full_width = !in_pane && app.edit_menu().is_none();
+    let workspace = if use_full_width && !detail_rect.is_empty() {
+        content_area.union(detail_rect)
+    } else {
+        content_area
+    };
+
+    app.refresh_list_view(Tab::Issues);
+    if show_mrs {
+        app.refresh_list_view(Tab::MergeRequests);
+    }
+
+    let milestone = app
+        .milestones
+        .items()
+        .iter()
+        .find(|m| m.iid == drill.milestone_iid)
+        .cloned();
+
+    let mr_label = ctx.kind.term("mr_plural");
+    let milestone_issues: Vec<crate::domain::issues::Issue> = app
+        .milestone_issues(drill.milestone_iid)
+        .filter(|cached| !cached.is_empty())
+        .map(|cached| cached.to_vec())
+        .unwrap_or_else(|| {
+            app.issues
+                .items()
+                .iter()
+                .filter(|i| {
+                    i.milestone.as_ref().map(|ms| ms.title.as_str())
+                        == Some(drill.milestone_title.as_str())
+                })
+                .cloned()
+                .collect()
+        });
+    let issue_count = app.issues.view_rows().count();
+
+    let milestone_mrs: Vec<crate::domain::mr::MergeRequest> = if show_mrs {
+        app.mrs
+            .items()
+            .iter()
+            .filter(|m| {
+                m.milestone.as_ref().map(|ms| ms.title.as_str())
+                    == Some(drill.milestone_title.as_str())
+            })
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mr_count = if show_mrs {
+        app.mrs.view_rows().count()
+    } else {
+        0
+    };
+
+    let card_count = if show_mrs { 3 } else { 2 };
+    let selected_card = if drill.on_milestone {
+        0
+    } else if show_mrs && focused_kind == crate::app::MilestoneItemsKind::MergeRequests {
+        2
+    } else {
+        1
+    };
+    let grid_layout = super::cards::layout_card_grid(
+        workspace,
+        card_count,
+        selected_card,
+        MILESTONE_CARD_HEIGHT,
+        in_pane,
+    );
+    let header_area = grid_layout.card_areas.first().copied().flatten();
+    let issues_card_area = grid_layout.card_areas.get(1).copied().flatten();
+    let mrs_card_area = grid_layout.card_areas.get(2).copied().flatten();
+    let list_area = grid_layout.list_area;
+
+    if let Some(header_rect) = header_area {
+        let milestone_focused = drill.on_milestone && !in_pane;
+        let header_block = main_block
+            .borders(Borders::ALL)
+            .border_type(if milestone_focused {
+                ratatui::widgets::BorderType::Thick
+            } else {
+                ratatui::widgets::BorderType::Rounded
+            })
+            .border_style(Style::default().fg(if milestone_focused {
+                theme.border_focused
+            } else {
+                theme.border
+            }));
+        let inner = header_block.inner(header_rect);
+        let field_items = if let Some(m) = milestone.as_ref() {
+            let issues_ref = app.milestone_issues(m.iid);
+            let progress = app.milestone_progress_cache.get(&m.iid).copied();
+            let doc = crate::entity_editor::build_milestone_document(
+                m,
+                issues_ref,
+                progress,
+                ctx.kind.is_github(),
+            );
+            let field_list = super::inspector::FieldList::read_only(&doc.fields, &app.label_colors)
+                .with_due_urgency();
+            super::inspector::build_field_list_items(ctx, &field_list, inner.width)
+        } else {
+            Vec::new()
+        };
+        f.render_widget(header_block, header_rect);
+        f.render_widget(
+            ratatui::widgets::List::new(field_items).style(Style::default().bg(theme.bg)),
+            inner,
+        );
+    }
+
+    let now = app.dashboard_now();
+    let signed_in = app.dashboard_signed_in_user();
+    let is_gitlab = !app.is_github();
+
+    if let Some(issues_rect) = issues_card_area {
+        let is_selected =
+            !drill.on_milestone && focused_kind == crate::app::MilestoneItemsKind::Issues;
+        let mut body: Vec<Line<'static>> = Vec::new();
+        if app.issues.items().is_empty() && app.tab_fetches.is_loading(Tab::Issues) {
+            body.push(Line::styled(
+                format!(" {} Loading...", icons.label_loading),
+                Style::default().fg(theme.text_muted),
+            ));
+        } else {
+            use crate::app::MilestoneIssueStat;
+            let rows = MilestoneIssueStat::rows(is_gitlab);
+            let selected_idx = drill.issue_row.min(rows.len().saturating_sub(1));
+            for (idx, stat) in rows.iter().enumerate() {
+                let count = milestone_issues
+                    .iter()
+                    .filter(|i| stat.holds(i, now))
+                    .count();
+                let (icon, color) = match stat {
+                    MilestoneIssueStat::Open => (&icons.state_open, theme.green),
+                    MilestoneIssueStat::Closed => (&icons.state_closed, theme.purple),
+                    MilestoneIssueStat::Overdue => (&icons.status_failed, theme.red),
+                    MilestoneIssueStat::DueSoon => (&icons.status_pending, theme.yellow),
+                    MilestoneIssueStat::Idle => (&icons.clock, theme.yellow),
+                    MilestoneIssueStat::Unassigned => (&icons.user, theme.yellow),
+                };
+                body.push(milestone_stat_line(
+                    count,
+                    icon,
+                    milestone_issue_stat_label(*stat, now),
+                    color,
+                    is_selected && idx == selected_idx,
+                    drill.focus,
+                    theme,
+                    icons,
+                ));
+            }
+        }
+        let border = if is_selected {
+            if drill.focus.is_cards() {
+                super::cards::CardBorder::FocusedThick
+            } else {
+                super::cards::CardBorder::Focused
+            }
+        } else {
+            super::cards::CardBorder::Unfocused
+        };
+        let card_block = super::cards::card_block(
+            Line::from(super::cards::header_title(
+                format!(" {} Issues ", icons.tab_issue),
+                theme,
+            )),
+            border,
+            theme,
+        );
+        f.render_widget(Paragraph::new(body).block(card_block), issues_rect);
+    }
+
+    if let Some(mrs_rect) = mrs_card_area {
+        let is_selected =
+            !drill.on_milestone && focused_kind == crate::app::MilestoneItemsKind::MergeRequests;
+        let mut body: Vec<Line<'static>> = Vec::new();
+        if app.mrs.items().is_empty() && app.tab_fetches.is_loading(Tab::MergeRequests) {
+            body.push(Line::styled(
+                format!(" {} Loading...", icons.label_loading),
+                Style::default().fg(theme.text_muted),
+            ));
+        } else {
+            use crate::app::MILESTONE_MR_STATS;
+            use crate::domain::dashboard::Person;
+            let selected_idx = drill.mr_row.min(MILESTONE_MR_STATS.len() - 1);
+            for (idx, queue) in MILESTONE_MR_STATS.iter().enumerate() {
+                let count = queue.count(&milestone_mrs, Person::Everyone, signed_in, now);
+                let (icon, color) = super::cards::mr_queue_style(*queue, icons, theme);
+                body.push(milestone_stat_line(
+                    count,
+                    icon,
+                    milestone_mr_stat_label(*queue, now),
+                    color,
+                    is_selected && idx == selected_idx,
+                    drill.focus,
+                    theme,
+                    icons,
+                ));
+            }
+        }
+        let border = if is_selected {
+            if drill.focus.is_cards() {
+                super::cards::CardBorder::FocusedThick
+            } else {
+                super::cards::CardBorder::Focused
+            }
+        } else {
+            super::cards::CardBorder::Unfocused
+        };
+        let card_block = super::cards::card_block(
+            Line::from(super::cards::header_title(
+                format!(" {} {} ", icons.tab_pr, mr_label),
+                theme,
+            )),
+            border,
+            theme,
+        );
+        f.render_widget(Paragraph::new(body).block(card_block), mrs_rect);
+    }
+
+    if let Some(d) = &mut app.milestone_drill {
+        d.milestone_area = header_area;
+        d.issues_area = issues_card_area;
+        d.mrs_area = mrs_card_area;
+        d.table_area = list_area;
+    }
+
+    let Some(list_area) = list_area else {
+        return;
+    };
+
+    if drill.on_milestone && !in_pane {
+        render_milestone_description(
+            f,
+            ctx,
+            app,
+            milestone.as_ref(),
+            list_area,
+            drill.focus,
+            show_mrs,
+        );
+        return;
+    }
+
+    let table_title = match focused_kind {
+        crate::app::MilestoneItemsKind::Issues => {
+            let rows = crate::app::MilestoneIssueStat::rows(is_gitlab);
+            let stat = rows[drill.issue_row.min(rows.len().saturating_sub(1))];
+            format!(
+                " {} Issues: {} · {} ",
+                icons.tab_issue,
+                capitalize_first(milestone_issue_stat_label(stat, now)),
+                issue_count
+            )
+        }
+        crate::app::MilestoneItemsKind::MergeRequests => {
+            let queue = crate::app::MILESTONE_MR_STATS
+                [drill.mr_row.min(crate::app::MILESTONE_MR_STATS.len() - 1)];
+            format!(
+                " {} {}: {} · {} ",
+                icons.tab_pr,
+                mr_label,
+                capitalize_first(milestone_mr_stat_label(queue, now)),
+                mr_count
+            )
+        }
+    };
+    let table_block = super::cards::pane_block(
+        table_title,
+        milestone_focus_hint(false, drill.focus, show_mrs),
+        in_pane && !app.focus_column_checklist(),
+        theme,
+    );
+
+    let table_kind = match focused_kind {
+        crate::app::MilestoneItemsKind::Issues => super::cards::EmbeddedTableKind::Issues,
+        crate::app::MilestoneItemsKind::MergeRequests => {
+            super::cards::EmbeddedTableKind::MergeRequests
+        }
+    };
+    super::cards::render_embedded_table(
+        f,
+        ctx,
+        app,
+        table_kind,
+        [
+            list_area,
+            if in_pane {
+                detail_rect
+            } else {
+                Rect::default()
+            },
+        ],
+        table_block,
+    );
+}
+
+fn render_milestone_description(
+    f: &mut Frame,
+    ctx: &RenderCtx<'_>,
+    app: &mut App,
+    milestone: Option<&crate::domain::milestones::Milestone>,
+    area: Rect,
+    focus: super::cards::CardFocus,
+    show_mrs: bool,
+) {
+    let theme = &ctx.theme;
+    let icons = ctx.icons;
+    let desc_block = super::cards::pane_block(
+        format!(" {} Description ", icons.label_details),
+        milestone_focus_hint(true, focus, show_mrs),
+        false,
+        theme,
+    );
+    let desc_inner = desc_block.inner(area);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if let Some(url) = milestone
+        .and_then(|m| m.web_url.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        lines.push(Line::from(vec![
+            Span::styled(format!("{} ", icons.link), Style::default().fg(theme.blue)),
+            Span::styled("URL  ", Style::default().fg(theme.text_muted)),
+            Span::styled(url.to_string(), Style::default().fg(theme.blue)),
+        ]));
+        lines.push(Line::default());
+    }
+    let desc_text = milestone
+        .and_then(|m| m.description.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match desc_text {
+        Some(md) => lines.extend(crate::utils::markdown::render_markdown(
+            md,
+            theme,
+            desc_inner.width,
+        )),
+        None => lines.push(Line::styled(
+            "(no description)",
+            Style::default()
+                .fg(theme.text_muted)
+                .add_modifier(Modifier::ITALIC),
+        )),
+    }
+    let total_lines = super::helpers::rendered_line_count(&lines, desc_inner.width as usize, true);
+    let max_scroll =
+        u16::try_from(total_lines.saturating_sub(desc_inner.height as usize)).unwrap_or(u16::MAX);
+    f.render_widget(
+        Paragraph::new(lines)
+            .block(desc_block)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .scroll((app.detail_scroll.min(max_scroll), 0)),
+        area,
+    );
+    settle_detail_scroll(app, max_scroll);
+}
+
 pub(crate) fn render_tab_milestones(
     f: &mut Frame,
     ctx: &RenderCtx<'_>,
@@ -857,17 +1339,6 @@ pub(crate) fn render_tab_milestones(
             .block(main_block.clone())
             .style(Style::default().fg(theme.text_muted)),
             content_area,
-        );
-        f.render_widget(
-            Paragraph::new("Select a milestone...")
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .title(format!(" {} Preview ", icons.label_details))
-                        .border_style(Style::default().fg(theme.border)),
-                )
-                .style(Style::default().fg(theme.text_muted)),
-            detail_rect,
         );
     } else {
         app.milestones.render(
@@ -1785,6 +2256,67 @@ mod tests {
     }
 
     #[test]
+    fn render_milestone_table_shows_progress_counts_and_overdue_urgency() {
+        use crate::domain::milestones::Milestone;
+        let backend = TestBackend::new(160, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.milestones.set_items(vec![
+            Milestone {
+                id: 1,
+                iid: 7,
+                title: "v1.0".to_string(),
+                description: None,
+                state: "active".to_string(),
+                start_date: None,
+                due_date: Some("2020-01-01".to_string()),
+                created_at: String::new(),
+                project_path: String::new(),
+                web_url: None,
+            },
+            Milestone {
+                id: 2,
+                iid: 8,
+                title: "v0.9".to_string(),
+                description: None,
+                state: "closed".to_string(),
+                start_date: None,
+                due_date: Some("2020-01-01".to_string()),
+                created_at: String::new(),
+                project_path: String::new(),
+                web_url: None,
+            },
+        ]);
+        app.milestone_progress_cache.insert(7, (3, 5));
+        app.active_tab = Tab::Milestones;
+        app.refresh_list_view(Tab::Milestones);
+        app.milestones.reset_cursor();
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, area.width, 20);
+                let detail_rect = Rect::new(0, 20, area.width, 20);
+                render_tab_milestones(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("60% (3/5)"));
+        assert!(content.contains("late)"));
+    }
+
+    #[test]
     fn render_tab_mrs_loading_text_is_host_aware() {
         use crate::backend::gh::GhBackend;
         use crate::backend::glab::GlabBackend;
@@ -2573,5 +3105,211 @@ mod tests {
 
         assert_eq!(app.detail_scroll, u16::MAX);
         assert_eq!(buffer_row(&terminal, 11), format!("│{:<98}│", "65535"));
+    }
+
+    #[test]
+    fn render_milestone_drill_down_splits_issues_and_mrs_and_updates_preview() {
+        use crate::domain::milestones::Milestone;
+        use crate::domain::mr::MergeRequest;
+
+        let backend = TestBackend::new(180, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.milestones.set_items(vec![Milestone {
+            iid: 5,
+            title: "v5.0".to_string(),
+            description: Some("Ship the split drill-down view".to_string()),
+            state: "active".to_string(),
+            start_date: Some("2026-01-01".to_string()),
+            due_date: Some("2026-12-31".to_string()),
+            ..Milestone::default()
+        }]);
+        app.issues.set_items(vec![Issue {
+            iid: 11,
+            title: "Fix milestone issue".to_string(),
+            state: "opened".to_string(),
+            labels: vec![],
+            updated_at: String::new(),
+            created_at: None,
+            closed_at: None,
+            author: Author {
+                username: "alice".to_string(),
+            },
+            milestone: Some(crate::domain::issues::Milestone {
+                title: "v5.0".to_string(),
+                iid: 5,
+                id: 5,
+                state: "active".to_string(),
+            }),
+            assignees: vec![],
+            description: Some("Issue preview body".to_string()),
+            due_date: None,
+            web_url: String::new(),
+            project_path: String::new(),
+            related_mrs: None,
+        }]);
+        let mut mr: MergeRequest = serde_json::from_value(serde_json::json!({
+            "iid": 22,
+            "title": "Implement milestone PR",
+            "state": "opened",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "author": { "username": "bob" },
+            "target_branch": "main",
+            "draft": false,
+            "project_path": ""
+        }))
+        .expect("merge request fixture");
+        mr.milestone = Some(crate::domain::mr::Milestone {
+            title: "v5.0".to_string(),
+        });
+        mr.description = Some("MR preview body".to_string());
+        app.mrs.set_items(vec![mr]);
+
+        app.open_milestone_drill(
+            5,
+            "v5.0".to_string(),
+            crate::app::MilestoneItemsKind::Issues,
+        );
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, 115, area.height);
+                let detail_rect = Rect::new(115, 0, area.width - 115, area.height);
+                render_milestone_drill_down(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rendered_milestone: String = (0..40)
+            .map(|y| buffer_row(&terminal, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered_milestone.contains("v5.0"));
+        assert!(rendered_milestone.contains("2026-01-01"));
+        assert!(rendered_milestone.contains("2026-12-31"));
+        assert!(
+            rendered_milestone.contains("Ship the split drill-down view"),
+            "rendered_milestone:\n{rendered_milestone}"
+        );
+        assert!(rendered_milestone.contains(&format!("1 {} open", icons.state_open)));
+        assert!(rendered_milestone.contains(&format!("0 {} closed", icons.state_closed)));
+
+        // Stepping down from the Milestone pane onto the Issues card switches the third pane to Issues
+        app.set_milestone_drill_on_milestone(false);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, 115, area.height);
+                let detail_rect = Rect::new(115, 0, area.width - 115, area.height);
+                render_milestone_drill_down(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+        let rendered_issues_overview: String = (0..40)
+            .map(|y| buffer_row(&terminal, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered_issues_overview.contains("Fix milestone issue"));
+        assert!(!rendered_issues_overview.contains("Implement milestone PR"));
+
+        // Switching kind at the overview level swaps the bottom table to Merge Requests
+        app.switch_milestone_drill_kind();
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, 115, area.height);
+                let detail_rect = Rect::new(115, 0, area.width - 115, area.height);
+                render_milestone_drill_down(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+        let rendered_overview_mr: String = (0..40)
+            .map(|y| buffer_row(&terminal, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered_overview_mr.contains("Implement milestone PR"));
+        assert!(!rendered_overview_mr.contains("Fix milestone issue"));
+
+        // Switch back to Issues and enter the pane to show Issue preview in detail_rect
+        app.switch_milestone_drill_kind();
+        app.set_milestone_drill_in_pane(true);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, 115, area.height);
+                let detail_rect = Rect::new(115, 0, area.width - 115, area.height);
+                render_milestone_drill_down(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let drill = app.milestone_drill.as_ref().unwrap();
+        assert!(drill.milestone_area.is_some());
+        assert!(drill.issues_area.is_some());
+        assert!(drill.mrs_area.is_some());
+
+        let rendered: String = (0..40)
+            .map(|y| buffer_row(&terminal, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("v5.0"));
+        assert!(rendered.contains("2026-01-01"));
+        assert!(rendered.contains("2026-12-31"));
+        assert!(rendered.contains("Fix milestone issue"));
+        assert!(rendered.contains("Issue preview body"));
+
+        app.switch_milestone_drill_kind();
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, 115, area.height);
+                let detail_rect = Rect::new(115, 0, area.width - 115, area.height);
+                render_milestone_drill_down(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rendered_mr: String = (0..40)
+            .map(|y| buffer_row(&terminal, y))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered_mr.contains("MR preview body"));
     }
 }

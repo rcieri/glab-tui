@@ -4765,6 +4765,11 @@ pub struct App {
     pub pipeline_nav: Vec<NavFrame>,
     pub pending_triggers: Vec<crate::domain::pipelines::PendingTrigger>,
     pub fetching_pipelines: std::collections::HashSet<u64>,
+    jobs_requests_begun: u64,
+    /// Per pipeline, the last jobs request begun before its cached jobs were
+    /// last forgotten. A reply to that request or an earlier one was read
+    /// before what made them stale.
+    jobs_forgotten_after: std::collections::HashMap<u64, JobsRequest>,
     /// Issue iids whose `related_mrs` is currently being fetched. Distinct
     /// from `Issue::related_mrs == None` (genuinely not fetched) — only set
     /// once a `spawn_fetch_related_mrs` task is in flight.
@@ -4849,7 +4854,6 @@ pub struct App {
     /// item into the selection set (yazi-style "select mode"). `Space` still
     /// toggles the current item individually regardless of this flag.
     pub select_mode: bool,
-    pub select_anchor: Option<usize>,
     pub details_zoomed: bool,
     /// Captured when the edit menu opens so Esc can restore the previous
     /// zoom state (e.g. back to the zoomed PREVIEW if the user entered
@@ -4932,6 +4936,8 @@ pub struct App {
     /// still go out, and a reopened diff waits for the request the closed one
     /// sent.
     pub viewed_syncs: HashMap<String, PullRequestViewedSync>,
+    /// Pipelines watched with `w`, for the session: a scope switch keeps them.
+    pub pipeline_watches: crate::pipeline_watch::PipelineWatches,
     /// Viewed-sync requests settled this session, across pull requests. A
     /// diff fetch carries the count it started at back on `DiffFetched`.
     pub viewed_settles: SettleCount,
@@ -5039,6 +5045,8 @@ impl App {
             pipeline_nav: Vec::new(),
             pending_triggers: Vec::new(),
             fetching_pipelines: std::collections::HashSet::new(),
+            jobs_requests_begun: 0,
+            jobs_forgotten_after: std::collections::HashMap::new(),
             fetching_related_mrs: std::collections::HashSet::new(),
             pending_related_mrs_iid: None,
             pending_related_mrs_since: None,
@@ -5069,7 +5077,6 @@ impl App {
             failed_todo_details: std::collections::HashMap::new(),
             todo_detail_candidate: None,
             select_mode: false,
-            select_anchor: None,
             details_zoomed: false,
             prev_details_zoomed: false,
             detail_visible: false,
@@ -5119,6 +5126,7 @@ impl App {
             since_review_marks: HashMap::new(),
             diff_layout: DiffLayout::Auto,
             viewed_syncs: HashMap::new(),
+            pipeline_watches: crate::pipeline_watch::PipelineWatches::default(),
             viewed_settles: SettleCount::default(),
             draft_comments: Vec::new(),
             stale_draft_comments: Vec::new(),
@@ -5230,6 +5238,10 @@ pub(crate) fn column_filter_matches(
 pub(crate) fn runner_active_display(active: bool) -> &'static str {
     if active { "YES" } else { "NO" }
 }
+
+/// One fetch of a pipeline's jobs. Numbers grow through the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct JobsRequest(u64);
 
 fn ids_with_changed_status<'a>(
     listed: &'a [crate::domain::pipelines::Pipeline],
@@ -5576,7 +5588,6 @@ impl App {
         self.failed_todo_details.clear();
         self.todo_detail_candidate = None;
         self.select_mode = false;
-        self.select_anchor = None;
         self.tab_fetches.reset();
         self.opening_pipeline = None;
         self.observed_state_queries = None;
@@ -6138,28 +6149,24 @@ impl App {
         self.selected_branches.clear();
         self.selected_todos.clear();
         self.select_mode = false;
-        self.select_anchor = None;
         cleared
     }
 
-    /// Toggle visual select mode on or off. When enabled, anchors the start
-    /// index at the current cursor position and initializes the selection.
+    /// Toggle visual select mode on or off. When enabled, anchors the range
+    /// at the cursor row and initializes the selection.
     pub fn toggle_select_mode(&mut self) {
         self.select_mode = !self.select_mode;
         if self.select_mode {
-            let curr = match self.active_tab {
-                Tab::Issues => self.issues.cursor_pos(),
-                Tab::MergeRequests => self.mrs.cursor_pos(),
-                Tab::Pipelines => self.pipelines.cursor_pos(),
-                Tab::Jobs => self.jobs.cursor_pos(),
-                Tab::Branches => self.branches.cursor_pos(),
-                Tab::Todos => self.todos.cursor_pos(),
-                _ => None,
-            };
-            self.select_anchor = curr;
+            match self.active_tab {
+                Tab::Issues => self.issues.anchor_at_cursor(),
+                Tab::MergeRequests => self.mrs.anchor_at_cursor(),
+                Tab::Pipelines => self.pipelines.anchor_at_cursor(),
+                Tab::Jobs => self.jobs.anchor_at_cursor(),
+                Tab::Branches => self.branches.anchor_at_cursor(),
+                Tab::Todos => self.todos.anchor_at_cursor(),
+                _ => {}
+            }
             self.update_visual_selection();
-        } else {
-            self.select_anchor = None;
         }
     }
 
@@ -6171,94 +6178,52 @@ impl App {
         if !self.select_mode {
             return;
         }
-        let Some(anchor) = self.select_anchor else {
-            return;
-        };
         match self.active_tab {
             Tab::Issues => {
-                if let Some(curr) = self.issues.cursor_pos() {
-                    let rows: Vec<&crate::domain::issues::Issue> =
-                        self.issues.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_issues = rows[start..=end]
-                                .iter()
-                                .map(|i| (i.project_path.clone(), i.iid))
-                                .collect();
-                        }
-                    }
+                if let Some(range) = self.issues.visual_range() {
+                    self.selected_issues = self
+                        .issues
+                        .view_rows_in(range)
+                        .map(|i| (i.project_path.clone(), i.iid))
+                        .collect();
                 }
             }
             Tab::MergeRequests => {
-                if let Some(curr) = self.mrs.cursor_pos() {
-                    let rows: Vec<&crate::domain::mr::MergeRequest> =
-                        self.mrs.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_mrs = rows[start..=end]
-                                .iter()
-                                .map(|m| (m.project_path.clone(), m.iid))
-                                .collect();
-                        }
-                    }
+                if let Some(range) = self.mrs.visual_range() {
+                    self.selected_mrs = self
+                        .mrs
+                        .view_rows_in(range)
+                        .map(|m| (m.project_path.clone(), m.iid))
+                        .collect();
                 }
             }
             Tab::Pipelines => {
-                if let Some(curr) = self.pipelines.cursor_pos() {
-                    let rows: Vec<&crate::domain::pipelines::Pipeline> =
-                        self.pipelines.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_pipelines =
-                                rows[start..=end].iter().map(|p| p.id()).collect();
-                        }
-                    }
+                if let Some(range) = self.pipelines.visual_range() {
+                    self.selected_pipelines =
+                        self.pipelines.view_rows_in(range).map(|p| p.id()).collect();
                 }
             }
             Tab::Jobs => {
-                if let Some(curr) = self.jobs.cursor_pos() {
-                    let rows: Vec<&crate::domain::pipelines::Job> = self.jobs.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_jobs = rows[start..=end].iter().map(|j| j.id()).collect();
-                        }
-                    }
+                if let Some(range) = self.jobs.visual_range() {
+                    self.selected_jobs = self.jobs.view_rows_in(range).map(|j| j.id()).collect();
                 }
             }
             Tab::Branches => {
-                if let Some(curr) = self.branches.cursor_pos() {
-                    let rows: Vec<&crate::domain::branches::Branch> =
-                        self.branches.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_branches =
-                                rows[start..=end].iter().map(|b| b.name.clone()).collect();
-                        }
-                    }
+                if let Some(range) = self.branches.visual_range() {
+                    self.selected_branches = self
+                        .branches
+                        .view_rows_in(range)
+                        .map(|b| b.name.clone())
+                        .collect();
                 }
             }
             Tab::Todos => {
-                if let Some(curr) = self.todos.cursor_pos() {
-                    let rows: Vec<&crate::domain::notifications::Notification> =
-                        self.todos.view_rows().collect();
-                    if !rows.is_empty() {
-                        let start = anchor.min(curr);
-                        let end = anchor.max(curr).min(rows.len().saturating_sub(1));
-                        if start <= end {
-                            self.selected_todos =
-                                rows[start..=end].iter().map(|t| t.id.clone()).collect();
-                        }
-                    }
+                if let Some(range) = self.todos.visual_range() {
+                    self.selected_todos = self
+                        .todos
+                        .view_rows_in(range)
+                        .map(|t| t.id.clone())
+                        .collect();
                 }
             }
             _ => {}
@@ -7096,8 +7061,14 @@ impl App {
             return;
         }
         let kind = self.kind();
-        let issue_queue = self.shown_issue_queue();
-        let mr_queue = self.shown_mr_queue();
+        // Resolving a queue reads the Dashboard rows, so only the tab whose
+        // table can show it does.
+        let issue_queue = (tab == Tab::Issues)
+            .then(|| self.shown_issue_queue())
+            .flatten();
+        let mr_queue = (tab == Tab::MergeRequests)
+            .then(|| self.shown_mr_queue())
+            .flatten();
         // The Dashboard previews a queue without the cursor until `Enter`
         // opens its table.
         let previews_queue = self.dashboard.queue_table.is_none();
@@ -7126,6 +7097,7 @@ impl App {
             ref mut branches,
             ref mut environments,
             ref pipeline_jobs,
+            ref pipeline_watches,
             ref milestone_progress_cache,
             ref milestone_issues_cache,
             ref selected_milestone_iid,
@@ -7184,7 +7156,10 @@ impl App {
                 None => mrs.refresh(inputs),
             },
             Tab::Pipelines => {
-                let cells = PipelineCells { pipeline_jobs };
+                let cells = PipelineCells {
+                    pipeline_jobs,
+                    watches: pipeline_watches,
+                };
                 let key = if search_query.trim().is_empty() {
                     0
                 } else {
@@ -7619,6 +7594,30 @@ impl App {
             .map_or(self.pipelines.items(), |root| &root.items)
     }
 
+    /// Numbers a new fetch of a pipeline's jobs. Its `Event::PipelineJobs`
+    /// carries the number back.
+    pub fn begin_jobs_request(&mut self) -> JobsRequest {
+        self.jobs_requests_begun += 1;
+        JobsRequest(self.jobs_requests_begun)
+    }
+
+    /// Forgets the cached jobs of `pipeline_id` and every reply to a jobs
+    /// request begun so far, so the highlight prefetch loads them again and
+    /// no reply in flight puts the stale jobs back.
+    pub fn forget_pipeline_jobs(&mut self, pipeline_id: u64) {
+        self.pipeline_jobs.remove(&pipeline_id);
+        self.fetching_pipelines.remove(&pipeline_id);
+        self.jobs_forgotten_after
+            .insert(pipeline_id, JobsRequest(self.jobs_requests_begun));
+    }
+
+    /// Whether `request` began before `pipeline_id`'s jobs were last forgotten.
+    pub fn predates_forgotten_jobs(&self, pipeline_id: u64, request: JobsRequest) -> bool {
+        self.jobs_forgotten_after
+            .get(&pipeline_id)
+            .is_some_and(|&last| request <= last)
+    }
+
     /// Forgets the cached jobs of every listed pipeline whose status differs in
     /// `fetched`, so the highlight prefetch loads the jobs of its new outcome.
     pub fn drop_jobs_of_changed_pipelines(
@@ -7629,8 +7628,9 @@ impl App {
             .pipeline_nav
             .first()
             .map_or(self.pipelines.items(), |frame| &frame.items);
-        for id in ids_with_changed_status(root, fetched) {
-            self.pipeline_jobs.remove(&id);
+        let changed: Vec<u64> = ids_with_changed_status(root, fetched).collect();
+        for id in changed {
+            self.forget_pipeline_jobs(id);
         }
     }
 
@@ -7640,8 +7640,9 @@ impl App {
         &mut self,
         fetched: &[crate::domain::pipelines::Pipeline],
     ) {
-        for id in ids_with_changed_status(self.pipelines.items(), fetched) {
-            self.pipeline_jobs.remove(&id);
+        let changed: Vec<u64> = ids_with_changed_status(self.pipelines.items(), fetched).collect();
+        for id in changed {
+            self.forget_pipeline_jobs(id);
         }
     }
 
@@ -7680,7 +7681,7 @@ impl App {
     /// against, and one may have changed since its jobs were fetched.
     pub fn descend_into(&mut self, parent_id: u64, level: crate::domain::pipelines::ChildLevel) {
         for child in &level.children {
-            self.pipeline_jobs.remove(&child.id());
+            self.forget_pipeline_jobs(child.id());
         }
         self.pipeline_nav.push(NavFrame {
             parent_id,
@@ -8373,7 +8374,6 @@ impl App {
         self.selected_branches.clear();
         self.selected_todos.clear();
         self.select_mode = false;
-        self.select_anchor = None;
         self.details_zoomed = false;
         self.update_filter_selection();
     }
@@ -15380,7 +15380,7 @@ index 123456..789012 100644
         // Enter select mode anchored at index 0
         app.toggle_select_mode();
         assert!(app.select_mode);
-        assert_eq!(app.select_anchor, Some(0));
+        assert_eq!(app.issues.visual_range(), Some(0..=0));
         assert_eq!(app.selected_issues.len(), 1);
         assert!(app.selected_issues.contains(&("owner/repo".to_string(), 1)));
 
@@ -15420,7 +15420,105 @@ index 123456..789012 100644
         // Exit select mode
         app.toggle_select_mode();
         assert!(!app.select_mode);
-        assert_eq!(app.select_anchor, None);
+    }
+
+    #[test]
+    fn visual_selection_keeps_its_anchor_row_when_the_sort_reverses() {
+        let mut app = App {
+            active_tab: Tab::MergeRequests,
+            ..App::default()
+        };
+        let mr = |iid: u64, title: &str| -> crate::domain::mr::MergeRequest {
+            serde_json::from_value(serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u" }, "target_branch": "main", "draft": false,
+                "project_path": "owner/repo"
+            }))
+            .expect("merge request fixture")
+        };
+        app.mrs.set_items(vec![mr(1, "A"), mr(2, "B"), mr(3, "C")]);
+        app.group_by_column
+            .insert(Tab::MergeRequests, Some("Title".to_string()));
+        app.group_ascending.insert(Tab::MergeRequests, true);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.toggle_select_mode();
+
+        app.group_ascending.insert(Tab::MergeRequests, false);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.mrs.previous();
+        app.update_visual_selection();
+
+        let selected: HashSet<u64> = app.selected_mrs.iter().map(|(_, iid)| *iid).collect();
+        assert_eq!(selected, HashSet::from([1, 2]));
+    }
+
+    #[test]
+    fn visual_selection_keeps_its_anchor_row_through_a_search_that_matches_nothing() {
+        let mut app = App {
+            active_tab: Tab::MergeRequests,
+            ..App::default()
+        };
+        let mr = |iid: u64, title: &str| -> crate::domain::mr::MergeRequest {
+            serde_json::from_value(serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u" }, "target_branch": "main", "draft": false,
+                "project_path": "owner/repo"
+            }))
+            .expect("merge request fixture")
+        };
+        app.mrs.set_items(vec![mr(1, "A"), mr(2, "B")]);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.toggle_select_mode();
+
+        app.search_query = "zzz".to_string();
+        app.refresh_list_view(Tab::MergeRequests);
+        app.search_query.clear();
+        app.refresh_list_view(Tab::MergeRequests);
+        app.mrs.next();
+        app.update_visual_selection();
+
+        let selected: HashSet<u64> = app.selected_mrs.iter().map(|(_, iid)| *iid).collect();
+        assert_eq!(selected, HashSet::from([1, 2]));
+    }
+
+    #[test]
+    fn visual_selection_starts_at_the_cursor_when_a_filter_hides_its_anchor_row() {
+        let mut app = App {
+            active_tab: Tab::MergeRequests,
+            ..App::default()
+        };
+        let mr = |iid: u64, title: &str| -> crate::domain::mr::MergeRequest {
+            serde_json::from_value(serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u" }, "target_branch": "main", "draft": false,
+                "project_path": "owner/repo"
+            }))
+            .expect("merge request fixture")
+        };
+        app.mrs
+            .set_items(vec![mr(1, "A"), mr(2, "B"), mr(3, "C"), mr(4, "D")]);
+        app.group_by_column
+            .insert(Tab::MergeRequests, Some("Title".to_string()));
+        app.group_ascending.insert(Tab::MergeRequests, true);
+        app.refresh_list_view(Tab::MergeRequests);
+        app.toggle_select_mode();
+        app.mrs.next();
+        app.mrs.next();
+        app.update_visual_selection();
+
+        app.column_filters
+            .entry(Tab::MergeRequests)
+            .or_default()
+            .insert(
+                "Title".to_string(),
+                HashSet::from(["B".to_string(), "C".to_string(), "D".to_string()]),
+            );
+        app.refresh_list_view(Tab::MergeRequests);
+        app.mrs.next();
+        app.update_visual_selection();
+
+        let selected: HashSet<u64> = app.selected_mrs.iter().map(|(_, iid)| *iid).collect();
+        assert_eq!(selected, HashSet::from([3, 4]));
     }
 
     #[test]
@@ -15456,7 +15554,7 @@ index 123456..789012 100644
         // Start visual select mode on Pipelines tab at index 2
         app.toggle_select_mode();
         assert!(app.select_mode);
-        assert_eq!(app.select_anchor, Some(2));
+        assert_eq!(app.pipelines.visual_range(), Some(2..=2));
         assert_eq!(app.selected_pipelines.len(), 1);
         assert!(app.selected_pipelines.contains(&102));
 
@@ -16390,7 +16488,7 @@ index 123456..789012 100644
         use crate::ui::list_tab::ColumnDef;
         let values_with_pr = IssueColumn::Prs.filter_values(&issue_with_pr, BackendKind::GitHub);
         assert!(values_with_pr.contains(&"Has PR".to_string()));
-        assert!(values_with_pr.contains(&"!101".to_string()));
+        assert!(values_with_pr.contains(&"#101".to_string()));
 
         let values_without_pr =
             IssueColumn::Prs.filter_values(&issue_without_pr, BackendKind::GitHub);

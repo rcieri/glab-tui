@@ -3555,6 +3555,23 @@ impl CiOps for GhBackend {
         Ok(runs.first().map(|run| run.id))
     }
 
+    async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String> {
+        #[derive(Deserialize)]
+        struct RunStatus {
+            status: String,
+            #[serde(default)]
+            conclusion: Option<String>,
+        }
+        let endpoint = format!("repos/{project}/actions/runs/{pipeline_id}");
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Run Status")
+            .await?;
+        let run: RunStatus =
+            serde_json::from_str(raw.trim()).context("parsing the workflow run status")?;
+        Ok(github_run_status(&run.status, run.conclusion.as_deref()).to_string())
+    }
+
     async fn list_pipeline_jobs(
         &self,
         project: &str,
@@ -3610,20 +3627,7 @@ impl CiOps for GhBackend {
         let all_jobs: Vec<Job> = jobs
             .into_iter()
             .map(|j| {
-                let status = match j.status.as_str() {
-                    "completed" | "COMPLETED" => match j.conclusion.as_deref() {
-                        Some("success") | Some("SUCCESS") => "success",
-                        Some("failure") | Some("FAILURE") => "failed",
-                        Some("cancelled") | Some("CANCELLED") | Some("canceled")
-                        | Some("CANCELED") => "canceled",
-                        Some("skipped") | Some("SKIPPED") => "skipped",
-                        _ => "failed",
-                    },
-                    "in_progress" | "IN_PROGRESS" => "running",
-                    "queued" | "QUEUED" | "waiting" | "WAITING" => "pending",
-                    _ => "pending",
-                }
-                .to_string();
+                let status = github_run_status(&j.status, j.conclusion.as_deref()).to_string();
                 let duration = match (&j.started_at, &j.completed_at) {
                     (Some(start), Some(end)) => chrono_duration(start, end),
                     _ => None,
@@ -4827,6 +4831,23 @@ fn github_job_failure_reason<'a>(
         .map(|(name, _)| format!("step \"{name}\" failed"))
 }
 
+/// A GitHub run's or job's `status` and `conclusion` as one status in
+/// GitLab's vocabulary, the one every backend reports.
+fn github_run_status(status: &str, conclusion: Option<&str>) -> &'static str {
+    match status {
+        "completed" | "COMPLETED" => match conclusion {
+            Some("success") | Some("SUCCESS") => "success",
+            Some("cancelled") | Some("CANCELLED") | Some("canceled") | Some("CANCELED") => {
+                "canceled"
+            }
+            Some("skipped") | Some("SKIPPED") => "skipped",
+            _ => "failed",
+        },
+        "in_progress" | "IN_PROGRESS" => "running",
+        _ => "pending",
+    }
+}
+
 /// Parse the JSON response from `gh api repos/{owner}/{repo}/actions/runs`.
 pub fn parse_github_actions_runs(raw: &str) -> Result<Vec<Pipeline>> {
     #[derive(Deserialize)]
@@ -4895,64 +4916,49 @@ pub fn parse_github_actions_runs(raw: &str) -> Result<Vec<Pipeline>> {
     }
 
     let res: GhRunsResponse = serde_json::from_str(raw)?;
-    let pipelines: Vec<Pipeline> =
-        res.workflow_runs
-            .into_iter()
-            .map(|r| {
-                let status = match r.status.as_str() {
-                    "completed" | "COMPLETED" => match r.conclusion.as_deref() {
-                        Some("success") | Some("SUCCESS") => "success",
-                        Some("failure") | Some("FAILURE") | Some("timed_out")
-                        | Some("TIMED_OUT") => "failed",
-                        Some("cancelled") | Some("CANCELLED") | Some("canceled")
-                        | Some("CANCELED") => "canceled",
-                        Some("skipped") | Some("SKIPPED") => "skipped",
-                        _ => "failed",
-                    },
-                    "in_progress" | "IN_PROGRESS" => "running",
-                    "queued" | "QUEUED" | "waiting" | "WAITING" | "requested" | "REQUESTED"
-                    | "pending" | "PENDING" => "pending",
-                    _ => "pending",
-                }
-                .to_string();
-                let duration = r
-                    .run_started_at
-                    .as_deref()
-                    .and_then(|started| chrono_duration(started, &r.updated_at));
-                let actor_login = r
-                    .triggering_actor
-                    .and_then(|a| a.login)
-                    .or_else(|| r.actor.and_then(|a| a.login))
-                    .unwrap_or_default();
-                let project_path = r.repository.map(|repo| repo.full_name).unwrap_or_default();
-                let commit = r.head_commit.map(|commit| CommitSummary {
-                    title: commit
-                        .message
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .to_string(),
-                    author_name: commit.author.map(|author| author.name).unwrap_or_default(),
-                });
-                Pipeline {
-                    id: r.id,
-                    status,
-                    r#ref: r.head_branch.unwrap_or_default(),
-                    updated_at: r.updated_at,
-                    name: r.name.unwrap_or_default(),
-                    display_title: r.display_title.unwrap_or_default(),
-                    event: r.event.as_deref().unwrap_or_default().to_string(),
-                    head_sha: r.head_sha.unwrap_or_default(),
-                    actor_login,
-                    duration_seconds: duration,
-                    created_at: r.created_at,
-                    source: r.event,
-                    project_path,
-                    web_url: r.html_url,
-                    commit,
-                }
-            })
-            .collect();
+    let pipelines: Vec<Pipeline> = res
+        .workflow_runs
+        .into_iter()
+        .map(|r| {
+            let status = github_run_status(&r.status, r.conclusion.as_deref()).to_string();
+            let duration = r
+                .run_started_at
+                .as_deref()
+                .and_then(|started| chrono_duration(started, &r.updated_at));
+            let actor_login = r
+                .triggering_actor
+                .and_then(|a| a.login)
+                .or_else(|| r.actor.and_then(|a| a.login))
+                .unwrap_or_default();
+            let project_path = r.repository.map(|repo| repo.full_name).unwrap_or_default();
+            let commit = r.head_commit.map(|commit| CommitSummary {
+                title: commit
+                    .message
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+                author_name: commit.author.map(|author| author.name).unwrap_or_default(),
+            });
+            Pipeline {
+                id: r.id,
+                status,
+                r#ref: r.head_branch.unwrap_or_default(),
+                updated_at: r.updated_at,
+                name: r.name.unwrap_or_default(),
+                display_title: r.display_title.unwrap_or_default(),
+                event: r.event.as_deref().unwrap_or_default().to_string(),
+                head_sha: r.head_sha.unwrap_or_default(),
+                actor_login,
+                duration_seconds: duration,
+                created_at: r.created_at,
+                source: r.event,
+                project_path,
+                web_url: r.html_url,
+                commit,
+            }
+        })
+        .collect();
 
     Ok(pipelines)
 }
@@ -4960,6 +4966,20 @@ pub fn parse_github_actions_runs(raw: &str) -> Result<Vec<Pipeline>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_view_status_maps_to_gitlab_vocabulary_whatever_its_empty_conclusion() {
+        let cases = [
+            ("in_progress", Some(""), "running"),
+            ("queued", Some(""), "pending"),
+            ("completed", Some("timed_out"), "failed"),
+            ("completed", Some("cancelled"), "canceled"),
+            ("completed", Some("success"), "success"),
+        ];
+        for (status, conclusion, expected) in cases {
+            assert_eq!(github_run_status(status, conclusion), expected, "{status}");
+        }
+    }
 
     #[test]
     fn a_requested_team_keeps_its_name_and_is_marked_a_team() {

@@ -348,8 +348,28 @@ if [[ "$*" == *"api"* ]]; then
         cat "$FIXTURES_DIR/gh_environments.json"
     elif [[ "$*" == *"/deployments"* ]]; then
         cat "$FIXTURES_DIR/gh_deployments.json"
+    elif [[ "$*" =~ /actions/runs/([0-9]+)$ ]]; then
+        # A watched run that has finished since it was listed: the fixture
+        # run, since the run object requires the fields the listing reads.
+        cat <<EOF
+{"id": ${BASH_REMATCH[1]}, "status": "completed", "conclusion": "failure",
+ "head_branch": "main", "updated_at": "2026-07-06T12:05:00Z",
+ "display_title": "Bump parser", "event": "push",
+ "head_sha": "a1b2c3d4e5f67890123456789012345678901234",
+ "head_commit": {"message": "Bump parser", "author": {"name": "Grace Hopper"}},
+ "created_at": "2026-07-06T11:58:00Z",
+ "html_url": "https://github.com/test-owner/test-repo/actions/runs/${BASH_REMATCH[1]}",
+ "repository": {"full_name": "test-owner/test-repo",
+   "html_url": "https://github.com/test-owner/test-repo"}}
+EOF
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
-        cat "$FIXTURES_DIR/gh_workflow_runs.json"
+        # TEST_GH_RUN_IN_PROGRESS lists the fixture run as in progress, for
+        # tests that watch it.
+        if [[ -n "$TEST_GH_RUN_IN_PROGRESS" ]]; then
+            sed 's/"status": "completed"/"status": "in_progress"/' "$FIXTURES_DIR/gh_workflow_runs.json"
+        else
+            cat "$FIXTURES_DIR/gh_workflow_runs.json"
+        fi
     elif [[ "$*" == *"/runners"* ]] || [[ "$*" == *"/actions/runners"* ]]; then
         cat "$FIXTURES_DIR/gh_runners.json"
     elif [[ "$*" == *"notifications"* && " $* " == *" -X "* ]]; then

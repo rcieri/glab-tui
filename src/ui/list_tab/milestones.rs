@@ -11,8 +11,8 @@ use super::{CellContext, ColumnDef, Row, SortKey};
 use crate::app::milestone_state_display;
 use crate::backend::BackendKind;
 use crate::domain::issues::Issue;
-use crate::domain::milestones::Milestone;
-use crate::ui::helpers::{progress_bar, render_fuzzy_cell};
+use crate::domain::milestones::{DueUrgency, Milestone};
+use crate::ui::helpers::{due_urgency_color, progress_bar_line, render_fuzzy_cell};
 
 impl Row for Milestone {
     type Key = (String, u64);
@@ -108,8 +108,8 @@ impl ColumnDef for MilestoneColumn {
             Self::Id => Constraint::Length(8),
             Self::State => Constraint::Length(10),
             Self::Title => Constraint::Fill(1),
-            Self::Progress => Constraint::Length(18),
-            Self::DueDate => Constraint::Length(20),
+            Self::Progress => Constraint::Length(26),
+            Self::DueDate => Constraint::Length(24),
         }
     }
 
@@ -191,21 +191,34 @@ impl ColumnDef for MilestoneColumn {
                     .add_modifier(Modifier::BOLD),
             ),
             Self::Progress => {
-                let (text, color) = if let Some((closed, total)) = ctx.extra.progress(row.iid) {
-                    progress_bar(closed, total, theme, ctx.icons)
+                let bg = if ctx.is_highlighted {
+                    Some(theme.highlight_bg)
+                } else {
+                    None
+                };
+                if let Some((closed, total)) = ctx.extra.progress(row.iid) {
+                    Cell::from(progress_bar_line(
+                        closed, total, 8, true, bg, theme, ctx.icons,
+                    ))
                 } else if ctx.extra.selected == Some(row.iid)
                     && !ctx.extra.issues.contains_key(&row.iid)
                 {
-                    ("Loading...".to_string(), theme.text_muted)
+                    Cell::from("Loading...").style(Style::default().fg(theme.text_muted))
                 } else {
-                    ("-".to_string(), theme.text_muted)
-                };
-                Cell::from(text).style(Style::default().fg(color))
+                    Cell::from("-").style(Style::default().fg(theme.text_muted))
+                }
             }
-            Self::DueDate => fuzzy(
-                row.due_date.as_deref().unwrap_or("N/A"),
-                Style::default().fg(theme.yellow),
-            ),
+            Self::DueDate => {
+                let today = chrono::Local::now().date_naive();
+                let urgency = DueUrgency::of(row, today);
+                let fg = due_urgency_color(urgency, theme);
+                let text = match (row.due_date.as_deref(), urgency.short_label()) {
+                    (Some(date), Some(short)) => format!("{date} ({short})"),
+                    (Some(date), None) => date.to_string(),
+                    (None, _) => "N/A".to_string(),
+                };
+                fuzzy(&text, Style::default().fg(fg))
+            }
         }
     }
 }

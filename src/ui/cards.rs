@@ -38,6 +38,65 @@ pub(crate) const QUEUE_LABEL_INDENT: usize = 2 + COUNT_WIDTH + 4;
 /// borders.
 pub(crate) const CARD_MIN_WIDTH: u16 = (QUEUE_LABEL_INDENT + BLOCKED_QUEUE_LABEL.len() + 2) as u16;
 
+/// Shared 3-level drill-down focus for card-grid views (`Cards` -> `Rows` -> `List`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CardFocus {
+    /// Moving between cards (`h`/`l` or `h`/`j`/`k`/`l`). `Enter` enters `Rows`.
+    #[default]
+    Cards,
+    /// Picking a stat/queue row inside the focused card (`j`/`k`). `Enter` opens `List`, `Esc` returns to `Cards`.
+    Rows,
+    /// Working inside the bottom table (`Esc` returns to `Rows`).
+    List,
+}
+
+impl CardFocus {
+    pub const fn is_cards(self) -> bool {
+        matches!(self, Self::Cards)
+    }
+
+    pub const fn is_rows(self) -> bool {
+        matches!(self, Self::Rows)
+    }
+
+    pub const fn is_list(self) -> bool {
+        matches!(self, Self::List)
+    }
+
+    /// Steps one level deeper (`Cards` -> `Rows` when `has_rows`, else `List`; `Rows` -> `List`).
+    pub const fn enter(self, has_rows: bool) -> Self {
+        match self {
+            Self::Cards => {
+                if has_rows {
+                    Self::Rows
+                } else {
+                    Self::List
+                }
+            }
+            Self::Rows | Self::List => Self::List,
+        }
+    }
+
+    /// Steps one level back (`List` -> `Rows`, `Rows` -> `Cards`, `Cards` -> `None`).
+    pub const fn back(self) -> Option<Self> {
+        match self {
+            Self::List => Some(Self::Rows),
+            Self::Rows => Some(Self::Cards),
+            Self::Cards => None,
+        }
+    }
+
+    /// Background style for a selected row inside a card: only highlighted while
+    /// `Rows` has the keys.
+    pub fn row_background(self, selected: bool, theme: &Theme) -> Style {
+        if selected && self.is_rows() {
+            Style::default().bg(theme.highlight_bg)
+        } else {
+            Style::default()
+        }
+    }
+}
+
 /// How the cards share the tab: how many sit on a line, and whether the
 /// item list keeps its rows below them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,5 +442,19 @@ mod tests {
         assert_eq!(visible_card_lines(6, 4, 14, CARD_HEIGHT), 4..5);
         assert_eq!(visible_card_lines(6, 5, 3 * CARD_HEIGHT, CARD_HEIGHT), 3..6);
         assert_eq!(visible_card_lines(6, 0, CARD_HEIGHT - 4, CARD_HEIGHT), 0..1);
+    }
+
+    #[test]
+    fn card_focus_steps_between_cards_rows_and_list() {
+        let focus = CardFocus::default();
+        assert!(focus.is_cards());
+        let rows = focus.enter(true);
+        assert!(rows.is_rows());
+        let list = rows.enter(true);
+        assert!(list.is_list());
+        assert_eq!(list.back(), Some(CardFocus::Rows));
+        assert_eq!(rows.back(), Some(CardFocus::Cards));
+        assert_eq!(CardFocus::Cards.back(), None);
+        assert_eq!(CardFocus::Cards.enter(false), CardFocus::List);
     }
 }

@@ -59,16 +59,35 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.pipeline_jobs.insert(id, jobs.clone());
 
             if app.active_tab == Tab::Jobs && app.active_pipeline_id == Some(id) {
+                let is_first_listing = app.jobs.items().is_empty();
                 app.jobs.set_items(jobs);
+                if is_first_listing {
+                    app.open_jobs_on_first_failure();
+                }
             }
 
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        Event::JobsPipelineFetched(mut pipeline) => {
+            if let Some(listed) = app.listed_pipeline(pipeline.id()) {
+                pipeline.fill_from_listing(listed);
+            }
+            app.jobs_pipeline = Some(*pipeline);
+        }
         Event::JobsTabFetched(pipeline_id, jobs) => {
             app.tab_fetches.succeed(Tab::Jobs);
+            if app
+                .job_tail
+                .as_ref()
+                .is_some_and(|tail| tail.outcome.is_err())
+            {
+                app.job_tail = None;
+            }
+            let opens_afresh = std::mem::take(&mut app.jobs_opened_afresh);
             if app.active_pipeline_id == Some(pipeline_id) {
-                let selected = app.selected_job().map(|job| {
+                let opens_afresh = opens_afresh || app.jobs.items().is_empty();
+                let selected = app.selected_job().filter(|_| !opens_afresh).map(|job| {
                     (
                         job.id,
                         job.stage.clone(),
@@ -101,19 +120,22 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                         Some(id) => {
                             app.jobs.select(&id);
                         }
-                        None => app.jobs.reset_cursor(),
+                        None => app.open_jobs_on_first_failure(),
                     }
                 }
             } else {
                 app.jobs.set_items(jobs);
                 app.active_pipeline_id = Some(pipeline_id);
-                app.jobs.reset_cursor();
+                app.open_jobs_on_first_failure();
                 app.detail_scroll = 0;
                 app.close_job_trace();
             }
         }
-        Event::JobTraceFetched(job_id, result) => {
-            app.job_trace_loading = false;
+        Event::JobTraceFetched {
+            job_id, request, ..
+        } if app.fetching_job_trace != Some(job_id) || request != app.job_trace_request => {}
+        Event::JobTraceFetched { job_id, result, .. } => {
+            app.fetching_job_trace = None;
             let opens_editor = app.pending_job_trace_editor == Some(job_id);
             if opens_editor {
                 app.pending_job_trace_editor = None;
@@ -139,6 +161,49 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     }
                     Err(e) => {
                         app.show_cli_error(e);
+                    }
+                }
+            }
+        }
+        Event::JobTailFetched { request, .. } | Event::JobTailFollowed { request, .. }
+            if request != app.job_tail_request => {}
+        Event::JobTailFetched {
+            job_id,
+            status,
+            result,
+            ..
+        } => {
+            app.fetching_job_tail = None;
+            if app.trace_job_id() == Some(job_id) {
+                app.job_tail = Some(crate::ui::job_trace::JobTail {
+                    job_id,
+                    status,
+                    fetched_at: std::time::Instant::now(),
+                    outcome: result.map(|tail| crate::ui::job_trace::TailView::new(*tail)),
+                });
+            }
+        }
+        Event::JobTailFollowed { job_id, result, .. } => {
+            app.fetching_job_tail = None;
+            let is_highlighted = app.trace_job_id() == Some(job_id);
+            if let Some(tail) = app
+                .job_tail
+                .as_mut()
+                .filter(|tail| is_highlighted && tail.job_id == job_id)
+            {
+                match result {
+                    Ok(update) => {
+                        let is_applied = tail
+                            .outcome
+                            .as_mut()
+                            .is_ok_and(|shown| shown.apply(update, crate::fetch::JOB_TAIL_LINES));
+                        if is_applied {
+                            tail.fetched_at = std::time::Instant::now();
+                        }
+                    }
+                    Err(e) => {
+                        tail.outcome = Err(e);
+                        tail.fetched_at = std::time::Instant::now();
                     }
                 }
             }

@@ -467,14 +467,14 @@ pub(crate) fn append_job_summaries(
     }
 }
 
-/// The badge text, foreground and background of a pipeline or job status.
-/// The text is the icon and `status_display`'s word for the status, which
-/// is what the Jobs tab's Status filter matches.
-pub(crate) fn pipeline_status_badge(
-    status: &str,
-    icons: &Icons,
+/// The word, icon, foreground and badge background of a pipeline or job
+/// status. The word is `status_display`'s, which is what the Jobs tab's
+/// Status filter matches.
+pub(crate) fn pipeline_status_glyph<'a>(
+    status: &'a str,
+    icons: &'a Icons,
     theme: &Theme,
-) -> (String, Color, Color) {
+) -> (&'a str, &'a str, Color, Color) {
     let word = status_display(status);
     let (icon, fg, bg) = match word {
         "SUCCESS" => (&icons.status_success, theme.green, theme.green_bg),
@@ -486,6 +486,17 @@ pub(crate) fn pipeline_status_badge(
         "MANUAL" => (&icons.status_manual, theme.text_muted, theme.inactive_bg),
         _ => (&icons.status_unknown, theme.text_muted, theme.inactive_bg),
     };
+    (word, icon, fg, bg)
+}
+
+/// The badge text (icon and word), foreground and background of a pipeline
+/// or job status.
+pub(crate) fn pipeline_status_badge(
+    status: &str,
+    icons: &Icons,
+    theme: &Theme,
+) -> (String, Color, Color) {
+    let (word, icon, fg, bg) = pipeline_status_glyph(status, icons, theme);
     (format!("{icon} {word}"), fg, bg)
 }
 

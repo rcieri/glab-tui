@@ -406,9 +406,25 @@ pub(crate) fn render_tab_jobs(
     } else if !app.jobs.items().is_empty() {
         let kind = ctx.kind;
         let jobs_title = Tab::Jobs.title(kind, ctx.icons);
+        let (table_area, detail_rect) = if content_area.height >= JOBS_HEADER_MIN_HEIGHT {
+            let [header_area, table_area] =
+                Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(content_area);
+            let (header_area, detail_rect) =
+                header_over_preview(content_area, header_area, detail_rect);
+            let header = jobs_header_line(
+                ctx,
+                app.active_pipeline(),
+                app.active_pipeline_id,
+                app.jobs.items(),
+            );
+            f.render_widget(Paragraph::new(header), header_area);
+            (table_area, detail_rect)
+        } else {
+            (content_area, detail_rect)
+        };
         app.jobs.render(
             f,
-            content_area,
+            table_area,
             TableContext {
                 kind: ctx.kind,
                 block: main_block.clone().title(format!(" {jobs_title} ")),
@@ -423,9 +439,10 @@ pub(crate) fn render_tab_jobs(
             },
         );
 
-        let shows_trace = app.job_trace_loading || app.job_trace.is_some();
+        let shows_trace = app.fetching_job_trace.is_some() || app.job_trace.is_some();
         let selected_job = app.jobs.cursor_row();
-        if shows_trace {
+        let previews_tail = !shows_trace && app.selected_job_has_log();
+        if shows_trace || previews_tail {
             let header = selected_job.map(|job| {
                 crate::entity_editor::build_job_document(job, InspectorContent::Empty(""))
             });
@@ -457,7 +474,7 @@ pub(crate) fn render_tab_jobs(
                 }
                 None => detail_rect,
             };
-            if app.job_trace_loading {
+            if app.fetching_job_trace.is_some() {
                 f.render_widget(
                     Paragraph::new("\n\n  Loading job trace... (Press Esc to cancel)")
                         .alignment(Alignment::Center)
@@ -465,8 +482,10 @@ pub(crate) fn render_tab_jobs(
                         .style(Style::default().fg(theme.text_muted)),
                     trace_rect,
                 );
-            } else {
+            } else if shows_trace {
                 render_job_trace(f, app, trace_rect, theme);
+            } else {
+                render_job_tail(f, app, trace_rect, theme);
             }
         } else {
             let summary = InspectorContent::Custom(job_summary_lines(ctx, app.jobs.items()));
@@ -505,6 +524,160 @@ pub(crate) fn render_tab_jobs(
             detail_rect,
         );
     }
+}
+
+/// Rows the Jobs table needs before it makes room for the pipeline header
+/// line above it.
+const JOBS_HEADER_MIN_HEIGHT: u16 = 8;
+
+/// The header row widened over a preview beside the table, and that
+/// preview without its top row.
+fn header_over_preview(content: Rect, header: Rect, preview: Rect) -> (Rect, Rect) {
+    let is_beside_table = preview.width > 0 && preview.y == content.y && preview.x > content.x;
+    if !is_beside_table {
+        return (header, preview);
+    }
+    let spanning = Rect {
+        width: preview.right().saturating_sub(content.x),
+        ..header
+    };
+    let below_header = Rect {
+        y: preview.y + 1,
+        height: preview.height.saturating_sub(1),
+        ..preview
+    };
+    (spanning, below_header)
+}
+
+/// The Jobs tab's one-line summary of the pipeline its jobs belong to:
+/// `#8812 x failed · main · a1b2c3d · push · @ana · 4m 12s · 1 of 6 failed`.
+/// Each part is left out when the host did not report it, and `pipeline` is
+/// `None` for one that is not in a listed level.
+fn jobs_header_line(
+    ctx: &RenderCtx<'_>,
+    pipeline: Option<&crate::domain::pipelines::Pipeline>,
+    pipeline_id: Option<u64>,
+    jobs: &[crate::domain::pipelines::Job],
+) -> Line<'static> {
+    let theme = &ctx.theme;
+    let muted = Style::default().fg(theme.text_muted);
+    let separator = || Span::styled(" · ", muted);
+    let mut spans = Vec::new();
+    if let Some(id) = pipeline.map(|p| p.id()).or(pipeline_id) {
+        spans.push(Span::styled(
+            format!("#{id}"),
+            Style::default().fg(theme.blue).add_modifier(Modifier::BOLD),
+        ));
+    }
+    if let Some(pipeline) = pipeline {
+        let (word, icon, fg, _) =
+            super::helpers::pipeline_status_glyph(pipeline.status(), ctx.icons, theme);
+        spans.push(Span::styled(
+            format!(" {icon} {}", word.to_lowercase()),
+            Style::default().fg(fg),
+        ));
+        let sha: String = pipeline.head_sha().chars().take(7).collect();
+        let ref_name = Some(pipeline.ref_branch())
+            .filter(|git_ref| !git_ref.starts_with("refs/merge-requests/"))
+            .map(|git_ref| crate::utils::format::sanitize_untrusted(git_ref).into_owned());
+        let facts = [
+            ref_name,
+            Some(sha),
+            pipeline.trigger(),
+            (!pipeline.actor_login().is_empty())
+                .then(|| format!("@{}", sanitize_untrusted(pipeline.actor_login()))),
+            pipeline
+                .duration_seconds()
+                .map(super::list_tab::jobs::duration_text),
+        ];
+        for fact in facts.into_iter().flatten().filter(|fact| !fact.is_empty()) {
+            spans.push(separator());
+            spans.push(Span::styled(fact, muted));
+        }
+    }
+    let failed = jobs.iter().filter(|job| job.is_failed()).count();
+    if failed > 0 {
+        spans.push(separator());
+        spans.push(Span::styled(
+            format!("{failed} of {} failed", jobs.len()),
+            Style::default().fg(theme.red),
+        ));
+    }
+    Line::from(spans)
+}
+
+/// The last lines of the highlighted job's log, or why there are none yet.
+fn render_job_tail(f: &mut Frame, app: &mut App, area: Rect, theme: &crate::config::Theme) {
+    let Some(job_id) = app.jobs.cursor_row().map(|job| job.id()) else {
+        return;
+    };
+    let follow_key = app
+        .config
+        .keybindings
+        .bindings(crate::keymap::Action::JobsToggleTraceFollow)
+        .iter()
+        .map(|key| key.trim())
+        .find(|key| !key.is_empty())
+        .map(str::to_string);
+    let can_follow = !app.is_github();
+    let job_name = app
+        .jobs
+        .cursor_row()
+        .map(|job| crate::utils::format::sanitize_untrusted(job.name()).into_owned())
+        .unwrap_or_default();
+    let title = format!(" {job_name} log · tail ");
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(title)
+        .title_style(
+            Style::default()
+                .fg(theme.text_muted)
+                .add_modifier(Modifier::BOLD),
+        )
+        .border_style(Style::default().fg(theme.border));
+    let muted = Style::default().fg(theme.text_muted);
+    let tail = app.job_tail.as_mut().filter(|tail| tail.job_id == job_id);
+    let Some(tail) = tail else {
+        f.render_widget(
+            Paragraph::new("\n\n  Loading log tail...")
+                .alignment(Alignment::Center)
+                .block(block)
+                .style(muted),
+            area,
+        );
+        return;
+    };
+    let shown = match &mut tail.outcome {
+        Ok(shown) => shown,
+        Err(error) => {
+            f.render_widget(
+                Paragraph::new(format!("\n  Log unavailable: {error}"))
+                    .wrap(ratatui::widgets::Wrap { trim: false })
+                    .block(block)
+                    .style(muted),
+                area,
+            );
+            return;
+        }
+    };
+    let height = area.height.saturating_sub(2) as usize;
+    let rows = shown.view.rows(theme, None);
+    let (lines, rows_above) =
+        shown
+            .view
+            .visible_lines(theme, None, rows.saturating_sub(height), height);
+    let mut footer = format!(" {} lines", shown.total_lines);
+    if shown.is_truncated() {
+        footer.push_str(" · log cut at its first 16 MiB");
+    }
+    if let Some(key) = follow_key.filter(|_| can_follow) {
+        footer.push_str(&format!(" · {key} follow"));
+    }
+    footer.push(' ');
+    let paragraph = Paragraph::new(lines)
+        .block(block.title_bottom(Span::styled(footer, muted)))
+        .scroll((u16::try_from(rows_above).unwrap_or(u16::MAX), 0));
+    f.render_widget(paragraph, area);
 }
 
 fn job_trace_block(title_suffix: &str, theme: &crate::config::Theme) -> Block<'static> {

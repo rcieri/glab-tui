@@ -145,6 +145,7 @@ async fn main() -> Result<()> {
         match crate::tab::Tab::from_str(tab_str) {
             Some(tab) => {
                 app.active_tab = tab;
+                app.apply_default_preview();
                 app.land_on_available_tab();
             }
             None => {

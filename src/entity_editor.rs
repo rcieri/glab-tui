@@ -594,9 +594,9 @@ pub fn build_pipeline_document(
     if !pipeline.project_path.is_empty() {
         fields.push(Field::read_only("Project", pipeline.project_path.clone()));
     }
-    if let Some(source) = &pipeline.source {
+    if let Some(trigger) = pipeline.trigger() {
         let label = if is_github { "Event" } else { "Source" };
-        fields.push(Field::read_only(label, source.clone()));
+        fields.push(Field::read_only(label, trigger));
     }
     if !pipeline.actor_login.is_empty() {
         fields.push(Field::read_only(

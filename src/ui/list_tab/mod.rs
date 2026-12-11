@@ -41,6 +41,9 @@ use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};
 use crate::ui::helpers::{badge_style_for, render_fuzzy_cell, sort_header_label};
 
+/// Rows the column header takes above a table's lines.
+const HEADER_ROWS: u16 = 1;
+
 /// A row with a natural key that survives refreshes, sorts and filters.
 pub trait Row {
     type Key: Eq + Hash + Clone + std::fmt::Debug;
@@ -70,6 +73,17 @@ pub struct CellContext<'a, X = ()> {
     pub row_style: Style,
     /// The tab's own state the cells read, `ColumnDef::Extra`.
     pub extra: &'a X,
+}
+
+/// What a group header summarises.
+pub struct GroupHeader<'a, R> {
+    pub name: &'a str,
+    /// Every row of the group, folded away or not.
+    pub rows: Vec<&'a R>,
+    pub is_folded: bool,
+    /// The header is the highlighted row (a folded group stands in for its
+    /// first row).
+    pub is_highlighted: bool,
 }
 
 /// `value` as the pill `badge_style_for` gives `label`, or plain text for
@@ -228,6 +242,53 @@ pub trait ColumnDef: Copy + Eq + 'static {
         crate::app::column_filter_matches(self.label(), &self.filter_values(row, kind), selected)
     }
 
+    /// The group a row is listed under. Consecutive rows of one group get a
+    /// header above them, which `ListTab::toggle_cursor_group` folds into
+    /// the group's first row. A tab with no groups keeps the default.
+    fn group_of(_row: &Self::Row) -> Option<&str> {
+        None
+    }
+
+    /// The column whose cell carries a group header's text. A header sits in
+    /// the first visible column when this one is hidden.
+    fn group_label_column() -> Option<Self> {
+        None
+    }
+
+    /// The cell of `group`'s header in this column.
+    fn group_cell(
+        self,
+        _group: &GroupHeader<'_, Self::Row>,
+        _ctx: &CellContext<'_, Self::Extra<'_>>,
+    ) -> Cell<'static> {
+        Cell::from("")
+    }
+
+    /// Lines listed under the highlighted row, such as a job's steps.
+    fn detail_line_count(_row: &Self::Row) -> usize {
+        0
+    }
+
+    /// The cell of the `index`-th detail line of `row` in this column.
+    fn detail_cell(
+        self,
+        _row: &Self::Row,
+        _index: usize,
+        _ctx: &CellContext<'_, Self::Extra<'_>>,
+    ) -> Cell<'static> {
+        Cell::from("")
+    }
+
+    /// The cell, in this column, of the last line under the highlighted row
+    /// when the table has no room for `hidden` of its detail lines.
+    fn detail_overflow_cell(
+        self,
+        _hidden: usize,
+        _ctx: &CellContext<'_, Self::Extra<'_>>,
+    ) -> Cell<'static> {
+        Cell::from("")
+    }
+
     fn from_label(label: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|c| c.label() == label)
     }
@@ -360,8 +421,19 @@ impl ViewSpec {
 
 pub struct ListTab<C: ColumnDef> {
     items: Vec<C::Row>,
-    /// Indices into `items`, filtered and sorted.
+    /// Indices into `items`, filtered and sorted, with every folded group
+    /// down to its first row: the rows the cursor moves over.
     view: Vec<usize>,
+    /// `view` before folding: every row the filters and the search leave.
+    unfolded: Vec<usize>,
+    /// Groups folded into their first row, while `is_grouped`.
+    folded_groups: HashSet<String>,
+    /// Whether the rows are listed in their natural order, the only order a
+    /// group's rows are consecutive in: no sort and no search.
+    is_grouped: bool,
+    /// The `view` position each drawn line stands for, as of the last draw.
+    /// Empty before the first draw.
+    line_positions: Vec<usize>,
     cursor: Option<<C::Row as Row>::Key>,
     /// The cursor's position in `view`, kept so a cursor whose row leaves
     /// the view lands on the row now at the same position.
@@ -382,6 +454,10 @@ impl<C: ColumnDef> Default for ListTab<C> {
         Self {
             items: Vec::new(),
             view: Vec::new(),
+            unfolded: Vec::new(),
+            folded_groups: HashSet::new(),
+            is_grouped: false,
+            line_positions: Vec::new(),
             cursor: None,
             cursor_pos: None,
             anchor: None,
@@ -400,6 +476,7 @@ impl<C: ColumnDef> ListTab<C> {
     pub fn set_items(&mut self, items: Vec<C::Row>) {
         self.items = items;
         self.view.clear();
+        self.unfolded.clear();
         self.spec = None;
     }
 
@@ -442,6 +519,7 @@ impl<C: ColumnDef> ListTab<C> {
     pub fn retain(&mut self, keep: impl FnMut(&C::Row) -> bool) {
         self.items.retain(keep);
         self.view.clear();
+        self.unfolded.clear();
         self.spec = None;
     }
 
@@ -513,7 +591,9 @@ impl<C: ColumnDef> ListTab<C> {
         }
         let spec = ViewSpec::from_inputs(inputs, ages, key, extra_key);
         let extra = extra.map(|(extra, _)| extra);
-        self.view = build_view::<C>(&self.items, &spec, row_filter, extra);
+        self.unfolded = build_view::<C>(&self.items, &spec, row_filter, extra);
+        self.is_grouped = spec.sort.is_none() && spec.query.trim().is_empty();
+        self.view = self.fold_groups();
         self.spec = Some(spec);
         self.settle_cursor(keeps_cursor);
         self.settle_anchor();
@@ -602,21 +682,116 @@ impl<C: ColumnDef> ListTab<C> {
         Some(anchor.min(curr)..=anchor.max(curr))
     }
 
-    /// The rows of the view at `range`.
-    pub fn view_rows_in(
+    /// The rows on screen at `range`, positions in `displayed_rows` like
+    /// `cursor_pos`.
+    pub fn displayed_rows_in(
         &self,
         range: std::ops::RangeInclusive<usize>,
     ) -> impl Iterator<Item = &C::Row> + '_ {
         let (start, end) = range.into_inner();
-        self.view_rows().take(end + 1).skip(start)
+        self.displayed_rows().take(end + 1).skip(start)
     }
 
     pub fn cursor_row(&self) -> Option<&C::Row> {
         self.cursor.as_ref().and_then(|key| self.get(key))
     }
 
+    /// The rows the filters and the search leave, including those a folded
+    /// group hides.
     pub fn view_rows(&self) -> impl Iterator<Item = &C::Row> + '_ {
+        self.unfolded.iter().map(|&idx| &self.items[idx])
+    }
+
+    /// The rows on screen: `view_rows` with every folded group down to its
+    /// first row. `cursor_pos` is a position in these.
+    pub fn displayed_rows(&self) -> impl Iterator<Item = &C::Row> + '_ {
         self.view.iter().map(|&idx| &self.items[idx])
+    }
+
+    /// Whether the cursor row's group can be folded: the rows are in their
+    /// natural order and the row belongs to a group.
+    pub fn can_fold_cursor_group(&self) -> bool {
+        self.is_grouped && self.cursor_row().and_then(C::group_of).is_some()
+    }
+
+    /// Folds the cursor row's group into its first row, which takes the
+    /// cursor, or unfolds it. False when `can_fold_cursor_group` does not
+    /// hold.
+    pub fn toggle_cursor_group(&mut self) -> bool {
+        let Some(group) = self
+            .is_grouped
+            .then(|| self.cursor_row().and_then(C::group_of).map(str::to_owned))
+            .flatten()
+        else {
+            return false;
+        };
+        if !self.folded_groups.remove(&group) {
+            let first = self
+                .unfolded
+                .iter()
+                .map(|&idx| &self.items[idx])
+                .find(|row| C::group_of(row) == Some(group.as_str()))
+                .map(Row::key);
+            self.cursor = first.or(self.cursor.take());
+            self.folded_groups.insert(group);
+        }
+        self.spec = None;
+        true
+    }
+
+    /// Folds every group, or unfolds them all when any is folded. Does
+    /// nothing unless the rows are in their natural order.
+    pub fn toggle_all_groups(&mut self) {
+        if !self.is_grouped {
+            return;
+        }
+        if self.folded_groups.is_empty() {
+            let cursor_group = self.cursor_row().and_then(C::group_of).map(str::to_owned);
+            self.folded_groups = self
+                .items
+                .iter()
+                .filter_map(C::group_of)
+                .map(str::to_owned)
+                .collect();
+            let first = cursor_group.and_then(|group| {
+                self.unfolded
+                    .iter()
+                    .map(|&idx| &self.items[idx])
+                    .find(|row| C::group_of(row) == Some(group.as_str()))
+                    .map(Row::key)
+            });
+            self.cursor = first.or(self.cursor.take());
+        } else {
+            self.folded_groups.clear();
+        }
+        self.spec = None;
+    }
+
+    /// Unfolds every group, as for a different list of rows.
+    pub fn unfold_groups(&mut self) {
+        if !self.folded_groups.is_empty() {
+            self.folded_groups.clear();
+            self.spec = None;
+        }
+    }
+
+    /// `unfolded` with every folded group down to its first row.
+    fn fold_groups(&self) -> Vec<usize> {
+        if !self.is_grouped || self.folded_groups.is_empty() {
+            return self.unfolded.clone();
+        }
+        let mut previous: Option<&str> = None;
+        let mut kept = Vec::with_capacity(self.unfolded.len());
+        for &idx in &self.unfolded {
+            let group = C::group_of(&self.items[idx]);
+            let continues_group = group.is_some() && group == previous;
+            previous = group;
+            let is_folded = group.is_some_and(|name| self.folded_groups.contains(name));
+            if !(continues_group && is_folded) {
+                kept.push(idx);
+            }
+        }
+        kept
     }
 
     /// Columns shown by the last refresh, in display order.
@@ -683,9 +858,33 @@ impl<C: ColumnDef> ListTab<C> {
     ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
+        let label_column = C::group_label_column()
+            .filter(|col| columns.contains(col))
+            .or_else(|| columns.first().copied());
+        let mut lines: Vec<TableRow> = Vec::with_capacity(self.view.len());
+        let mut line_positions: Vec<usize> = Vec::with_capacity(self.view.len());
+        let mut cursor_line = None;
+        let mut cursor_detail_lines = 0;
+        let body_rows = usize::from(table.block.inner(area).height.saturating_sub(HEADER_ROWS));
+        let mut previous_group: Option<&str> = None;
+        let with_checked_bar = |mut cells: Vec<Cell<'static>>, is_checked: bool| {
+            if show_checked_column {
+                cells.insert(
+                    0,
+                    Cell::from(Span::styled(
+                        " ",
+                        if is_checked {
+                            Style::default().bg(table.theme.checked_bg)
+                        } else {
+                            Style::default()
+                        },
+                    )),
+                );
+            }
+            cells
+        };
         let cursor_pos = self.cursor_pos.filter(|_| table.show_cursor);
-        let view_rows = self.view.iter().map(|&idx| &self.items[idx]);
-        let rows = view_rows.chain(trailing).enumerate().map(|(pos, row)| {
+        for (pos, &idx) in self.view.iter().enumerate() {
             let is_highlighted = cursor_pos == Some(pos);
             let row_style = if is_highlighted {
                 table.highlight_style
@@ -701,21 +900,103 @@ impl<C: ColumnDef> ListTab<C> {
                 row_style,
                 extra: &table.extra,
             };
-            let mut cells: Vec<Cell> = columns.iter().map(|col| col.cell(row, &ctx)).collect();
-            if let Some(is_checked_fn) = table.is_checked {
-                let is_checked = is_checked_fn(row);
-                let bar_cell = Cell::from(Span::styled(
-                    " ",
-                    if is_checked {
-                        Style::default().bg(table.theme.checked_bg)
-                    } else {
-                        Style::default()
-                    },
-                ));
-                cells.insert(0, bar_cell);
+            let row = &self.items[idx];
+            let group = self.is_grouped.then(|| C::group_of(row)).flatten();
+            let starts_group = group.is_some() && group != previous_group;
+            previous_group = group;
+            if let (true, Some(name)) = (starts_group, group) {
+                let is_folded = self.folded_groups.contains(name);
+                let header = GroupHeader {
+                    name,
+                    rows: self.group_rows(idx, name),
+                    is_folded,
+                    is_highlighted: is_highlighted && is_folded,
+                };
+                let cells = columns
+                    .iter()
+                    .map(|col| {
+                        if Some(*col) == label_column {
+                            col.group_cell(&header, &ctx)
+                        } else {
+                            col.group_cell(
+                                &GroupHeader {
+                                    name: "",
+                                    rows: Vec::new(),
+                                    ..header
+                                },
+                                &ctx,
+                            )
+                        }
+                    })
+                    .collect();
+                lines.push(
+                    TableRow::new(with_checked_bar(cells, false))
+                        .style(if is_folded {
+                            row_style
+                        } else {
+                            Style::default()
+                        })
+                        .height(1),
+                );
+                line_positions.push(pos);
+                if is_folded {
+                    cursor_line = cursor_line.or(is_highlighted.then_some(lines.len() - 1));
+                    continue;
+                }
             }
-            TableRow::new(cells).style(row_style).height(1)
-        });
+            let cells: Vec<Cell> = columns.iter().map(|col| col.cell(row, &ctx)).collect();
+            let is_checked = table.is_checked.is_some_and(|is_checked| is_checked(row));
+            lines.push(
+                TableRow::new(with_checked_bar(cells, is_checked))
+                    .style(row_style)
+                    .height(1),
+            );
+            line_positions.push(pos);
+            if is_highlighted {
+                let row_line = lines.len() - 1;
+                cursor_line = Some(row_line);
+                let detail_count = C::detail_line_count(row);
+                let room = body_rows.saturating_sub(1);
+                let shown = if detail_count > room {
+                    room.saturating_sub(1)
+                } else {
+                    detail_count
+                };
+                for index in 0..shown {
+                    let cells: Vec<Cell> = columns
+                        .iter()
+                        .map(|col| col.detail_cell(row, index, &ctx))
+                        .collect();
+                    lines.push(TableRow::new(with_checked_bar(cells, false)).height(1));
+                    line_positions.push(pos);
+                }
+                let hidden = detail_count - shown;
+                if hidden > 0 && room > 0 {
+                    let cells: Vec<Cell> = columns
+                        .iter()
+                        .map(|col| col.detail_overflow_cell(hidden, &ctx))
+                        .collect();
+                    lines.push(TableRow::new(with_checked_bar(cells, false)).height(1));
+                    line_positions.push(pos);
+                }
+                cursor_detail_lines = lines.len() - 1 - row_line;
+            }
+        }
+        for row in trailing {
+            let ctx = CellContext {
+                kind: table.kind,
+                theme: table.theme,
+                icons: table.icons,
+                query: table.query,
+                is_highlighted: false,
+                row_style: Style::default(),
+                extra: &table.extra,
+            };
+            let cells: Vec<Cell> = columns.iter().map(|col| col.cell(row, &ctx)).collect();
+            let is_checked = table.is_checked.is_some_and(|is_checked| is_checked(row));
+            lines.push(TableRow::new(with_checked_bar(cells, is_checked)).height(1));
+        }
+        self.line_positions = line_positions;
         let sort = self
             .spec
             .as_ref()
@@ -738,18 +1019,42 @@ impl<C: ColumnDef> ListTab<C> {
         }
         let header = TableRow::new(header_cells)
             .style(table.header_style)
-            .height(1);
-        let widget = Table::new(rows, widths)
+            .height(HEADER_ROWS);
+        let widget = Table::new(lines, widths)
             .header(header)
             .block(table.block)
             .row_highlight_style(Style::default())
             .highlight_symbol(format!(" {} ", table.icons.highlight_arrow));
         if table.show_cursor {
-            self.table_state.select(self.cursor_pos);
+            if let Some(cursor) = cursor_line {
+                self.scroll_lines_into_view(cursor, cursor + cursor_detail_lines, body_rows);
+            }
+            self.table_state.select(cursor_line);
             f.render_stateful_widget(widget, area, &mut self.table_state);
         } else {
             f.render_stateful_widget(widget, area, &mut TableState::default());
         }
+    }
+
+    /// Scrolls down until line `last` fits in the `body_rows` the table
+    /// shows, never past line `first`. Ratatui only scrolls the selected
+    /// line into view, which would leave the cursor row's detail lines
+    /// below the viewport.
+    fn scroll_lines_into_view(&mut self, first: usize, last: usize, body_rows: usize) {
+        if body_rows > 0 && last >= self.table_state.offset() + body_rows {
+            *self.table_state.offset_mut() = (last + 1 - body_rows).min(first);
+        }
+    }
+
+    /// The rows of group `name` from the one at `items[first]` on, which are
+    /// consecutive in `unfolded`.
+    fn group_rows(&self, first: usize, name: &str) -> Vec<&C::Row> {
+        self.unfolded
+            .iter()
+            .skip_while(|&&idx| idx != first)
+            .map(|&idx| &self.items[idx])
+            .take_while(|row| C::group_of(row) == Some(name))
+            .collect()
     }
 }
 
@@ -937,7 +1242,13 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
     }
 
     fn select_visible_row(&mut self, row: usize) {
-        self.move_cursor_to(self.table_state.offset() + row);
+        let line = self.table_state.offset() + row;
+        let pos = match self.line_positions.get(line) {
+            Some(&pos) => pos,
+            None if self.line_positions.is_empty() => line,
+            None => return,
+        };
+        self.move_cursor_to(pos);
     }
 
     fn step(&mut self, down: bool) {
@@ -1350,18 +1661,20 @@ mod tests {
 
     /// The table `list` draws into a `width` x 4 screen, one string per line.
     fn drawn<C: ColumnDef>(list: &mut ListTab<C>, width: u16, extra: C::Extra<'_>) -> Vec<String> {
-        drawn_with_cursor(list, width, extra, true)
+        drawn_with_cursor(list, width, 4, extra, true)
     }
 
     fn drawn_with_cursor<C: ColumnDef>(
         list: &mut ListTab<C>,
         width: u16,
+        height: u16,
         extra: C::Extra<'_>,
         show_cursor: bool,
     ) -> Vec<String> {
         let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 4)).expect("terminal");
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                .expect("terminal");
         terminal
             .draw(|f| {
                 list.render(
@@ -1561,12 +1874,90 @@ mod tests {
             "{with_cursor:?}"
         );
 
-        let without = drawn_with_cursor(&mut list, 12, (), false);
+        let without = drawn_with_cursor(&mut list, 12, 4, (), false);
         assert!(without[1].contains('1'), "{without:?}");
         assert!(!without.concat().contains(arrow.as_str()), "{without:?}");
 
         assert_eq!(list.cursor_row().map(|row| row.0), Some(9));
         assert_eq!(drawn(&mut list, 12, ()), with_cursor);
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct StepsColumn;
+
+    /// Row `n` lists `n / 10` detail lines, `n.0`, `n.1` and so on.
+    impl ColumnDef for StepsColumn {
+        type Row = Numbered;
+        type Extra<'a> = ();
+
+        const ALL: &'static [Self] = &[Self];
+
+        fn label(self) -> &'static str {
+            "Steps"
+        }
+
+        fn is_default(self) -> bool {
+            true
+        }
+
+        fn width(self, _table_width: u16) -> Constraint {
+            Constraint::Fill(1)
+        }
+
+        fn text(self, row: &Numbered, _kind: BackendKind) -> Cow<'_, str> {
+            Cow::Owned(row.0.to_string())
+        }
+
+        fn cell(self, row: &Numbered, _ctx: &CellContext) -> Cell<'static> {
+            Cell::from(row.0.to_string())
+        }
+
+        fn detail_line_count(row: &Numbered) -> usize {
+            (row.0 / 10) as usize
+        }
+
+        fn detail_cell(self, row: &Numbered, index: usize, _ctx: &CellContext) -> Cell<'static> {
+            Cell::from(format!("{}.{index}", row.0))
+        }
+
+        fn detail_overflow_cell(self, hidden: usize, _ctx: &CellContext) -> Cell<'static> {
+            Cell::from(format!("+{hidden}"))
+        }
+    }
+
+    /// The last word of each line under the header of a `StepsColumn` table
+    /// drawn 7 lines high, which leaves 6 for its rows.
+    fn drawn_steps(list: &mut ListTab<StepsColumn>) -> Vec<String> {
+        drawn_with_cursor(list, 16, 7, (), true)[1..]
+            .iter()
+            .map(|line| line.split_whitespace().last().unwrap_or("").to_string())
+            .collect()
+    }
+
+    #[test]
+    fn the_detail_lines_of_a_row_reached_at_the_bottom_are_scrolled_into_view() {
+        let mut list: ListTab<StepsColumn> = ListTab::default();
+        list.set_items((20..=29).map(Numbered).collect());
+        list.refresh(inputs("", None, None));
+        list.last();
+
+        assert_eq!(
+            drawn_steps(&mut list),
+            ["26", "27", "28", "29", "29.0", "29.1"]
+        );
+    }
+
+    #[test]
+    fn detail_lines_taller_than_the_table_end_in_the_count_left_out() {
+        let mut list: ListTab<StepsColumn> = ListTab::default();
+        list.set_items(vec![Numbered(5), Numbered(100)]);
+        list.refresh(inputs("", None, None));
+        list.last();
+
+        assert_eq!(
+            drawn_steps(&mut list),
+            ["100", "100.0", "100.1", "100.2", "100.3", "+6"]
+        );
     }
 
     #[test]

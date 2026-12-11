@@ -21,9 +21,56 @@
 
 use super::helpers::rendered_line_count;
 use crate::config::Theme;
-use crate::domain::job_trace::{JobTrace, TraceUpdate};
+use crate::domain::job_trace::{JobTrace, LogTail, TraceUpdate};
 use crate::utils::format::parse_ansi_trace;
 use ratatui::text::Line;
+
+/// The log tail the Jobs pane previews for the highlighted job, or why there
+/// is none.
+#[derive(Debug)]
+pub struct JobTail {
+    pub job_id: u64,
+    /// The job's status when the tail was read: another status means the log
+    /// has moved on.
+    pub status: String,
+    pub fetched_at: std::time::Instant,
+    pub outcome: Result<TailView, String>,
+}
+
+/// A [`LogTail`] kept parsed for display.
+#[derive(Debug)]
+pub struct TailView {
+    pub view: JobTraceView,
+    pub total_lines: usize,
+}
+
+impl TailView {
+    pub fn new(tail: LogTail) -> Self {
+        Self {
+            view: JobTraceView::new(tail.trace),
+            total_lines: tail.total_lines,
+        }
+    }
+
+    /// The read the log came from stopped at `JOB_TRACE_MAX_BYTES`, so these
+    /// are the last lines of what was read, not of the log.
+    pub fn is_truncated(&self) -> bool {
+        self.view.trace().is_truncated()
+    }
+
+    /// Applies an update read from the cursor of the log the tail was cut
+    /// from and keeps its last `max_lines` lines, parsed again. `false`, and
+    /// the lines unchanged, when the update was stale.
+    pub fn apply(&mut self, update: TraceUpdate, max_lines: usize) -> bool {
+        let mut tail = LogTail {
+            trace: std::mem::take(&mut self.view).into_trace(),
+            total_lines: self.total_lines,
+        };
+        let is_applied = tail.apply(update, max_lines);
+        *self = Self::new(tail);
+        is_applied
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct JobTraceView {
@@ -84,6 +131,10 @@ impl JobTraceView {
 
     pub fn trace(&self) -> &JobTrace {
         &self.trace
+    }
+
+    pub fn into_trace(self) -> JobTrace {
+        self.trace
     }
 
     /// Applies a follow-mode update to the log, dropping the parsed lines

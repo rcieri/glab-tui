@@ -147,11 +147,37 @@
       "method": "get",
       "path": "/repos/{owner}/{repo}/actions/runs/{run_id}",
       "code": [
+        "GhBackend::get_pipeline, GhRun",
         "GhBackend::get_pipeline_status, RunStatus"
       ],
       "read": {
+        "id": {},
         "status": {},
-        "conclusion": {}
+        "conclusion": {},
+        "head_branch": {},
+        "updated_at": {},
+        "created_at": {},
+        "run_started_at": {},
+        "name": {},
+        "display_title": {},
+        "head_sha": {},
+        "event": {},
+        "actor": {
+          "login": {}
+        },
+        "triggering_actor": {
+          "login": {}
+        },
+        "html_url": {},
+        "repository": {
+          "full_name": {}
+        },
+        "head_commit": {
+          "message": {},
+          "author": {
+            "name": {}
+          }
+        }
       }
     },
     {

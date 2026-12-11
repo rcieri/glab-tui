@@ -4347,6 +4347,28 @@ pub struct App {
     pub pending_mr_select: Option<u64>,
     pub pending_issue_select: Option<u64>,
     pub job_trace: Option<crate::ui::job_trace::JobTraceView>,
+    /// The pipeline the Jobs tab shows as its last refresh read it: the
+    /// pipeline opened from the Pipelines tab, read by id, else the
+    /// checked-out branch's newest, completed from the Pipelines listing on
+    /// arrival. The Jobs tab's header describes it unless a listed record of
+    /// it is newer.
+    pub jobs_pipeline: Option<crate::domain::pipelines::Pipeline>,
+    /// A pipeline was just opened on the Jobs tab, whose next list of jobs
+    /// starts the tab over even when it is the pipeline it already showed.
+    pub jobs_opened_afresh: bool,
+    /// The log tail previewed for the highlighted job while no whole log is
+    /// open.
+    pub job_tail: Option<crate::ui::job_trace::JobTail>,
+    /// Job a tail fetch is in flight for.
+    pub fetching_job_tail: Option<u64>,
+    /// The newest tail read started. Only its reply may change `job_tail`
+    /// or clear `fetching_job_tail`: an older read for the same job can
+    /// still be in flight after the highlight left the job and came back.
+    pub job_tail_request: u64,
+    /// The highlighted job whose tail is wanted and when it was first seen
+    /// highlighted: the tail is read once it has stayed highlighted for the
+    /// debounce window.
+    pub job_tail_candidate: Option<(u64, std::time::Instant)>,
     notices: crate::notice::NoticeQueue,
     last_request_tag: crate::notice::RequestTag,
     pub runners: ListTab<RunnerColumn>,
@@ -4461,7 +4483,13 @@ pub struct App {
     /// its last rendered line. Only the render pass knows the pane's actual
     /// `max`, so it resolves the flag in the same frame and clears it.
     pub detail_scroll_to_bottom: bool,
-    pub job_trace_loading: bool,
+    /// Job whose log fetch is in flight. Its reply opens the log only while
+    /// this still names it, so dismissing the log abandons the fetch.
+    pub fetching_job_trace: Option<u64>,
+    /// The newest log fetch started. Only its reply may open the log: an
+    /// older fetch of the same job can still be in flight after `Esc`
+    /// dismissed it and the log was asked for again.
+    pub job_trace_request: u64,
     /// The pipeline opening in flight on the Jobs tab, until its reply is
     /// applied. See `waits_for_pipeline_opening`.
     pub opening_pipeline: Option<OpeningPipeline>,
@@ -4481,7 +4509,7 @@ pub struct App {
     pub job_trace_searching: bool,
     pub job_trace_follow: bool,
     /// A follow-mode read of the shown job log is in flight. Unlike
-    /// `job_trace_loading` it keeps the log on screen.
+    /// `fetching_job_trace` it keeps the log on screen.
     pub job_trace_poll_in_flight: bool,
     pub job_trace_last_refresh: std::time::Instant,
 
@@ -4619,6 +4647,12 @@ impl App {
             pending_mr_select: None,
             pending_issue_select: None,
             job_trace: None,
+            jobs_pipeline: None,
+            jobs_opened_afresh: false,
+            job_tail: None,
+            fetching_job_tail: None,
+            job_tail_request: 0,
+            job_tail_candidate: None,
             notices: crate::notice::NoticeQueue::default(),
             last_request_tag: crate::notice::RequestTag::default(),
             runners: ListTab::default(),
@@ -4665,7 +4699,8 @@ impl App {
             preview_visible_by_tab: std::collections::HashMap::new(),
             column_order: std::collections::HashMap::new(),
             detail_scroll_to_bottom: false,
-            job_trace_loading: false,
+            fetching_job_trace: None,
+            job_trace_request: 0,
             opening_pipeline: None,
             pending_job_trace_editor: None,
             pending_deployment_log: None,
@@ -5188,9 +5223,16 @@ impl App {
         self.pending_stack_action = None;
         self.pr_stack_candidate = None;
         self.diff_loading = false;
-        self.job_trace_loading = false;
+        self.fetching_job_trace = None;
         self.job_trace_follow = false;
         self.job_trace_poll_in_flight = false;
+        self.job_tail = None;
+        self.fetching_job_tail = None;
+        self.job_tail_candidate = None;
+        self.jobs_pipeline = None;
+        self.jobs.set_items(Vec::new());
+        self.jobs.reset_cursor();
+        self.selected_jobs.clear();
         self.pending_issue_select = None;
         self.pending_mr_select = None;
         self.pending_pipeline_select = None;
@@ -5547,6 +5589,7 @@ impl App {
     /// Shows pipeline `id` on the Jobs tab. Refreshes fetch it until
     /// `close_opened_pipeline`.
     pub fn open_pipeline_in_jobs_tab(&mut self, id: u64) {
+        self.jobs_opened_afresh = true;
         self.active_pipeline_project = self.pipeline_project(id).map(str::to_owned);
         self.active_pipeline_id = Some(id);
         let project = self.project_path_for_jobs();
@@ -5763,7 +5806,7 @@ impl App {
                 if let Some(range) = self.issues.visual_range() {
                     self.selected_issues = self
                         .issues
-                        .view_rows_in(range)
+                        .displayed_rows_in(range)
                         .map(|i| (i.project_path.clone(), i.iid))
                         .collect();
                 }
@@ -5772,27 +5815,31 @@ impl App {
                 if let Some(range) = self.mrs.visual_range() {
                     self.selected_mrs = self
                         .mrs
-                        .view_rows_in(range)
+                        .displayed_rows_in(range)
                         .map(|m| (m.project_path.clone(), m.iid))
                         .collect();
                 }
             }
             Tab::Pipelines => {
                 if let Some(range) = self.pipelines.visual_range() {
-                    self.selected_pipelines =
-                        self.pipelines.view_rows_in(range).map(|p| p.id()).collect();
+                    self.selected_pipelines = self
+                        .pipelines
+                        .displayed_rows_in(range)
+                        .map(|p| p.id())
+                        .collect();
                 }
             }
             Tab::Jobs => {
                 if let Some(range) = self.jobs.visual_range() {
-                    self.selected_jobs = self.jobs.view_rows_in(range).map(|j| j.id()).collect();
+                    self.selected_jobs =
+                        self.jobs.displayed_rows_in(range).map(|j| j.id()).collect();
                 }
             }
             Tab::Branches => {
                 if let Some(range) = self.branches.visual_range() {
                     self.selected_branches = self
                         .branches
-                        .view_rows_in(range)
+                        .displayed_rows_in(range)
                         .map(|b| b.name.clone())
                         .collect();
                 }
@@ -5801,7 +5848,7 @@ impl App {
                 if let Some(range) = self.todos.visual_range() {
                     self.selected_todos = self
                         .todos
-                        .view_rows_in(range)
+                        .displayed_rows_in(range)
                         .map(|t| t.id.clone())
                         .collect();
                 }
@@ -5981,9 +6028,60 @@ impl App {
         Ok(())
     }
 
+    /// The pipeline the Jobs tab shows the jobs of: the record the Pipelines
+    /// tab listed, or the Jobs tab's own read of it when no level lists it or
+    /// that read is later. Only the Jobs tab's read is refreshed while the
+    /// Jobs tab is shown.
+    pub fn active_pipeline(&self) -> Option<&crate::domain::pipelines::Pipeline> {
+        let id = self.active_pipeline_id?;
+        let read = self
+            .jobs_pipeline
+            .as_ref()
+            .filter(|pipeline| pipeline.id() == id);
+        match (self.listed_pipeline(id), read) {
+            (Some(listed), Some(read)) if read.is_updated_after(listed) => Some(read),
+            (listed, read) => listed.or(read),
+        }
+    }
+
+    /// Pipeline `id` as a level of the Pipelines tab lists it.
+    pub fn listed_pipeline(&self, id: u64) -> Option<&crate::domain::pipelines::Pipeline> {
+        std::iter::once(self.pipelines.items())
+            .chain(self.pipeline_nav.iter().map(|frame| frame.items.as_slice()))
+            .flatten()
+            .find(|pipeline| pipeline.id() == id)
+    }
+
+    /// Starts the Jobs tab over for a pipeline it was not showing: every
+    /// stage unfolded, the cursor on the first failed job the search and the
+    /// filters leave, or on the first row they leave when none of those
+    /// failed. It is the start over `jobs_opened_afresh` asks for, so it
+    /// settles that request.
+    pub fn open_jobs_on_first_failure(&mut self) {
+        self.jobs_opened_afresh = false;
+        self.jobs.unfold_groups();
+        self.jobs.reset_cursor();
+        self.refresh_list_view(Tab::Jobs);
+        let first_failed =
+            crate::domain::pipelines::first_failed_job(self.jobs.view_rows()).map(|job| job.id);
+        if let Some(id) = first_failed {
+            self.jobs.select(&id);
+        }
+    }
+
     /// The highlighted row of the Jobs tab.
     pub fn selected_job(&self) -> Option<&crate::domain::pipelines::Job> {
         self.jobs.cursor_row()
+    }
+
+    /// Whether the highlighted job's log can be read now. `gh run view --log`
+    /// refuses every job of a run still in progress, so on GitHub no listed
+    /// job of the run may still be queued or running.
+    pub fn selected_job_has_log(&self) -> bool {
+        let is_github = self.is_github();
+        self.selected_job()
+            .is_some_and(|job| job.has_log(is_github))
+            && !(is_github && self.jobs.items().iter().any(|job| job.is_in_progress()))
     }
 
     /// The web page of the highlighted row of the Jobs tab.
@@ -6009,9 +6107,13 @@ impl App {
         Ok(())
     }
 
-    /// Closes the shown job log, ending follow mode and any pending jump in it.
+    /// Closes the shown job log, or abandons the fetch of one, ending follow
+    /// mode and any pending jump in it.
     pub fn close_job_trace(&mut self) {
         self.job_trace = None;
+        self.fetching_job_trace = None;
+        self.pending_job_trace_editor = None;
+        self.pending_job_trace_failure = None;
         self.job_trace_follow = false;
         self.detail_scroll_to_bottom = false;
         self.job_trace_scroll_to_line = None;
@@ -6765,7 +6867,7 @@ impl App {
 
     /// Closes the job log once the Jobs tab highlights another job than
     /// `before`, as moving the highlight with the keyboard does.
-    fn close_job_trace_if_highlight_moved(&mut self, before: Option<u64>) {
+    pub(crate) fn close_job_trace_if_highlight_moved(&mut self, before: Option<u64>) {
         if self.active_tab == Tab::Jobs && self.selected_job().map(|job| job.id) != before {
             self.close_job_trace();
         }
@@ -7275,6 +7377,7 @@ impl App {
             && let Some(tab) = Tab::from_str(active_tab_str)
         {
             app.active_tab = tab;
+            app.apply_default_preview();
         }
         app.apply_config();
         app.dashboard.person = app.configured_dashboard_person();
@@ -7854,8 +7957,20 @@ impl App {
             .preview_visible_by_tab
             .get(&tab)
             .copied()
-            .unwrap_or(false);
+            .unwrap_or_else(|| Self::previews_by_default(tab));
         self.active_tab = tab;
+    }
+
+    /// Whether `tab` shows its preview until the user hides it. The Jobs tab
+    /// does: the log tail of the highlighted job is what it is for.
+    fn previews_by_default(tab: Tab) -> bool {
+        tab == Tab::Jobs
+    }
+
+    /// Opens or closes the preview as the active tab does by default, for a
+    /// tab chosen at startup.
+    pub fn apply_default_preview(&mut self) {
+        self.detail_visible = Self::previews_by_default(self.active_tab);
     }
 
     /// `set_active_tab` for a jump from the tab being left to related data:
@@ -9479,6 +9594,27 @@ mod tests {
 
         assert!(!app.job_trace_follow);
         assert!(!app.job_trace_poll_in_flight);
+    }
+
+    #[test]
+    fn reset_on_scope_change_drops_the_previous_repositorys_jobs() {
+        let mut app = App::default();
+        app.jobs.set_items(vec![staged_job(1, "test", "running")]);
+        app.jobs.select(&1);
+        app.selected_jobs.insert(1);
+
+        app.reset_on_scope_change();
+
+        assert!(app.jobs.items().is_empty());
+        assert!(app.jobs.cursor_row().is_none());
+        assert!(app.selected_jobs.is_empty());
+    }
+
+    fn staged_job(id: u64, stage: &str, status: &str) -> crate::domain::pipelines::Job {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "status": status, "stage": stage, "name": format!("job-{id}")
+        }))
+        .expect("job fixture")
     }
 
     #[tokio::test]
@@ -16274,6 +16410,28 @@ index 123456..789012 100644
             app.selected_todos,
             ["1", "2"].map(String::from).into_iter().collect()
         );
+    }
+
+    #[test]
+    fn visual_select_under_a_folded_stage_covers_the_highlighted_job() {
+        let mut app = App {
+            active_tab: Tab::Jobs,
+            ..App::default()
+        };
+        app.jobs.set_items(vec![
+            staged_job(1, "build", "success"),
+            staged_job(2, "build", "success"),
+            staged_job(3, "test", "success"),
+            staged_job(4, "test", "success"),
+        ]);
+        app.sync_list_views();
+        assert!(app.jobs.toggle_cursor_group());
+        app.jobs.select(&3);
+        app.sync_list_views();
+
+        app.toggle_select_mode();
+
+        assert_eq!(app.selected_jobs, std::collections::HashSet::from([3]));
     }
 
     #[test]

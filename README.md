@@ -820,22 +820,28 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 
 > Remappable via `[keybindings.jobs]` in `config.toml`.
 
+The preview beside the jobs shows the last 200 lines of the highlighted job's log once the highlight rests (not for a manual, skipped or queued job). A pipeline opens on its first failed job, and the line above the table names the pipeline, its trigger and how many jobs failed. GitLab lists jobs under their stage, GitHub lists the highlighted job's steps. `Enter` opens the whole log (`l` cycles tabs), and `S` starts a manual job (`p` is taken by the pipeline selector).
+
 | Key | Action | Config |
 |---|---|---|
 | `Enter` | Fetch and display job trace (toggle zoom when trace is open) | `view_trace` |
 | `r` | Retry selected job (or all checked jobs) | `retry` |
+| `R` | Retry the whole pipeline the jobs belong to | `retry_pipeline` |
 | `S` | Start manual (blocked) job. GitLab only: hidden on GitHub | `start_job` |
 | `c` | Cancel selected job (or all checked jobs), after a confirmation. GitLab only: hidden on GitHub | `cancel` |
 | `d` | Download job artifact | `download_artifact` |
 | `y` | Copy job web URL | `copy_url` |
 | `Y` | Copy job ID | `copy_id` |
 | `Alt+y` | Copy pipeline commit SHA | `copy_sha` |
+| `i` | Show / hide the preview (hiding it closes an open log) | `toggle_preview` |
 | `E` | Jump to the next failure line in the job trace (fetches the trace first when it is not shown) | `jump_to_failure` |
 | `o` | Open job in browser | `open_in_browser` |
 | `e` | Open job trace in `$EDITOR` | `view_trace_editor` |
 | `p` | Switch to pipeline selector | `enter_pipeline` |
 | `s` | Select all jobs in the current stage | `select_stage` |
 | `w` | Toggle trace word wrap | `toggle_trace_wrap` |
+| `z` | Fold or unfold the stage of the selected job into its first job (GitLab; not while a search or sort reorders the rows) | `toggle_stage` |
+| `Z` | Fold every stage, or unfold them all when any is folded (GitLab; not while a search or sort reorders the rows) | `toggle_all_stages` |
 | `f` | Follow the trace of a running job: every 5 seconds, append what the log gained (GitLab asks only for the new bytes) | `toggle_trace_follow` |
 | `Space` | Check/uncheck job for bulk retry/cancel | `select_job` |
 | `Esc` | Clear the job trace search (before going back) | `clear_trace_search` |

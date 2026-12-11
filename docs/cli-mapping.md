@@ -54,11 +54,12 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Operation | Endpoint | Why raw API |
 |---|---|---|
 | List pipelines | `GET /projects/{}/pipelines?per_page=<api_per_page>&page=<P>`, up to `page_size/api_per_page` pages | None recorded: `glab ci list --output json` prints the same fields and takes `--page` / `--per-page` |
+| Read one pipeline (Jobs tab header of an opened pipeline) | `GET /projects/{}/pipelines/{}` (reads `duration` and `user`) | `glab ci get` returns nested pipeline object with different structure |
 | List pipeline jobs | `GET /projects/{}/pipelines/{}/jobs?per_page=<N>` (reads `failure_reason` and `commit`) | `glab ci view` is interactive TUI; `glab ci get` returns nested pipeline object with different structure |
 | Watched pipeline status | `GET /projects/{}/pipelines/{}` (reads `status`), one call per poll | None recorded: `glab ci get` also lists the pipeline's jobs, a second request per poll |
 | List a pipeline's failed jobs (`R`) | `GET /projects/{}/pipelines/{}/jobs?scope[]=failed&per_page=100&page=<P>` | Same as above. Returns the latest attempt of each failed job. Pages are read until a short one, all before the first retry, since a retried job leaves the listing |
 | Get job trace | `GET /projects/{}/jobs/{}/trace` (read up to `JOB_TRACE_MAX_BYTES`) | `glab ci trace` is interactive/streaming; we need programmatic text output |
-| Follow job trace (follow mode poll) | `GET /projects/{}/jobs/{}/trace?byte_offset=<N>&byte_limit=<≤500 KiB>` | Only the bytes after what is shown; a server that ignores the parameters is detected and polled with full (bounded) reads |
+| Follow job trace (follow mode poll, refresh of a running job's log tail) | `GET /projects/{}/jobs/{}/trace?byte_offset=<N>&byte_limit=<≤500 KiB>` | Only the bytes after what is shown; a server that ignores the parameters is detected and polled with full (bounded) reads |
 | List done todos | `GET todos?state=done` | `glab todo list` only shows pending |
 | List branches | `GET /projects/{}/repository/branches?per_page=<N>` | No `glab branch` command |
 | Create branch | `POST /projects/{}/repository/branches?branch=...&ref=...` | No `glab branch` command |
@@ -94,7 +95,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags --refmap= origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
 | Check out MR/PR worktree | `gh api /repos/<repo>/pulls/<iid>` (`head.sha`; GitLab: `diff_refs`), then `git fetch --no-tags --refmap= <remote> pull/<iid>/head` (`refs/merge-requests/<iid>/head`) when missing, where `<remote>` is the checkout's remote whose URL names `<repo>`, else `origin`, and `git worktree add --detach`, or for an existing path `git worktree list --porcelain` (it must be a worktree of the checkout) and `git -C <worktree> switch --detach --no-overwrite-ignore` | N/A |
 | PR conversation comments and review summaries (review threads) | `gh pr view <iid> -R <repo> --json comments,reviews`, run beside the review-comment and `reviewThreads` calls | gh fetches every page itself |
-| Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId` | Single call. PR runs carry the head branch |
+| Current branch's run (Jobs tab) | `gh run list -R <repo> --branch <branch> --limit 1 --json databaseId,status,conclusion,headBranch,headSha,event,name,displayTitle,createdAt,startedAt,updatedAt,url` | Single call. PR runs carry the head branch |
 | List pipeline jobs | `gh run view <id> --json jobs --jq .jobs -R <repo>` (each job's `steps` name its failed step) | Single call |
 | Get job trace | `gh run view --job <id> --log -R <repo>` | N/A |
 | List milestone issues | `gh issue list --milestone <id> --state all --json ... -R <repo> --limit <N>` | Single call |
@@ -130,6 +131,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | One PR's stack | `gh api graphql` over `pullRequest(number:N) { stackEntry stack { entries(first:50) } }` | No native command. On demand only: the inspector (`dispatch_inspected_pr_stack_fetch`, debounced), `Y` (`view_stack`) and `m` (`merge_mr`), the last two through `with_pr_stack` in `handlers/tabs.rs`, which waits on `App::pending_stack_action`. Results live in `App::pr_stacks` for the session and are re-applied after every list refresh by `App::apply_pr_stacks` |
 | Merge a stacked PR (`Backend::merge_pr_stack`) | `PUT /repos/{}/pulls/{}/merge-async` with `merge_method`, then `GET .../merge-async/{uuid}` every 2 s while `pending` | `gh pr merge` calls the GraphQL `mergePullRequest` mutation, which refuses stacked PRs. Merges the PR with every open PR below it, all or nothing (a merge-queue base enqueues them). Single merges of a stacked PR open `ConfirmAction::MergeStack`. Bulk merges look the selection up with `list_pr_stack_summaries` and route stacked PRs here |
 | List actions/runs | `GET repos/{}/actions/runs?per_page=<min(N, 100)>&page=<P>`, until N runs or a short page | `gh run list --json` has no actor, repository or head commit (Actor column, project path, triggering commit) |
+| Read one run (Jobs tab header of an opened run) | `GET repos/{}/actions/runs/{}` | `gh run view --json` has no actor, repository or head commit (header actor, project path, triggering commit) |
 | Watched run status | `GET repos/{}/actions/runs/{}` (reads `status` and `conclusion`), one call per poll | None recorded: `gh run view --json status,conclusion` reads the same run |
 | List releases | `GET repos/{}/releases?per_page=<N>` | `gh release list --json` has no body or author (the release preview's description and author) |
 | List runners | `GET /repos/{}/actions/runners?per_page=<N>` (labels become the runner's tags) | No native command |

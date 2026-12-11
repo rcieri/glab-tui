@@ -148,9 +148,34 @@ pub enum Event {
     },
     MilestonesFetched(Vec<crate::domain::milestones::Milestone>),
     MilestoneIssuesFetched(u64, Vec<crate::domain::issues::Issue>),
-    JobTraceFetched(u64, Result<crate::domain::job_trace::JobTrace, String>),
+    /// A job's whole log, read as log fetch `request` (the
+    /// `App::job_trace_request` it started as).
+    JobTraceFetched {
+        job_id: u64,
+        request: u64,
+        result: Result<crate::domain::job_trace::JobTrace, String>,
+    },
     /// What a followed job log gained since it was last read.
     JobTraceFollowed(u64, Result<crate::domain::job_trace::TraceUpdate, String>),
+    /// The pipeline the Jobs tab shows, read again with its jobs and sent
+    /// ahead of them for the tab's header.
+    JobsPipelineFetched(Box<crate::domain::pipelines::Pipeline>),
+    /// The last lines of a job's log, read for the Jobs pane's preview of
+    /// the job with that id, which had `status` when they were requested.
+    /// `request` is the `App::job_tail_request` the read started as.
+    JobTailFetched {
+        job_id: u64,
+        request: u64,
+        status: String,
+        result: Result<Box<crate::domain::job_trace::LogTail>, String>,
+    },
+    /// What the log of the job with that id gained since the cursor of the
+    /// tail the Jobs pane shows for it, read as tail read `request`.
+    JobTailFollowed {
+        job_id: u64,
+        request: u64,
+        result: Result<crate::domain::job_trace::TraceUpdate, String>,
+    },
     MilestoneUpdated,
     MilestoneClosed,
     MilestoneReopened,

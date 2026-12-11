@@ -19,7 +19,7 @@ use crate::domain::mr::{
     NotePosition, ReviewState, ensure_complete_diff,
 };
 use crate::domain::notifications::{Notification, NotificationDetail};
-use crate::domain::pipelines::{CommitSummary, Job, Pipeline};
+use crate::domain::pipelines::{CommitSummary, Job, JobStep, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
@@ -3449,11 +3449,33 @@ impl CiOps for GhBackend {
 
     /// `gh run list` lists newest first. Pull-request runs carry the head
     /// branch too, so one query covers them.
-    async fn find_branch_pipeline_id(&self, project: &str, branch: &str) -> Result<Option<u64>> {
+    async fn find_branch_pipeline(&self, project: &str, branch: &str) -> Result<Option<Pipeline>> {
         #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct ListedRun {
-            #[serde(rename = "databaseId")]
-            id: u64,
+            database_id: u64,
+            #[serde(default)]
+            status: String,
+            #[serde(default)]
+            conclusion: Option<String>,
+            #[serde(default)]
+            head_branch: String,
+            #[serde(default)]
+            head_sha: String,
+            #[serde(default)]
+            event: String,
+            #[serde(default)]
+            name: String,
+            #[serde(default)]
+            display_title: String,
+            #[serde(default)]
+            created_at: Option<String>,
+            #[serde(default)]
+            started_at: Option<String>,
+            #[serde(default)]
+            updated_at: String,
+            #[serde(default)]
+            url: Option<String>,
         }
         let raw = self
             .cli
@@ -3468,14 +3490,44 @@ impl CiOps for GhBackend {
                     "--limit",
                     "1",
                     "--json",
-                    "databaseId",
+                    "databaseId,status,conclusion,headBranch,headSha,event,name,displayTitle,createdAt,startedAt,updatedAt,url",
                 ],
                 "Finding Branch Run",
             )
             .await?;
         let runs: Vec<ListedRun> =
             serde_json::from_str(raw.trim()).context("parsing `gh run list` output")?;
-        Ok(runs.first().map(|run| run.id))
+        Ok(runs.into_iter().next().map(|run| Pipeline {
+            id: run.database_id,
+            status: github_run_status(&run.status, run.conclusion.as_deref()).to_string(),
+            r#ref: run.head_branch,
+            duration_seconds: run
+                .started_at
+                .as_deref()
+                .and_then(|started| chrono_duration(started, &run.updated_at)),
+            updated_at: run.updated_at,
+            name: run.name,
+            display_title: run.display_title,
+            source: Some(run.event.clone()),
+            event: run.event,
+            head_sha: run.head_sha,
+            actor_login: String::new(),
+            created_at: run.created_at,
+            project_path: project.to_string(),
+            web_url: run.url,
+            commit: None,
+        }))
+    }
+
+    async fn get_pipeline(&self, project: &str, pipeline_id: u64) -> Result<Pipeline> {
+        let endpoint = format!("repos/{project}/actions/runs/{pipeline_id}");
+        let raw = self.cli.run(&["api", &endpoint], "Fetching Run").await?;
+        let run: GhRun = serde_json::from_str(&raw).context("parsing the run GitHub returned")?;
+        let mut pipeline = Pipeline::from(run);
+        if pipeline.project_path.is_empty() {
+            pipeline.project_path = project.to_string();
+        }
+        Ok(pipeline)
     }
 
     async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String> {
@@ -3543,7 +3595,13 @@ impl CiOps for GhBackend {
         #[derive(Deserialize)]
         struct GhStep {
             name: String,
+            #[serde(default)]
+            status: String,
             conclusion: Option<String>,
+            #[serde(default, rename = "startedAt")]
+            started_at: Option<String>,
+            #[serde(default, rename = "completedAt")]
+            completed_at: Option<String>,
         }
 
         let jobs: Vec<GhJob> = serde_json::from_str(&raw)?;
@@ -3551,6 +3609,19 @@ impl CiOps for GhBackend {
             .into_iter()
             .map(|j| {
                 let status = github_run_status(&j.status, j.conclusion.as_deref()).to_string();
+                let steps: Vec<JobStep> = j
+                    .steps
+                    .iter()
+                    .map(|step| JobStep {
+                        name: step.name.clone(),
+                        status: github_run_status(&step.status, step.conclusion.as_deref())
+                            .to_string(),
+                        duration_seconds: match (&step.started_at, &step.completed_at) {
+                            (Some(start), Some(end)) => chrono_duration(start, end),
+                            _ => None,
+                        },
+                    })
+                    .collect();
                 let duration = match (&j.started_at, &j.completed_at) {
                     (Some(start), Some(end)) => chrono_duration(start, end),
                     _ => None,
@@ -3583,6 +3654,7 @@ impl CiOps for GhBackend {
                     failure_reason,
                     artifact_file_types: Vec::new(),
                     commit: None,
+                    steps,
                 }
             })
             .collect();
@@ -3609,8 +3681,9 @@ impl CiOps for GhBackend {
         Ok(JobTrace::from_read(&log.bytes, log.is_truncated))
     }
 
-    /// `gh run view --log` only serves the log of a completed job, and a
-    /// re-run gets a new job id, so a log read once never gains anything.
+    /// `gh run view --log` only serves a job's log once its whole run has
+    /// completed, and a re-run gets a new job id, so a log read once never
+    /// gains anything.
     async fn get_job_trace_since(
         &self,
         _project: &str,
@@ -4779,111 +4852,104 @@ pub fn parse_github_actions_runs(raw: &str) -> Result<Vec<Pipeline>> {
         workflow_runs: Vec<GhRun>,
     }
 
-    #[derive(Deserialize)]
-    struct GhRun {
-        id: u64,
-        status: String,
-        conclusion: Option<String>,
-        #[serde(default)]
-        head_branch: Option<String>,
-        #[serde(default)]
-        updated_at: String,
-        #[serde(default)]
-        created_at: Option<String>,
-        #[serde(default)]
-        run_started_at: Option<String>,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        display_title: Option<String>,
-        #[serde(default)]
-        head_sha: Option<String>,
-        #[serde(default)]
-        event: Option<String>,
-        #[serde(default)]
-        actor: Option<GhActor>,
-        #[serde(default)]
-        triggering_actor: Option<GhActor>,
-        #[serde(default)]
-        html_url: Option<String>,
-        #[serde(default)]
-        repository: Option<GhRepo>,
-        #[serde(default)]
-        head_commit: Option<GhHeadCommit>,
-    }
-
-    #[derive(Deserialize)]
-    struct GhHeadCommit {
-        #[serde(default)]
-        message: String,
-        #[serde(default)]
-        author: Option<GhCommitAuthor>,
-    }
-
-    #[derive(Deserialize)]
-    struct GhCommitAuthor {
-        #[serde(default)]
-        name: String,
-    }
-
-    #[derive(Deserialize)]
-    struct GhRepo {
-        #[serde(default)]
-        full_name: String,
-    }
-
-    #[derive(Deserialize)]
-    struct GhActor {
-        #[serde(default)]
-        login: Option<String>,
-    }
-
     let res: GhRunsResponse = serde_json::from_str(raw)?;
-    let pipelines: Vec<Pipeline> = res
-        .workflow_runs
-        .into_iter()
-        .map(|r| {
-            let status = github_run_status(&r.status, r.conclusion.as_deref()).to_string();
-            let duration = r
-                .run_started_at
-                .as_deref()
-                .and_then(|started| chrono_duration(started, &r.updated_at));
-            let actor_login = r
-                .triggering_actor
-                .and_then(|a| a.login)
-                .or_else(|| r.actor.and_then(|a| a.login))
-                .unwrap_or_default();
-            let project_path = r.repository.map(|repo| repo.full_name).unwrap_or_default();
-            let commit = r.head_commit.map(|commit| CommitSummary {
-                title: commit
-                    .message
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .to_string(),
-                author_name: commit.author.map(|author| author.name).unwrap_or_default(),
-            });
-            Pipeline {
-                id: r.id,
-                status,
-                r#ref: r.head_branch.unwrap_or_default(),
-                updated_at: r.updated_at,
-                name: r.name.unwrap_or_default(),
-                display_title: r.display_title.unwrap_or_default(),
-                event: r.event.as_deref().unwrap_or_default().to_string(),
-                head_sha: r.head_sha.unwrap_or_default(),
-                actor_login,
-                duration_seconds: duration,
-                created_at: r.created_at,
-                source: r.event,
-                project_path,
-                web_url: r.html_url,
-                commit,
-            }
-        })
-        .collect();
+    Ok(res.workflow_runs.into_iter().map(Pipeline::from).collect())
+}
 
-    Ok(pipelines)
+/// A workflow run as `gh api` serves it, in a listing or read alone.
+#[derive(Deserialize)]
+struct GhRun {
+    id: u64,
+    status: String,
+    conclusion: Option<String>,
+    #[serde(default)]
+    head_branch: Option<String>,
+    #[serde(default)]
+    updated_at: String,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    run_started_at: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    display_title: Option<String>,
+    #[serde(default)]
+    head_sha: Option<String>,
+    #[serde(default)]
+    event: Option<String>,
+    #[serde(default)]
+    actor: Option<GhActor>,
+    #[serde(default)]
+    triggering_actor: Option<GhActor>,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    repository: Option<GhRepo>,
+    #[serde(default)]
+    head_commit: Option<GhHeadCommit>,
+}
+
+#[derive(Deserialize)]
+struct GhHeadCommit {
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    author: Option<GhCommitAuthor>,
+}
+
+#[derive(Deserialize)]
+struct GhCommitAuthor {
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct GhActor {
+    #[serde(default)]
+    login: Option<String>,
+}
+
+impl From<GhRun> for Pipeline {
+    fn from(r: GhRun) -> Self {
+        let status = github_run_status(&r.status, r.conclusion.as_deref()).to_string();
+        let duration = r
+            .run_started_at
+            .as_deref()
+            .and_then(|started| chrono_duration(started, &r.updated_at));
+        let actor_login = r
+            .triggering_actor
+            .and_then(|a| a.login)
+            .or_else(|| r.actor.and_then(|a| a.login))
+            .unwrap_or_default();
+        let project_path = r.repository.map(|repo| repo.full_name).unwrap_or_default();
+        let commit = r.head_commit.map(|commit| CommitSummary {
+            title: commit
+                .message
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            author_name: commit.author.map(|author| author.name).unwrap_or_default(),
+        });
+        Pipeline {
+            id: r.id,
+            status,
+            r#ref: r.head_branch.unwrap_or_default(),
+            updated_at: r.updated_at,
+            name: r.name.unwrap_or_default(),
+            display_title: r.display_title.unwrap_or_default(),
+            event: r.event.as_deref().unwrap_or_default().to_string(),
+            head_sha: r.head_sha.unwrap_or_default(),
+            actor_login,
+            duration_seconds: duration,
+            created_at: r.created_at,
+            source: r.event,
+            project_path,
+            web_url: r.html_url,
+            commit,
+        }
+    }
 }
 
 #[cfg(test)]

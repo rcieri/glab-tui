@@ -550,7 +550,16 @@
               "null"
             ]
           },
-          "user": {},
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/APIEntitiesUserBasic"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "web_url": {
             "type": [
               "string",
@@ -7409,6 +7418,7 @@
           }
         },
         "x-read-at": [
+          "GlabBackend::get_pipeline, GiPipeline",
           "GlabBackend::get_pipeline_status, parse_pipeline_status"
         ]
       }

@@ -176,6 +176,35 @@ pub fn time_ago(date_str: &str) -> String {
     }
 }
 
+/// How long before `now` an RFC 3339 `timestamp` was, in the shortest unit
+/// that is at least one: `5m`, `2h`, `3d`, `2w`, `4mo`, `1y`. Empty for text
+/// that is no timestamp, and `now` for one in the last minute or the future.
+pub fn compact_age(timestamp: &str, now: DateTime<Utc>) -> String {
+    const DAYS_PER_WEEK: i64 = 7;
+    const DAYS_PER_MONTH: i64 = 30;
+    const DAYS_PER_YEAR: i64 = 365;
+    let Some(then) = parse_rfc3339(timestamp) else {
+        return String::new();
+    };
+    let elapsed = now.signed_duration_since(then);
+    let days = elapsed.num_days();
+    if days >= DAYS_PER_YEAR {
+        format!("{}y", days / DAYS_PER_YEAR)
+    } else if days >= DAYS_PER_MONTH {
+        format!("{}mo", days / DAYS_PER_MONTH)
+    } else if days >= DAYS_PER_WEEK {
+        format!("{}w", days / DAYS_PER_WEEK)
+    } else if days >= 1 {
+        format!("{days}d")
+    } else if elapsed.num_hours() >= 1 {
+        format!("{}h", elapsed.num_hours())
+    } else if elapsed.num_minutes() >= 1 {
+        format!("{}m", elapsed.num_minutes())
+    } else {
+        "now".to_string()
+    }
+}
+
 /// How long a command ran: `850ms`, `2.4s`, `3m 05s`.
 pub fn format_elapsed(duration: std::time::Duration) -> String {
     let millis = duration.as_millis();
@@ -884,6 +913,30 @@ fn classify_line(line: &str, lower: &str, theme: &crate::config::Theme) -> Style
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_age_picks_the_shortest_unit_of_at_least_one() {
+        let now = parse_rfc3339("2026-10-05T12:00:00Z").unwrap();
+        let ages: Vec<String> = [
+            "2026-10-05T11:59:30Z",
+            "2026-10-05T11:55:00Z",
+            "2026-10-05T10:00:00Z",
+            "2026-10-02T12:00:00Z",
+            "2026-09-21T12:00:00Z",
+            "2026-07-05T12:00:00Z",
+            "2024-10-05T12:00:00Z",
+            "2026-10-06T12:00:00Z",
+            "yesterday",
+        ]
+        .iter()
+        .map(|timestamp| compact_age(timestamp, now))
+        .collect();
+
+        assert_eq!(
+            ages,
+            ["now", "5m", "2h", "3d", "2w", "3mo", "2y", "now", ""]
+        );
+    }
 
     #[test]
     fn truncate_does_not_count_escape_sequences_toward_the_width() {

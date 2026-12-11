@@ -10,6 +10,7 @@ pub mod refresh;
 pub mod review_submit;
 pub mod scope;
 pub mod search;
+pub mod snippets;
 pub mod tabs;
 pub mod terminal;
 pub mod todos;

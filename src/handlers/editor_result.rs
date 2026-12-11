@@ -23,6 +23,13 @@ pub fn apply(
                 buffer.set_value(text);
             }
         }
+        EditPurpose::SnippetFile {
+            snippet,
+            file,
+            original,
+        } => {
+            crate::handlers::snippets::push_edit(app, *snippet, file, &original, text, tx, fx);
+        }
         EditPurpose::DialogField { path } => {
             if let Some(dialog) = app.submit_dialog_mut() {
                 dialog.form.apply_editor_text(path, &text);

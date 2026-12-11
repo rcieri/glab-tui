@@ -1,0 +1,10 @@
+{
+  "id": "9a8b7c6d5e4f30211203a4b5c6d7e8f9",
+  "files": {
+    "notes.md": {
+      "filename": "notes.md",
+      "content": "# Overlay sizing\n\nOverlays take 60 columns, tabs take the whole width.\n",
+      "truncated": false
+    }
+  }
+}

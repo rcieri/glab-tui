@@ -12,6 +12,7 @@ use crate::ui::list_tab::mrs::MrColumn;
 use crate::ui::list_tab::pipelines::PipelineColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
+use crate::ui::list_tab::snippets::SnippetColumn;
 use crate::ui::list_tab::todos::TodoColumn;
 use crate::ui::list_tab::{column_labels, default_column_labels};
 
@@ -31,11 +32,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Snippets,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -47,6 +49,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Snippets,
         Tab::Terminal,
     ];
 
@@ -63,12 +66,19 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Snippets => "snippets",
             Tab::Terminal => "terminal",
         }
     }
 
     pub fn can_zoom_preview(self) -> bool {
         self != Tab::Pipelines
+    }
+
+    /// Whether the preview pane is open the first time the tab is shown: the
+    /// Snippets preview is what the tab is for, the others open on demand.
+    pub fn previews_by_default(self) -> bool {
+        self == Tab::Snippets
     }
 
     pub fn is_high_churn(&self) -> bool {
@@ -84,6 +94,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Snippets
             | Tab::Terminal => false,
         }
     }
@@ -102,6 +113,7 @@ impl Tab {
             | Tab::MergeRequests
             | Tab::Jobs
             | Tab::Todos
+            | Tab::Snippets
             | Tab::Terminal
             | Tab::Dashboard => Capabilities::empty(),
         }
@@ -150,6 +162,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "snippets" | "gists" => Some(Tab::Snippets),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -186,6 +199,13 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Snippets => {
+                if kind.is_github() {
+                    format!("{} Gists", icons.tab_snippet)
+                } else {
+                    format!("{} Snippets", icons.tab_snippet)
+                }
+            }
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -202,6 +222,7 @@ impl Tab {
             Tab::Milestones => column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Snippets => column_labels::<SnippetColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -218,6 +239,7 @@ impl Tab {
             Tab::Milestones => default_column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => default_column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Snippets => default_column_labels::<SnippetColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }

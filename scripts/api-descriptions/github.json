@@ -4,6 +4,55 @@
   "operations": [
     {
       "method": "get",
+      "path": "/gists",
+      "code": [
+        "GhBackend::list_snippets, domain::snippets::GithubGist"
+      ],
+      "read": {
+        "id": {},
+        "description": {},
+        "public": {},
+        "updated_at": {},
+        "html_url": {},
+        "files": {}
+      }
+    },
+    {
+      "method": "post",
+      "path": "/gists",
+      "code": [
+        "GhBackend::create_snippet (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "delete",
+      "path": "/gists/{gist_id}",
+      "code": [
+        "GhBackend::delete_snippet"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/gists/{gist_id}",
+      "code": [
+        "GhBackend::read_snippet_file, domain::snippets::GithubGistDetail"
+      ],
+      "read": {
+        "files": {}
+      }
+    },
+    {
+      "method": "patch",
+      "path": "/gists/{gist_id}",
+      "code": [
+        "GhBackend::update_snippet_file (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
       "path": "/notifications",
       "code": [
         "GhBackend::list_notifications, parse_github_notifications"

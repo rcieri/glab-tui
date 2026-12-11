@@ -9,6 +9,10 @@
 //! (`-yR`) only the first is checked, since `-Rowner/repo` looks the same.
 //! glab's help lists no aliases either, so `glab mr ls` is refused: call the
 //! canonical name.
+//!
+//! A glab command the generator's probe marks `needs a terminal` is refused
+//! too, since glab-tui runs every command with its output piped. One the probe
+//! marks `unknown` is refused unless `TERMINAL_UNKNOWN` lists it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -40,6 +44,41 @@ const SUBCOMMAND_PLACEHOLDERS: [&str; 4] =
 /// ports, `glab orbit` runs the Orbit binary.
 const RUNNABLE_PARENTS: [&str; 2] = ["gh codespace ports", "glab orbit"];
 
+/// glab commands glab-tui calls whose probe ended `unknown`, each with why
+/// it runs without a terminal anyway.
+const TERMINAL_UNKNOWN: [(&str, &str); 4] = [
+    (
+        "glab auth status",
+        "runs piped at every startup (git_helpers::detect_backend); without a \
+         stored login it answers from the config before any request",
+    ),
+    (
+        "glab milestone list",
+        "refuses without --project or --group before any request; given one, \
+         it connects",
+    ),
+    (
+        "glab release delete",
+        "refuses without -y before any request; given -y, it connects",
+    ),
+    (
+        "glab runner update",
+        "refuses without --pause or --unpause before any request; given one, \
+         it connects",
+    ),
+];
+
+/// What the generator's probe found a command does with its output piped.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Terminal {
+    /// gh, a command with subcommands, or one whose help was unavailable.
+    #[default]
+    NotProbed,
+    Needed,
+    NotNeeded,
+    Unknown,
+}
+
 #[derive(Clone, Default)]
 struct Command {
     usage: Option<&'static str>,
@@ -49,6 +88,7 @@ struct Command {
     /// so nothing is known about its flags.
     help_unavailable: bool,
     flags: HashSet<&'static str>,
+    terminal: Terminal,
 }
 
 impl Command {
@@ -97,6 +137,13 @@ fn parse_reference(text: &'static str) -> HashMap<String, Command> {
         let command = commands.entry(path.to_string()).or_default();
         if let Some(usage) = line.strip_prefix("**Usage:** ") {
             command.usage = Some(usage.trim_matches('`'));
+        } else if let Some(mark) = line.strip_prefix("**Terminal:** ") {
+            command.terminal = match mark {
+                "needs a terminal" => Terminal::Needed,
+                "runs without one" => Terminal::NotNeeded,
+                "unknown" => Terminal::Unknown,
+                other => panic!("`{path}`: unknown Terminal mark `{other}`"),
+            };
         } else if line.starts_with("**Help unavailable:**") {
             command.help_unavailable = true;
         } else if let Some(list) = line.strip_prefix("**Aliases:** ") {
@@ -225,11 +272,7 @@ impl<'a> Invocation<'a> {
             if let Some(arg) = self.first_positional {
                 return Some(format!("`{path}` has no subcommand `{arg}`"));
             }
-            let asks_for_help = self
-                .flags
-                .iter()
-                .any(|flag| matches!(*flag, "-h" | "--help" | "--version"));
-            if !asks_for_help {
+            if !self.asks_for_help() {
                 return Some(format!("`{path}` needs a subcommand"));
             }
         }
@@ -238,6 +281,31 @@ impl<'a> Invocation<'a> {
             .find(|flag| !command.flags.contains(*flag))
             .map(|flag| format!("`{path}` has no flag `{flag}`"))
     }
+
+    fn asks_for_help(&self) -> bool {
+        self.flags
+            .iter()
+            .any(|flag| matches!(*flag, "-h" | "--help" | "--version"))
+    }
+
+    /// Why the real CLI would refuse this call with its output piped, or
+    /// `None`.
+    fn terminal_refusal(&self) -> Option<String> {
+        if self.asks_for_help() {
+            return None;
+        }
+        let path = &self.path;
+        match REFERENCE[path].terminal {
+            Terminal::Needed => Some(format!("`{path}` needs a terminal")),
+            Terminal::Unknown if !TERMINAL_UNKNOWN.iter().any(|(known, _)| known == path) => {
+                Some(format!(
+                    "the probe could not tell whether `{path}` needs a terminal: \
+                     list it in TERMINAL_UNKNOWN with the reason it does not"
+                ))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Why the real CLI would refuse `argv` (program name first), or `None`.
@@ -245,8 +313,10 @@ pub fn violation(argv: &[&str]) -> Option<String> {
     if !matches!(argv.first(), Some(&("glab" | "gh"))) {
         return None;
     }
-    Invocation::read(argv)
+    let invocation = Invocation::read(argv);
+    invocation
         .refusal()
+        .or_else(|| invocation.terminal_refusal())
         .map(|reason| format!("{}: {reason} (docs/cli-reference.md)", argv.join(" ")))
 }
 
@@ -435,6 +505,33 @@ fn assert_refused(argv: &[&str], reason: &str) {
 }
 
 #[test]
+fn a_command_that_needs_a_terminal_is_refused() {
+    assert_refused(
+        &["glab", "ci", "view", "-p", "1", "-w"],
+        "`glab ci view` needs a terminal",
+    );
+}
+
+#[test]
+fn a_command_the_probe_could_not_tell_is_refused_unless_listed() {
+    assert_refused(
+        &["glab", "alias", "set", "x", "y"],
+        "the probe could not tell whether `glab alias set` needs a terminal: \
+         list it in TERMINAL_UNKNOWN with the reason it does not",
+    );
+    assert_eq!(
+        violation(&["glab", "release", "delete", "v1", "-y", "-R", "o/r"]),
+        None
+    );
+}
+
+#[test]
+fn asking_for_help_needs_no_terminal() {
+    assert_eq!(violation(&["glab", "ci", "view", "--help"]), None);
+}
+
+/// Subcommands and flags only: some of these commands need a terminal.
+#[test]
 fn calls_the_cli_accepts_pass() {
     for argv in [
         &["glab", "ci", "retry", "500", "-R", "test-owner/test-repo"][..],
@@ -455,7 +552,7 @@ fn calls_the_cli_accepts_pass() {
         &["gh", "codespace", "ports", "-c", "x"],
         &["glab", "orbit", "--install"],
     ] {
-        assert_eq!(violation(argv), None, "{argv:?}");
+        assert_eq!(Invocation::read(argv).refusal(), None, "{argv:?}");
     }
 }
 
@@ -480,6 +577,18 @@ fn the_reference_format_is_read() {
 ### `glab dependency-firewall`
 
 **Help unavailable:** `not a git repository`
+
+### `glab ci view`
+
+**Terminal:** needs a terminal
+
+### `glab issue view`
+
+**Terminal:** runs without one
+
+### `glab alias set`
+
+**Terminal:** unknown
 ",
     );
 
@@ -499,6 +608,10 @@ fn the_reference_format_is_read() {
         );
     }
     assert!(commands["glab dependency-firewall"].help_unavailable);
+    assert_eq!(commands["glab ci view"].terminal, Terminal::Needed);
+    assert_eq!(commands["glab issue view"].terminal, Terminal::NotNeeded);
+    assert_eq!(commands["glab alias set"].terminal, Terminal::Unknown);
+    assert_eq!(commands["gh codespace list"].terminal, Terminal::NotProbed);
 }
 
 #[test]
@@ -641,6 +754,19 @@ fn a_sandbox_whose_call_log_has_a_refused_call_fails() {
     std::fs::write(
         argv_dir(&sandbox.log_path).join("a"),
         "glab\u{1f}job\u{1f}view\u{1f}1\u{1f}-w\u{1f}",
+    )
+    .unwrap();
+    drop(sandbox);
+}
+
+#[test]
+#[should_panic(expected = "glab ci view -p 1 -w")]
+fn a_sandbox_whose_call_log_has_a_call_needing_a_terminal_fails() {
+    let sandbox = crate::Sandbox::new(false).unwrap();
+    std::fs::create_dir(argv_dir(&sandbox.log_path)).unwrap();
+    std::fs::write(
+        argv_dir(&sandbox.log_path).join("a"),
+        "glab\u{1f}ci\u{1f}view\u{1f}-p\u{1f}1\u{1f}-w\u{1f}",
     )
     .unwrap();
     drop(sandbox);

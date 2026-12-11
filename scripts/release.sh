@@ -12,7 +12,8 @@ set -euo pipefail
 # release: bumps the crate version, regenerates docs and demo GIFs locally
 # (where `gh` is authenticated), opens a prepare PR, waits for you to review
 # it, squash-merges it, tags and pushes the version, waits for the CI release
-# build, then writes the release notes and pushes the Docker image and crate.
+# build, and generates the release notes (CI handles binary builds, GHCR Docker
+# push, and crates.io publish).
 #
 # You may resume from any phase by answering the "start from" prompt that
 # appears after the banner. Phases that require state set by earlier phases
@@ -62,7 +63,7 @@ die()     { printf '%serror:%s %s\n' "${C_BOLD}${C_RED}" "$C_RESET" "$*" >&2; ex
 require() { command -v "$1" >/dev/null 2>&1 || die "missing required tool '$1' (${2:-})"; }
 note()    { printf '\n%s==>%s %s\n' "${C_BOLD}${C_CYAN}" "$C_RESET" "$*"; }
 ok()      { printf '%s✓%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
-PHASE_COUNT=7
+PHASE_COUNT=6
 phase()   { printf '\n%s── [ %s/%s · %s ] ──%s\n' "${C_BOLD}${C_YELLOW}" "$1" "$PHASE_COUNT" "${*:2}" "$C_RESET"; }
 banner()  {
   printf '\n%s============================================%s\n' "${C_BOLD}${C_CYAN}" "$C_RESET"
@@ -298,19 +299,17 @@ PHASE_GIFS=2
 PHASE_REVIEW=3
 PHASE_WAIT_CI=4
 PHASE_POST_RELEASE=5
-PHASE_PUBLISH=6
 
 START_PHASE=$PHASE_PREFLIGHT   # default: run everything
 
 select_start_phase() {
   local -a phase_lines=(
-    "$PHASE_PREFLIGHT"$'\t'"0 · From the beginning  (preflight → prepare → GIFs → review → CI → post-release → publish)"
+    "$PHASE_PREFLIGHT"$'\t'"0 · From the beginning  (preflight → prepare → GIFs → review → CI → post-release)"
     "$PHASE_PREPARE"$'\t'"1 · Prepare docs & PR    (version bump, AI docs, create PR — skips preflight)"
     "$PHASE_GIFS"$'\t'"2 · Generate GIFs only   (re-run generate-demos.sh, push, rebuild PR if needed)"
     "$PHASE_REVIEW"$'\t'"3 · Review & merge       (squash-merge an existing PR and tag)"
     "$PHASE_WAIT_CI"$'\t'"4 · Wait for CI build    (poll release assets for an already-tagged version)"
     "$PHASE_POST_RELEASE"$'\t'"5 · Post-release         (generate & upload release notes)"
-    "$PHASE_PUBLISH"$'\t'"6 · Publish              (Docker image → GHCR, crate → crates.io)"
   )
 
   note "Where would you like to start?"
@@ -325,8 +324,7 @@ select_start_phase() {
 
 # True when the current build targets a nightly tag (ends in `-nightly` or
 # the `INCREMENT=nightly` CLI arg / menu pick was used). Nightlies skip the
-# Cargo.toml bump, the prepare PR, Docker push, and crates.io publish; they
-# still get release notes.
+# Cargo.toml bump and the prepare PR; they still get release notes.
 is_nightly() {
   [[ "${INCREMENT:-}" == "nightly" ]] || [[ "${NEW_TAG:-}" == *-nightly* ]]
 }
@@ -724,39 +722,6 @@ Use the content from CHANGELOG.md for the current version as the source material
 }
 
 # ---------------------------------------------------------------------------
-# Phase 6: publish (Docker image, crate)
-# ---------------------------------------------------------------------------
-publish() {
-  ensure_version
-
-  if is_nightly; then
-    note "Skipping Docker push and crates.io publish for nightly $NEW_TAG"
-    note "(pre-release versions are rejected by crates.io, and nightly Docker images are intentionally not pushed)"
-    return 0
-  fi
-
-  local package_version tag_version user
-  package_version="$(cargo metadata --format-version 1 --no-deps 2>/dev/null | jq -r '.packages[0].version')"
-  tag_version="${NEW_TAG#v}"
-  if [[ "$package_version" != "$tag_version" ]]; then
-    die "Cargo package version ($package_version) does not match tag version ($tag_version)"
-  fi
-
-  require docker "see https://docs.docker.com/get-docker/"
-  user="$(gh api user --jq .login)"
-  spinner "Authenticating to GHCR" bash -c 'gh auth token | docker login ghcr.io -u "$0" --password-stdin' "$user"
-  local tags_args=(-t "ghcr.io/$REPO:$NEW_TAG")
-  if [[ "$NEW_TAG" != *-* ]]; then
-    tags_args+=(-t "ghcr.io/$REPO:latest")
-  fi
-  spinner "Building & pushing Docker image to GHCR" docker buildx build --push "${tags_args[@]}" .
-  ok "Docker image pushed to GHCR"
-
-  spinner "Publishing crate v$package_version to crates.io" cargo publish --locked
-  ok "crate v$package_version published to crates.io"
-}
-
-# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 main() {
@@ -804,12 +769,6 @@ main() {
   if [[ "$START_PHASE" -le "$PHASE_POST_RELEASE" ]]; then
     phase 6 "Post-release"
     post_release
-  fi
-
-  # ── Phase 6: Publish (Docker, crate) ───────────────────────────────────────
-  if [[ "$START_PHASE" -le "$PHASE_PUBLISH" ]]; then
-    phase 7 "Publish"
-    publish
   fi
 
   git checkout main 2>/dev/null || true

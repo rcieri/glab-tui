@@ -95,6 +95,9 @@ pub(super) fn handle_key(
             Modal::Configure(_) => {
                 overlays::configure::handle_key(app, key_event, tx, fx);
             }
+            Modal::Variable(_) => {
+                handlers::variables::handle_key(app, key_event, tx, fx);
+            }
         }
         return;
     }

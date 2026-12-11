@@ -27,6 +27,7 @@ use crate::ui::list_tab::pipelines::{PipelineCells, PipelineColumn};
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::todos::TodoColumn;
+use crate::ui::list_tab::variables::VariableColumn;
 use crate::ui::list_tab::{ListNavigation, ListTab, Row, RowFilter, ViewInputs};
 use crate::utils::format::{expand_tabs, strip_ansi_escapes};
 use crate::utils::ui::{StatefulTable, step_clamped};
@@ -3033,6 +3034,31 @@ impl TextBuffer {
         *self = Self::new(value);
     }
 
+    /// A buffer for a secret: it reserves room for any value, so typing
+    /// never moves the text to a new allocation and leaves the old one
+    /// holding a copy.
+    pub fn secret(value: &str) -> Self {
+        let mut buffer = Self::default();
+        buffer.set_secret_value(value);
+        buffer
+    }
+
+    /// `set_value` for a secret buffer: the old value is overwritten and the
+    /// new one goes into the same reserved room.
+    pub fn set_secret_value(&mut self, value: &str) {
+        self.wipe();
+        self.value
+            .reserve(crate::secret::SECRET_CAPACITY_BYTES.max(value.len()));
+        self.value.push_str(value);
+        self.cursor_char_idx = value.chars().count();
+    }
+
+    /// Overwrites the value and empties the buffer.
+    pub fn wipe(&mut self) {
+        crate::secret::wipe(&mut self.value);
+        self.cursor_char_idx = 0;
+    }
+
     pub fn insert_char(&mut self, c: char) {
         let at = self.byte_offset(self.cursor_char_idx);
         self.value.insert(at, c);
@@ -3334,6 +3360,7 @@ pub enum OverlayKind {
     ReviewSubmit,
     TerminalInspector,
     TextInput,
+    VariableForm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3347,6 +3374,7 @@ pub enum ModalKind {
     Diff,
     ReviewSubmit,
     Configure,
+    Variable,
     Help,
 }
 
@@ -3378,6 +3406,7 @@ pub enum Modal {
     Diff(Box<DiffView>),
     ReviewSubmit(Box<crate::review_submit::ReviewSubmit>),
     Configure(Box<ConfigureOverlay>),
+    Variable(Box<crate::variable_form::VariableForm>),
     Help,
 }
 
@@ -3393,6 +3422,7 @@ impl Modal {
             Modal::Diff(_) => ModalKind::Diff,
             Modal::ReviewSubmit(_) => ModalKind::ReviewSubmit,
             Modal::Configure(_) => ModalKind::Configure,
+            Modal::Variable(_) => ModalKind::Variable,
             Modal::Help => ModalKind::Help,
         }
     }
@@ -3408,6 +3438,7 @@ impl Modal {
             Modal::ReviewSubmit(rs) => rs.focus == crate::review_submit::ReviewSubmitFocus::Summary,
             Modal::Help => true,
             Modal::Submit(s) => s.form.is_editing(),
+            Modal::Variable(v) => v.form.is_editing(),
             Modal::ReviewThreads(_) => false,
         }
     }
@@ -3451,6 +3482,7 @@ pub enum ConfirmAction {
     },
     RerunCommand(Invocation),
     StopEnvironment(Box<crate::domain::deployments::Environment>),
+    DeleteVariable(Box<crate::domain::variables::Variable>),
     RollbackDeployment {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
@@ -3482,6 +3514,7 @@ impl ConfirmAction {
                 | Self::CancelPipeline(_)
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
+                | Self::DeleteVariable(_)
                 | Self::RollbackDeployment { .. }
                 | Self::DeleteFilterPreset { .. }
         )
@@ -4003,6 +4036,26 @@ impl SubmitDialog {
                     vec![],
                 )
             }
+            ConfirmAction::DeleteVariable(variable) => {
+                let key = crate::utils::format::sanitize_untrusted(&variable.key);
+                let what = variable.kind.label();
+                let place = match variable.environment.as_deref() {
+                    Some(environment) => format!(
+                        " for environment '{}'",
+                        crate::utils::format::sanitize_untrusted(environment)
+                    ),
+                    None => String::new(),
+                };
+                (
+                    format!("Delete {what} '{key}'"),
+                    format!(
+                        "Delete {what} '{key}'{place}? Pipelines and workflows that read it \
+                         stop getting a value, and it cannot be recovered."
+                    ),
+                    "Delete".to_string(),
+                    vec![],
+                )
+            }
             ConfirmAction::RollbackDeployment {
                 environment,
                 deployment,
@@ -4304,6 +4357,15 @@ pub struct OpeningPipeline {
     pub superseded_jobs_fetch: bool,
 }
 
+/// The value read whose reply opens the edit overlay of `variable`. Only the
+/// reply carrying `request` may take it: an older read of the same row can
+/// still be running.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingVariableEdit {
+    pub request: crate::notice::RequestTag,
+    pub variable: crate::domain::variables::VariableId,
+}
+
 pub struct App {
     pub config: Config,
     /// Resolved from `config.theme_preset`, `config.theme` and
@@ -4470,6 +4532,8 @@ pub struct App {
     /// Deployment whose job log opens in the editor once its in-flight fetch
     /// lands.
     pub pending_deployment_log: Option<u64>,
+    /// Value read whose reply opens the edit overlay of its variable.
+    pub pending_variable_edit: Option<PendingVariableEdit>,
     /// Job whose log scrolls to its first failure once its in-flight fetch
     /// lands.
     pub pending_job_trace_failure: Option<u64>,
@@ -4547,6 +4611,7 @@ pub struct App {
     pub dashboard_clock: crate::domain::dashboard::Now,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub variables: ListTab<VariableColumn>,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -4669,6 +4734,7 @@ impl App {
             opening_pipeline: None,
             pending_job_trace_editor: None,
             pending_deployment_log: None,
+            pending_variable_edit: None,
             pending_job_trace_failure: None,
             job_trace_scroll_to_line: None,
             job_trace_wrap: false,
@@ -4700,6 +4766,15 @@ impl App {
                         .collect();
                     ec.insert(tab, set);
                 }
+                // The defaults above are GitLab's, which has no Updated column
+                // to enable, and the host is not known yet.
+                ec.insert(
+                    Tab::Variables,
+                    <VariableColumn as crate::ui::list_tab::ColumnDef>::ALL
+                        .iter()
+                        .map(|column| crate::ui::list_tab::ColumnDef::label(*column).to_string())
+                        .collect(),
+                );
                 ec
             },
             in_review_mode: false,
@@ -4722,6 +4797,7 @@ impl App {
             dashboard_clock: crate::domain::dashboard::Now::current(config.dashboard.idle_days()),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            variables: ListTab::default(),
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -4995,6 +5071,16 @@ impl App {
         crate::review_submit::ReviewSubmit
     );
     define_modal_accessors!(
+        variable_form,
+        variable_form_mut,
+        open_variable_form,
+        close_variable_form,
+        pop_variable_form,
+        Variable,
+        Variable,
+        crate::variable_form::VariableForm
+    );
+    define_modal_accessors!(
         configure,
         configure_mut,
         close_configure,
@@ -5196,6 +5282,7 @@ impl App {
         self.pending_pipeline_select = None;
         self.pending_job_trace_editor = None;
         self.pending_deployment_log = None;
+        self.pending_variable_edit = None;
         self.pending_job_trace_failure = None;
         self.active_pipeline_project = None;
         self.selected_milestone_issues = None;
@@ -5210,6 +5297,7 @@ impl App {
         self.milestones.reset_cursor();
         self.branches.reset_cursor();
         self.environments.reset_cursor();
+        self.variables.reset_cursor();
     }
 
     pub fn drill_into(&mut self, repo: String) {
@@ -6051,6 +6139,20 @@ impl App {
         Ok(())
     }
 
+    /// Copies the highlighted variable's key name. A row holds no value, so
+    /// there is none to copy.
+    pub fn copy_selected_variable_key(&mut self) -> anyhow::Result<()> {
+        let key = self
+            .variables
+            .cursor_row()
+            .map(|variable| crate::utils::format::sanitize_untrusted(&variable.key).into_owned())
+            .ok_or_else(|| {
+                anyhow::anyhow!("Variable key unavailable; refresh the Variables tab")
+            })?;
+        self.clipboard.set_text(key)?;
+        Ok(())
+    }
+
     pub fn copy_selected_runner_url(&mut self) -> anyhow::Result<()> {
         let url = self
             .runners
@@ -6225,7 +6327,8 @@ impl App {
         self.push_notice(crate::notice::Notice::error(msg));
     }
 
-    /// A fresh tag for a request a modal is about to start.
+    /// A fresh tag for a request the user is about to wait on (see
+    /// `RequestTag`).
     pub fn next_request_tag(&mut self) -> crate::notice::RequestTag {
         self.last_request_tag = self.last_request_tag.next();
         self.last_request_tag
@@ -6571,6 +6674,7 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Variables => Some(&mut self.variables),
             _ => None,
         }
     }
@@ -6593,6 +6697,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Variables => Some(&self.variables),
             _ => None,
         }
     }
@@ -6655,6 +6760,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut variables,
             ref pipeline_jobs,
             ref pipeline_watches,
             ref milestone_progress_cache,
@@ -6741,6 +6847,7 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Variables => variables.refresh(inputs),
             _ => {}
         }
     }
@@ -6804,6 +6911,7 @@ impl App {
             Tab::Milestones => !self.milestones.items().is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Variables => !self.variables.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -6828,6 +6936,7 @@ impl App {
         self.pipeline_jobs = data.pipeline_jobs;
         self.branches.set_items(data.branches);
         self.environments.set_items(data.environments);
+        self.variables.set_items(data.variables);
         self.milestone_issues_cache = data.milestone_issues;
         self.rebuild_milestone_progress_cache();
         self.cached_labels = data.labels;
@@ -7322,6 +7431,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Variables => &self.config.variables,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -8328,6 +8438,25 @@ impl App {
             && self.selected_deployment().map(|d| d.id) == Some(deployment_id)
     }
 
+    /// Consumes the pending value read if `request` is the one still awaited
+    /// and says whether its edit overlay should open, which it does only
+    /// while that row is still highlighted on the Variables tab and no other
+    /// overlay is open.
+    pub fn take_pending_variable_edit(&mut self, request: crate::notice::RequestTag) -> bool {
+        let Some(pending) = self
+            .pending_variable_edit
+            .take_if(|pending| pending.request == request)
+        else {
+            return false;
+        };
+        self.active_tab == Tab::Variables
+            && !self.has_modal()
+            && self
+                .variables
+                .cursor_row()
+                .is_some_and(|row| row.has_id(&pending.variable))
+    }
+
     /// Whether `key` moves focus between the environment list and the shown
     /// deployments. The event loop asks before the global configure key,
     /// which is also bound to Tab by default.
@@ -8525,6 +8654,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Variables => &mut cfg.variables,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);
@@ -8701,6 +8831,7 @@ mod tests {
                 Tab::Jobs,
                 Tab::Todos,
                 Tab::Milestones,
+                Tab::Variables,
                 Tab::Terminal
             ]
         );
@@ -8713,6 +8844,7 @@ mod tests {
                 Tab::Pipelines,
                 Tab::Jobs,
                 Tab::Todos,
+                Tab::Variables,
                 Tab::Terminal
             ]
         );
@@ -9964,6 +10096,36 @@ mod tests {
         );
         app.copy_selected_branch_name().unwrap();
         assert_eq!(copied.borrow().as_deref(), Some("feature/new-api"));
+    }
+
+    #[test]
+    fn copying_a_variable_copies_its_key_name_and_nothing_else() {
+        struct RecordingClipboard(std::rc::Rc<std::cell::RefCell<Option<String>>>);
+
+        impl ClipboardWriter for RecordingClipboard {
+            fn set_text(&mut self, text: String) -> anyhow::Result<()> {
+                *self.0.borrow_mut() = Some(text);
+                Ok(())
+            }
+        }
+
+        let copied = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let mut app = App {
+            clipboard: Box::new(RecordingClipboard(copied.clone())),
+            active_tab: Tab::Variables,
+            ..App::default()
+        };
+        let mut token = crate::domain::variables::Variable::new(
+            "DEPLOY_TOKEN",
+            crate::domain::variables::VariableKind::Secret,
+        );
+        token.description = "s3cr3t-looking description".to_string();
+        app.variables.set_items(vec![token]);
+        app.sync_list_views();
+
+        app.copy_selected_variable_key().unwrap();
+
+        assert_eq!(copied.borrow().as_deref(), Some("DEPLOY_TOKEN"));
     }
 
     #[test]

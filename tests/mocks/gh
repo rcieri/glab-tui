@@ -19,7 +19,8 @@ FIXTURES_DIR="${TEST_FIXTURES_DIR}"
 echo "gh $*" >> "$LOG_FILE"
 # One file per call with the exact argument boundaries, checked against the
 # generated CLI reference by the e2e harness, and beside it, under the same
-# name plus `.stdin`, the request body piped with `--input -`, and `.stdout`,
+# name plus `.stdin`, the request body piped with `--input -` or the value
+# `variable set` and `secret set` read, and `.stdout`,
 # what the mock printed. A shared file would interleave concurrent calls.
 # Each is written under a dot name and renamed once complete, the body
 # first and the output on exit, so the harness can wait for the record. The
@@ -30,7 +31,7 @@ if [[ -n "$TEST_LOG_PATH" ]]; then
     mkdir -p "$TEST_LOG_PATH.argv.d"
     argv_record=$(mktemp "$TEST_LOG_PATH.argv.d/.XXXXXXXX")
     record="${argv_record%/.*}/${argv_record##*/.}"
-    if [[ " $* " == *" --input - "* ]]; then
+    if [[ " $* " == *" --input - "* || ( "$2" == "set" && ( "$1" == "variable" || "$1" == "secret" ) ) ]]; then
         cat > "$argv_record.stdin"
         mv "$argv_record.stdin" "$record.stdin"
     fi
@@ -58,6 +59,38 @@ fi
 # Hang injection: never answer a call whose arguments contain the value.
 if [[ -n "$TEST_GH_HANG_MATCH" && "$*" == *"$TEST_GH_HANG_MATCH"* ]]; then
     exec sleep 300
+fi
+
+# Variables and secrets, through the API: `repos/<repo>/actions/<kind>`,
+# `repos/<repo>/environments/<name>/<kind>` or `orgs/<org>/actions/<kind>`,
+# the endpoint last. A list prints one fixture per kind and place, shaped as
+# its `--jq` leaves it (one row per line); a place without a fixture holds
+# nothing. Reading a variable answers with a value derived from its name,
+# deleting with nothing. `variable set` and `secret set` print nothing.
+endpoint="${!#}"
+variables_api='^(repos/[^/]+/[^/]+|orgs/[^/]+)/(actions|environments/([^/]+))/(variables|secrets)(/([^/?]+))?(\?.*)?$'
+if [[ "$1" == "api" && "$endpoint" =~ $variables_api ]]; then
+    owner=${BASH_REMATCH[1]}
+    environment=${BASH_REMATCH[3]}
+    kind=${BASH_REMATCH[4]}
+    name=${BASH_REMATCH[6]}
+    if [[ -z "$name" ]]; then
+        if [[ "$owner" == orgs/* ]]; then
+            place=org
+        else
+            place=${environment:-repo}
+        fi
+        fixture="$FIXTURES_DIR/gh_${kind}_$place.json"
+        if [[ -f "$fixture" ]]; then cat "$fixture"; fi
+    elif [[ " $* " != *" -X DELETE "* ]]; then
+        visibility=""
+        if [[ "$owner" == orgs/* ]]; then visibility=', "visibility": "all"'; fi
+        echo "{\"name\": \"$name\", \"value\": \"value-of-$name\", \"created_at\": \"2026-01-01T00:00:00Z\", \"updated_at\": \"2026-01-01T00:00:00Z\"$visibility}"
+    fi
+    exit 0
+fi
+if [[ ( "$1" == "variable" || "$1" == "secret" ) && "$2" == "set" ]]; then
+    exit 0
 fi
 
 # Merge settings the merge dialog reads: every method, squash preselected.
@@ -289,6 +322,8 @@ if [[ "$*" == *"api"* ]]; then
         echo '{"data": {"repository": {"issue": {"closedByPullRequestsReferences": {"nodes": []}}}}}'
     elif [[ "$*" == *"orgs/"*"/repos"*" --jq .[].full_name"* ]]; then
         echo "acme/project-b"
+    elif [[ "$*" == *"/environments?per_page=100" && "$*" == *" --jq .environments[].name "* ]]; then
+        grep -o '"name": "[^"]*"' "$FIXTURES_DIR/gh_environments.json" | cut -d'"' -f4
     elif [[ "$*" == *"/assignees"* || "$*" == *"orgs/"*"/members"* ]]; then
         echo "[]"
     elif [[ "$*" == *"/events?"* ]]; then

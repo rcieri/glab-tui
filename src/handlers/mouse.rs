@@ -208,6 +208,10 @@ pub fn handle_mouse_event(
                         crate::handlers::review_submit::click(app, row, col, tx, fx);
                         return;
                     }
+                    OverlayKind::VariableForm => {
+                        crate::handlers::variables::click(app, row, col, tx, fx);
+                        return;
+                    }
                     OverlayKind::EditMenu => {
                         handle_edit_menu_mouse(app, inner, row, col);
                         return;

@@ -1632,6 +1632,52 @@ mod tests {
         );
     }
 
+    fn listing_missing_environments() -> Event {
+        Event::VariablesFetched(crate::domain::variables::VariableListing {
+            variables: vec![crate::domain::variables::Variable::new(
+                "DEPLOY_REGION",
+                crate::domain::variables::VariableKind::Variable,
+            )],
+            unread_places: vec!["environments".to_string()],
+        })
+    }
+
+    #[test]
+    fn an_incomplete_variables_listing_is_retried_and_reported_once_per_run_of_failures() {
+        let _config = crate::config::isolate_config();
+        let mut app = app_with_client();
+        let start = app.last_tick;
+
+        update(&mut app, listing_missing_environments());
+
+        assert_eq!(toast_text(&app), Some("Failed to list environments"));
+        assert_eq!(app.tab_fetches.stale(Tab::Variables), None);
+        assert!(!app.tab_fetches.is_due(
+            Tab::Variables,
+            start,
+            crate::tab_fetches::Trigger::Unrefreshed
+        ));
+        assert!(app.tab_fetches.is_due(
+            Tab::Variables,
+            start + minutes(1),
+            crate::tab_fetches::Trigger::Unrefreshed
+        ));
+
+        app.show_error("newer error".to_string());
+        update(&mut app, listing_missing_environments());
+        assert_eq!(toast_text(&app), Some("newer error"));
+
+        update(
+            &mut app,
+            Event::VariablesFetched(crate::domain::variables::VariableListing::complete(
+                Vec::new(),
+            )),
+        );
+        assert!(app.tab_fetches.is_refreshed(Tab::Variables));
+        update(&mut app, listing_missing_environments());
+        assert_eq!(toast_text(&app), Some("Failed to list environments"));
+    }
+
     fn toast_text(app: &App) -> Option<&str> {
         app.toast_notice().map(|notice| notice.text())
     }
@@ -2794,6 +2840,157 @@ mod tests {
         assert_eq!(app.selected_job().map(|job| job.id), Some(71));
         assert!(app.job_trace.is_some());
         assert!(app.job_trace_follow);
+    }
+
+    /// The Variables tab listing `DEPLOY_REGION` (highlighted) and
+    /// `DEPLOY_URL`, both readable.
+    fn app_on_variables() -> App {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Variables;
+        app.variables.set_items(vec![
+            readable_variable("DEPLOY_REGION"),
+            readable_variable("DEPLOY_URL"),
+        ]);
+        app.sync_list_views();
+        app
+    }
+
+    fn readable_variable(key: &str) -> crate::domain::variables::Variable {
+        crate::domain::variables::Variable::new(
+            key,
+            crate::domain::variables::VariableKind::Variable,
+        )
+    }
+
+    /// The tag of the read the Variables tab awaits, or a tag nobody asked
+    /// for when it awaits none.
+    fn awaited_read(app: &App) -> crate::notice::RequestTag {
+        app.pending_variable_edit
+            .as_ref()
+            .map_or_else(Default::default, |pending| pending.request)
+    }
+
+    fn value_read(
+        request: crate::notice::RequestTag,
+        key: &str,
+        result: Result<&str, &str>,
+    ) -> Event {
+        Event::VariableValueFetched {
+            request,
+            variable: Box::new(readable_variable(key)),
+            result: result
+                .map(|value| crate::secret::SecretText::new(value.to_string()))
+                .map_err(str::to_string),
+        }
+    }
+
+    fn value_fetched(app: &App, key: &str) -> Event {
+        value_read(awaited_read(app), key, Ok("eu-west-1"))
+    }
+
+    #[test]
+    fn pressing_edit_twice_reads_the_value_once() {
+        let mut app = app_on_variables();
+
+        let first = update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let second = update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(spawned(&first) + spawned(&second), 1);
+    }
+
+    #[test]
+    fn value_read_opens_the_edit_overlay_on_its_row() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
+
+        let form = app.variable_form().expect("the edit overlay is open");
+        assert_eq!(form.mode(), crate::domain::variables::WriteMode::Update);
+    }
+
+    #[test]
+    fn value_read_landing_after_moving_to_another_row_opens_nothing() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
+
+        assert!(app.variable_form().is_none());
+    }
+
+    #[test]
+    fn value_read_landing_on_another_tab_opens_nothing() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        app.active_tab = Tab::Issues;
+
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
+
+        assert!(app.variable_form().is_none());
+    }
+
+    #[test]
+    fn value_read_landing_on_the_create_overlay_keeps_it() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('n'), KeyModifiers::NONE));
+
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
+
+        let form = app.variable_form().expect("the create overlay stays open");
+        assert_eq!(form.mode(), crate::domain::variables::WriteMode::Create);
+    }
+
+    #[test]
+    fn value_read_nobody_asked_for_opens_nothing() {
+        let mut app = app_on_variables();
+
+        let read = value_fetched(&app, "DEPLOY_REGION");
+        update(&mut app, read);
+
+        assert!(app.variable_form().is_none());
+    }
+
+    #[test]
+    fn an_older_failed_read_of_the_same_row_leaves_the_awaited_read_to_open_the_overlay() {
+        let mut app = app_on_variables();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let first_read = awaited_read(&app);
+        update(&mut app, press(KeyCode::Down, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let other_row_read = awaited_read(&app);
+        update(&mut app, press(KeyCode::Up, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let awaited = awaited_read(&app);
+
+        update(
+            &mut app,
+            value_read(first_read, "DEPLOY_REGION", Err("timed out")),
+        );
+        update(
+            &mut app,
+            value_read(other_row_read, "DEPLOY_URL", Ok("https://example.com")),
+        );
+        assert!(app.variable_form().is_none());
+        assert!(
+            app.toast_notice().is_none(),
+            "a superseded read reports nothing"
+        );
+
+        update(
+            &mut app,
+            value_read(awaited, "DEPLOY_REGION", Ok("eu-west-1")),
+        );
+        assert!(
+            app.variable_form().is_some(),
+            "the awaited read opens the overlay"
+        );
     }
 
     fn type_text(app: &mut App, text: &str) {

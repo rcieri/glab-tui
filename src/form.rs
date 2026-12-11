@@ -156,16 +156,31 @@ impl Toggles {
     }
 }
 
+/// How a line input shows what it holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Echo {
+    #[default]
+    Plain,
+    /// A secret drawn as one mask glyph per character.
+    Masked,
+    /// A secret the user asked to see.
+    Revealed,
+}
+
 /// One line of text. A [`Preview`] right after it is its body: `$EDITOR`
 /// edits both as one text, the line first, then a blank line, then the body,
 /// the layout of a commit message.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// A secret input ([`LineInput::secret`]) is masked until `v` reveals it
+/// (`Ctrl+V` while typing) and overwrites its text when dropped.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct LineInput {
     pub buffer: TextBuffer,
     pub soft_char_limit: Option<usize>,
     /// Wraps the whole text over as many rows as it needs instead of
     /// scrolling one row sideways.
     pub is_wrapped: bool,
+    pub echo: Echo,
 }
 
 impl LineInput {
@@ -174,14 +189,38 @@ impl LineInput {
             buffer: TextBuffer::new(value),
             soft_char_limit,
             is_wrapped: false,
+            echo: Echo::Plain,
         }
     }
 
-    pub fn wrapped(self) -> Self {
+    /// A masked input holding `value`, in a buffer that reserves room for
+    /// any value so typing never moves it.
+    pub fn secret(value: &str) -> Self {
         Self {
-            is_wrapped: true,
-            ..self
+            buffer: TextBuffer::secret(value),
+            soft_char_limit: None,
+            is_wrapped: false,
+            echo: Echo::Masked,
         }
+    }
+
+    pub fn wrapped(mut self) -> Self {
+        self.is_wrapped = true;
+        self
+    }
+
+    pub fn is_secret(&self) -> bool {
+        self.echo != Echo::Plain
+    }
+
+    /// Masks a revealed secret and reveals a masked one; a plain input stays
+    /// plain.
+    pub fn toggle_reveal(&mut self) {
+        self.echo = match self.echo {
+            Echo::Plain => Echo::Plain,
+            Echo::Masked => Echo::Revealed,
+            Echo::Revealed => Echo::Masked,
+        };
     }
 
     pub fn char_count(&self) -> usize {
@@ -191,6 +230,30 @@ impl LineInput {
     pub fn is_over_char_limit(&self) -> bool {
         self.soft_char_limit
             .is_some_and(|limit| self.char_count() > limit)
+    }
+}
+
+impl std::fmt::Debug for LineInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("LineInput");
+        if self.is_secret() {
+            debug.field("buffer", &"***");
+        } else {
+            debug.field("buffer", &self.buffer);
+        }
+        debug
+            .field("soft_char_limit", &self.soft_char_limit)
+            .field("is_wrapped", &self.is_wrapped)
+            .field("echo", &self.echo)
+            .finish()
+    }
+}
+
+impl Drop for LineInput {
+    fn drop(&mut self) {
+        if self.is_secret() {
+            self.buffer.wipe();
+        }
     }
 }
 
@@ -595,6 +658,21 @@ impl Form {
         }
     }
 
+    /// Puts the focus on the group `id` without typing into it.
+    pub fn focus_group(&mut self, id: GroupId) {
+        if let Some(path) = self.path_of(id) {
+            self.focus = Focus::Group(path);
+        }
+    }
+
+    fn is_focused_input_secret(&self) -> bool {
+        self.focused_line_input()
+            .and_then(|path| self.group_at(path))
+            .is_some_and(
+                |group| matches!(&group.kind, GroupKind::LineInput(input) if input.is_secret()),
+            )
+    }
+
     /// Hands values that arrived after the form opened to the group `id`,
     /// unless the user already changed it. A toggle the user flipped keeps
     /// its value while the others take the loaded ones. Either way the group
@@ -725,12 +803,17 @@ impl Form {
         if is_ctrl && key.code == KeyCode::Char('e') {
             return self.open_editor();
         }
+        if is_ctrl && key.code == KeyCode::Char('v') {
+            self.toggle_reveal_of_focused();
+            return FormAction::None;
+        }
         match key.code {
             KeyCode::Char('e') => self.open_editor(),
             KeyCode::Char('i') if self.focused_line_input().is_some() => {
                 self.start_editing();
                 FormAction::None
             }
+            KeyCode::Char('v') if self.toggle_reveal_of_focused() => FormAction::None,
             KeyCode::Char(c) => {
                 self.press_section_with_key(c);
                 FormAction::None
@@ -739,10 +822,29 @@ impl Form {
         }
     }
 
+    /// Reveals or masks the focused secret input. False when the focus is
+    /// not on one.
+    fn toggle_reveal_of_focused(&mut self) -> bool {
+        let Some(path) = self.focused_line_input() else {
+            return false;
+        };
+        match self.group_at_mut(path).map(|group| &mut group.kind) {
+            Some(GroupKind::LineInput(input)) if input.is_secret() => {
+                input.toggle_reveal();
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn handle_key(&mut self, key: &KeyEvent) -> FormAction {
         let is_ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if is_ctrl && key.code == KeyCode::Char('e') {
             return self.open_editor();
+        }
+        if is_ctrl && key.code == KeyCode::Char('v') {
+            self.toggle_reveal_of_focused();
+            return FormAction::None;
         }
         if self.is_editing() {
             return self.handle_editing_key(key);
@@ -763,6 +865,7 @@ impl Form {
             KeyCode::Esc => return FormAction::Cancel,
             KeyCode::Char('e') => return self.open_editor(),
             KeyCode::Char('i') if self.focused_line_input().is_some() => self.start_editing(),
+            KeyCode::Char('v') if self.toggle_reveal_of_focused() => {}
             KeyCode::Char(c) => self.press_section_with_key(c),
             _ => {}
         }
@@ -1142,12 +1245,16 @@ impl Form {
         let primary = primary.label.to_lowercase();
         let mut hints = match self.focus {
             Focus::Editing(_) => {
-                return vec![
+                let mut hints = vec![
                     KeyHint::new("Enter", primary),
                     KeyHint::new("Tab", "next"),
                     KeyHint::new("Esc", "leave field"),
                     KeyHint::new("Ctrl+E", "editor"),
                 ];
+                if self.is_focused_input_secret() {
+                    hints.push(KeyHint::new("Ctrl+V", "reveal"));
+                }
+                return hints;
             }
             Focus::Button(_) => vec![KeyHint::new("h/l", "button")],
             Focus::Group(path) => match self.group_at(path).map(|g| &g.kind) {
@@ -1159,6 +1266,9 @@ impl Form {
                     KeyHint::new("j/k", "move"),
                     KeyHint::new("Space/Enter", "toggle"),
                 ],
+                Some(GroupKind::LineInput(input)) if input.is_secret() => {
+                    vec![KeyHint::new("i", "type"), KeyHint::new("v", "reveal")]
+                }
                 Some(GroupKind::LineInput(_)) => vec![KeyHint::new("i", "type")],
                 Some(GroupKind::Collapsible(section)) => vec![KeyHint::new(
                     "Space/Enter",
@@ -1708,5 +1818,111 @@ mod tests {
         };
         assert!(list.has_started());
         assert_eq!(list.finished_count(), 2);
+    }
+
+    fn secret_form() -> Form {
+        Form::new(
+            "Edit variable",
+            vec![
+                Group::new(GroupKind::LineInput(LineInput::secret("hunter2")))
+                    .with_id(SUBJECT)
+                    .with_label("Value"),
+            ],
+            ButtonRow::new(
+                Button::new("Save", ButtonTone::Positive),
+                [],
+                Button::new("Cancel", ButtonTone::Neutral),
+            ),
+        )
+    }
+
+    fn echo(form: &Form) -> Option<Echo> {
+        form.line_input(SUBJECT).map(|input| input.echo)
+    }
+
+    #[test]
+    fn v_reveals_a_focused_secret_and_masks_it_again() {
+        let mut form = secret_form();
+        form.focus_group(SUBJECT);
+        assert_eq!(echo(&form), Some(Echo::Masked));
+
+        press(&mut form, KeyCode::Char('v'));
+        assert_eq!(echo(&form), Some(Echo::Revealed));
+        press(&mut form, KeyCode::Char('v'));
+        assert_eq!(echo(&form), Some(Echo::Masked));
+    }
+
+    #[test]
+    fn v_is_a_typed_character_in_a_secret_being_edited_and_ctrl_v_reveals_it() {
+        let mut form = secret_form();
+        form.edit(SUBJECT);
+
+        press(&mut form, KeyCode::Char('v'));
+        assert_eq!(echo(&form), Some(Echo::Masked));
+        assert_eq!(
+            form.line_input(SUBJECT).map(|input| input.buffer.value()),
+            Some("hunter2v")
+        );
+
+        form.handle_key(&KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL));
+        assert_eq!(echo(&form), Some(Echo::Revealed));
+    }
+
+    #[test]
+    fn a_secret_that_was_not_focused_stays_masked_when_v_is_pressed() {
+        let mut form = secret_form();
+        assert_eq!(form.focus(), Focus::Button(0));
+
+        press(&mut form, KeyCode::Char('v'));
+
+        assert_eq!(echo(&form), Some(Echo::Masked));
+    }
+
+    #[test]
+    fn a_plain_input_is_not_revealed_or_masked_by_v() {
+        let mut form = Form::new(
+            "Subject",
+            vec![
+                Group::new(GroupKind::LineInput(LineInput::new("title".into(), None)))
+                    .with_id(SUBJECT),
+            ],
+            ButtonRow::single(Button::new("Close", ButtonTone::Neutral)),
+        );
+        form.focus_group(SUBJECT);
+
+        press(&mut form, KeyCode::Char('v'));
+
+        assert_eq!(echo(&form), Some(Echo::Plain));
+    }
+
+    #[test]
+    fn a_secret_input_offers_the_reveal_key_in_the_footer() {
+        let mut form = secret_form();
+        form.focus_group(SUBJECT);
+        let hints = |form: &Form| -> Vec<String> {
+            form.key_hints()
+                .into_iter()
+                .map(|hint| format!("{} {}", hint.key, hint.action))
+                .collect()
+        };
+        assert!(hints(&form).contains(&"v reveal".to_string()));
+
+        form.edit(SUBJECT);
+        assert!(hints(&form).contains(&"Ctrl+V reveal".to_string()));
+    }
+
+    #[test]
+    fn a_secret_input_never_prints_its_text() {
+        let input = LineInput::secret("hunter2");
+        assert!(!format!("{input:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn wiping_a_secret_buffer_empties_it() {
+        let mut input = LineInput::secret("hunter2");
+        input.buffer.wipe();
+        assert_eq!(input.buffer.value(), "");
+        input.buffer.insert_char('x');
+        assert_eq!(input.buffer.value(), "x");
     }
 }

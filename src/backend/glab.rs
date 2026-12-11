@@ -3,7 +3,7 @@ use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, VariableOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
@@ -24,8 +24,13 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::{Runner, RunnerType};
 use crate::domain::state_query::StateQuery;
+use crate::domain::variables::{
+    ALL_ENVIRONMENTS, Variable, VariableListing, VariableWrite, WriteMode, parse_gitlab_variables,
+    parse_variable_value,
+};
 use crate::event::Event;
 use crate::scope::Scope;
+use crate::secret::SecretText;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -2872,6 +2877,145 @@ impl RunnerOps for GlabBackend {
     }
 }
 
+/// Drops each variable's value from `glab variable list --output json`, so
+/// it never reaches the Terminal tab's copy of the reply.
+const VARIABLE_LIST_WITHOUT_VALUES: &str = "map(del(.value))";
+
+/// Selects the project or group a `glab variable` command acts on.
+fn variable_target(scope: &Scope) -> [&str; 2] {
+    match scope {
+        Scope::Repository(project) => ["-R", project],
+        Scope::Group(group) => ["--group", group],
+    }
+}
+
+/// The API path of `key` in the scope. A project can hold the same key once
+/// per environment scope, so a project path always names the scope in
+/// `filter[environment_scope]`, `*` included: without it GitLab refuses the
+/// request once the key exists in another scope too. The group endpoints
+/// take no filter.
+fn variable_endpoint(scope: &Scope, key: &str, environment: Option<&str>) -> String {
+    let endpoint = format!(
+        "{}/variables/{}",
+        scope.api_path_prefix(),
+        super::encode_path_segment(key)
+    );
+    if !scope.is_repository() {
+        return endpoint;
+    }
+    format!(
+        "{endpoint}?filter[environment_scope]={}",
+        super::encode_path_segment(environment.unwrap_or(ALL_ENVIRONMENTS))
+    )
+}
+
+/// The arguments of `glab variable set` or `update` for `write`, without its
+/// value, which goes on stdin. `glab variable update` takes no `--scope` for
+/// a group variable and keeps the scope it finds, so only a project update
+/// or any `set` names one.
+fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a str> {
+    let variable = &write.variable;
+    let subcommand = match write.mode {
+        WriteMode::Create => "set",
+        WriteMode::Update => "update",
+    };
+    let mut args = vec!["variable", subcommand, variable.key.as_str()];
+    args.extend(variable_target(scope));
+    let names_scope = write.mode == WriteMode::Create || scope.is_repository();
+    if let Some(environment) = variable.environment.as_deref().filter(|_| names_scope) {
+        args.extend(["--scope", environment]);
+    }
+    if variable.is_masked {
+        args.push("--masked");
+    }
+    if variable.is_protected {
+        args.push("--protected");
+    }
+    if !variable.is_expanded {
+        args.push("--raw");
+    }
+    if variable.is_file {
+        args.extend(["--type", "file"]);
+    }
+    if !variable.description.is_empty() {
+        args.extend(["--description", variable.description.as_str()]);
+    }
+    args
+}
+
+#[async_trait]
+impl VariableOps for GlabBackend {
+    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<VariableListing> {
+        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
+        let per_page_arg = per_page.to_string();
+        let mut variables = Vec::new();
+        for page in 1.. {
+            let page_arg = page.to_string();
+            let mut args = vec![
+                "variable",
+                "list",
+                "--output",
+                "json",
+                "--jq",
+                VARIABLE_LIST_WITHOUT_VALUES,
+            ];
+            args.extend(variable_target(scope));
+            args.extend(["--per-page", &per_page_arg, "--page", &page_arg]);
+            // `glab api` has no --jq to drop the values, and the Terminal tab
+            // logs the reply it would print.
+            let raw = self.cli.run(&args, "Fetching Variables").await?;
+            let listed = parse_gitlab_variables(&raw)?;
+            let is_last_page = listed.len() < per_page;
+            variables.extend(listed);
+            if is_last_page || variables.len() >= page_size {
+                break;
+            }
+        }
+        Ok(VariableListing::complete(variables))
+    }
+
+    async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText> {
+        let endpoint = variable_endpoint(scope, &variable.key, variable.environment.as_deref());
+        let printed = self
+            .cli
+            .run_secret(
+                &["api", &endpoint],
+                None,
+                &format!("Reading Variable {}", variable.key),
+            )
+            .await?;
+        parse_variable_value(printed.expose())
+    }
+
+    async fn save_variable(&self, scope: &Scope, write: &VariableWrite) -> Result<()> {
+        // The subcommand takes the bare value on stdin, which `run_secret`
+        // redacts from stderr. A JSON request body would put the value
+        // inside text the redaction cannot match.
+        let args = variable_save_args(scope, write);
+        self.cli
+            .run_secret(
+                &args,
+                Some(&write.value),
+                &format!("Saving Variable {}", write.variable.key),
+            )
+            .await
+            .map(drop)
+    }
+
+    async fn delete_variable(&self, scope: &Scope, variable: &Variable) -> Result<()> {
+        let endpoint = variable_endpoint(scope, &variable.key, variable.environment.as_deref());
+        self.cli
+            .raw_api(
+                &endpoint,
+                "DELETE",
+                None,
+                &format!("Deleting Variable {}", variable.key),
+            )
+            .await
+            .map(drop)
+    }
+}
+
 #[async_trait]
 impl ReleaseOps for GlabBackend {
     async fn list_releases(&self, scope: &Scope, page_size: usize) -> Result<Vec<Release>> {
@@ -5110,6 +5254,23 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
+        );
+    }
+
+    #[test]
+    fn a_project_variable_path_names_its_environment_scope_even_the_default_one() {
+        let project = Scope::Repository("owner/repo".to_string());
+        assert_eq!(
+            variable_endpoint(&project, "TOKEN", None),
+            "projects/owner%2Frepo/variables/TOKEN?filter[environment_scope]=%2A"
+        );
+        assert_eq!(
+            variable_endpoint(&project, "TOKEN", Some("production")),
+            "projects/owner%2Frepo/variables/TOKEN?filter[environment_scope]=production"
+        );
+        assert_eq!(
+            variable_endpoint(&Scope::Group("group".to_string()), "TOKEN", None),
+            "groups/group/variables/TOKEN"
         );
     }
 }

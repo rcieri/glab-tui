@@ -61,6 +61,7 @@ pub fn tab_table(tab: Tab) -> &'static str {
         Tab::Milestones => "milestones",
         Tab::Branches => "branches",
         Tab::Environments => "environments",
+        Tab::Variables => "variables",
         Tab::Terminal => "terminal",
     }
 }
@@ -182,6 +183,7 @@ const TODOS: KeyContext = KeyContext::Tab(Tab::Todos);
 const MILESTONES: KeyContext = KeyContext::Tab(Tab::Milestones);
 const BRANCHES: KeyContext = KeyContext::Tab(Tab::Branches);
 const ENVIRONMENTS: KeyContext = KeyContext::Tab(Tab::Environments);
+const VARIABLES: KeyContext = KeyContext::Tab(Tab::Variables);
 const TERMINAL: KeyContext = KeyContext::Tab(Tab::Terminal);
 const DASHBOARD: KeyContext = KeyContext::Tab(Tab::Dashboard);
 
@@ -347,6 +349,11 @@ registry! {
     EnvironmentsStopEnvironment => ActionSpec::new(ENVIRONMENTS, "stop_environment", &["d"], "Stop environment").destructive();
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
+
+    VariablesCreate => ActionSpec::new(VARIABLES, "create", &["n"], "Create a variable or secret");
+    VariablesEdit => ActionSpec::new(VARIABLES, "edit", &["Enter", "e"], "Edit the selected variable, or replace the value of a secret");
+    VariablesDelete => ActionSpec::new(VARIABLES, "delete", &["d"], "Delete the selected variable or secret").destructive();
+    VariablesCopyKey => ActionSpec::new(VARIABLES, "copy_key", &["y"], "Copy the selected key name, never its value");
 
     TerminalToggleWrap => ActionSpec::new(TERMINAL, "toggle_wrap", &["w"], "Toggle terminal line wrapping");
     TerminalClearLog => ActionSpec::new(TERMINAL, "clear_log", &["C"], "Clear the terminal log");

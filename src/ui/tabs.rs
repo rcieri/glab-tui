@@ -1021,6 +1021,50 @@ pub(crate) fn render_tab_environments(
     }
 }
 
+pub(crate) fn render_tab_variables(
+    f: &mut Frame,
+    ctx: &RenderCtx<'_>,
+    app: &mut App,
+    content_area: Rect,
+    detail_rect: Rect,
+    main_block: Block<'_>,
+) {
+    let highlight_style = ctx.highlight_style();
+    let header_style = ctx.header_style();
+    let theme = &ctx.theme;
+    let icons = ctx.icons;
+    if app.variables.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+        f.render_widget(
+            Paragraph::new(format!("\n\n {} Loading variables...", icons.label_loading))
+                .alignment(Alignment::Center)
+                .block(main_block.clone())
+                .style(Style::default().fg(theme.text_muted)),
+            content_area,
+        );
+        return;
+    }
+    app.variables.render(
+        f,
+        content_area,
+        TableContext {
+            kind: ctx.kind,
+            block: main_block,
+            header_style,
+            highlight_style,
+            theme,
+            icons,
+            query: &app.search_query,
+            is_checked: None,
+            show_cursor: true,
+            extra: (),
+        },
+    );
+    let doc = app.variables.cursor_row().map(|variable| {
+        crate::entity_editor::build_variable_document(variable, &app.config.keybindings)
+    });
+    render_list_preview(f, ctx, app, detail_rect, doc, &icons.tab_variable);
+}
+
 /// Rows the deployments table takes in the detail pane: all of them when
 /// they fit in half the pane, so the selected deployment's details always
 /// keep the other half.

@@ -1077,6 +1077,63 @@ pub fn build_environment_document(
     }
 }
 
+/// The detail pane of a variable or secret row. A row has no value, so the
+/// pane has none to show.
+pub fn build_variable_document(
+    variable: &crate::domain::variables::Variable,
+    keys: &crate::keymap::Keymap,
+) -> crate::app::EntityDocument {
+    use crate::keymap::Action;
+    let flags = variable.flags();
+    let mut fields = vec![
+        crate::app::Field::read_only("Key", variable.key.clone()),
+        crate::app::Field::read_only("Kind", variable.kind.label().to_string()),
+        crate::app::Field::read_only("Environment", variable.environment_label().to_string()),
+        crate::app::Field::read_only(
+            "Flags",
+            if flags.is_empty() {
+                "--".to_string()
+            } else {
+                flags.join(", ")
+            },
+        ),
+    ];
+    if let Some(updated_at) = &variable.updated_at {
+        fields.push(crate::app::Field::read_only(
+            "Updated",
+            crate::utils::format::time_ago(updated_at),
+        ));
+    }
+    if !variable.description.is_empty() {
+        fields.push(crate::app::Field::read_only(
+            "Description",
+            crate::utils::format::sanitize_untrusted(&variable.description).into_owned(),
+        ));
+    }
+    let value_line = if variable.is_write_only {
+        "The host never returns this value, so an edit replaces it."
+    } else {
+        "Values are never listed or copied. An edit reads the value, masked until you press `v`."
+    };
+    let actions = format!(
+        "Press `{}` to edit it, `{}` to create one, `{}` to delete it and `{}` to copy its key \
+         name.\n\n{value_line}",
+        keys.display(Action::VariablesEdit),
+        keys.display(Action::VariablesCreate),
+        keys.display(Action::VariablesDelete),
+        keys.display(Action::VariablesCopyKey),
+    );
+    crate::app::EntityDocument {
+        title: format!(
+            "{} {}",
+            variable.kind.label(),
+            crate::utils::format::sanitize_untrusted(&variable.key)
+        ),
+        fields,
+        content: crate::app::InspectorContent::Markdown(actions),
+    }
+}
+
 pub fn build_deployment_document(
     deployment: &crate::domain::deployments::Deployment,
 ) -> crate::app::EntityDocument {

@@ -141,6 +141,8 @@ pub enum EditPurpose {
     DiffSuggestion { draft: DraftComment },
     /// The line input at `path` in the open confirmation dialog's form.
     DialogField { path: crate::form::GroupPath },
+    /// The value of the open variable overlay, kept in one piece.
+    VariableValue,
 }
 
 impl ForegroundJob {
@@ -182,7 +184,12 @@ impl ForegroundJob {
                 file_suffix,
                 purpose,
             } => {
-                let text = crate::editor::edit_in_editor_with_suffix(&text, &file_suffix, terminal);
+                let text = match purpose {
+                    EditPurpose::VariableValue => {
+                        crate::editor::edit_value_in_editor(&text, &file_suffix, terminal)
+                    }
+                    _ => crate::editor::edit_in_editor_with_suffix(&text, &file_suffix, terminal),
+                };
                 Some(Event::EditorClosed { purpose, text })
             }
             ForegroundJob::RunCommands(runs) => {

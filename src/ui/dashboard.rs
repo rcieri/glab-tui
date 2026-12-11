@@ -1,12 +1,9 @@
 //! Rendering for the Dashboard tab (`render_tab_dashboard` and
 //! `render_queue_table`).
 //!
-//! * **Compaction:** `card_grid` steps from 3 cards per line to 2, then 1
-//!   while a card would get fewer than `CARD_MIN_WIDTH` columns, then drops the
-//!   item list below the cards when fewer than `LIST_MIN_HEIGHT` rows remain.
-//!   `visible_card_lines` scrolls cards by whole lines so the selected card is
-//!   always drawn. `ListColumns::fit` drops updated, note, people, then author
-//!   to keep the title at least `LIST_TITLE_MIN_WIDTH` cells.
+//! * **Compaction:** Card-grid compaction lives in `super::cards`.
+//!   `ListColumns::fit` drops updated, note, people, then author to keep the
+//!   title at least `LIST_TITLE_MIN_WIDTH` cells.
 //! * **Cards & notes:** `contributors_availability` waits on MR/PR or Issues
 //!   in open-work view and shows `Loading`, feed errors, or scope-unavailable
 //!   in activity views. `card_note` draws `CountCut` notes in yellow after the
@@ -18,14 +15,17 @@ use crate::ui::compaction::compact;
 use crate::ui::render_ctx::RenderCtx;
 use ratatui::{
     Frame,
-    layout::{Constraint, Layout, Rect},
+    layout::{Constraint, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{
-        Block, BorderType, Borders, Cell, HighlightSpacing, Paragraph, Row, Table, TableState, Wrap,
-    },
+    widgets::{Block, Cell, HighlightSpacing, Paragraph, Row, Table, TableState, Wrap},
 };
 
+use super::cards::{
+    BLOCKED_QUEUE_LABEL, CARD_BODY_LINES, CARD_HEIGHT, CardBorder, EmbeddedTableKind, card_block,
+    header_title, issue_queue_style, layout_card_grid, mr_queue_style, pane_block,
+    render_embedded_table, stat_line,
+};
 use super::helpers::{
     PROGRESS_BAR_WIDTH, badge_style_for, progress_bar, sort_header_label, status_dot,
 };
@@ -50,24 +50,9 @@ use crate::domain::releases::Release;
 use crate::scope::Scope;
 use crate::tab::Tab;
 use crate::utils::format::{format_ref, sanitize_untrusted, time_ago, truncate};
-use std::ops::Range;
 
-/// Rows of one card, borders included.
-const CARD_HEIGHT: u16 = 9;
-const CARD_BODY_LINES: usize = CARD_HEIGHT as usize - 2;
-/// Below this many rows the item list is left out.
-const LIST_MIN_HEIGHT: u16 = 3;
 /// The queue table takes its tab's keys, so only the way back is named.
 const QUEUE_TABLE_HINT: &str = " Esc back to the queues ";
-const COUNT_WIDTH: usize = 3;
-/// One of the two longest fixed queue labels (with "opened by you,
-/// unassigned"), which sets how narrow a card may get.
-const BLOCKED_QUEUE_LABEL: &str = "conflict or rebase needed";
-/// The marker, the count and the space-padded icon before a queue label.
-const QUEUE_LABEL_INDENT: usize = 2 + COUNT_WIDTH + 4;
-/// Columns a card needs to show `BLOCKED_QUEUE_LABEL`'s line inside its
-/// borders.
-const CARD_MIN_WIDTH: u16 = (QUEUE_LABEL_INDENT + BLOCKED_QUEUE_LABEL.len() + 2) as u16;
 /// Each milestone takes a title line and a progress line.
 const MILESTONES_SHOWN: usize = CARD_BODY_LINES / 2;
 /// Width of one number column of the Contributors card.
@@ -197,46 +182,27 @@ pub(crate) fn render_tab_dashboard(
         focus: app.dashboard.focus,
     };
     let cards = app.dashboard_cards();
-    let grid = card_grid(inner, cards.len());
-    app.dashboard.grid_columns.set(grid.columns);
-    let is_table_open = app.shown_queue().is_some();
-    if ctx.focus == DashboardFocus::List && !grid.shows_list {
-        if is_table_open {
-            return Some((inner, item_list_title(&ctx)));
-        }
-        render_item_list(f, &ctx, inner);
-        return None;
-    }
-
-    let card_lines: Vec<&[DashboardCard]> = cards.chunks(grid.columns).collect();
-    let grid_height = if grid.shows_list {
-        card_rows(card_lines.len())
-    } else {
-        inner.height
-    };
-    let [grid_area, list_area] =
-        Layout::vertical([Constraint::Length(grid_height), Constraint::Min(0)]).areas(inner);
-    let selected_line = ctx
+    let selected_index = ctx
         .selected_card
         .and_then(|card| cards.iter().position(|c| *c == card))
-        .map_or(0, |index| index / grid.columns);
-    let shown = visible_card_lines(card_lines.len(), selected_line, grid_area.height);
-    let row_areas =
-        Layout::vertical(vec![Constraint::Length(CARD_HEIGHT); shown.len()]).split(grid_area);
-    for (row_cards, row_area) in card_lines[shown].iter().zip(row_areas.iter()) {
-        let column_areas = Layout::horizontal(vec![
-            Constraint::Ratio(1, grid.columns as u32);
-            grid.columns
-        ])
-        .split(*row_area);
-        for (card, card_area) in row_cards.iter().zip(column_areas.iter()) {
-            render_card(f, &ctx, *card, *card_area);
+        .unwrap_or(0);
+    let layout = layout_card_grid(
+        inner,
+        cards.len(),
+        selected_index,
+        CARD_HEIGHT,
+        ctx.focus == DashboardFocus::List,
+    );
+    app.dashboard.grid_columns.set(layout.grid.columns);
+    let is_table_open = app.shown_queue().is_some();
+
+    for (card, card_area) in cards.iter().zip(layout.card_areas.iter()) {
+        if let Some(area) = card_area {
+            render_card(f, &ctx, *card, *area);
         }
     }
 
-    if !grid.shows_list {
-        return None;
-    }
+    let list_area = layout.list_area?;
     if is_table_open {
         return Some((list_area, item_list_title(&ctx)));
     }
@@ -276,34 +242,12 @@ pub(crate) fn render_queue_table(
     } else {
         focus_hint(app.dashboard.focus)
     };
-    let list_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if is_open {
-            theme.border_focused
-        } else {
-            theme.border
-        }))
-        .title(Span::styled(
-            format!(" {title} · {count} "),
-            Style::default()
-                .fg(theme.header_fg)
-                .add_modifier(Modifier::BOLD),
-        ))
-        .title(Line::styled(hint, Style::default().fg(theme.text_muted)).right_aligned());
-    match table {
-        QueueTable::Mrs(_) => super::tabs::render_tab_merge_requests(
-            f,
-            render,
-            app,
-            list_area,
-            detail_rect,
-            list_block,
-        ),
-        QueueTable::Issues(_) => {
-            super::tabs::render_tab_issues(f, render, app, list_area, detail_rect, list_block)
-        }
-    }
+    let list_block = pane_block(format!(" {title} · {count} "), hint, is_open, theme);
+    let kind = match table {
+        QueueTable::Mrs(_) => EmbeddedTableKind::MergeRequests,
+        QueueTable::Issues(_) => EmbeddedTableKind::Issues,
+    };
+    render_embedded_table(f, render, app, kind, [list_area, detail_rect], list_block);
 }
 
 /// The keys the item list's border names at each focus level.
@@ -314,78 +258,6 @@ fn focus_hint(focus: DashboardFocus) -> &'static str {
         DashboardFocus::Rows => " j/k pick · Enter list · Esc cards ",
         DashboardFocus::List => " Enter open · Esc back ",
     }
-}
-
-/// How the cards share the tab: how many sit on a line, and whether the
-/// item list keeps its rows below them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CardGrid {
-    columns: usize,
-    shows_list: bool,
-}
-
-#[derive(Clone, Copy)]
-enum GridWidthRule {
-    TwoColumns,
-    OneColumn,
-}
-
-const GRID_WIDTH_RULES: &[GridWidthRule] = &[GridWidthRule::TwoColumns, GridWidthRule::OneColumn];
-
-#[derive(Clone, Copy)]
-enum GridHeightRule {
-    DropList,
-}
-
-const GRID_HEIGHT_RULES: &[GridHeightRule] = &[GridHeightRule::DropList];
-
-/// Three cards to a line while each keeps `CARD_MIN_WIDTH` columns, then two,
-/// then one. The item list then keeps `LIST_MIN_HEIGHT` rows below the card
-/// lines while they all fit, and is dropped otherwise. Fewer columns would
-/// only add card lines, so the width alone picks them.
-fn card_grid(inner: Rect, card_count: usize) -> CardGrid {
-    let columns = compact(
-        3,
-        GRID_WIDTH_RULES,
-        |columns: usize| inner.width / columns as u16 >= CARD_MIN_WIDTH,
-        |_, rule| match rule {
-            GridWidthRule::TwoColumns => 2,
-            GridWidthRule::OneColumn => 1,
-        },
-    );
-    let cards_height = card_rows(card_count.div_ceil(columns));
-    compact(
-        CardGrid {
-            columns,
-            shows_list: true,
-        },
-        GRID_HEIGHT_RULES,
-        |grid| {
-            let list_height = if grid.shows_list { LIST_MIN_HEIGHT } else { 0 };
-            cards_height.saturating_add(list_height) <= inner.height
-        },
-        |grid, GridHeightRule::DropList| CardGrid {
-            shows_list: false,
-            ..grid
-        },
-    )
-}
-
-fn card_rows(card_lines: usize) -> u16 {
-    u16::try_from(card_lines)
-        .unwrap_or(u16::MAX)
-        .saturating_mul(CARD_HEIGHT)
-}
-
-/// The card lines drawn in `height` rows: all of them when they fit, else
-/// as many as fit (at least one, clipped) around `selected_line`, so the
-/// card `step_card` moves to is always on screen.
-fn visible_card_lines(total: usize, selected_line: usize, height: u16) -> Range<usize> {
-    let shown = usize::from(height / CARD_HEIGHT).max(1).min(total);
-    let first = selected_line
-        .saturating_sub(shown.saturating_sub(1))
-        .min(total - shown);
-    first..first + shown
 }
 
 /// What a card can say about its tab's list.
@@ -457,29 +329,26 @@ fn open_work_availability(app: &App) -> ListAvailability<'_> {
 
 fn card_title(ctx: &Context, card: DashboardCard) -> Line<'static> {
     let theme = ctx.theme;
-    let header = Style::default()
-        .fg(theme.header_fg)
-        .add_modifier(Modifier::BOLD);
     let mut title = match (card, card.tab()) {
-        (DashboardCard::Contributors, _) | (_, None) => vec![Span::styled(
+        (DashboardCard::Contributors, _) | (_, None) => vec![header_title(
             format!(
                 " {} Contributors · {} ",
                 ctx.icons.user,
                 contributors_view_label(ctx.app.dashboard.contributors_view)
             ),
-            header,
+            theme,
         )],
-        (DashboardCard::MergeRequests | DashboardCard::Issues, Some(tab)) => vec![Span::styled(
+        (DashboardCard::MergeRequests | DashboardCard::Issues, Some(tab)) => vec![header_title(
             format!(
                 " {} · {} ",
                 tab.title(ctx.kind, ctx.icons),
                 ctx.who().card_suffix()
             ),
-            header,
+            theme,
         )],
-        (_, Some(tab)) => vec![Span::styled(
+        (_, Some(tab)) => vec![header_title(
             format!(" {} ", tab.title(ctx.kind, ctx.icons)),
-            header,
+            theme,
         )],
     };
     if let Some(stale) = card.tab().and_then(|tab| ctx.app.tab_fetches.stale(tab)) {
@@ -520,20 +389,16 @@ fn card_note(ctx: &Context, card: DashboardCard) -> Option<Line<'static>> {
 
 fn render_card(f: &mut Frame, ctx: &Context, card: DashboardCard, area: Rect) {
     let theme = ctx.theme;
-    let has_keys = ctx.is_card_focused(card);
-    let mut block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(if has_keys && ctx.focus == DashboardFocus::Cards {
-            BorderType::Thick
+    let border = if ctx.is_card_focused(card) {
+        if ctx.focus == DashboardFocus::Cards {
+            CardBorder::FocusedThick
         } else {
-            BorderType::Rounded
-        })
-        .border_style(Style::default().fg(if has_keys {
-            theme.border_focused
-        } else {
-            theme.border
-        }))
-        .title(card_title(ctx, card));
+            CardBorder::Focused
+        }
+    } else {
+        CardBorder::Unfocused
+    };
+    let mut block = card_block(card_title(ctx, card), border, theme);
     if let Some(note) = card_note(ctx, card) {
         block = block.title_bottom(note);
     }
@@ -606,19 +471,8 @@ fn queue_line(
     label: String,
     color: Color,
 ) -> Line<'static> {
-    let theme = ctx.theme;
     let (marker, background) = ctx.row_prefix(row);
-    let count_style = if count == 0 {
-        Style::default().fg(theme.text_muted)
-    } else {
-        Style::default().fg(color).add_modifier(Modifier::BOLD)
-    };
-    Line::from(vec![
-        marker,
-        Span::styled(format!("{count:>COUNT_WIDTH$} {icon} "), count_style),
-        Span::styled(label, Style::default().fg(theme.text_normal)),
-    ])
-    .style(background)
+    stat_line(marker, count, icon, label, color, background, ctx.theme)
 }
 
 fn mr_queue_label(queue: MrQueue, who: Who, idle: IdleDays) -> String {
@@ -645,19 +499,6 @@ fn mr_queue_label(queue: MrQueue, who: Who, idle: IdleDays) -> String {
     }
 }
 
-fn mr_queue_style<'a>(queue: MrQueue, ctx: &Context<'a>) -> (&'a str, Color) {
-    let (icons, theme) = (ctx.icons, ctx.theme);
-    match queue {
-        MrQueue::Open => (&icons.state_open, theme.green),
-        MrQueue::AwaitingReview => (&icons.workflow_review, theme.yellow),
-        MrQueue::ChangesRequested => (&icons.workflow_returned, theme.yellow),
-        MrQueue::ReadyToMerge => (&icons.approval_approved, theme.green),
-        MrQueue::Blocked => (&icons.merge_conflict, theme.red),
-        MrQueue::Idle => (&icons.clock, theme.yellow),
-        MrQueue::Drafts => (&icons.status_draft, theme.text_normal),
-    }
-}
-
 fn merge_requests_body(ctx: &Context) -> Vec<Line<'static>> {
     let mrs = ctx.app.mrs.items();
     ctx.rows
@@ -667,7 +508,7 @@ fn merge_requests_body(ctx: &Context) -> Vec<Line<'static>> {
             _ => None,
         })
         .map(|queue| {
-            let (icon, color) = mr_queue_style(queue, ctx);
+            let (icon, color) = mr_queue_style(queue, ctx.icons, ctx.theme);
             queue_line(
                 ctx,
                 &DashboardRow::Mr(queue),
@@ -698,17 +539,6 @@ fn issue_queue_label(queue: IssueQueue, who: Who, idle: IdleDays) -> String {
     }
 }
 
-fn issue_queue_style<'a>(queue: IssueQueue, ctx: &Context<'a>) -> (&'a str, Color) {
-    let (icons, theme) = (ctx.icons, ctx.theme);
-    match queue {
-        IssueQueue::Open => (&icons.state_open, theme.green),
-        IssueQueue::Overdue => (&icons.status_failed, theme.red),
-        IssueQueue::DueSoon => (&icons.status_pending, theme.yellow),
-        IssueQueue::Idle => (&icons.clock, theme.yellow),
-        IssueQueue::Unassigned => (&icons.user, theme.yellow),
-    }
-}
-
 fn issues_body(ctx: &Context) -> Vec<Line<'static>> {
     let issues = ctx.app.issues.items();
     ctx.rows
@@ -718,7 +548,7 @@ fn issues_body(ctx: &Context) -> Vec<Line<'static>> {
             _ => None,
         })
         .map(|queue| {
-            let (icon, color) = issue_queue_style(queue, ctx);
+            let (icon, color) = issue_queue_style(queue, ctx.icons, ctx.theme);
             queue_line(
                 ctx,
                 &DashboardRow::Issue(queue),
@@ -1092,10 +922,18 @@ fn item_list_title(ctx: &Context) -> String {
     };
     let mut label = match &ctx.selected {
         Some(DashboardRow::Mr(queue)) => {
-            return capitalized(mr_queue_label(*queue, ctx.who(), ctx.now.idle));
+            return format!(
+                "{}: {}",
+                Tab::MergeRequests.title(ctx.kind, ctx.icons),
+                capitalized(mr_queue_label(*queue, ctx.who(), ctx.now.idle))
+            );
         }
         Some(DashboardRow::Issue(queue)) => {
-            return capitalized(issue_queue_label(*queue, ctx.who(), ctx.now.idle));
+            return format!(
+                "{}: {}",
+                Tab::Issues.title(ctx.kind, ctx.icons),
+                capitalized(issue_queue_label(*queue, ctx.who(), ctx.now.idle))
+            );
         }
         Some(DashboardRow::Contributor(person)) => {
             activity_of(Who::of(person.resolve(ctx.signed_in), ctx.signed_in))
@@ -1136,21 +974,12 @@ fn render_item_list(f: &mut Frame, ctx: &Context, area: Rect) {
     let items = app.dashboard_items_for(ctx.selected.as_ref(), ctx.now);
     let is_focused = ctx.focus == DashboardFocus::List;
     let hint = focus_hint(ctx.focus);
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if is_focused {
-            theme.border_focused
-        } else {
-            theme.border
-        }))
-        .title(Span::styled(
-            format!(" {} · {} ", item_list_title(ctx), items.len()),
-            Style::default()
-                .fg(theme.header_fg)
-                .add_modifier(Modifier::BOLD),
-        ))
-        .title(Line::styled(hint, Style::default().fg(theme.text_muted)).right_aligned());
+    let block = pane_block(
+        format!(" {} · {} ", item_list_title(ctx), items.len()),
+        hint,
+        is_focused,
+        theme,
+    );
     if items.is_empty() {
         f.render_widget(
             Paragraph::new(Line::styled(
@@ -1680,6 +1509,7 @@ fn issue_note(ctx: &Context, issue: &Issue) -> Vec<Span<'static>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cards::CARD_MIN_WIDTH;
     use super::*;
     use crate::domain::contributions::ContributionHistory;
 
@@ -1815,58 +1645,6 @@ mod tests {
     }
 
     #[test]
-    fn cards_sit_three_to_a_line_while_each_keeps_its_minimum_width() {
-        assert_eq!(
-            card_grid(Rect::new(0, 0, 3 * CARD_MIN_WIDTH, 30), 6),
-            CardGrid {
-                columns: 3,
-                shows_list: true
-            }
-        );
-        assert_eq!(
-            card_grid(Rect::new(0, 0, 3 * CARD_MIN_WIDTH - 1, 30), 6),
-            CardGrid {
-                columns: 2,
-                shows_list: true
-            }
-        );
-    }
-
-    #[test]
-    fn an_80_by_24_terminal_stacks_the_cards_one_to_a_line_without_the_list() {
-        assert_eq!(
-            card_grid(Rect::new(0, 0, 56, 14), 6),
-            CardGrid {
-                columns: 1,
-                shows_list: false
-            }
-        );
-    }
-
-    #[test]
-    fn the_item_list_gives_way_when_the_card_lines_leave_it_too_few_rows() {
-        let cards_height = 2 * CARD_HEIGHT;
-        assert_eq!(
-            card_grid(
-                Rect::new(0, 0, 3 * CARD_MIN_WIDTH, cards_height + LIST_MIN_HEIGHT - 1),
-                6
-            ),
-            CardGrid {
-                columns: 3,
-                shows_list: false
-            }
-        );
-    }
-
-    #[test]
-    fn a_grid_taller_than_its_rows_scrolls_to_keep_the_selected_line_drawn() {
-        assert_eq!(visible_card_lines(2, 1, 30), 0..2);
-        assert_eq!(visible_card_lines(6, 4, 14), 4..5);
-        assert_eq!(visible_card_lines(6, 5, 3 * CARD_HEIGHT), 3..6);
-        assert_eq!(visible_card_lines(6, 0, CARD_HEIGHT - 4), 0..1);
-    }
-
-    #[test]
     fn the_item_list_drops_updated_first_to_keep_the_title_its_minimum() {
         let reference_width = 7;
         let all_columns = LIST_ICON_WIDTH
@@ -1965,5 +1743,29 @@ mod tests {
             ),
             "@dee, Dev Team"
         );
+    }
+
+    #[test]
+    fn item_list_title_prefixes_mr_and_issue_queue_rows_with_tab_name() {
+        let app = dashboard_app(repository());
+        let (theme, icons) = (Theme::default(), Icons::ascii());
+        let now = app.dashboard_now();
+        let mut ctx = Context {
+            app: &app,
+            kind: BackendKind::GitLab,
+            icons: &icons,
+            theme: &theme,
+            now,
+            signed_in: None,
+            person: Person::Everyone,
+            rows: app.dashboard_rows(now),
+            selected: Some(DashboardRow::Mr(MrQueue::AwaitingReview)),
+            selected_card: None,
+            focus: DashboardFocus::Rows,
+        };
+        assert_eq!(item_list_title(&ctx), "! MRs: Waiting for review");
+
+        ctx.selected = Some(DashboardRow::Issue(IssueQueue::Overdue));
+        assert_eq!(item_list_title(&ctx), "# Issues: Overdue");
     }
 }

@@ -1,3 +1,4 @@
+pub mod cards;
 pub mod compaction;
 pub mod dashboard;
 mod diff;

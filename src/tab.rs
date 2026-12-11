@@ -10,6 +10,7 @@ use crate::ui::list_tab::jobs::JobColumn;
 use crate::ui::list_tab::milestones::MilestoneColumn;
 use crate::ui::list_tab::mrs::MrColumn;
 use crate::ui::list_tab::pipelines::PipelineColumn;
+use crate::ui::list_tab::project_items::ProjectItemColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::todos::TodoColumn;
@@ -31,11 +32,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Projects,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -47,6 +49,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Projects,
         Tab::Terminal,
     ];
 
@@ -63,6 +66,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Projects => "projects",
             Tab::Terminal => "terminal",
         }
     }
@@ -84,6 +88,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Projects
             | Tab::Terminal => false,
         }
     }
@@ -98,6 +103,7 @@ impl Tab {
             Tab::Milestones => Capabilities::LIST_MILESTONES,
             Tab::Branches => Capabilities::LIST_BRANCHES,
             Tab::Environments => Capabilities::LIST_ENVIRONMENTS,
+            Tab::Projects => Capabilities::LIST_PROJECTS,
             Tab::Issues
             | Tab::MergeRequests
             | Tab::Jobs
@@ -150,6 +156,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "projects" => Some(Tab::Projects),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -186,6 +193,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Projects => format!("{} Projects", icons.tab_project),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -202,6 +210,7 @@ impl Tab {
             Tab::Milestones => column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Projects => column_labels::<ProjectItemColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -218,12 +227,16 @@ impl Tab {
             Tab::Milestones => default_column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => default_column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Projects => default_column_labels::<ProjectItemColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
 
-    pub fn available_on_platform(&self, _kind: BackendKind) -> bool {
-        true
+    /// Whether a backend with `capabilities` has this tab at all. Unlike the
+    /// listing of the other flagged tabs, which shows a placeholder where
+    /// the host cannot list, the Projects tab is left out of the tab list.
+    pub fn is_offered_with(&self, capabilities: Capabilities) -> bool {
+        *self != Tab::Projects || capabilities.contains(Capabilities::LIST_PROJECTS)
     }
 
     /// Whether the config turns this tab on: the Dashboard is opt-in.

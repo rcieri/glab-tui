@@ -101,6 +101,10 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List labels | `gh label list --json name,color -R <repo> --limit 100` | Single call (label colors feed the Labels column) |
 | Merge settings (merge dialog) | `gh repo view --json mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod -- <repo>` | Single call per repository, once per session |
 | Notification body of an issue or PR without comments (Todos preview) | `gh issue view <n> -R <repo> --json body,author` / `gh pr view <n> -R <repo> --json body,author` | N/A (on demand, for the notification resting in the preview) |
+| List projects (Projects tab, `p` picker) | `gh project list --owner <owner> --format json --limit 100`, where `<owner>` is the repository's owner or the organization in group scope | Single call. Also run once before the first board, which opens the owner's first open project |
+| Get project (Projects tab) | `gh project view <number> --owner <owner> --format json` | N/A, run beside the field and item listings |
+| List project fields (Projects tab) | `gh project field-list <number> --owner <owner> --format json --limit 100` | Single call. The default of 30 would cut a large project short |
+| List project items (Projects tab) | `gh project item-list <number> --owner <owner> --format json --limit <N>` (N = page_size × 10) | gh pages the items up to `--limit` and flattens each field value into the item |
 
 ### Mutations — Native Subcommands
 
@@ -115,6 +119,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Update release | `gh release edit <tag> -R <repo> -t <name> -n <desc>` |
 | Delete release | `gh release delete <tag> -R <repo> -y` |
 | Rebase PR | `gh pr update-branch <iid> -R <repo> --rebase` |
+| Edit project item field (Projects tab `m` / `f`) | `gh project item-edit --id <item node id> --project-id <project node id> --field-id <field node id>` with `--single-select-option-id <id>`, `--iteration-id <id>`, `--text <s>`, `--number <n>`, `--date <YYYY-MM-DD>` or `--clear` |
 | Resolve review thread | not supported — `Backend::set_thread_resolved` errors on GitHub |
 
 ### Data Fetching — Raw API

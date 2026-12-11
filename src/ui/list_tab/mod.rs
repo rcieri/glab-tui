@@ -23,6 +23,7 @@ pub mod jobs;
 pub mod milestones;
 pub mod mrs;
 pub mod pipelines;
+pub mod project_items;
 pub mod releases;
 pub mod runners;
 pub mod todos;

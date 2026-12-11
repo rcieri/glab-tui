@@ -74,6 +74,12 @@ pub(crate) fn apply_client_ready(
     client.tx = Some(tx.clone());
     client.backend.set_tx(tx.clone());
     app.gitlab_client = Some(client.clone());
+    app.land_on_available_tab();
+    if app.active_tab != active_tab {
+        app.tab_fetches.stop_loading(active_tab);
+        app.start_loading_tab(app.active_tab);
+    }
+    let active_tab = app.active_tab;
     if !active_tab.is_listable_with(client.capabilities(&app.scope)) {
         app.tab_fetches.stop_loading(active_tab);
     }
@@ -139,6 +145,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         };
 
         apply_client_ready(&mut app, scope, Ok(client), &tx, &mut Effects::default());

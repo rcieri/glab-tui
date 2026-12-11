@@ -1593,6 +1593,7 @@ mod tests {
             api_per_page: 100,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.mrs.set_items(
             (1..=100)

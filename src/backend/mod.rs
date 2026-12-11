@@ -21,6 +21,7 @@ use crate::domain::milestones::Milestone;
 use crate::domain::mr::{DiscussionNote, MergeRequest};
 use crate::domain::notifications::{Notification, NotificationDetail};
 use crate::domain::pipelines::{Job, Pipeline};
+use crate::domain::projects::{ProjectBoard, ProjectItemEdit, ProjectPick, ProjectSummary};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
@@ -351,6 +352,11 @@ pub enum WebTarget<'a> {
     Job {
         web_url: &'a str,
     },
+    /// The issue or pull request behind a project item, by the URL the
+    /// project listed.
+    ProjectItem {
+        web_url: &'a str,
+    },
 }
 
 impl WebTarget<'_> {
@@ -365,6 +371,7 @@ impl WebTarget<'_> {
             WebTarget::Branch { .. } => "Opening Branch in Browser",
             WebTarget::Environment { .. } => "Opening Environment in Browser",
             WebTarget::Job { .. } => "Opening Job in Browser",
+            WebTarget::ProjectItem { .. } => "Opening Project Item in Browser",
         }
     }
 }
@@ -382,6 +389,7 @@ pub trait Backend:
     + ReleaseOps
     + MilestoneOps
     + NotificationOps
+    + ProjectOps
     + RepoOps
     + Send
     + Sync
@@ -957,6 +965,21 @@ pub trait NotificationOps: Send + Sync {
     /// `detail_api_path`. Only GitHub notifications need it: GitLab todos
     /// carry their body in the list.
     async fn get_notification_detail(&self, detail_api_path: &str) -> Result<NotificationDetail>;
+}
+
+#[async_trait]
+pub trait ProjectOps: Send + Sync {
+    /// The projects `owner` (a user or an organization) has, at most `limit`.
+    /// GitHub only.
+    async fn list_projects(&self, owner: &str, limit: usize) -> Result<Vec<ProjectSummary>>;
+    /// `pick`'s project with its fields and at most `item_limit` items.
+    async fn get_project_board(
+        &self,
+        pick: &ProjectPick,
+        item_limit: usize,
+    ) -> Result<ProjectBoard>;
+    /// Sets or clears one field of one item.
+    async fn edit_project_item(&self, edit: &ProjectItemEdit) -> Result<()>;
 }
 
 #[async_trait]

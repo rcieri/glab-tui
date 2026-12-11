@@ -843,6 +843,43 @@ pub fn build_runner_document(
     }
 }
 
+/// The preview of a project card: its own details, then every field of the
+/// project it has a value for.
+pub fn build_project_item_document(
+    item: &crate::domain::projects::ProjectItem,
+    board: &crate::domain::projects::ProjectBoard,
+) -> crate::app::EntityDocument {
+    let mut fields = vec![
+        crate::app::Field::read_only("Title", item.title.clone()),
+        crate::app::Field::read_only("Type", item.kind.label().to_string()),
+    ];
+    if item.number.is_some() {
+        fields.push(crate::app::Field::read_only("ID", item.reference()));
+    }
+    for field in &board.fields {
+        if field.name == "Title" {
+            continue;
+        }
+        if let Some(value) = item.value_of(field) {
+            fields.push(crate::app::Field::read_only(&field.name, value.display()));
+        }
+    }
+    if !item.repository.is_empty() {
+        fields.push(crate::app::Field::read_only(
+            "Repository",
+            item.repository.clone(),
+        ));
+    }
+    if !item.url.is_empty() {
+        fields.push(crate::app::Field::read_only("URL", item.url.clone()));
+    }
+    crate::app::EntityDocument {
+        title: format!("{} {}", item.reference(), item.title),
+        fields,
+        content: crate::app::InspectorContent::Markdown(item.body.clone()),
+    }
+}
+
 pub fn build_todo_document(
     todo: &crate::domain::notifications::Notification,
     kind: crate::backend::BackendKind,

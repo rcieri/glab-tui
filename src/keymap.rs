@@ -61,6 +61,7 @@ pub fn tab_table(tab: Tab) -> &'static str {
         Tab::Milestones => "milestones",
         Tab::Branches => "branches",
         Tab::Environments => "environments",
+        Tab::Projects => "projects",
         Tab::Terminal => "terminal",
     }
 }
@@ -182,6 +183,7 @@ const TODOS: KeyContext = KeyContext::Tab(Tab::Todos);
 const MILESTONES: KeyContext = KeyContext::Tab(Tab::Milestones);
 const BRANCHES: KeyContext = KeyContext::Tab(Tab::Branches);
 const ENVIRONMENTS: KeyContext = KeyContext::Tab(Tab::Environments);
+const PROJECTS: KeyContext = KeyContext::Tab(Tab::Projects);
 const TERMINAL: KeyContext = KeyContext::Tab(Tab::Terminal);
 const DASHBOARD: KeyContext = KeyContext::Tab(Tab::Dashboard);
 
@@ -347,6 +349,14 @@ registry! {
     EnvironmentsStopEnvironment => ActionSpec::new(ENVIRONMENTS, "stop_environment", &["d"], "Stop environment").destructive();
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
+
+    ProjectsMoveCard => ActionSpec::new(PROJECTS, "move_card", &["m"], "Move the card to another status").only(Support::GitHub);
+    ProjectsEditField => ActionSpec::new(PROJECTS, "edit_field", &["f"], "Edit another field of the card (single select, text, number, date, iteration)").only(Support::GitHub);
+    ProjectsFlipView => ActionSpec::new(PROJECTS, "flip_view", &["v"], "Flip between the board and the sortable table").only(Support::GitHub);
+    ProjectsPickProject => ActionSpec::new(PROJECTS, "pick_project", &["p"], "Pick another project of the owner").only(Support::GitHub);
+    ProjectsPreviousColumn => ActionSpec::new(PROJECTS, "previous_column", &["["], "Previous board column (h and l switch tabs)").only(Support::GitHub);
+    ProjectsNextColumn => ActionSpec::new(PROJECTS, "next_column", &["]"], "Next board column (h and l switch tabs)").only(Support::GitHub);
+    ProjectsOpenInBrowser => ActionSpec::new(PROJECTS, "open_in_browser", &["o"], "Open the card's issue or pull request in the browser").only(Support::GitHub);
 
     TerminalToggleWrap => ActionSpec::new(TERMINAL, "toggle_wrap", &["w"], "Toggle terminal line wrapping");
     TerminalClearLog => ActionSpec::new(TERMINAL, "clear_log", &["C"], "Clear the terminal log");

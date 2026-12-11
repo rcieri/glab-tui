@@ -24,6 +24,7 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
+use crate::domain::thread_lock::LockChange;
 use crate::event::Event;
 use crate::scope::Scope;
 use anyhow::{Context, Result};
@@ -161,6 +162,7 @@ fn issue_from_gh_json(issue: GhIssueJson) -> Issue {
         web_url: issue.url,
         project_path: String::new(),
         related_mrs,
+        is_locked: None,
     }
 }
 
@@ -1951,6 +1953,85 @@ fn github_review_payload(
     })
 }
 
+impl GhBackend {
+    /// The numbers of the issues or PRs (`noun` is `issue` or `pr`) of
+    /// `project` that are locked. `gh` lists no lock state in its JSON, so a
+    /// search narrowed to `is:locked` stands in. It is sorted newest first,
+    /// as the list it stands beside, so the same `limit` holds every listed
+    /// locked row. `None` when the search fails, which leaves every row's
+    /// lock state unknown.
+    async fn locked_numbers(
+        &self,
+        noun: &str,
+        project: &str,
+        state: &str,
+        limit: usize,
+    ) -> Option<std::collections::HashSet<u64>> {
+        #[derive(Deserialize)]
+        struct Numbered {
+            number: u64,
+        }
+        let raw = self
+            .cli
+            .run(
+                &[
+                    noun,
+                    "list",
+                    "--search",
+                    "is:locked sort:created-desc",
+                    "--json",
+                    "number",
+                    "-R",
+                    project,
+                    "--state",
+                    state,
+                    "--limit",
+                    &limit.to_string(),
+                ],
+                "Fetching locked conversations",
+            )
+            .await
+            .ok()?;
+        let locked: Vec<Numbered> = serde_json::from_str(&raw).ok()?;
+        Some(locked.into_iter().map(|item| item.number).collect())
+    }
+
+    /// Locks, then posts the closing comment, or unlocks, the conversation of
+    /// issue or PR `iid` (`noun` is `issue` or `pr`).
+    async fn set_conversation_lock(
+        &self,
+        noun: &str,
+        project: &str,
+        iid: u64,
+        change: &LockChange,
+    ) -> Result<()> {
+        let number = iid.to_string();
+        match change {
+            LockChange::Unlock => {
+                self.cli
+                    .run(&[noun, "unlock", &number, "-R", project], "UNLOCKING")
+                    .await?;
+            }
+            LockChange::Lock { reason, comment } => {
+                let mut args = vec![noun, "lock", &number, "-R", project];
+                if let Some(reason) = reason {
+                    args.extend(["--reason", reason.flag_value()]);
+                }
+                self.cli.run(&args, "LOCKING").await?;
+                if let Some(comment) = comment {
+                    self.cli
+                        .run(
+                            &[noun, "comment", &number, "-R", project, "--body", comment],
+                            "COMMENTING",
+                        )
+                        .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl IssueOps for GhBackend {
     /// `_per_request` is unused in the GitHub backend (as with all `Backend`
@@ -1967,7 +2048,8 @@ impl IssueOps for GhBackend {
             Scope::Repository(project) => {
                 let state = gh_issue_state_flag(state);
                 let total = gh_max_listed_rows(scope, page_size);
-                let raw = self.cli.run(&[
+                let limit = total.to_string();
+                let args = [
                     "issue",
                     "list",
                     "--json",
@@ -1977,16 +2059,18 @@ impl IssueOps for GhBackend {
                     "--state",
                     state,
                     "--limit",
-                    &total.to_string(),
-                ],
-                "Fetching Issues",)
-                    .await?;
-
-                let mut issues = parse_gh_issues(&raw)?;
+                    &limit,
+                ];
+                let (raw, locked) = tokio::join!(
+                    self.cli.run(&args, "Fetching Issues"),
+                    self.locked_numbers("issue", project, state, total),
+                );
+                let mut issues = parse_gh_issues(&raw?)?;
                 for issue in &mut issues {
                     if issue.project_path.is_empty() {
                         issue.project_path = project.to_string();
                     }
+                    issue.is_locked = locked.as_ref().map(|set| set.contains(&issue.iid));
                 }
                 Ok(issues)
             }
@@ -2037,6 +2121,8 @@ impl IssueOps for GhBackend {
                     repository_url: Option<String>,
                     #[serde(default)]
                     pull_request: Option<serde_json::Value>,
+                    #[serde(default)]
+                    locked: bool,
                 }
                 #[derive(Deserialize)]
                 struct GhSearchResponse {
@@ -2093,6 +2179,7 @@ impl IssueOps for GhBackend {
                             web_url: item.html_url.unwrap_or_default(),
                             project_path,
                             related_mrs: None,
+                            is_locked: Some(item.locked),
                         }
                     })
                     .collect();
@@ -2134,6 +2221,11 @@ impl IssueOps for GhBackend {
             )
             .await?;
         Ok(())
+    }
+
+    async fn set_issue_lock(&self, project: &str, iid: u64, change: &LockChange) -> Result<()> {
+        self.set_conversation_lock("issue", project, iid, change)
+            .await
     }
 
     async fn delete_issue(&self, project: &str, iid: u64) -> Result<()> {
@@ -2307,7 +2399,8 @@ impl MrOps for GhBackend {
             Scope::Repository(project) => {
                 let state = gh_pr_state_flag(state);
                 let total = gh_max_listed_rows(scope, page_size);
-                let raw = self.cli.run(&[
+                let limit = total.to_string();
+                let args = [
                     "pr",
                     "list",
                     "--json",
@@ -2317,10 +2410,13 @@ impl MrOps for GhBackend {
                     "--state",
                     state,
                     "--limit",
-                    &total.to_string(),
-                ],
-                "Fetching PRs",)
-                    .await?;
+                    &limit,
+                ];
+                let (raw, locked) = tokio::join!(
+                    self.cli.run(&args, "Fetching PRs"),
+                    self.locked_numbers("pr", project, state, total),
+                );
+                let raw = raw?;
 
                 #[derive(Deserialize)]
                 struct GhPr {
@@ -2375,6 +2471,7 @@ impl MrOps for GhBackend {
                 Ok(gh_prs
                     .into_iter()
                     .map(|gp| {
+                        let is_locked = locked.as_ref().map(|set| set.contains(&gp.number));
                         let state = map_gh_pr_state(&gp.state).to_string();
                         let labels: Vec<String> = gp
                             .labels
@@ -2444,6 +2541,7 @@ impl MrOps for GhBackend {
                             workflow: None,
                             project_path: project.to_string(),
                             web_url: gp.url,
+                            is_locked,
                             related_issues,
                             stack: None,
                             stack_entries: None,
@@ -2493,6 +2591,8 @@ impl MrOps for GhBackend {
                     draft: bool,
                     html_url: Option<String>,
                     repository_url: Option<String>,
+                    #[serde(default)]
+                    locked: bool,
                 }
                 #[derive(Deserialize)]
                 struct GhSearchResponse {
@@ -2560,6 +2660,7 @@ impl MrOps for GhBackend {
                             workflow: None,
                             project_path,
                             web_url: item.html_url.clone(),
+                            is_locked: Some(item.locked),
                             related_issues: None,
                             stack: None,
                             stack_entries: None,
@@ -2669,6 +2770,7 @@ impl MrOps for GhBackend {
             }
         });
         Ok(MergeRequest {
+            is_locked: None,
             iid: gp.number,
             title: gp.title,
             state,
@@ -2855,6 +2957,10 @@ impl MrOps for GhBackend {
             )
             .await?;
         Ok(())
+    }
+
+    async fn set_mr_lock(&self, project: &str, iid: u64, change: &LockChange) -> Result<()> {
+        self.set_conversation_lock("pr", project, iid, change).await
     }
 
     async fn delete_mr(&self, _project: &str, _iid: u64) -> Result<()> {

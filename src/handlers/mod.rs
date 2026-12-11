@@ -12,4 +12,5 @@ pub mod scope;
 pub mod search;
 pub mod tabs;
 pub mod terminal;
+pub mod thread_lock;
 pub mod todos;

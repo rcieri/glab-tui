@@ -17,12 +17,14 @@ fn state_filter_config(pane: &str, states: &[&str]) -> String {
 }
 
 /// The `--state` value of every logged `gh <subcommand>` call, in call order.
+/// The `--search is:locked` lookups repeat each list's `--state` and are
+/// left out, so every list fetch counts once.
 fn state_flags(session: &TestSession, subcommand: &str) -> Vec<String> {
     let prefix = format!("gh {subcommand} ");
     session
         .get_cli_calls()
         .lines()
-        .filter(|line| line.starts_with(&prefix))
+        .filter(|line| line.starts_with(&prefix) && !line.contains(" --search "))
         .map(|line| {
             let mut args = line.split_whitespace();
             args.by_ref().find(|arg| *arg == "--state");

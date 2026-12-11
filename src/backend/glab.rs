@@ -24,6 +24,7 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::{Runner, RunnerType};
 use crate::domain::state_query::StateQuery;
+use crate::domain::thread_lock::LockChange;
 use crate::event::Event;
 use crate::scope::Scope;
 use anyhow::{Context, Result};
@@ -1294,6 +1295,35 @@ fn parse_mr_discussions(raw: &str) -> Result<Vec<DiscussionNote>> {
         .collect())
 }
 
+impl GlabBackend {
+    /// Locks, then posts the closing comment, or unlocks, the discussion of
+    /// issue or MR `iid`. `noun` is `issue` or `mr`, `note` the arguments
+    /// that post a comment on it.
+    async fn set_discussion_lock(
+        &self,
+        noun: &str,
+        note: &[&str],
+        project: &str,
+        iid: u64,
+        change: &LockChange,
+    ) -> Result<()> {
+        let number = iid.to_string();
+        let (flag, comment) = match change {
+            LockChange::Unlock => ("--unlock-discussion", None),
+            LockChange::Lock { comment, .. } => ("--lock-discussion", comment.as_deref()),
+        };
+        self.cli
+            .run(&[noun, "update", &number, flag, "-R", project], "LOCKING")
+            .await?;
+        if let Some(comment) = comment {
+            let mut args = note.to_vec();
+            args.extend([&number, "-m", comment, "-R", project]);
+            self.cli.run(&args, "COMMENTING").await?;
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl IssueOps for GlabBackend {
     async fn list_issues(
@@ -1419,6 +1449,11 @@ impl IssueOps for GlabBackend {
             )
             .await?;
         Ok(())
+    }
+
+    async fn set_issue_lock(&self, project: &str, iid: u64, change: &LockChange) -> Result<()> {
+        self.set_discussion_lock("issue", &["issue", "note"], project, iid, change)
+            .await
     }
 
     async fn delete_issue(&self, project: &str, iid: u64) -> Result<()> {
@@ -1634,6 +1669,8 @@ impl MrOps for GlabBackend {
                         blocking_discussions_resolved: Option<bool>,
                         #[serde(default)]
                         web_url: Option<String>,
+                        #[serde(default)]
+                        discussion_locked: Option<bool>,
                     }
                     #[derive(Deserialize)]
                     struct GiAuthor {
@@ -1719,6 +1756,7 @@ impl MrOps for GlabBackend {
                             workflow: None,
                             project_path: String::new(),
                             web_url: m.web_url,
+                            is_locked: m.discussion_locked,
                             related_issues: None,
                             stack: None,
                             stack_entries: None,
@@ -1818,6 +1856,8 @@ impl MrOps for GlabBackend {
             blocking_discussions_resolved: Option<bool>,
             #[serde(default)]
             web_url: Option<String>,
+            #[serde(default)]
+            discussion_locked: Option<bool>,
         }
         #[derive(Deserialize)]
         struct GiAuthor {
@@ -1902,6 +1942,7 @@ impl MrOps for GlabBackend {
             workflow: None,
             project_path: String::new(),
             web_url: m.web_url,
+            is_locked: m.discussion_locked,
             related_issues: None,
             stack: None,
             stack_entries: None,
@@ -1958,6 +1999,11 @@ impl MrOps for GlabBackend {
             )
             .await?;
         Ok(())
+    }
+
+    async fn set_mr_lock(&self, project: &str, iid: u64, change: &LockChange) -> Result<()> {
+        self.set_discussion_lock("mr", &["mr", "note", "create"], project, iid, change)
+            .await
     }
 
     async fn delete_mr(&self, project: &str, iid: u64) -> Result<()> {

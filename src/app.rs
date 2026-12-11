@@ -6,13 +6,14 @@ use crate::domain::mr::{DiscussionNote, MergeMethod, NotePosition};
 use crate::domain::review::DraftComment;
 use crate::domain::review_threads::{ReviewThread, group_threads};
 use crate::domain::state_query::{StateQueries, StateQuery};
+use crate::domain::thread_lock::{LockChange, LockReason, ThreadKind, ThreadLock};
 use crate::domain::viewed_files::{
     FileViewedState, Fingerprint, PrViewedFiles, SettleCount, ViewedSync,
 };
 use crate::domain::workflow_inputs::WorkflowInput;
 use crate::form::{
-    Button, ButtonRow, ButtonTone, Form, Group, GroupId, GroupKind, ItemList, ListEntry, Note,
-    NoteLevel, Radio, Toggle, Toggles,
+    Button, ButtonRow, ButtonTone, Form, Group, GroupId, GroupKind, ItemList, LineInput, ListEntry,
+    Note, NoteLevel, Radio, Toggle, Toggles,
 };
 use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::tab::Tab;
@@ -3440,9 +3441,11 @@ pub enum ConfirmAction {
     MergeStack(u64),                  // pr number: merges it with every open PR below it
     BulkMergeMrs(Vec<(String, u64)>), // (project_path, mr iid) (multiple selected)
     BulkDeleteBranches(Vec<String>),
-    RevokeMr(u64),     // mr iid
-    RebaseMr(u64),     // mr iid
-    SubmitReview(u64), // mr iid
+    RevokeMr(u64),                 // mr iid
+    RebaseMr(u64),                 // mr iid
+    SubmitReview(u64),             // mr iid
+    LockThread(ThreadKind, u64),   // issue or mr iid
+    UnlockThread(ThreadKind, u64), // issue or mr iid
     MarkAllTodosRead,
     CancelPipeline(u64), // pipeline id
     CancelJobs {
@@ -3588,6 +3591,17 @@ impl SubmitDialog {
     const METHODS: GroupId = GroupId("merge_methods");
     const MERGE_OPTIONS: GroupId = GroupId("merge_options");
     const LOADING_METHODS: &str = "The merge methods are still loading.";
+    const LOCK_REASON: GroupId = GroupId("lock_reason");
+    const LOCK_OPTIONS: GroupId = GroupId("lock_options");
+    const LOCK_COMMENT: GroupId = GroupId("lock_comment");
+    /// The reason radio's rows, in its order, so the selected row maps back.
+    const LOCK_REASON_CHOICES: [Option<LockReason>; 5] = [
+        None,
+        Some(LockReason::OffTopic),
+        Some(LockReason::Resolved),
+        Some(LockReason::Spam),
+        Some(LockReason::TooHeated),
+    ];
 
     /// The extra button at form button index `button`, if it is one.
     pub fn choice_at(&self, button: usize) -> Option<DialogChoice> {
@@ -3640,6 +3654,44 @@ impl SubmitDialog {
         self.form
             .group(Self::METHODS)
             .is_some_and(Group::is_loading)
+    }
+
+    /// What a lock or unlock dialog asks for, `None` for any other dialog.
+    pub fn thread_lock(&self) -> Option<ThreadLock> {
+        let (kind, iid, is_locking) = match self.action {
+            ConfirmAction::LockThread(kind, iid) => (kind, iid, true),
+            ConfirmAction::UnlockThread(kind, iid) => (kind, iid, false),
+            _ => return None,
+        };
+        if !is_locking {
+            return Some(ThreadLock {
+                kind,
+                iid,
+                change: LockChange::Unlock,
+                also_close: false,
+            });
+        }
+        let reason = self
+            .form
+            .radio(Self::LOCK_REASON)
+            .and_then(|radio| Self::LOCK_REASON_CHOICES.get(radio.selected).copied())
+            .flatten();
+        let comment = self
+            .form
+            .line_input(Self::LOCK_COMMENT)
+            .map(|input| input.buffer.value().trim().to_string())
+            .filter(|text| !text.is_empty());
+        let also_close = self
+            .form
+            .toggles(Self::LOCK_OPTIONS)
+            .and_then(|toggles| toggles.items.first())
+            .is_some_and(|item| item.is_on);
+        Some(ThreadLock {
+            kind,
+            iid,
+            change: LockChange::Lock { reason, comment },
+            also_close,
+        })
     }
 
     /// Fills the method radio once the session knows the methods of every
@@ -3968,6 +4020,28 @@ impl SubmitDialog {
                     vec![],
                 )
             }
+            ConfirmAction::LockThread(kind, iid) => {
+                let (body, options) = Self::lock_form(app, &project_path, *kind, *iid);
+                let marker = Self::thread_marker(app, *kind);
+                (
+                    format!("Lock {marker}{iid}"),
+                    body,
+                    "Lock".to_string(),
+                    options,
+                )
+            }
+            ConfirmAction::UnlockThread(kind, iid) => {
+                let title = Self::thread_title(app, &project_path, *kind, *iid);
+                let marker = Self::thread_marker(app, *kind);
+                (
+                    format!("Unlock {marker}{iid}"),
+                    format!(
+                        "{title}\n\nUnlock the conversation so everyone who can see {marker}{iid} may comment again."
+                    ),
+                    "Unlock".to_string(),
+                    vec![],
+                )
+            }
             ConfirmAction::MarkAllTodosRead => {
                 let todos = kind.term("todo_plural");
                 let body = if kind.is_github() {
@@ -4103,6 +4177,111 @@ impl SubmitDialog {
         };
         dialog.refresh_merge_methods(&app.merge_methods);
         dialog
+    }
+
+    /// The `#` or `!` that prefixes an issue or MR/PR number.
+    fn thread_marker(app: &App, kind: ThreadKind) -> &'static str {
+        match kind {
+            ThreadKind::Issue => "#",
+            ThreadKind::MergeRequest => app.kind().mr_reference_prefix(),
+        }
+    }
+
+    fn thread_title(app: &App, project_path: &str, kind: ThreadKind, iid: u64) -> String {
+        let title = match kind {
+            ThreadKind::Issue => Self::listed_issue(app, project_path, iid).map(|i| &i.title),
+            ThreadKind::MergeRequest => Self::listed_mr(app, project_path, iid).map(|m| &m.title),
+        };
+        title
+            .map(|title| crate::utils::format::sanitize_untrusted(title).into_owned())
+            .unwrap_or_default()
+    }
+
+    fn is_thread_open(app: &App, project_path: &str, kind: ThreadKind, iid: u64) -> bool {
+        match kind {
+            ThreadKind::Issue => Self::listed_issue(app, project_path, iid)
+                .is_some_and(crate::domain::issues::Issue::is_open),
+            ThreadKind::MergeRequest => {
+                Self::listed_mr(app, project_path, iid).is_some_and(|mr| mr.state == "opened")
+            }
+        }
+    }
+
+    fn listed_issue<'a>(
+        app: &'a App,
+        project_path: &str,
+        iid: u64,
+    ) -> Option<&'a crate::domain::issues::Issue> {
+        app.issues
+            .items()
+            .iter()
+            .find(|i| i.iid == iid && app.scope.project_of(&i.project_path) == project_path)
+    }
+
+    fn listed_mr<'a>(
+        app: &'a App,
+        project_path: &str,
+        iid: u64,
+    ) -> Option<&'a crate::domain::mr::MergeRequest> {
+        app.mrs
+            .items()
+            .iter()
+            .find(|m| m.iid == iid && app.scope.project_of(&m.project_path) == project_path)
+    }
+
+    /// The body and the groups of the lock dialog: GitHub's reason radio
+    /// (GitLab records none), the option to close an open row as well, and the
+    /// closing comment posted after the lock.
+    fn lock_form(
+        app: &App,
+        project_path: &str,
+        kind: ThreadKind,
+        iid: u64,
+    ) -> (String, Vec<Group>) {
+        let body = Self::thread_title(app, project_path, kind, iid);
+        let noun = match kind {
+            ThreadKind::Issue => "issue",
+            ThreadKind::MergeRequest => app.kind().term("mr_short"),
+        };
+        let mut groups = Vec::new();
+        if app.is_github() {
+            let choices = Self::LOCK_REASON_CHOICES
+                .iter()
+                .map(|choice| choice.map_or("No reason", LockReason::label).to_string())
+                .collect();
+            groups.push(
+                Group::new(GroupKind::Radio(Radio::new(choices, 0)))
+                    .with_id(Self::LOCK_REASON)
+                    .with_label(format!("Reason (shown publicly on the {noun})")),
+            );
+        }
+        if Self::is_thread_open(app, project_path, kind, iid) {
+            groups.push(
+                Group::new(GroupKind::Toggles(Toggles::new(vec![Toggle::new(
+                    format!("Also close the {noun}"),
+                    false,
+                )])))
+                .with_id(Self::LOCK_OPTIONS)
+                .with_label("Options"),
+            );
+        }
+        groups.push(
+            Group::new(GroupKind::LineInput(
+                LineInput::new(String::new(), None).wrapped(),
+            ))
+            .with_id(Self::LOCK_COMMENT)
+            .with_label("Closing comment (optional)"),
+        );
+        let who = if app.is_github() {
+            "collaborators"
+        } else {
+            "project members"
+        };
+        groups.push(Group::note(
+            NoteLevel::Info,
+            format!("Only {who} can comment once locked."),
+        ));
+        (body, groups)
     }
 
     /// The method radio, empty and loading until the projects' merge
@@ -9526,6 +9705,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         }
     }
 
@@ -9548,6 +9728,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         }
     }
 
@@ -10020,6 +10201,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         app.issues.set_items(vec![
             mk_issue(3, "Third"),
@@ -10061,6 +10243,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         app.issues.set_items(vec![mk_issue(1), mk_issue(2)]);
         app.selected_issues
@@ -10164,6 +10347,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         app.issues
             .set_items(vec![mk_issue(1), mk_issue(2), mk_issue(3)]);
@@ -10195,6 +10379,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         app.issues.set_items(vec![
             mk(1, "Fix parser"),
@@ -10234,6 +10419,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         app.issues.set_items(vec![mk_issue(1), mk_issue(2)]);
         app.active_tab = Tab::Issues;
@@ -10402,6 +10588,182 @@ mod tests {
                 crossterm::event::KeyModifiers::NONE,
             ));
         }
+    }
+
+    fn app_with_issue(is_github: bool, is_locked: Option<bool>) -> App {
+        let mut app = app_on(
+            is_github,
+            crate::scope::Scope::Repository("g/p".to_string()),
+        );
+        let mut issue = issue_with_no_milestone("opened");
+        issue.iid = 7;
+        issue.title = "Login loop".to_string();
+        issue.is_locked = is_locked;
+        app.issues.set_items(vec![issue]);
+        app
+    }
+
+    fn lock_dialog(app: &App) -> SubmitDialog {
+        SubmitDialog::build_with_project(
+            ConfirmAction::LockThread(ThreadKind::Issue, 7),
+            "g/p".to_string(),
+            app,
+        )
+    }
+
+    fn button_labels(dialog: &SubmitDialog) -> Vec<&str> {
+        dialog
+            .form
+            .buttons()
+            .iter()
+            .map(|button| button.label.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_github_lock_dialog_offers_the_four_reasons_and_no_reason() {
+        let dialog = lock_dialog(&app_with_issue(true, Some(false)));
+
+        let radio = dialog
+            .form
+            .radio(SubmitDialog::LOCK_REASON)
+            .expect("reasons");
+        assert_eq!(
+            radio.choices,
+            ["No reason", "Off-topic", "Resolved", "Spam", "Too heated"]
+        );
+        assert_eq!(button_labels(&dialog), ["Lock", "Cancel"]);
+        assert!(dialog.is_on_submit());
+        assert_eq!(dialog.body(), "Login loop");
+    }
+
+    #[test]
+    fn a_gitlab_lock_dialog_has_no_reason_group() {
+        let dialog = lock_dialog(&app_with_issue(false, None));
+
+        assert!(dialog.form.radio(SubmitDialog::LOCK_REASON).is_none());
+        assert!(dialog.form.line_input(SubmitDialog::LOCK_COMMENT).is_some());
+        assert!(dialog.is_on_submit());
+    }
+
+    #[test]
+    fn a_lock_dialog_offers_no_close_for_a_row_that_is_not_open() {
+        let mut app = app_with_issue(true, Some(false));
+        app.issues.update(&(String::new(), 7), |issue| {
+            issue.state = "closed".to_string()
+        });
+
+        let dialog = lock_dialog(&app);
+
+        assert!(dialog.form.toggles(SubmitDialog::LOCK_OPTIONS).is_none());
+        assert!(!dialog.thread_lock().expect("a lock").also_close);
+    }
+
+    #[test]
+    fn a_lock_dialog_offers_close_for_an_issue_an_organization_search_lists_as_open() {
+        let mut app = app_with_issue(true, Some(false));
+        app.issues.update(&(String::new(), 7), |issue| {
+            issue.state = "open".to_string()
+        });
+
+        let dialog = lock_dialog(&app);
+
+        assert!(dialog.form.toggles(SubmitDialog::LOCK_OPTIONS).is_some());
+    }
+
+    #[test]
+    fn an_unlock_dialog_has_only_the_unlock_and_cancel_buttons() {
+        let app = app_with_issue(true, Some(true));
+        let dialog = SubmitDialog::build_with_project(
+            ConfirmAction::UnlockThread(ThreadKind::Issue, 7),
+            "g/p".to_string(),
+            &app,
+        );
+
+        assert_eq!(button_labels(&dialog), ["Unlock", "Cancel"]);
+        assert!(dialog.form.radio(SubmitDialog::LOCK_REASON).is_none());
+        assert!(dialog.form.line_input(SubmitDialog::LOCK_COMMENT).is_none());
+        assert_eq!(
+            dialog.thread_lock(),
+            Some(ThreadLock {
+                kind: ThreadKind::Issue,
+                iid: 7,
+                change: LockChange::Unlock,
+                also_close: false,
+            })
+        );
+    }
+
+    #[test]
+    fn a_lock_dialog_without_input_locks_with_no_reason_and_no_comment() {
+        let dialog = lock_dialog(&app_with_issue(true, None));
+
+        assert_eq!(
+            dialog.thread_lock(),
+            Some(ThreadLock {
+                kind: ThreadKind::Issue,
+                iid: 7,
+                change: LockChange::Lock {
+                    reason: None,
+                    comment: None
+                },
+                also_close: false,
+            })
+        );
+    }
+
+    #[test]
+    fn the_lock_dialog_sends_the_reason_comment_and_close_the_user_picked() {
+        use crossterm::event::KeyCode::{BackTab, Char};
+        let mut dialog = lock_dialog(&app_with_issue(true, Some(false)));
+
+        dialog.form.edit(SubmitDialog::LOCK_COMMENT);
+        press_in_form(
+            &mut dialog,
+            &[Char('d'), Char('o'), Char('n'), Char('e'), Char(' ')],
+        );
+        press_in_form(&mut dialog, &[crossterm::event::KeyCode::Esc, BackTab]);
+        press_in_form(&mut dialog, &[Char(' ')]);
+        press_in_form(&mut dialog, &[BackTab, Char('l'), Char('l'), Char(' ')]);
+
+        assert_eq!(
+            dialog.thread_lock(),
+            Some(ThreadLock {
+                kind: ThreadKind::Issue,
+                iid: 7,
+                change: LockChange::Lock {
+                    reason: Some(LockReason::Resolved),
+                    comment: Some("done".to_string()),
+                },
+                also_close: true,
+            })
+        );
+    }
+
+    #[test]
+    fn the_lock_dialog_sends_every_line_of_a_closing_comment_written_in_the_editor() {
+        let mut dialog = lock_dialog(&app_with_issue(false, None));
+        let path = dialog
+            .form
+            .path_of(SubmitDialog::LOCK_COMMENT)
+            .expect("a comment field");
+
+        dialog
+            .form
+            .apply_editor_text(path, "Locking this.\n\nMove to #12.\n");
+
+        assert_eq!(
+            dialog.thread_lock(),
+            Some(ThreadLock {
+                kind: ThreadKind::Issue,
+                iid: 7,
+                change: LockChange::Lock {
+                    reason: None,
+                    comment: Some("Locking this.\n\nMove to #12.".to_string()),
+                },
+                also_close: false,
+            })
+        );
     }
 
     #[test]
@@ -11171,6 +11533,7 @@ diff --git a/VERSION b/VERSION
             workflow: None,
             project_path: String::new(),
             web_url: None,
+            is_locked: None,
             related_issues: None,
             stack: None,
             stack_entries: None,
@@ -11199,6 +11562,7 @@ diff --git a/VERSION b/VERSION
             workflow: None,
             project_path: String::new(),
             web_url: None,
+            is_locked: None,
             related_issues: None,
             stack: None,
             stack_entries: None,
@@ -11227,6 +11591,7 @@ diff --git a/VERSION b/VERSION
             workflow: None,
             project_path: String::new(),
             web_url: None,
+            is_locked: None,
             related_issues: None,
             stack: None,
             stack_entries: None,
@@ -13313,6 +13678,7 @@ index 123456..789012 100644
             workflow: None,
             project_path: String::new(),
             web_url: None,
+            is_locked: None,
             related_issues: None,
             stack: None,
             stack_entries: None,
@@ -13670,6 +14036,7 @@ index 123456..789012 100644
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         let i_closed = crate::domain::issues::Issue {
             iid: 2,
@@ -13689,6 +14056,7 @@ index 123456..789012 100644
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         app.issues.set_items(vec![i_open, i_closed]);
 
@@ -14436,6 +14804,7 @@ index 123456..789012 100644
             web_url: "".to_string(),
             project_path: "group/repo-a".to_string(),
             related_mrs: None,
+            is_locked: None,
         };
 
         let issue2 = crate::domain::issues::Issue {
@@ -14456,6 +14825,7 @@ index 123456..789012 100644
             web_url: "".to_string(),
             project_path: "group/repo-b".to_string(),
             related_mrs: None,
+            is_locked: None,
         };
 
         app.issues.set_items(vec![issue1, issue2]);
@@ -14732,6 +15102,7 @@ index 123456..789012 100644
                     web_url: "".to_string(),
                     project_path: "owner/repo".to_string(),
                     related_mrs: None,
+                    is_locked: None,
                 })
                 .collect(),
         );
@@ -15802,6 +16173,7 @@ index 123456..789012 100644
 
         let mut app = App::default();
         let issue_with_pr = Issue {
+            is_locked: None,
             iid: 1,
             title: "Issue 1".into(),
             state: "opened".into(),
@@ -15843,6 +16215,7 @@ index 123456..789012 100644
             assignees: vec![],
             due_date: None,
             related_mrs: None,
+            is_locked: None,
         };
 
         use crate::ui::list_tab::ColumnDef;
@@ -15855,6 +16228,7 @@ index 123456..789012 100644
         assert!(values_without_pr.contains(&"No PR".to_string()));
 
         let mr_with_issues = MergeRequest {
+            is_locked: None,
             iid: 101,
             title: "MR 101".into(),
             state: "opened".into(),
@@ -15913,6 +16287,7 @@ index 123456..789012 100644
             workflow: None,
             project_path: "repo".into(),
             web_url: None,
+            is_locked: None,
             related_issues: None,
             stack: None,
             stack_entries: None,

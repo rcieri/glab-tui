@@ -1,6 +1,7 @@
 use super::bounded_output::CapturedStdout;
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
+use super::local_git;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
     NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
@@ -21,7 +22,7 @@ use crate::domain::mr::{
 use crate::domain::notifications::{Notification, NotificationDetail, NotificationTarget};
 use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
-use crate::domain::review::{DraftComment, ReviewEvent};
+use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
 use crate::domain::runners::{Runner, RunnerType};
 use crate::domain::state_query::StateQuery;
 use crate::event::Event;
@@ -1921,6 +1922,52 @@ impl MrOps for GlabBackend {
         Ok(String::from_utf8(diff.bytes)?)
     }
 
+    async fn get_mr_diff_between(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = since_review_checkout(project, iid).await?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.reviewed_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::Between,
+                head_ref: &format!("refs/merge-requests/{iid}/head"),
+                subject: &format!("MR !{iid} since your last review"),
+                fetch_label: "Fetching MR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+    }
+
+    async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = since_review_checkout(project, iid).await?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.base_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::SinceMergeBase,
+                head_ref: &format!("refs/merge-requests/{iid}/head"),
+                subject: &format!("MR !{iid}"),
+                fetch_label: "Fetching MR Commits",
+                diff_label: "Diffing Whole MR",
+            },
+        )
+        .await
+    }
+
     async fn check_out_mr_worktree(
         &self,
         project: &str,
@@ -2236,8 +2283,142 @@ impl MrOps for GlabBackend {
     }
 }
 
+/// The clone a since-review diff of MR `iid` is built in.
+async fn since_review_checkout(project: &str, iid: u64) -> Result<String> {
+    local_git::find_checkout(project).await?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "the diff of MR !{iid} since your last review needs a local clone of \
+             {project}; run glab-tui in a clone of {project} once, then retry"
+        )
+    })
+}
+
+/// One entry of `GET /projects/:id/merge_requests/:iid/versions`: the head
+/// commit the MR had after a push, and the merge base its diff starts from.
+/// GitLab's API description lets every field be null, so a field only fails
+/// the read where `viewer_reviewed_range` uses it.
+#[derive(Deserialize)]
+struct GiMrVersion {
+    head_commit_sha: Option<String>,
+    base_commit_sha: Option<String>,
+    created_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUserReply {
+    data: GiCurrentUserData,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUserData {
+    #[serde(rename = "currentUser")]
+    current_user: Option<GiCurrentUser>,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUser {
+    username: String,
+}
+
+const CURRENT_USER_QUERY: &str = "query { currentUser { username } }";
+
+fn parse_current_username(raw: &str) -> Result<String> {
+    let reply: GiCurrentUserReply =
+        serde_json::from_str(raw).context("parsing the current GitLab user")?;
+    reply
+        .data
+        .current_user
+        .map(|user| user.username)
+        .ok_or_else(|| anyhow::anyhow!("could not read your GitLab username from `currentUser`"))
+}
+
+/// The system note GitLab writes for the approver when an MR is approved.
+const APPROVAL_NOTE_BODY: &str = "approved this merge request";
+
+/// How many of an MR's newest versions `find_reviewed_range` reads.
+const MR_VERSIONS_PER_PAGE: usize = 100;
+
+/// GitLab has no review object, so the viewer's latest note or approval stands
+/// for one: the reviewed commit is the head the MR had when it was written.
+/// `versions` are the newest `MR_VERSIONS_PER_PAGE` versions, newest first as
+/// GitLab lists them, so the first one is the MR's head whatever its date. A
+/// review older than all of them, or a version newer than the reviewed one
+/// whose date cannot be read (it may be the one current at the review), is an
+/// error rather than a guess.
+fn viewer_reviewed_range(
+    viewer: &str,
+    notes: &[DiscussionNote],
+    versions: &[GiMrVersion],
+) -> Result<Option<ReviewedRange>> {
+    use crate::utils::format::parse_rfc3339;
+    let Some(reviewed_at) = notes
+        .iter()
+        .filter(|note| {
+            note.author.username.eq_ignore_ascii_case(viewer)
+                && (!note.system || note.body == APPROVAL_NOTE_BODY)
+        })
+        .filter_map(|note| parse_rfc3339(&note.created_at))
+        .max()
+    else {
+        return Ok(None);
+    };
+    let Some(newest) = versions.first() else {
+        anyhow::bail!("the MR has no version to compare your last note or approval against");
+    };
+    let mut reviewed = None;
+    for version in versions {
+        let Some(created_at) = version.created_at.as_deref().and_then(parse_rfc3339) else {
+            anyhow::bail!(
+                "a version of the MR has no readable date, so the one current at your last note or approval is unknown"
+            );
+        };
+        if created_at <= reviewed_at {
+            reviewed = Some(version);
+            break;
+        }
+    }
+    let Some(reviewed) = reviewed else {
+        anyhow::bail!(
+            "your last note or approval predates the {MR_VERSIONS_PER_PAGE} newest versions of the MR, the most glab-tui reads"
+        );
+    };
+    Ok(Some(ReviewedRange {
+        reviewed_sha: reviewed
+            .head_commit_sha
+            .clone()
+            .context("the MR version current at your last note or approval has no head commit")?,
+        head_sha: newest
+            .head_commit_sha
+            .clone()
+            .context("the newest version of the MR has no head commit")?,
+        base_sha: newest
+            .base_commit_sha
+            .clone()
+            .context("the newest version of the MR has no base commit")?,
+    }))
+}
+
 #[async_trait]
 impl ReviewOps for GlabBackend {
+    async fn find_reviewed_range(&self, project: &str, iid: u64) -> Result<Option<ReviewedRange>> {
+        let versions_endpoint = format!(
+            "/projects/{}/merge_requests/{iid}/versions?per_page={MR_VERSIONS_PER_PAGE}",
+            Self::encode_path(project)
+        );
+        let user_query = format!("query={CURRENT_USER_QUERY}");
+        let user_args = ["api", "graphql", "-f", user_query.as_str()];
+        let (notes, viewer_reply, versions_reply) = tokio::try_join!(
+            self.list_mr_notes(project, iid),
+            self.cli.run(&user_args, "Fetching GitLab User"),
+            self.cli
+                .raw_api(&versions_endpoint, "GET", None, "Fetching MR Versions"),
+        )?;
+        let viewer = parse_current_username(&viewer_reply)?;
+        let versions: Vec<GiMrVersion> = serde_json::from_str(&versions_reply)
+            .with_context(|| format!("parsing the versions of MR !{iid}"))?;
+        viewer_reviewed_range(&viewer, &notes, &versions)
+    }
+
     async fn list_mr_notes(&self, project: &str, mr_iid: u64) -> Result<Vec<DiscussionNote>> {
         let raw = self
             .cli
@@ -5110,6 +5291,184 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
+        );
+    }
+
+    fn reviewed_note(author: &str, system: bool, created_at: &str) -> DiscussionNote {
+        serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "body": "note",
+            "author": { "username": author },
+            "created_at": created_at,
+            "system": system,
+        }))
+        .expect("valid note")
+    }
+
+    fn mr_versions(json: &str) -> Vec<GiMrVersion> {
+        serde_json::from_str(json).expect("valid versions")
+    }
+
+    const MR_VERSIONS: &str = r#"[
+        {"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": "2026-07-03T09:00:00.000Z"},
+        {"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-02T09:00:00.000Z"},
+        {"head_commit_sha": "aaaa", "base_commit_sha": "0001", "created_at": "2026-07-01T09:00:00.000Z"}
+    ]"#;
+
+    #[test]
+    fn viewer_reviewed_range_pairs_the_version_current_at_the_latest_note_with_the_newest() {
+        let notes = [
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+            reviewed_note("test-user", false, "2026-07-02T10:00:00Z"),
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap(),
+            Some(ReviewedRange {
+                reviewed_sha: "bbbb".to_string(),
+                head_sha: "cccc".to_string(),
+                base_sha: "0003".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_ignores_system_notes_and_other_authors() {
+        let notes = [
+            reviewed_note("test-user", true, "2026-07-03T10:00:00Z"),
+            reviewed_note("reviewer-user", false, "2026-07-03T10:00:00Z"),
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
+                .unwrap()
+                .map(|range| range.reviewed_sha),
+            Some("aaaa".to_string())
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_counts_the_approval_of_the_viewer_as_a_review() {
+        let approval: DiscussionNote = serde_json::from_value(serde_json::json!({
+            "id": 2,
+            "body": APPROVAL_NOTE_BODY,
+            "author": { "username": "test-user" },
+            "created_at": "2026-07-02T10:00:00Z",
+            "system": true,
+        }))
+        .expect("valid note");
+        let notes = [
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+            approval,
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
+                .unwrap()
+                .map(|range| range.reviewed_sha),
+            Some("bbbb".to_string())
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_is_none_without_a_note_of_the_viewer() {
+        let notes = [reviewed_note(
+            "reviewer-user",
+            false,
+            "2026-07-02T10:00:00Z",
+        )];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_the_note_predates_every_version_read() {
+        let notes = [reviewed_note("test-user", false, "2026-06-30T10:00:00Z")];
+        let error =
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "your last note or approval predates the 100 newest versions of the MR, the most glab-tui reads"
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_the_mr_has_no_version() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        let error = viewer_reviewed_range("test-user", &notes, &mr_versions("[]")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the MR has no version to compare your last note or approval against"
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_a_version_newer_than_the_reviewed_one_has_no_readable_date()
+    {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        for head_date in ["\"not a date\"", "null"] {
+            let versions = format!(
+                r#"[
+                    {{"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": {head_date}}},
+                    {{"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-01T09:00:00.000Z"}}
+                ]"#
+            );
+            let error =
+                viewer_reviewed_range("test-user", &notes, &mr_versions(&versions)).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "a version of the MR has no readable date, so the one current at your last note or approval is unknown"
+            );
+        }
+    }
+
+    #[test]
+    fn viewer_reviewed_range_reads_past_null_fields_of_versions_it_does_not_use() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        let versions = r#"[
+            {"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": "2026-07-03T09:00:00.000Z"},
+            {"head_commit_sha": "bbbb", "base_commit_sha": null, "created_at": "2026-07-02T09:00:00.000Z"},
+            {"head_commit_sha": null, "base_commit_sha": null, "created_at": null}
+        ]"#;
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap(),
+            Some(ReviewedRange {
+                reviewed_sha: "bbbb".to_string(),
+                head_sha: "cccc".to_string(),
+                base_sha: "0003".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_the_newest_version_has_no_base_commit() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        let versions = r#"[
+            {"head_commit_sha": "cccc", "base_commit_sha": null, "created_at": "2026-07-03T09:00:00.000Z"},
+            {"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-02T09:00:00.000Z"}
+        ]"#;
+        let error = viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the newest version of the MR has no base commit"
+        );
+    }
+
+    #[test]
+    fn parse_current_username_reads_the_graphql_reply() {
+        assert_eq!(
+            parse_current_username(r#"{"data":{"currentUser":{"username":"test-user"}}}"#).unwrap(),
+            "test-user"
+        );
+    }
+
+    #[test]
+    fn parse_current_username_without_a_user_names_the_failed_lookup() {
+        assert_eq!(
+            parse_current_username(r#"{"data":{"currentUser":null}}"#)
+                .unwrap_err()
+                .to_string(),
+            "could not read your GitLab username from `currentUser`"
         );
     }
 }

@@ -252,6 +252,16 @@ impl RowHighlight {
     }
 }
 
+/// A hunk marked as reviewed draws its header muted, like a reviewed file in
+/// the tree.
+fn hunk_header_fg(ctx: &RenderCtx<'_>, is_reviewed: bool) -> Color {
+    if is_reviewed {
+        ctx.theme.text_muted
+    } else {
+        ctx.theme.purple
+    }
+}
+
 /// Render a diff line's content: syntax colors (not on a search match), fuzzy
 /// search matches and, on an unhighlighted row, the emphasis background on the
 /// words that differ from its paired line.
@@ -983,6 +993,12 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         .is_some_and(|p| diff_view.changed_since_review.contains(p))
                     {
                         format!("{} ", ctx.icons.file_changed_since_review)
+                    } else if node
+                        .file_path
+                        .as_ref()
+                        .is_some_and(|p| diff_view.folded_files.contains(p))
+                    {
+                        format!("{} ", ctx.icons.file_folded)
                     } else {
                         "  ".to_string()
                     };
@@ -1135,10 +1151,14 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 "pinned"
             };
             let diff_block = Block::default()
-                .title(format!(
-                    " {} ({layout_name}, {layout_choice}) ",
-                    icons.label_diff
-                ))
+                .title(match &diff_view.since_review {
+                    Some(range) => format!(
+                        " {} since your last review {} ({layout_name}, {layout_choice}) ",
+                        icons.label_diff,
+                        range.label(),
+                    ),
+                    None => format!(" {} ({layout_name}, {layout_choice}) ", icons.label_diff),
+                })
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(if !diff_view.focus_on_files {
                     ctx.theme.border_focused
@@ -1308,8 +1328,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
                                 left_spans.push(Span::styled(&line.content, final_style));
                             }
                             crate::app::DiffLineType::HunkHeader => {
+                                let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
                                 let mut s = Style::default()
-                                    .fg(search_fg.unwrap_or(ctx.theme.purple))
+                                    .fg(search_fg.unwrap_or(hunk_header_fg(ctx, is_reviewed)))
                                     .add_modifier(Modifier::BOLD);
                                 if let Some(bg) = sel_bg {
                                     s = s.bg(bg);
@@ -1320,6 +1341,12 @@ pub fn render(f: &mut Frame, app: &mut App) {
                                 } else {
                                     s
                                 };
+                                if is_reviewed {
+                                    left_spans.push(Span::styled(
+                                        format!("{} ", ctx.icons.file_reviewed),
+                                        final_style,
+                                    ));
+                                }
                                 left_spans.push(Span::styled(&line.content, final_style));
                             }
                             _ => {}
@@ -1447,8 +1474,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
                                 right_spans.push(Span::styled(&line.content, final_style));
                             }
                             crate::app::DiffLineType::HunkHeader => {
+                                let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
                                 let mut s = Style::default()
-                                    .fg(search_fg.unwrap_or(ctx.theme.purple))
+                                    .fg(search_fg.unwrap_or(hunk_header_fg(ctx, is_reviewed)))
                                     .add_modifier(Modifier::BOLD);
                                 if let Some(bg) = sel_bg {
                                     s = s.bg(bg);
@@ -1459,6 +1487,12 @@ pub fn render(f: &mut Frame, app: &mut App) {
                                 } else {
                                     s
                                 };
+                                if is_reviewed {
+                                    right_spans.push(Span::styled(
+                                        format!("{} ", ctx.icons.file_reviewed),
+                                        final_style,
+                                    ));
+                                }
                                 right_spans.push(Span::styled(&line.content, final_style));
                             }
                             _ => {}
@@ -1573,7 +1607,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         .filter(|c| {
                             !c.system
                                 && c.position.as_ref().is_some_and(|pos| {
-                                    crate::app::note_position_anchors(
+                                    updated_diff_view.anchors_note(
                                         pos,
                                         sline.left.as_ref(),
                                         sline.right.as_ref(),
@@ -1807,8 +1841,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
                             line_spans.push(Span::styled(&line.content, final_style));
                         }
                         crate::app::DiffLineType::HunkHeader => {
+                            let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
                             let mut s = Style::default()
-                                .fg(search_fg.unwrap_or(ctx.theme.purple))
+                                .fg(search_fg.unwrap_or(hunk_header_fg(ctx, is_reviewed)))
                                 .add_modifier(Modifier::BOLD);
                             if let Some(bg) = sel_bg {
                                 s = s.bg(bg);
@@ -1819,6 +1854,12 @@ pub fn render(f: &mut Frame, app: &mut App) {
                             } else {
                                 s
                             };
+                            if is_reviewed {
+                                line_spans.push(Span::styled(
+                                    format!("{} ", ctx.icons.file_reviewed),
+                                    final_style,
+                                ));
+                            }
                             line_spans.push(Span::styled(&line.content, final_style));
                         }
                     }
@@ -1889,7 +1930,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         .filter(|c| {
                             !c.system
                                 && c.position.as_ref().is_some_and(|pos| {
-                                    crate::app::note_position_anchors(pos, Some(line), Some(line))
+                                    updated_diff_view.anchors_note(pos, Some(line), Some(line))
                                 })
                         })
                         .collect();

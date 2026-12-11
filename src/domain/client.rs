@@ -5,7 +5,7 @@ use crate::backend::{
 use crate::config::Config;
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::DiscussionNote;
-use crate::domain::review::{DraftComment, ReviewEvent};
+use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
 use crate::scope::Scope;
 use anyhow::{Context, Result};
 
@@ -180,6 +180,24 @@ impl GitlabClient {
         self.backend.get_mr_diff(project, iid).await
     }
 
+    pub async fn get_mr_diff_between(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        self.backend.get_mr_diff_between(project, iid, range).await
+    }
+
+    pub async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        self.backend.get_mr_diff_at(project, iid, range).await
+    }
+
     pub async fn check_out_mr_worktree(
         &self,
         project: &str,
@@ -234,6 +252,14 @@ impl GitlabClient {
         mr_iid: u64,
     ) -> Result<Vec<crate::domain::mr::DiscussionNote>> {
         self.backend.list_mr_notes(project, mr_iid).await
+    }
+
+    pub async fn find_reviewed_range(
+        &self,
+        project: &str,
+        iid: u64,
+    ) -> Result<Option<ReviewedRange>> {
+        self.backend.find_reviewed_range(project, iid).await
     }
 
     pub async fn list_viewed_files(

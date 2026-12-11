@@ -1,6 +1,12 @@
 //! Local `git` calls shared by both backends: reads of the checkout glab-tui
 //! runs in, and calls in another checkout (`git -C`) that never prompt and
 //! are logged to the Terminal tab like every `glab`/`gh` call.
+//!
+//! A diff in a clone (`diff_commits`) only fetches, skipped when both commits
+//! are local, and diffs: no checkout, no branch, no index or working-tree
+//! change. Without a known clone (`find_checkout`) the caller's error says a
+//! local clone is needed. Review comments are unaffected: they go through the
+//! API with the same path/line anchors.
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -12,6 +18,7 @@ use super::bounded_output::{CapturedStdout, output_bounded};
 use super::cli_runner::CliRunner;
 use super::logged_command::{CommandFailed, LoggedCommand};
 use crate::command_log::{Invocation, Program};
+use crate::domain::mr::{MR_DIFF_MAX_BYTES, ensure_complete_diff};
 use crate::event::Event;
 
 pub(crate) async fn list_branches(cli: &CliRunner) -> Result<Vec<String>> {
@@ -45,6 +52,36 @@ fn distinct_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     names
 }
 
+/// The recently used clone whose `origin` is `project`.
+pub(crate) async fn find_checkout(project: &str) -> Result<Option<String>> {
+    let project = project.to_string();
+    tokio::task::spawn_blocking(move || crate::utils::cache::find_local_checkout(&project))
+        .await
+        .context("looking up a local clone")
+}
+
+/// Which commits a local diff compares.
+pub(crate) enum DiffRange {
+    /// Changes of `head` since it left `base`'s history: `base...head`.
+    SinceMergeBase,
+    /// The two commits as they are: `base head`.
+    Between,
+}
+
+/// A diff of two commits of a pull or merge request, built in a clone.
+pub(crate) struct CommitDiff<'a> {
+    pub base: &'a str,
+    pub head: &'a str,
+    pub range: DiffRange,
+    /// The ref `origin` serves the request's head commit under, fetched along
+    /// with `base` when the clone lacks either commit.
+    pub head_ref: &'a str,
+    /// Names the request in errors, e.g. `PR #7`.
+    pub subject: &'a str,
+    pub fetch_label: &'a str,
+    pub diff_label: &'a str,
+}
+
 /// A full SHA-1 or SHA-256 object name. Anything else is refused before it
 /// reaches a git command line, where it could be read as an option.
 pub(crate) fn is_object_id(value: &str) -> bool {
@@ -62,7 +99,7 @@ fn git_in(checkout: &str) -> Command {
     command
 }
 
-pub(crate) async fn has_commit(checkout: &str, oid: &str) -> bool {
+async fn has_commit(checkout: &str, oid: &str) -> bool {
     git_in(checkout)
         .args(["cat-file", "-e", &format!("{oid}^{{commit}}")])
         .output()
@@ -70,7 +107,7 @@ pub(crate) async fn has_commit(checkout: &str, oid: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-pub(crate) async fn run_git_command(
+async fn run_git_command(
     tx: Option<&UnboundedSender<Event>>,
     checkout: &str,
     args: &[&str],
@@ -94,6 +131,76 @@ pub(crate) async fn run_git_command(
         logged.finish(tx, format!("Failed: {reason}"), child_output);
         Err(CommandFailed(format!("git command failed: {reason}")).into())
     }
+}
+
+/// Diffs two commits with git in `checkout`, fetching them from `origin` only
+/// when the clone lacks them. Fetching with an empty `--refmap` and no
+/// destination ref writes nothing but `FETCH_HEAD` (without it, git maps
+/// fetched refs through the configured `remote.origin.fetch` refspecs), so
+/// the clone's branches, index and working tree are left as they were.
+pub(crate) async fn diff_commits(
+    tx: Option<&UnboundedSender<Event>>,
+    checkout: &str,
+    commits: &CommitDiff<'_>,
+) -> Result<String> {
+    for oid in [commits.base, commits.head] {
+        if !is_object_id(oid) {
+            anyhow::bail!("unexpected commit id {oid:?} for {}", commits.subject);
+        }
+    }
+    if !(has_commit(checkout, commits.base).await && has_commit(checkout, commits.head).await) {
+        run_git_command(
+            tx,
+            checkout,
+            &[
+                "fetch",
+                "--no-tags",
+                "--refmap=",
+                "origin",
+                commits.base,
+                commits.head_ref,
+            ],
+            commits.fetch_label,
+            None,
+        )
+        .await?;
+    }
+    let merge_base_range = format!("{}...{}", commits.base, commits.head);
+    let revisions: Vec<&str> = match commits.range {
+        DiffRange::SinceMergeBase => vec![&merge_base_range],
+        DiffRange::Between => vec![commits.base, commits.head],
+    };
+    // Pinned flags keep user diff config (colour, external drivers, textconv,
+    // submodule format, prefixes, octal-quoted paths, context width) out of
+    // the text the diff view parses. The context is the hosts' (git's default
+    // of 3 lines, no inter-hunk context), so a line this diff shows is one
+    // GitLab and GitHub accept a comment on.
+    let mut args = vec![
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--unified=3",
+        "--inter-hunk-context=0",
+        "--ignore-submodules=none",
+        "--submodule=short",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ];
+    args.extend(revisions);
+    let diff = run_git_command(
+        tx,
+        checkout,
+        &args,
+        commits.diff_label,
+        Some(MR_DIFF_MAX_BYTES),
+    )
+    .await?;
+    ensure_complete_diff(diff.is_truncated, commits.subject)?;
+    // Local files can be in any encoding; the diff view only needs text.
+    Ok(String::from_utf8_lossy(&diff.bytes).into_owned())
 }
 
 /// Checks `head`, an MR/PR head commit, out detached at `worktree`: adds the
@@ -656,5 +763,277 @@ mod tests {
         assert_eq!(checked_out, WorktreeCheckout::Added);
         assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), head);
         assert_eq!(clone_state(&clone), before);
+    }
+
+    #[tokio::test]
+    async fn local_pr_diff_fetches_missing_commits_without_touching_the_clone() {
+        let root = tempfile::tempdir().unwrap();
+        let origin = root.path().join("origin.git");
+        let author = root.path().join("author");
+        let clone = root.path().join("clone");
+        std::fs::create_dir_all(&author).unwrap();
+        git(
+            root.path(),
+            &[
+                "init",
+                "-q",
+                "--bare",
+                "-b",
+                "main",
+                origin.to_str().unwrap(),
+            ],
+        );
+        git(&author, &["init", "-q", "-b", "main"]);
+        git(
+            &author,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        std::fs::write(author.join("kept.txt"), "unchanged\n").unwrap();
+        std::fs::write(author.join("edited.txt"), "before\n").unwrap();
+        git(&author, &["add", "."]);
+        git(&author, &["commit", "-q", "-m", "base"]);
+        git(&author, &["push", "-q", "origin", "main"]);
+        let base = git(&author, &["rev-parse", "HEAD"]).trim().to_string();
+        std::fs::write(author.join("edited.txt"), "after\n").unwrap();
+        std::fs::write(author.join("added.txt"), "new\n").unwrap();
+        git(&author, &["add", "."]);
+        git(&author, &["commit", "-q", "-m", "head"]);
+        let head = git(&author, &["rev-parse", "HEAD"]).trim().to_string();
+        git(&author, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+
+        git(
+            root.path(),
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(clone.join("kept.txt"), "staged local edit\n").unwrap();
+        git(&clone, &["add", "kept.txt"]);
+        std::fs::write(clone.join("edited.txt"), "unstaged local edit\n").unwrap();
+        let before = clone_state(&clone);
+
+        let diff = diff_commits(
+            None,
+            clone.to_str().unwrap(),
+            &CommitDiff {
+                base: &base,
+                head: &head,
+                range: DiffRange::SinceMergeBase,
+                head_ref: "pull/7/head",
+                subject: "PR #7",
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing PR Locally",
+            },
+        )
+        .await
+        .unwrap();
+
+        let files: Vec<&str> = diff
+            .lines()
+            .filter(|line| line.starts_with("diff --git "))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                "diff --git a/added.txt b/added.txt",
+                "diff --git a/edited.txt b/edited.txt",
+            ]
+        );
+        assert_eq!(clone_state(&clone), before);
+        git(&clone, &["cat-file", "-e", &format!("{head}^{{commit}}")]);
+    }
+
+    #[tokio::test]
+    async fn diff_between_two_commits_fetches_them_and_shows_only_the_later_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let origin = root.path().join("origin.git");
+        let author = root.path().join("author");
+        let clone = root.path().join("clone");
+        std::fs::create_dir_all(&author).unwrap();
+        git(
+            root.path(),
+            &[
+                "init",
+                "-q",
+                "--bare",
+                "-b",
+                "main",
+                origin.to_str().unwrap(),
+            ],
+        );
+        git(&author, &["init", "-q", "-b", "main"]);
+        git(
+            &author,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        std::fs::write(author.join("edited.txt"), "base\n").unwrap();
+        git(&author, &["add", "."]);
+        git(&author, &["commit", "-q", "-m", "base"]);
+        git(&author, &["push", "-q", "origin", "main"]);
+        git(
+            root.path(),
+            &[
+                "clone",
+                "-q",
+                origin.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(author.join("edited.txt"), "reviewed\n").unwrap();
+        git(&author, &["commit", "-q", "-am", "reviewed"]);
+        let reviewed = git(&author, &["rev-parse", "HEAD"]).trim().to_string();
+        std::fs::write(author.join("edited.txt"), "head\n").unwrap();
+        std::fs::write(author.join("added.txt"), "new\n").unwrap();
+        git(&author, &["add", "."]);
+        git(&author, &["commit", "-q", "-m", "head"]);
+        let head = git(&author, &["rev-parse", "HEAD"]).trim().to_string();
+        git(&author, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+
+        let diff = diff_commits(
+            None,
+            clone.to_str().unwrap(),
+            &CommitDiff {
+                base: &reviewed,
+                head: &head,
+                range: DiffRange::Between,
+                head_ref: "pull/7/head",
+                subject: "PR #7",
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(diff.contains("-reviewed\n+head\n"), "{diff}");
+        assert!(
+            diff.contains("diff --git a/added.txt b/added.txt"),
+            "{diff}"
+        );
+        assert!(!diff.contains("-base"), "{diff}");
+    }
+
+    #[tokio::test]
+    async fn diff_context_matches_the_hosts_whatever_the_clone_config() {
+        let root = tempfile::tempdir().unwrap();
+        let clone = root.path();
+        git(clone, &["init", "-q", "-b", "main"]);
+        let lines = |edited: &[usize]| -> String {
+            (1..=20)
+                .map(|n| {
+                    if edited.contains(&n) {
+                        format!("{n} edited\n")
+                    } else {
+                        format!("{n}\n")
+                    }
+                })
+                .collect()
+        };
+        std::fs::write(clone.join("lines.txt"), lines(&[])).unwrap();
+        git(clone, &["add", "."]);
+        git(clone, &["commit", "-q", "-m", "base"]);
+        let base = git(clone, &["rev-parse", "HEAD"]).trim().to_string();
+        std::fs::write(clone.join("lines.txt"), lines(&[5, 13])).unwrap();
+        git(clone, &["commit", "-q", "-am", "head"]);
+        let head = git(clone, &["rev-parse", "HEAD"]).trim().to_string();
+        git(clone, &["config", "diff.context", "10"]);
+        git(clone, &["config", "diff.interHunkContext", "10"]);
+
+        let diff = diff_commits(
+            None,
+            clone.to_str().unwrap(),
+            &CommitDiff {
+                base: &base,
+                head: &head,
+                range: DiffRange::Between,
+                head_ref: "pull/7/head",
+                subject: "PR #7",
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+        .unwrap();
+
+        let hunk_headers: Vec<&str> = diff.lines().filter(|line| line.starts_with("@@")).collect();
+        assert_eq!(hunk_headers, ["@@ -2,7 +2,7 @@", "@@ -10,7 +10,7 @@"]);
+    }
+
+    #[tokio::test]
+    async fn a_submodule_pointer_change_stays_a_unified_hunk_whatever_the_clone_config() {
+        let root = tempfile::tempdir().unwrap();
+        let clone = root.path();
+        git(clone, &["init", "-q", "-b", "main"]);
+        let gitlink = |oid: &str| {
+            git(
+                clone,
+                &[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("160000,{oid},sub"),
+                ],
+            );
+            git(clone, &["commit", "-q", "-m", oid]);
+            git(clone, &["rev-parse", "HEAD"]).trim().to_string()
+        };
+        let before = gitlink(&"1".repeat(40));
+        let after = gitlink(&"2".repeat(40));
+        git(clone, &["config", "diff.ignoreSubmodules", "all"]);
+        git(clone, &["config", "diff.submodule", "log"]);
+        git(clone, &["config", "core.abbrev", "7"]);
+
+        let diff = diff_commits(
+            None,
+            clone.to_str().unwrap(),
+            &CommitDiff {
+                base: &before,
+                head: &after,
+                range: DiffRange::Between,
+                head_ref: "pull/7/head",
+                subject: "PR #7",
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+        .unwrap();
+
+        let (old, new) = ("1".repeat(40), "2".repeat(40));
+        assert_eq!(
+            diff,
+            format!(
+                "diff --git a/sub b/sub\nindex {}..{} 160000\n--- a/sub\n+++ b/sub\n\
+                 @@ -1 +1 @@\n-Subproject commit {old}\n+Subproject commit {new}\n",
+                &old[..7],
+                &new[..7],
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn diff_commits_refuses_a_commit_id_that_is_not_an_object_name() {
+        let error = diff_commits(
+            None,
+            "/nonexistent",
+            &CommitDiff {
+                base: "--output=/tmp/x",
+                head: "cccccccccccccccccccccccccccccccccccccccc",
+                range: DiffRange::Between,
+                head_ref: "pull/7/head",
+                subject: "PR #7",
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "unexpected commit id \"--output=/tmp/x\" for PR #7"
+        );
     }
 }

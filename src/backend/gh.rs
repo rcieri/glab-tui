@@ -1,6 +1,6 @@
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
-use super::local_git::{has_commit, is_object_id, run_git_command};
+use super::local_git;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
     NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
@@ -21,7 +21,7 @@ use crate::domain::mr::{
 use crate::domain::notifications::{Notification, NotificationDetail};
 use crate::domain::pipelines::{CommitSummary, Job, Pipeline};
 use crate::domain::releases::Release;
-use crate::domain::review::{DraftComment, ReviewEvent};
+use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
 use crate::event::Event;
@@ -702,13 +702,7 @@ impl GhBackend {
     /// Builds the diff GitHub refuses to serve (over 20,000 lines) with git,
     /// in the recently used clone whose `origin` is `project`.
     async fn diff_pr_locally(&self, project: &str, pr_number: u64) -> Result<String> {
-        let lookup_project = project.to_string();
-        let checkout = tokio::task::spawn_blocking(move || {
-            crate::utils::cache::find_local_checkout(&lookup_project)
-        })
-        .await
-        .context("looking up a local clone")?
-        .ok_or_else(|| {
+        let checkout = local_git::find_checkout(project).await?.ok_or_else(|| {
             anyhow::anyhow!(
                 "the diff of PR #{pr_number} is over GitHub's 20,000-line limit and needs a \
                  local clone of {project}; run glab-tui in a clone of {project} once, then retry"
@@ -731,8 +725,31 @@ impl GhBackend {
             .await?;
         let commits: PrDiffCommits = serde_json::from_str(&raw)
             .with_context(|| format!("parsing the commit ids of PR #{pr_number}"))?;
-        diff_pr_in_checkout(self.cli.tx(), &checkout, pr_number, &commits).await
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &commits.base,
+                head: &commits.head,
+                range: local_git::DiffRange::SinceMergeBase,
+                head_ref: &pr_head_ref(pr_number),
+                subject: &format!("PR #{pr_number}"),
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing PR Locally",
+            },
+        )
+        .await
     }
+}
+
+/// The clone a since-review diff of PR `pr_number` is built in.
+async fn since_review_checkout(project: &str, pr_number: u64) -> Result<String> {
+    local_git::find_checkout(project).await?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "the diff of PR #{pr_number} since your last review needs a local clone of \
+             {project}; run glab-tui in a clone of {project} once, then retry"
+        )
+    })
 }
 
 /// Marker GitHub puts in the error when a PR's diff exceeds the 20,000 lines
@@ -768,66 +785,6 @@ struct PrDiffCommits {
 /// The ref GitHub keeps every PR's head commit under, forks included.
 fn pr_head_ref(pr_number: u64) -> String {
     format!("pull/{pr_number}/head")
-}
-
-/// Diffs a PR with git in `checkout`, fetching its base and head commits from
-/// `origin` only when the clone lacks them. Fetching with an empty `--refmap`
-/// and no destination ref writes nothing but `FETCH_HEAD` (without it, git
-/// maps fetched refs through the configured `remote.origin.fetch` refspecs),
-/// so the clone's branches, index and working tree are left as they were.
-async fn diff_pr_in_checkout(
-    tx: Option<&UnboundedSender<Event>>,
-    checkout: &str,
-    pr_number: u64,
-    commits: &PrDiffCommits,
-) -> Result<String> {
-    for oid in [&commits.base, &commits.head] {
-        if !is_object_id(oid) {
-            anyhow::bail!("unexpected commit id {oid:?} for PR #{pr_number}");
-        }
-    }
-    if !(has_commit(checkout, &commits.base).await && has_commit(checkout, &commits.head).await) {
-        let pr_head = pr_head_ref(pr_number);
-        run_git_command(
-            tx,
-            checkout,
-            &[
-                "fetch",
-                "--no-tags",
-                "--refmap=",
-                "origin",
-                &commits.base,
-                &pr_head,
-            ],
-            "Fetching PR Commits",
-            None,
-        )
-        .await?;
-    }
-    // Pinned flags keep user diff config (colour, external drivers, textconv,
-    // prefixes, octal-quoted paths) out of the text the diff view parses.
-    let range = format!("{}...{}", commits.base, commits.head);
-    let diff = run_git_command(
-        tx,
-        checkout,
-        &[
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            &range,
-        ],
-        "Diffing PR Locally",
-        Some(MR_DIFF_MAX_BYTES),
-    )
-    .await?;
-    ensure_complete_diff(diff.is_truncated, &format!("PR #{pr_number}"))?;
-    // Local files can be in any encoding; the diff view only needs text.
-    Ok(String::from_utf8_lossy(&diff.bytes).into_owned())
 }
 
 /// Build the GraphQL query that finds the PRs which close (or closed) an issue.
@@ -1668,6 +1625,56 @@ impl GhPrReview {
             kind: NoteKind::ReviewSummary(state),
         })
     }
+}
+
+/// `gh pr view --json reviews,headRefOid,baseRefOid`.
+#[derive(Deserialize)]
+struct GhPrReviewedCommits {
+    #[serde(default)]
+    reviews: Vec<GhReviewedCommit>,
+    #[serde(rename = "headRefOid")]
+    head: String,
+    #[serde(rename = "baseRefOid")]
+    base: String,
+}
+
+#[derive(Deserialize)]
+struct GhReviewedCommit {
+    author: Option<GhIssueLogin>,
+    #[serde(rename = "submittedAt")]
+    submitted_at: Option<String>,
+    state: GhReviewState,
+    commit: Option<GhReviewOid>,
+}
+
+#[derive(Deserialize)]
+struct GhReviewOid {
+    oid: String,
+}
+
+/// The commit of the viewer's latest submitted review. A pending review is a
+/// draft nobody has seen, so it never counts.
+fn viewer_reviewed_range(viewer: &str, pr: GhPrReviewedCommits) -> Option<ReviewedRange> {
+    let (_, reviewed_sha) = pr
+        .reviews
+        .into_iter()
+        .filter(|review| {
+            !matches!(review.state, GhReviewState::Pending)
+                && review
+                    .author
+                    .as_ref()
+                    .is_some_and(|author| author.login.eq_ignore_ascii_case(viewer))
+        })
+        .filter_map(|review| {
+            let submitted_at = crate::utils::format::parse_rfc3339(&review.submitted_at?)?;
+            Some((submitted_at, review.commit?.oid))
+        })
+        .max_by_key(|(submitted_at, _)| *submitted_at)?;
+    Some(ReviewedRange {
+        reviewed_sha,
+        head_sha: pr.head,
+        base_sha: pr.base,
+    })
 }
 
 /// Builds a PR's conversation comments and review summaries as notes with no
@@ -2798,6 +2805,52 @@ impl MrOps for GhBackend {
         }
     }
 
+    async fn get_mr_diff_between(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = since_review_checkout(project, iid).await?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.reviewed_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::Between,
+                head_ref: &pr_head_ref(iid),
+                subject: &format!("PR #{iid} since your last review"),
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+    }
+
+    async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = since_review_checkout(project, iid).await?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.base_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::SinceMergeBase,
+                head_ref: &pr_head_ref(iid),
+                subject: &format!("PR #{iid}"),
+                fetch_label: "Fetching PR Commits",
+                diff_label: "Diffing Whole PR",
+            },
+        )
+        .await
+    }
+
     async fn check_out_mr_worktree(
         &self,
         project: &str,
@@ -3177,6 +3230,30 @@ impl MrOps for GhBackend {
 
 #[async_trait]
 impl ReviewOps for GhBackend {
+    async fn find_reviewed_range(&self, project: &str, iid: u64) -> Result<Option<ReviewedRange>> {
+        let number = iid.to_string();
+        let args = [
+            "pr",
+            "view",
+            number.as_str(),
+            "-R",
+            project,
+            "--json",
+            "reviews,headRefOid,baseRefOid",
+        ];
+        let (viewer, raw) = tokio::join!(
+            self.current_user(),
+            self.cli.run(&args, "Fetching PR Reviews")
+        );
+        let raw = raw?;
+        let viewer = viewer.ok_or_else(|| {
+            anyhow::anyhow!("could not read your GitHub login from `gh api user`")
+        })?;
+        let pr: GhPrReviewedCommits = serde_json::from_str(&raw)
+            .with_context(|| format!("parsing the reviews of PR #{iid}"))?;
+        Ok(viewer_reviewed_range(viewer, pr))
+    }
+
     async fn list_mr_notes(&self, project: &str, mr_iid: u64) -> Result<Vec<DiscussionNote>> {
         let endpoint = format!("/repos/{project}/pulls/{mr_iid}/comments?per_page=100");
         let owner = project.split('/').next().unwrap_or(project);
@@ -6620,111 +6697,81 @@ mod tests {
         assert!(!is_pr_diff_too_large(&not_found));
     }
 
-    /// Runs git in `dir` with an identity and no signing, so the developer's
-    /// global config cannot break commit creation.
-    fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args([
-                "-c",
-                "user.name=glab-tui",
-                "-c",
-                "user.email=glab-tui@example.com",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
+    fn reviewed_commits(json: &str) -> GhPrReviewedCommits {
+        serde_json::from_str(json).expect("valid reviews")
     }
 
-    /// Everything the fallback promises not to touch in a clone.
-    fn clone_state(clone: &std::path::Path) -> [String; 4] {
-        [
-            git(clone, &["symbolic-ref", "HEAD"]),
-            git(clone, &["for-each-ref"]),
-            git(clone, &["status", "--porcelain=v1"]),
-            git(clone, &["diff", "--cached"]),
-        ]
+    const HEAD_SHA: &str = "cccccccccccccccccccccccccccccccccccccccc";
+    const BASE_SHA: &str = "dddddddddddddddddddddddddddddddddddddddd";
+    const FIRST_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const SECOND_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn review_json(login: &str, state: &str, submitted_at: &str, oid: &str) -> String {
+        format!(
+            r#"{{"author":{{"login":"{login}"}},"state":"{state}","submittedAt":"{submitted_at}","commit":{{"oid":"{oid}"}}}}"#
+        )
     }
 
-    #[tokio::test]
-    async fn local_pr_diff_fetches_missing_commits_without_touching_the_clone() {
-        let root = tempfile::tempdir().unwrap();
-        let origin = root.path().join("origin.git");
-        let author = root.path().join("author");
-        let clone = root.path().join("clone");
-        std::fs::create_dir_all(&author).unwrap();
-        git(
-            root.path(),
-            &[
-                "init",
-                "-q",
-                "--bare",
-                "-b",
-                "main",
-                origin.to_str().unwrap(),
-            ],
-        );
-        git(&author, &["init", "-q", "-b", "main"]);
-        git(
-            &author,
-            &["remote", "add", "origin", origin.to_str().unwrap()],
-        );
-        std::fs::write(author.join("kept.txt"), "unchanged\n").unwrap();
-        std::fs::write(author.join("edited.txt"), "before\n").unwrap();
-        git(&author, &["add", "."]);
-        git(&author, &["commit", "-q", "-m", "base"]);
-        git(&author, &["push", "-q", "origin", "main"]);
-        let base = git(&author, &["rev-parse", "HEAD"]).trim().to_string();
-        std::fs::write(author.join("edited.txt"), "after\n").unwrap();
-        std::fs::write(author.join("added.txt"), "new\n").unwrap();
-        git(&author, &["add", "."]);
-        git(&author, &["commit", "-q", "-m", "head"]);
-        let head = git(&author, &["rev-parse", "HEAD"]).trim().to_string();
-        git(&author, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+    fn pr_json(reviews: &[String]) -> String {
+        format!(
+            r#"{{"headRefOid":"{HEAD_SHA}","baseRefOid":"{BASE_SHA}","reviews":[{}]}}"#,
+            reviews.join(",")
+        )
+    }
 
-        git(
-            root.path(),
-            &[
-                "clone",
-                "-q",
-                origin.to_str().unwrap(),
-                clone.to_str().unwrap(),
-            ],
-        );
-        std::fs::write(clone.join("kept.txt"), "staged local edit\n").unwrap();
-        git(&clone, &["add", "kept.txt"]);
-        std::fs::write(clone.join("edited.txt"), "unstaged local edit\n").unwrap();
-        let before = clone_state(&clone);
-
-        let commits = PrDiffCommits {
-            base,
-            head: head.clone(),
-        };
-        let diff = diff_pr_in_checkout(None, clone.to_str().unwrap(), 7, &commits)
-            .await
-            .unwrap();
-
-        let files: Vec<&str> = diff
-            .lines()
-            .filter(|line| line.starts_with("diff --git "))
-            .collect();
+    #[test]
+    fn viewer_reviewed_range_takes_the_latest_submitted_review_of_the_viewer() {
+        let pr = reviewed_commits(&pr_json(&[
+            review_json("octocat", "COMMENTED", "2026-07-02T10:00:00Z", SECOND_SHA),
+            review_json("octocat", "APPROVED", "2026-07-01T10:00:00Z", FIRST_SHA),
+        ]));
         assert_eq!(
-            files,
-            [
-                "diff --git a/added.txt b/added.txt",
-                "diff --git a/edited.txt b/edited.txt",
-            ]
+            viewer_reviewed_range("octocat", pr),
+            Some(ReviewedRange {
+                reviewed_sha: SECOND_SHA.to_string(),
+                head_sha: HEAD_SHA.to_string(),
+                base_sha: BASE_SHA.to_string(),
+            })
         );
-        assert_eq!(clone_state(&clone), before);
-        git(&clone, &["cat-file", "-e", &format!("{head}^{{commit}}")]);
+    }
+
+    #[test]
+    fn viewer_reviewed_range_ignores_pending_reviews() {
+        let pr = reviewed_commits(&pr_json(&[
+            review_json("octocat", "COMMENTED", "2026-07-01T10:00:00Z", FIRST_SHA),
+            review_json("octocat", "PENDING", "2026-07-03T10:00:00Z", SECOND_SHA),
+        ]));
+        assert_eq!(
+            viewer_reviewed_range("octocat", pr).map(|range| range.reviewed_sha),
+            Some(FIRST_SHA.to_string())
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_ignores_reviews_of_other_users() {
+        let pr = reviewed_commits(&pr_json(&[review_json(
+            "hubot",
+            "APPROVED",
+            "2026-07-01T10:00:00Z",
+            FIRST_SHA,
+        )]));
+        assert_eq!(viewer_reviewed_range("octocat", pr), None);
+    }
+
+    #[test]
+    fn viewer_reviewed_range_matches_the_login_case_insensitively() {
+        let pr = reviewed_commits(&pr_json(&[review_json(
+            "OctoCat",
+            "APPROVED",
+            "2026-07-01T10:00:00Z",
+            FIRST_SHA,
+        )]));
+        assert!(viewer_reviewed_range("octocat", pr).is_some());
+    }
+
+    #[test]
+    fn viewer_reviewed_range_is_none_without_reviews() {
+        let pr = reviewed_commits(&pr_json(&[]));
+        assert_eq!(viewer_reviewed_range("octocat", pr), None);
     }
 }

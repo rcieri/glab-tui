@@ -17,6 +17,7 @@ fn spawn_open_diff(
     tx: &UnboundedSender<Event>,
     mr_iid: u64,
     project_context: String,
+    scope: crate::fetch::DiffScope,
     fx: &mut Effects,
 ) {
     if app.diff_loading {
@@ -31,22 +32,37 @@ fn spawn_open_diff(
     let fetched_at = app.viewed_settles;
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        let event =
-            match crate::fetch::fetch_diff_view(&client, &project_context, mr_iid, sync_viewed)
-                .await
-            {
-                Ok((diff_view, comments, viewed_files)) => Event::DiffFetched {
-                    diff_view,
-                    comments,
-                    viewed_files,
-                    fetched_at,
-                },
-                Err(err) => Event::DiffFetchFailed(format!("Failed to fetch diff: {err}")),
-            };
+        let event = match crate::fetch::fetch_diff_view(
+            &client,
+            &project_context,
+            mr_iid,
+            scope,
+            sync_viewed,
+        )
+        .await
+        {
+            Ok((diff_view, comments, viewed_files)) => Event::DiffFetched {
+                diff_view,
+                comments,
+                viewed_files,
+                fetched_at,
+            },
+            Err(err) => Event::DiffFetchFailed(format!("Failed to fetch diff: {err}")),
+        };
         let _ = tx.send(event);
     });
 }
 
+/// What the key that opened a diff asks for. The whole diff wins when a remap
+/// puts `view_diff` on `view_diff_since_review`'s key, as `Keymap::resolve`
+/// lets the action registered first win.
+fn opened_diff_scope(keymap: &crate::keymap::Keymap, press: &KeyPress) -> crate::fetch::DiffScope {
+    if keymap.matches(Action::MrsViewDiff, press) {
+        crate::fetch::DiffScope::Whole
+    } else {
+        crate::fetch::DiffScope::SinceLastReview
+    }
+}
 pub(crate) fn open_create_mr_form(
     app: &mut App,
     values: crate::entity_editor::MrFieldValues,
@@ -1210,14 +1226,19 @@ pub fn handle_active_tab_key(
                     _ if app
                         .config
                         .keybindings
-                        .matches(Action::MrsViewDiff, key_event) =>
+                        .matches(Action::MrsViewDiff, key_event)
+                        || app
+                            .config
+                            .keybindings
+                            .matches(Action::MrsViewDiffSinceReview, key_event) =>
                     {
+                        let scope = opened_diff_scope(&app.config.keybindings, key_event);
                         let project_context = if !mr.project_path.is_empty() {
                             mr.project_path.clone()
                         } else {
                             app.scope.as_str().to_string()
                         };
-                        spawn_open_diff(app, tx, mr_iid, project_context, fx);
+                        spawn_open_diff(app, tx, mr_iid, project_context, scope, fx);
                     }
                     _ if app
                         .config
@@ -3420,6 +3441,23 @@ pub(crate) mod tests {
             app.pipelines.items()[0].status,
             "running",
             "the remapped key retries"
+        );
+    }
+
+    #[test]
+    fn view_diff_remapped_onto_the_since_review_key_opens_the_whole_diff() {
+        let alt_d = KeyPress::from(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT));
+        let mut keymap = crate::keymap::Keymap::default();
+        assert_eq!(
+            opened_diff_scope(&keymap, &alt_d),
+            crate::fetch::DiffScope::SinceLastReview
+        );
+
+        keymap.set(Action::MrsViewDiff, &["Alt+d"]);
+
+        assert_eq!(
+            opened_diff_scope(&keymap, &alt_d),
+            crate::fetch::DiffScope::Whole
         );
     }
 

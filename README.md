@@ -288,6 +288,15 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # columns drift out of line. "ascii" draws every icon as one ASCII character.
 # icons = "nerd"
 
+# [review]
+# Tags offered before each diff comment. The one picked prefixes the comment
+# as "[nit] ...". Empty (the default) asks nothing.
+# comment_types = ["nit", "question", "suggestion", "issue"]
+# Files whose diff opens folded in the diff view (`F` unfolds one for the
+# session). A pattern without "/" matches the file name at any depth, "*" stays
+# in one directory, "**" spans directories. [] folds nothing.
+# collapsed_files = ["*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.min.css"]
+
 # Override individual colors (takes precedence over theme_preset)
 # [theme]
 # bg = "#121214"
@@ -527,6 +536,7 @@ glab-tui review submit 42 --event approve --body "LGTM" --input comments.json
 glab-tui review submit 42 --event request-changes --input -  # comments from stdin
 glab-tui review reply 42 --thread <id> "body"
 glab-tui review resolve 42 --thread <id> [--unresolve]         # GitLab only
+glab-tui review export 42 > review.md                         # drafts + open threads as Markdown
 ```
 
 - **Output**: JSON on stdout. On failure (CLI not authenticated, MR/PR not found, a line outside the diff) nothing is printed to stdout, the error goes to stderr, and the exit code is non-zero.
@@ -543,6 +553,7 @@ glab-tui review resolve 42 --thread <id> [--unresolve]         # GitLab only
 - **Unchanged lines** carry both line numbers (GitLab requires both); GitHub anchors them on the new side.
 - **`threads`** prints, per thread: `id` (pass it to `reply`/`resolve`), `classification` (`general`, `in-diff`, `outdated` against the current diff), `anchor` (`file`, `line`, `side`), `resolvable`, `resolved` and the `notes` (`id`, `author`, `body`, `created_at`). On GitHub, a review comment thread's id is the id of its first comment. The PR's conversation comments and the summaries of submitted reviews are listed too, as `general` threads whose id is the comment's or review's node id (`IC_…`, `PRR_…`). A review summary also carries `review_state` (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or `DISMISSED`), and its note `id` is `null`. A review submitted without a body is not listed.
 - **`resolve`** on GitHub exits non-zero: it is not supported there. **`reply`** to a GitHub conversation comment or review summary exits non-zero too: GitHub only takes replies in review comment threads.
+- **`export`** prints Markdown, not JSON: the draft comments the TUI saved for the MR/PR (from the repository's offline cache, else from a cache of a group above it) and every unresolved thread, each under its `file:line` anchor.
 
 ---
 
@@ -703,6 +714,7 @@ These two sections apply to every tab.
 | `Y` | Browse and jump to PR in a GitHub stacked PR chain | `view_stack` |
 | `I` | Jump to linked issues from selected MR | `jump_linked_issues` |
 | `D` | View diff of selected MR in terminal | `view_diff` |
+| `Alt+d` | View only the changes since your last review of the selected MR (see the diff view notes below) | `view_diff_since_review` |
 | `P` | View related pipelines from MR detail | `view_related_pipelines` |
 | `Space` | Select MR for bulk editing | `select_mr` |
 | `v` | Toggle select mode (yazi-style contiguous selection) | `selection_toggle` |
@@ -752,6 +764,8 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 | `z` / `Z` | Collapse / expand all files | `collapse_all` / `expand_all` |
 | `m` | Mark / unmark file as reviewed (on a directory: every file below it) | `toggle_reviewed` |
 | `M` | Hide / show reviewed files in the file tree | `toggle_hide_reviewed` |
+| `H` | Mark / unmark the hunk under the cursor as reviewed | `toggle_hunk_reviewed` |
+| `F` | Fold / unfold the selected file's diff (on a directory: every file below it), for the session | `toggle_fold` |
 | `d` | Toggle unified / side-by-side layout, pinned for the session | `toggle_side_by_side` |
 | `1` / `2` | Pin side-by-side / unified layout for the session | `layout_side_by_side` / `layout_unified` |
 | `0` | Pick the layout from the width again: side-by-side when the diff pane has at least 121 columns inside its border (two 60-column sides and the divider), unified below | `layout_auto` |
@@ -764,6 +778,7 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 | `a` | Open comment actions menu (reply, resolve, edit, delete) | `comment_actions` |
 | `T` | Review threads overview: every thread, including general and outdated ones | `review_threads` |
 | `r` | Submit review: pick Comment / Approve / Request changes / Keep as draft with `j`/`k`, move into the summary with `j` past the last verdict or `Tab`, type it (or `Ctrl+E` for `$EDITOR`) and submit. A failed submission shows its error in the dialog and keeps the drafts. On GitLab, a failure after the comments are published (the approval or the summary) leaves them posted: do not resubmit them | `submit_review` |
+| `X` | Copy the draft comments and unresolved threads to the clipboard as Markdown | `export_review` |
 | `/` / `f` | Search within diff | `search` |
 | `Ctrl+n` | Next search match | `search_next` |
 | `Ctrl+p` | Previous search match | `search_previous` |
@@ -774,6 +789,16 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 **GitHub "Viewed" sync.** On GitHub, marks are your pull request's "Viewed" checkboxes: opening a diff loads their state alongside the diff and the comments, `m` updates GitHub in the background (rapid toggles are batched, a directory goes out in batches of up to 50 files), and a failed update reverts the mark with an error toast. Files GitHub reports as changed since you viewed them show the "changed since review" indicator and stay visible under `M`. Local marks are never uploaded on their own. When GitHub's viewed state can't be loaded (an SSO-protected organization, a token missing a scope), an error toast says so and the local marks apply. Marks made then stay local, and the next open that does load GitHub's state replaces them with it. Set `sync_viewed_files = false` to keep marks local. GitLab has no API for its "Viewed" checkboxes (they live in the browser's storage), so marks there are always local.
 
 **Review threads overview.** Inline comments only appear under a line that is still in the diff, so plain MR/PR comments and threads whose line was rebased away are otherwise invisible. Press `T` to list every thread with its status (`UNRESOLVED` / `RESOLVED`), its location (`file:line`, `GENERAL`, or `OUTDATED`), the author, an excerpt, its age and the reply count; the lower pane shows the full thread. `j`/`k` move and wrap around at either end like the other lists, `Ctrl+d`/`Ctrl+u` move half a page, `g`/`G` jump to the first/last thread, `u` narrows the list to unresolved threads, `J`/`K` scroll the thread, `Enter` jumps the diff cursor to the thread's line (or to its file when the line is gone), `a` opens the usual reply / resolve / edit / delete actions, and `Esc` closes it. Jumping to a file you marked as reviewed unfolds its directory, and if `M` was hiding it, reviewed files are shown again. On GitHub the overview also lists the PR's conversation comments and the summary of every review submitted with a body, as `GENERAL` threads ordered by creation time. A review summary carries its verdict as a badge (`APPROVED`, `CHANGES REQUESTED`, `COMMENTED`, `DISMISSED`). Neither can be replied to or resolved: `a` offers edit and delete for a conversation comment, and nothing for a review summary.
+
+**Changes since your last review.** `Alt+d` on an MR/PR opens a diff of only the commits pushed since your last submitted review: GitHub's latest review you submitted, or on GitLab your latest comment or approval, matched to the MR version it was made on. The diff is built with git in a local clone of the project (glab-tui fetches the two commits when the clone lacks them, without touching branches or the working tree), so open glab-tui in a clone of the project once first. The diff title shows the range. Removed lines cannot be commented on there, since their line numbers belong to the reviewed commit, and existing comments on removed lines show as outdated there for the same reason. Lines that a rebase or a revert brought into the range without being part of the whole diff cannot be commented on either, since GitLab and GitHub would refuse the comment and with it the whole review. Review marks made there last for the session only. `D` still opens the whole diff.
+
+**Hunk marks.** `H` marks the hunk under the cursor as reviewed: its header fades and gets the reviewed indicator. Hunk marks are saved per MR/PR next to the file marks and survive pushes that only move the hunk, while a hunk whose lines changed comes back unmarked. Identical hunks of one file come back unmarked as soon as one of them changes, another identical hunk appears, or a new target base moves them, so a mark never moves to a hunk you did not mark.
+
+**Folded files.** Lockfiles and generated files clutter a review. Files matching `[review] collapsed_files` (lockfiles and minified assets by default) open folded: the diff pane shows their header and one `N changed line(s) folded` row, and the tree marks them with a fold indicator. `F` unfolds or folds the selected file (or every file below a directory) for the rest of the session.
+
+**Comment types.** With `[review] comment_types` set, `c`, `C` and `e` first ask for a type, and the comment is posted as `[type] text` (a suggestion gets the tag on its own line above the code block). Pick `(no type)` to skip it.
+
+**Markdown export.** `X` copies the pending draft comments and the unresolved threads to the clipboard as Markdown, for a handoff or a review summary. `glab-tui review export` prints the same to stdout.
 
 **Opening a line in your editor.** `o` opens the file under the cursor at the new-side line (a removed line at the line where it was), in the editor named by `$EDITOR` / `$VISUAL`, with the terminal handed over until it exits. The line goes on the command line the way the editor reads it: `hx`, `helix`, `subl` and `zed` take `file:line`, VS Code and its forks (`code`, `codium`, `cursor`, `windsurf`) `--goto file:line`, and every other editor `+line file` (vi, Vim, Neovim, Emacs, nano, Kakoune, micro). The file comes from the local checkout (the repository glab-tui runs in when one of its remotes or `gh repo set-default` names the MR/PR's project, else the recently used checkout of that project), so its lines match the diff only when that checkout is at the MR/PR head. A file the checkout lacks is refused with a toast.
 

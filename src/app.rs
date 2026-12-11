@@ -1,3 +1,44 @@
+//! `App`, the whole application state, and the models the overlays and the
+//! diff view are drawn from (`DiffView`, `Selector`, `EditMenu`, `DatePicker`).
+//!
+//! # Since-review diffs, hunk marks, folds, comment types and export
+//!
+//! - `DiffView::since_review` is set on a diff of only the commits since the
+//!   viewer's last review: `Alt+d` (`mrs.view_diff_since_review`) fetches with
+//!   `fetch::DiffScope::SinceLastReview`, which takes the range from
+//!   `ReviewOps::find_reviewed_range` and the diff from
+//!   `MrOps::get_mr_diff_between`. A refetch passes the resolved range back as
+//!   `DiffScope::Range`, which keeps its reviewed commit, so a review
+//!   submitted meanwhile does not empty it, and moves to the MR/PR's current
+//!   head (`ReviewedRange::following_head`), so what is shown is the head the
+//!   host anchors a submitted comment on.
+//! - Such a diff numbers its old side against the reviewed commit, while notes
+//!   and drafts number theirs against the MR/PR base: `DiffView::anchors_note`
+//!   ignores the old side there, and removed lines take no comment. A comment
+//!   or a saved draft is also only accepted on a new-side line of the whole
+//!   MR/PR diff (`DiffView::whole_diff_new_lines`, read by `is_in_whole_diff`
+//!   and `contains_draft_anchor`), since the host refuses any other. That
+//!   diff comes from `MrOps::get_mr_diff_at` at the range's own head, never
+//!   from a second live read that a push could move to another head.
+//! - Review marks made on such a diff describe the range, not the MR/PR's
+//!   files, so `DiffView::persists_review_marks` is false and none is saved or
+//!   synced. `App::since_review_marks` keeps them for the session, by project,
+//!   MR/PR and range, so reopening the same range brings them back.
+//! - `DiffView::reviewed_hunks` (`H`) holds the keys `hunk_keys` gives: a
+//!   digest of the hunk's lines without its `@@` line, plus, when the file has
+//!   identical hunks, its old-side start and a digest of its twins' starts.
+//!   `App::store_hunk_marks` saves them in
+//!   `CachePrefs::hunk_marks`, `DiffView::restore_hunk_marks` reads them back.
+//! - `DiffView::folded_files` (`F`) lists the files whose hunks `fold_lines`
+//!   replaces with one placeholder row. `App::apply_diff_folds` sets them on
+//!   every `DiffFetched` from `[review] collapsed_files`, and the session's
+//!   choices in `App::diff_fold_overrides` win over the globs.
+//! - `[review] comment_types` makes `c`/`C`/`e` open a
+//!   `SelectorPurpose::CommentType` first, and
+//!   `handlers::diff_view::typed_comment_body` adds the `[type]` tag. `X`
+//!   copies `domain::review_export::review_markdown` through
+//!   `App::copy_review_markdown`.
+
 use crate::backend::{BackendKind, Capabilities};
 use crate::command_log::{CommandLog, Invocation, LogRow, StatusFilter, TerminalCommand};
 use crate::config::{Config, FilterPreset, FilterPresets, Icons, Theme, Upsert};
@@ -349,11 +390,31 @@ pub enum SelectorPurpose {
     DraftActions {
         index: usize,
     },
+    /// The `[review] comment_types` tag of the diff comment about to be
+    /// written at `draft`'s anchor.
+    CommentType {
+        draft: DraftComment,
+        entry: CommentEntry,
+    },
     /// The saved views of `tab`, after a row that saves the current one.
     FilterPresets {
         tab: Tab,
     },
 }
+
+/// How a diff comment gets written once its type is picked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommentEntry {
+    /// The comment text box.
+    TextBox,
+    /// `$EDITOR`.
+    Editor,
+    /// `$EDITOR` opened on the anchored lines, posted as a suggestion.
+    Suggestion { code: String, file_suffix: String },
+}
+
+/// The comment type picker's choice for a comment without a tag.
+pub const NO_COMMENT_TYPE: &str = "(no type)";
 
 impl SelectorPurpose {
     /// Whether the selector shows a filter box. A short fixed list does not.
@@ -362,6 +423,7 @@ impl SelectorPurpose {
             self,
             SelectorPurpose::CommentActions { .. }
                 | SelectorPurpose::DraftActions { .. }
+                | SelectorPurpose::CommentType { .. }
                 | SelectorPurpose::RelatedMrs
                 | SelectorPurpose::LinkedIssues
         )
@@ -593,6 +655,25 @@ impl Selector {
             actions,
             SelectorPurpose::CommentActions { comment_id, mr_iid },
         ))
+    }
+
+    /// Picks the tag of the comment being written, or none.
+    pub fn comment_type(
+        comment_types: &[String],
+        draft: DraftComment,
+        entry: CommentEntry,
+    ) -> Self {
+        let items = comment_types
+            .iter()
+            .map(|tag| tag.trim().to_string())
+            .filter(|tag| !tag.is_empty())
+            .chain(std::iter::once(NO_COMMENT_TYPE.to_string()))
+            .collect();
+        Self::single_choice(
+            " Comment Type ".to_string(),
+            items,
+            SelectorPurpose::CommentType { draft, entry },
+        )
     }
 
     /// Actions on a local draft.
@@ -863,6 +944,95 @@ fn mark_changed_words(lines: &mut [DiffLine]) {
 /// last-line edit.
 fn is_missing_newline_note(line: &DiffLine) -> bool {
     line.line_type == DiffLineType::Meta && line.content.starts_with('\\')
+}
+
+/// Keys each hunk header, by its file path and header text, with a digest of
+/// the hunk's raw lines. The `@@` line is left out of the digest: its line
+/// numbers move whenever an earlier hunk of the file grows or shrinks, which
+/// leaves the hunk itself as reviewed. Identical hunks of one file also carry
+/// their own old-side start and a digest of the old-side starts of every
+/// identical hunk, so a mark never moves to a twin the user did not mark:
+/// neither when a push replaces one twin with another, nor when a new base
+/// shifts the twins onto each other's old-side starts. A hunk that gains or
+/// loses a twin, or whose twins move on the old side, changes key and drops its
+/// mark. The digest keeps every key a fixed size however many twins there are.
+fn hunk_keys(lines: &[DiffLine], raw_lines: &[&str]) -> HashMap<(String, String), String> {
+    let mut digests: Vec<(&DiffLine, String)> = Vec::new();
+    let mut finish = |header, fingerprint: Fingerprint| {
+        digests.push((header, fingerprint.finish()));
+    };
+    let mut open: Option<(&DiffLine, Fingerprint)> = None;
+    for (line, raw) in lines.iter().zip(raw_lines) {
+        match line.line_type {
+            DiffLineType::HunkHeader => {
+                if let Some((header, fingerprint)) = open.take() {
+                    finish(header, fingerprint);
+                }
+                open = Some((line, Fingerprint::default()));
+            }
+            DiffLineType::Meta if !is_missing_newline_note(line) => {
+                if let Some((header, fingerprint)) = open.take() {
+                    finish(header, fingerprint);
+                }
+            }
+            _ => {
+                if let Some((_, fingerprint)) = open.as_mut() {
+                    fingerprint.update(raw);
+                }
+            }
+        }
+    }
+    if let Some((header, fingerprint)) = open {
+        finish(header, fingerprint);
+    }
+    let old_starts: Vec<u32> = digests
+        .iter()
+        .map(|(header, _)| parse_hunk_header(&header.content).map_or(0, |r| r.old_start))
+        .collect();
+    let mut twins: HashMap<(&str, &str), (usize, Fingerprint)> = HashMap::new();
+    for ((header, digest), old_start) in digests.iter().zip(&old_starts) {
+        let (count, starts) = twins
+            .entry((header.file_path.as_str(), digest.as_str()))
+            .or_default();
+        *count += 1;
+        starts.update(&old_start.to_string());
+    }
+    digests
+        .iter()
+        .zip(&old_starts)
+        .map(|((header, digest), old_start)| {
+            let (count, starts) = twins[&(header.file_path.as_str(), digest.as_str())];
+            let key = if count == 1 {
+                digest.clone()
+            } else {
+                format!("{digest}@{old_start}of{}", starts.finish())
+            };
+            ((header.file_path.clone(), header.content.clone()), key)
+        })
+        .collect()
+}
+
+/// The row standing in for the hunks of a folded file.
+fn folded_placeholder(file_path: String, changed_lines: usize) -> DiffLine {
+    DiffLine {
+        content: format!("{changed_lines} changed line(s) folded"),
+        line_type: DiffLineType::Meta,
+        file_path,
+        old_line_num: None,
+        new_line_num: None,
+        syntax_highlighted: None,
+        changed_ranges: Vec::new(),
+        fuzzy_indices: None,
+    }
+}
+
+/// What `DiffView::toggle_hunk_reviewed` did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HunkReviewToggle {
+    pub file_path: String,
+    pub is_reviewed: bool,
+    pub reviewed_in_file: usize,
+    pub hunks_in_file: usize,
 }
 
 fn mark_changed_pairs(lines: &mut [DiffLine], removed: &[usize], added: &[usize]) {
@@ -1217,7 +1387,9 @@ pub struct SideBySideLine {
 
 /// Whether a note's position points at this diff row. `left` carries the old
 /// side and `right` the new side; unified rows pass the same line for both.
-pub fn note_position_anchors(
+/// Callers holding a `DiffView` go through `DiffView::anchors_note`, which
+/// knows when the old side cannot be compared.
+fn note_position_anchors(
     position: &NotePosition,
     left: Option<&DiffLine>,
     right: Option<&DiffLine>,
@@ -1251,6 +1423,14 @@ impl DiffLayout {
             Self::Unified => false,
         }
     }
+}
+
+/// The marks of one since-review range: reviewed files (path → fingerprint)
+/// and reviewed hunks (path → hunk keys), as `DiffView` hands them out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SinceReviewMarks {
+    pub files: HashMap<String, String>,
+    pub hunks: HashMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -1306,6 +1486,21 @@ pub struct DiffView {
     pub pull_request_id: Option<String>,
     /// Filter reviewed files out of the tree (`M`).
     pub hide_reviewed: bool,
+    /// Each hunk header, by its file path and header text, mapped to the key
+    /// its reviewed mark is stored under (see `hunk_keys`).
+    hunk_keys: HashMap<(String, String), String>,
+    /// Hunks marked as reviewed (`H`): file path to hunk keys, persisted per
+    /// MR/PR in the project cache.
+    pub reviewed_hunks: HashMap<String, HashSet<String>>,
+    /// Files whose hunks the diff pane folds into one placeholder row.
+    pub folded_files: HashSet<String>,
+    /// Set when the diff shows only what changed since the viewer's last
+    /// review instead of the whole MR/PR.
+    pub since_review: Option<crate::domain::review::ReviewedRange>,
+    /// On a since-review diff, the new-side line numbers of the whole MR/PR
+    /// diff by file path. The hosts only accept comments on those, and a rebase
+    /// or a revert can bring lines into the range that the whole diff lacks.
+    pub whole_diff_new_lines: Option<HashMap<String, HashSet<u32>>>,
 }
 
 /// Narrowest line-number column, and what any diff under 10 000 lines gets —
@@ -1695,6 +1890,7 @@ impl DiffView {
             .into_iter()
             .map(|(path, fingerprint)| (path.to_string(), fingerprint.finish()))
             .collect();
+        let hunk_keys = hunk_keys(&all_lines, &raw_lines);
 
         let mut view = Self {
             mr_iid,
@@ -1728,6 +1924,11 @@ impl DiffView {
             stale_marks: HashMap::new(),
             pull_request_id: None,
             hide_reviewed: false,
+            hunk_keys,
+            reviewed_hunks: HashMap::new(),
+            folded_files: HashSet::new(),
+            since_review: None,
+            whole_diff_new_lines: None,
         };
 
         view.update_active_lines();
@@ -1895,6 +2096,171 @@ impl DiffView {
         self.hide_reviewed
     }
 
+    /// Whether review marks made on this diff are saved and synced. Marks
+    /// made on a since-last-review diff stay in the session: its fingerprints
+    /// describe the commits since the review, not the files of the MR/PR.
+    pub fn persists_review_marks(&self) -> bool {
+        self.since_review.is_none()
+    }
+
+    /// The hunk the active row `idx` belongs to, as (file path, hunk key):
+    /// the nearest hunk header at or above it in the same file.
+    fn hunk_at(&self, idx: usize) -> Option<(String, String)> {
+        for row in (0..=idx).rev() {
+            let line = self.layout_line(row)?;
+            match line.line_type {
+                DiffLineType::HunkHeader => {
+                    let key = self
+                        .hunk_keys
+                        .get(&(line.file_path.clone(), line.content.clone()))?;
+                    return Some((line.file_path.clone(), key.clone()));
+                }
+                DiffLineType::Meta if !is_missing_newline_note(line) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Whether `header` is the header row of a hunk marked as reviewed.
+    pub fn is_hunk_header_reviewed(&self, header: &DiffLine) -> bool {
+        header.line_type == DiffLineType::HunkHeader
+            && self
+                .hunk_keys
+                .get(&(header.file_path.clone(), header.content.clone()))
+                .is_some_and(|key| {
+                    self.reviewed_hunks
+                        .get(&header.file_path)
+                        .is_some_and(|keys| keys.contains(key))
+                })
+    }
+
+    /// Marks or unmarks the hunk under the diff cursor.
+    pub fn toggle_hunk_reviewed(&mut self) -> Option<HunkReviewToggle> {
+        let (file_path, key) = self.hunk_at(self.cursor_idx)?;
+        let keys = self.reviewed_hunks.entry(file_path.clone()).or_default();
+        let is_reviewed = !keys.remove(&key);
+        if is_reviewed {
+            keys.insert(key);
+        }
+        let reviewed_in_file = keys.len();
+        if keys.is_empty() {
+            self.reviewed_hunks.remove(&file_path);
+        }
+        let hunks_in_file = self
+            .hunk_keys
+            .keys()
+            .filter(|(path, _)| *path == file_path)
+            .count();
+        Some(HunkReviewToggle {
+            file_path,
+            is_reviewed,
+            reviewed_in_file,
+            hunks_in_file,
+        })
+    }
+
+    /// The hunk marks to persist, each file's keys sorted.
+    pub fn hunk_marks(&self) -> HashMap<String, Vec<String>> {
+        self.reviewed_hunks
+            .iter()
+            .map(|(path, keys)| {
+                let mut keys: Vec<String> = keys.iter().cloned().collect();
+                keys.sort();
+                (path.clone(), keys)
+            })
+            .collect()
+    }
+
+    /// Seeds the hunk marks from `saved`, keeping only hunks still in the
+    /// diff unchanged: a hunk whose lines changed has a new key.
+    pub fn restore_hunk_marks(&mut self, saved: &HashMap<String, Vec<String>>) {
+        self.reviewed_hunks.clear();
+        for ((path, _), key) in &self.hunk_keys {
+            if saved.get(path).is_some_and(|keys| keys.contains(key)) {
+                self.reviewed_hunks
+                    .entry(path.clone())
+                    .or_default()
+                    .insert(key.clone());
+            }
+        }
+    }
+
+    /// Folds every file `patterns` match, unless `overrides` holds the
+    /// session's own choice for it, then rebuilds the diff pane.
+    pub fn fold_matching(&mut self, patterns: &[String], overrides: &HashMap<String, bool>) {
+        let mut paths = Vec::new();
+        self.root_node.collect_file_paths(&mut paths);
+        self.folded_files = paths
+            .into_iter()
+            .filter(|path| {
+                overrides
+                    .get(path)
+                    .copied()
+                    .unwrap_or_else(|| crate::path_glob::matches_any(patterns, path))
+            })
+            .collect();
+        self.update_active_lines();
+    }
+
+    /// Folds or unfolds the files of the current tree selection: all of them
+    /// fold unless they all are folded already. Returns the affected paths and
+    /// whether they are folded now.
+    pub fn toggle_fold(&mut self) -> Option<(Vec<String>, bool)> {
+        let paths = self.selected_file_paths();
+        if paths.is_empty() {
+            return None;
+        }
+        let fold = !paths.iter().all(|path| self.folded_files.contains(path));
+        for path in &paths {
+            if fold {
+                self.folded_files.insert(path.clone());
+            } else {
+                self.folded_files.remove(path);
+            }
+        }
+        self.selection_start = None;
+        self.selection_end = None;
+        self.update_active_lines();
+        Some((paths, fold))
+    }
+
+    /// `lines` with the hunks of every folded file replaced by one
+    /// placeholder row after the file's header rows.
+    fn fold_lines(&self, lines: Vec<DiffLine>) -> Vec<DiffLine> {
+        if self.folded_files.is_empty() {
+            return lines;
+        }
+        let mut out = Vec::with_capacity(lines.len());
+        let mut folding: Option<(String, usize)> = None;
+        for line in lines {
+            if folding
+                .as_ref()
+                .is_some_and(|(path, _)| *path != line.file_path)
+                && let Some((path, changed)) = folding.take()
+            {
+                out.push(folded_placeholder(path, changed));
+            }
+            let is_file_header =
+                line.line_type == DiffLineType::Meta && !is_missing_newline_note(&line);
+            if is_file_header || !self.folded_files.contains(&line.file_path) {
+                out.push(line);
+                continue;
+            }
+            let (_, changed) = folding.get_or_insert_with(|| (line.file_path.clone(), 0));
+            if matches!(
+                line.line_type,
+                DiffLineType::Addition | DiffLineType::Deletion
+            ) {
+                *changed += 1;
+            }
+        }
+        if let Some((path, changed)) = folding {
+            out.push(folded_placeholder(path, changed));
+        }
+        out
+    }
+
     /// (reviewed, total) file counts for the whole diff, ignoring the filter.
     pub fn review_progress(&self) -> (usize, usize) {
         let mut paths = Vec::new();
@@ -1906,35 +2272,81 @@ impl DiffView {
         (reviewed, paths.len())
     }
 
+    /// Whether a note's position points at this row of the diff. A since-review
+    /// diff numbers its old side against the reviewed commit while notes number
+    /// theirs against the MR/PR base, so there only the new side can anchor and
+    /// a note on a removed line counts as outdated.
+    pub fn anchors_note(
+        &self,
+        position: &NotePosition,
+        left: Option<&DiffLine>,
+        right: Option<&DiffLine>,
+    ) -> bool {
+        let left = left.filter(|_| self.since_review.is_none());
+        note_position_anchors(position, left, right)
+    }
+
     /// Whether the note's anchor line exists anywhere in the diff, regardless
     /// of which file the tree currently shows.
     pub fn contains_anchor(&self, position: &NotePosition) -> bool {
         self.all_lines
             .iter()
-            .any(|line| note_position_anchors(position, Some(line), Some(line)))
+            .any(|line| self.anchors_note(position, Some(line), Some(line)))
     }
 
-    /// Whether every line the draft is anchored to is still in the diff.
+    /// Whether every line the draft is anchored to is still in the diff and,
+    /// on a since-review diff, also in the whole MR/PR diff.
     pub fn contains_draft_anchor(&self, draft: &DraftComment) -> bool {
         draft
             .anchor_positions()
             .all(|position| self.contains_anchor(&position))
+            && self.is_in_whole_diff(draft)
+    }
+
+    /// Whether the host can anchor a comment like `draft`: always on a whole
+    /// diff, and on a since-review diff only when every line it names is a
+    /// new-side line of the whole MR/PR diff.
+    pub fn is_in_whole_diff(&self, draft: &DraftComment) -> bool {
+        let Some(lines_by_path) = &self.whole_diff_new_lines else {
+            return true;
+        };
+        let Some(lines) = lines_by_path.get(&draft.file_path) else {
+            return false;
+        };
+        let Some(start) = draft.line_num else {
+            return false;
+        };
+        let end = draft.end_line_num.unwrap_or(start);
+        (start.min(end)..=start.max(end)).all(|line| lines.contains(&line))
+    }
+
+    /// The new-side line numbers of a whole MR/PR diff by file path, for
+    /// `whole_diff_new_lines`.
+    pub fn new_side_lines(raw_diff: String) -> HashMap<String, HashSet<u32>> {
+        let mut lines_by_path: HashMap<String, HashSet<u32>> = HashMap::new();
+        for line in Self::without_highlighting(0, String::new(), raw_diff).all_lines {
+            if let Some(new_line) = line.new_line_num {
+                lines_by_path
+                    .entry(line.file_path)
+                    .or_default()
+                    .insert(new_line);
+            }
+        }
+        lines_by_path
     }
 
     /// Opens the anchor's file and puts the diff cursor on the anchor line, or
     /// on the file's first row when that line is no longer in the diff. A file
     /// out of reach in the tree is revealed first: its folded parent
     /// directories are unfolded and, when the reviewed filter hides it, the
-    /// filter is turned off. Returns false when the file is not in the diff.
-    pub fn jump_to_anchor(&mut self, position: &NotePosition) -> bool {
-        let Some(file_path) = [position.new_path.as_deref(), position.old_path.as_deref()]
+    /// filter is turned off. Returns the file it opened, which it leaves
+    /// unfolded, or `None` when the file is not in the diff.
+    pub fn jump_to_anchor(&mut self, position: &NotePosition) -> Option<String> {
+        let file_path = [position.new_path.as_deref(), position.old_path.as_deref()]
             .into_iter()
             .flatten()
             .find(|path| self.all_lines.iter().any(|l| l.file_path == *path))
-            .map(str::to_string)
-        else {
-            return false;
-        };
+            .map(str::to_string)?;
 
         self.reveal_file_in_tree(&file_path);
         self.update_active_lines();
@@ -1942,7 +2354,7 @@ impl DiffView {
         let row = if self.side_by_side {
             self.side_by_side_lines
                 .iter()
-                .position(|s| note_position_anchors(position, s.left.as_ref(), s.right.as_ref()))
+                .position(|s| self.anchors_note(position, s.left.as_ref(), s.right.as_ref()))
                 .or_else(|| {
                     self.side_by_side_lines.iter().position(|s| {
                         s.right
@@ -1954,7 +2366,7 @@ impl DiffView {
         } else {
             self.lines
                 .iter()
-                .position(|l| note_position_anchors(position, Some(l), Some(l)))
+                .position(|l| self.anchors_note(position, Some(l), Some(l)))
                 .or_else(|| self.lines.iter().position(|l| l.file_path == file_path))
         };
 
@@ -1963,7 +2375,7 @@ impl DiffView {
         self.focus_on_files = false;
         self.selection_start = None;
         self.selection_end = None;
-        true
+        Some(file_path)
     }
 
     /// Makes the file's tree row visible and selects it.
@@ -1971,6 +2383,7 @@ impl DiffView {
         if self.hide_reviewed && self.reviewed_files.contains(file_path) {
             self.hide_reviewed = false;
         }
+        self.folded_files.remove(file_path);
         self.root_node.expand_path_to(file_path);
         self.rebuild_visible_nodes_keep_position();
         if let Some(idx) = self
@@ -2086,7 +2499,7 @@ impl DiffView {
             }
         };
 
-        self.lines = new_lines;
+        self.lines = self.fold_lines(new_lines);
         self.side_by_side_lines = build_side_by_side_lines(&self.lines);
 
         self.index_active_rows();
@@ -2980,11 +3393,8 @@ pub enum TextInputAction {
     },
     CreateIssue,
     AddReviewComment {
-        file_path: String,
-        line_num: Option<u32>,
-        old_line_num: Option<u32>,
-        end_line_num: Option<u32>,
-        end_old_line_num: Option<u32>,
+        draft: DraftComment,
+        comment_type: Option<String>,
     },
     EnterPipelineId,
     CreateMilestone,
@@ -4510,6 +4920,14 @@ pub struct App {
     pub in_review_mode: bool,
     /// Session-wide "hide reviewed files" preference for the diff file tree.
     pub hide_reviewed_files: bool,
+    /// Files folded or unfolded by hand (`F`) this session, by project path
+    /// and MR/PR iid, overriding `review.collapsed_files` when the diff is
+    /// opened again.
+    pub diff_fold_overrides: HashMap<(String, u64), HashMap<String, bool>>,
+    /// File and hunk marks made on since-review diffs this session, by
+    /// project path, MR/PR iid and range. Never saved or synced.
+    pub since_review_marks:
+        HashMap<(String, u64, crate::domain::review::ReviewedRange), SinceReviewMarks>,
     /// Session-wide diff layout, `Auto` until a layout key pins one.
     pub diff_layout: DiffLayout,
     /// GitHub "Viewed" sync of each pull request opened this session, by
@@ -4704,6 +5122,8 @@ impl App {
             },
             in_review_mode: false,
             hide_reviewed_files: false,
+            diff_fold_overrides: HashMap::new(),
+            since_review_marks: HashMap::new(),
             diff_layout: DiffLayout::Auto,
             viewed_syncs: HashMap::new(),
             pipeline_watches: crate::pipeline_watch::PipelineWatches::default(),
@@ -5895,6 +6315,27 @@ impl App {
         self.cursor_pipeline()
             .map(|p| p.head_sha().to_string())
             .filter(|sha| !sha.is_empty())
+    }
+
+    /// Copies the open diff's draft comments and unresolved threads as
+    /// Markdown. Returns how many of each it copied.
+    pub fn copy_review_markdown(&mut self) -> anyhow::Result<(usize, usize)> {
+        let diff_view = self
+            .diff_view()
+            .ok_or_else(|| anyhow::anyhow!("no diff is open"))?;
+        let reference = format!("{}{}", self.kind().mr_reference_prefix(), diff_view.mr_iid);
+        let threads = group_threads(&self.current_comments, |position| {
+            diff_view.contains_anchor(position)
+        });
+        let open_threads = threads.iter().filter(|t| t.is_unresolved()).count();
+        let markdown = crate::domain::review_export::review_markdown(
+            &reference,
+            &self.draft_comments,
+            &threads,
+        );
+        let drafts = self.draft_comments.len();
+        self.clipboard.set_text(markdown)?;
+        Ok((drafts, open_threads))
     }
 
     pub fn copy_selected_pipeline_sha(&mut self) -> anyhow::Result<()> {
@@ -7546,6 +7987,108 @@ impl App {
             .and_then(|marks| marks.get(&mr_iid))
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Reviewed-hunk marks of an MR/PR (file path → hunk keys), restored from
+    /// the project cache.
+    pub fn hunk_marks_for_mr(
+        &self,
+        project_path: &str,
+        mr_iid: u64,
+    ) -> HashMap<String, Vec<String>> {
+        self.project_cache
+            .prefs
+            .hunk_marks
+            .get(project_path)
+            .and_then(|marks| marks.get(&mr_iid))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Writes the reviewed-hunk marks of an MR/PR into the project cache and
+    /// persists it.
+    pub fn store_hunk_marks(
+        &mut self,
+        project_path: &str,
+        mr_iid: u64,
+        marks: HashMap<String, Vec<String>>,
+    ) {
+        let all_marks = &mut self.project_cache.prefs.hunk_marks;
+        if marks.is_empty() {
+            if let Some(project_marks) = all_marks.get_mut(project_path) {
+                project_marks.remove(&mr_iid);
+                if project_marks.is_empty() {
+                    all_marks.remove(project_path);
+                }
+            }
+        } else {
+            all_marks
+                .entry(project_path.to_string())
+                .or_default()
+                .insert(mr_iid, marks);
+        }
+        crate::utils::cache::save_cache(self.scope.as_str(), &self.project_cache);
+    }
+
+    /// Records the session's fold choice for `paths` of an MR/PR's diff.
+    pub fn remember_fold_choice(
+        &mut self,
+        project_path: &str,
+        mr_iid: u64,
+        paths: &[String],
+        is_folded: bool,
+    ) {
+        let overrides = self
+            .diff_fold_overrides
+            .entry((project_path.to_string(), mr_iid))
+            .or_default();
+        for path in paths {
+            overrides.insert(path.clone(), is_folded);
+        }
+    }
+
+    /// Folds the files of a freshly fetched diff: those `review.collapsed_files`
+    /// matches, then the session's own choices on top.
+    pub fn apply_diff_folds(&self, diff_view: &mut DiffView) {
+        let empty = HashMap::new();
+        let overrides = self
+            .diff_fold_overrides
+            .get(&(diff_view.project_path.clone(), diff_view.mr_iid))
+            .unwrap_or(&empty);
+        diff_view.fold_matching(&self.config.review.collapsed_files, overrides);
+    }
+
+    /// The session's marks for the range of a since-review diff.
+    pub fn since_review_marks_for(&self, diff_view: &DiffView) -> SinceReviewMarks {
+        diff_view
+            .since_review
+            .clone()
+            .and_then(|range| {
+                self.since_review_marks.get(&(
+                    diff_view.project_path.clone(),
+                    diff_view.mr_iid,
+                    range,
+                ))
+            })
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Keeps the marks of a since-review diff for the session, under its range.
+    pub fn store_since_review_marks(&mut self, diff_view: &DiffView) {
+        let Some(range) = diff_view.since_review.clone() else {
+            return;
+        };
+        let key = (diff_view.project_path.clone(), diff_view.mr_iid, range);
+        let marks = SinceReviewMarks {
+            files: diff_view.review_marks(),
+            hunks: diff_view.hunk_marks(),
+        };
+        if marks.files.is_empty() && marks.hunks.is_empty() {
+            self.since_review_marks.remove(&key);
+        } else {
+            self.since_review_marks.insert(key, marks);
+        }
     }
 
     /// Writes the reviewed-file marks of an MR/PR into the project cache and
@@ -11455,7 +11998,10 @@ index abcdef..ffffff 100644
         assert!(diff_view.contains_anchor(&added));
         assert!(!diff_view.contains_anchor(&at("src/main.rs", Some(99), None)));
 
-        assert!(diff_view.jump_to_anchor(&added));
+        assert_eq!(
+            diff_view.jump_to_anchor(&added).as_deref(),
+            Some("src/main.rs")
+        );
         assert!(!diff_view.focus_on_files);
         assert_eq!(selected_tree_file(&diff_view), Some("src/main.rs"));
         let line = &diff_view.lines[diff_view.cursor_idx];
@@ -11464,20 +12010,106 @@ index abcdef..ffffff 100644
             ("src/main.rs", Some(21))
         );
 
-        assert!(diff_view.jump_to_anchor(&at("src/app.rs", None, Some(11))));
+        assert_eq!(
+            diff_view
+                .jump_to_anchor(&at("src/app.rs", None, Some(11)))
+                .as_deref(),
+            Some("src/app.rs")
+        );
         let line = &diff_view.lines[diff_view.cursor_idx];
         assert_eq!((line.old_line_num, line.new_line_num), (Some(11), None));
 
-        assert!(diff_view.jump_to_anchor(&at("src/app.rs", Some(500), None)));
+        assert!(
+            diff_view
+                .jump_to_anchor(&at("src/app.rs", Some(500), None))
+                .is_some()
+        );
         assert_eq!(diff_view.cursor_idx, 0);
         assert_eq!(diff_view.lines[0].file_path, "src/app.rs");
 
-        assert!(!diff_view.jump_to_anchor(&at("gone.rs", Some(1), None)));
+        assert_eq!(
+            diff_view.jump_to_anchor(&at("gone.rs", Some(1), None)),
+            None
+        );
 
         diff_view.side_by_side = true;
-        assert!(diff_view.jump_to_anchor(&added));
+        assert!(diff_view.jump_to_anchor(&added).is_some());
         let row = &diff_view.side_by_side_lines[diff_view.cursor_idx];
         assert_eq!(row.right.as_ref().and_then(|r| r.new_line_num), Some(21));
+    }
+
+    #[test]
+    fn a_since_review_diff_anchors_notes_by_their_new_side_only() {
+        let at = note_position;
+        let removed = at("src/app.rs", None, Some(11));
+        let added = at("src/main.rs", Some(21), None);
+        let mut diff_view = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+        assert!(diff_view.contains_anchor(&removed));
+
+        diff_view.since_review = Some(crate::domain::review::ReviewedRange {
+            reviewed_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+            base_sha: "c".repeat(40),
+        });
+
+        assert!(!diff_view.contains_anchor(&removed));
+        assert!(diff_view.contains_anchor(&added));
+        assert_eq!(
+            diff_view.jump_to_anchor(&removed).as_deref(),
+            Some("src/app.rs")
+        );
+        assert_eq!(
+            diff_view.lines[diff_view.cursor_idx].file_path,
+            "src/app.rs"
+        );
+        assert_ne!(diff_view.lines[diff_view.cursor_idx].old_line_num, Some(11));
+    }
+
+    #[test]
+    fn a_since_review_diff_keeps_only_drafts_on_lines_of_the_whole_diff() {
+        let whole_diff = TWO_FILE_DIFF
+            .split("diff --git a/src/main.rs")
+            .next()
+            .expect("first file")
+            .to_string();
+        let mut diff_view = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+        diff_view.since_review = Some(crate::domain::review::ReviewedRange {
+            reviewed_sha: "a".repeat(40),
+            head_sha: "b".repeat(40),
+            base_sha: "c".repeat(40),
+        });
+        diff_view.whole_diff_new_lines = Some(DiffView::new_side_lines(whole_diff));
+        let draft_on = |file_path: &str, line_num| DraftComment {
+            file_path: file_path.to_string(),
+            line_num: Some(line_num),
+            old_line_num: None,
+            end_line_num: None,
+            end_old_line_num: None,
+            body: "Why?".to_string(),
+        };
+
+        assert!(diff_view.contains_draft_anchor(&draft_on("src/app.rs", 11)));
+        assert!(!diff_view.contains_draft_anchor(&draft_on("src/main.rs", 21)));
+    }
+
+    #[test]
+    fn a_since_review_range_needs_every_line_in_the_whole_diff() {
+        let mut diff_view = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+        let range = |end_line_num| DraftComment {
+            file_path: "src/app.rs".to_string(),
+            line_num: Some(3),
+            old_line_num: None,
+            end_line_num: Some(end_line_num),
+            end_old_line_num: None,
+            body: "Why?".to_string(),
+        };
+        diff_view.whole_diff_new_lines = Some(HashMap::from([(
+            "src/app.rs".to_string(),
+            HashSet::from([3, 4, 6, 7]),
+        )]));
+
+        assert!(diff_view.is_in_whole_diff(&range(4)));
+        assert!(!diff_view.is_in_whole_diff(&range(7)));
     }
 
     #[test]
@@ -11493,7 +12125,11 @@ index abcdef..ffffff 100644
             "a fully reviewed directory opens folded"
         );
 
-        assert!(diff_view.jump_to_anchor(&note_position("src/main.rs", Some(21), None)));
+        assert!(
+            diff_view
+                .jump_to_anchor(&note_position("src/main.rs", Some(21), None))
+                .is_some()
+        );
 
         assert_eq!(selected_tree_file(&diff_view), Some("src/main.rs"));
         let line = &diff_view.lines[diff_view.cursor_idx];
@@ -11510,7 +12146,11 @@ index abcdef..ffffff 100644
         diff_view.restore_review_state(&diff_view.marks_on_this_diff(&["src/main.rs"]), None, true);
         assert!(!tree_shows_file(&diff_view, "src/main.rs"));
 
-        assert!(diff_view.jump_to_anchor(&note_position("src/main.rs", Some(21), None)));
+        assert!(
+            diff_view
+                .jump_to_anchor(&note_position("src/main.rs", Some(21), None))
+                .is_some()
+        );
 
         assert!(!diff_view.hide_reviewed);
         assert_eq!(selected_tree_file(&diff_view), Some("src/main.rs"));
@@ -16764,5 +17404,319 @@ index 123456..789012 100644
             app.collect_unique_column_values(Tab::Issues, "State"),
             vec!["CLOSED".to_string(), "OPEN".to_string()]
         );
+    }
+
+    fn lib_diff(first_hunk: &str, second_hunk: &str) -> DiffView {
+        let diff = format!(
+            "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n\
+             {first_hunk}{second_hunk}"
+        );
+        let mut view = DiffView::new(7, "owner/repo".to_string(), diff);
+        view.focus_on_files = false;
+        view
+    }
+
+    const FIRST_HUNK: &str = "@@ -1,2 +1,2 @@\n fn a() {}\n-fn b() {}\n+fn b2() {}\n";
+    const FIRST_HUNK_GROWN: &str =
+        "@@ -1,2 +1,3 @@\n fn a() {}\n-fn b() {}\n+fn b2() {}\n+fn b3() {}\n";
+    const SECOND_HUNK: &str = "@@ -10,2 +10,2 @@\n fn c() {}\n-fn d() {}\n+fn d2() {}\n";
+    const SECOND_HUNK_SHIFTED: &str = "@@ -10,2 +11,2 @@\n fn c() {}\n-fn d() {}\n+fn d2() {}\n";
+    const SECOND_HUNK_EDITED: &str = "@@ -10,2 +11,2 @@\n fn c() {}\n-fn d() {}\n+fn d3() {}\n";
+
+    fn put_cursor_on(view: &mut DiffView, content: &str) {
+        view.cursor_idx = view
+            .lines
+            .iter()
+            .position(|line| line.content == content)
+            .expect("line in the diff");
+    }
+
+    fn reviewed_hunk_headers(view: &DiffView) -> Vec<String> {
+        view.lines
+            .iter()
+            .filter(|line| view.is_hunk_header_reviewed(line))
+            .map(|line| line.content.clone())
+            .collect()
+    }
+
+    #[test]
+    fn marking_a_hunk_marks_only_the_hunk_under_the_cursor() {
+        let mut view = lib_diff(FIRST_HUNK, SECOND_HUNK);
+        put_cursor_on(&mut view, "+fn d2() {}");
+
+        let toggle = view.toggle_hunk_reviewed();
+
+        assert_eq!(
+            toggle,
+            Some(HunkReviewToggle {
+                file_path: "src/lib.rs".to_string(),
+                is_reviewed: true,
+                reviewed_in_file: 1,
+                hunks_in_file: 2,
+            })
+        );
+        assert_eq!(reviewed_hunk_headers(&view), ["@@ -10,2 +10,2 @@"]);
+
+        let toggle = view.toggle_hunk_reviewed().expect("cursor in a hunk");
+        assert!(!toggle.is_reviewed);
+        assert!(reviewed_hunk_headers(&view).is_empty());
+        assert!(view.hunk_marks().is_empty());
+    }
+
+    #[test]
+    fn a_file_header_row_is_in_no_hunk() {
+        let mut view = lib_diff(FIRST_HUNK, SECOND_HUNK);
+        put_cursor_on(&mut view, "+++ b/src/lib.rs");
+
+        assert_eq!(view.toggle_hunk_reviewed(), None);
+    }
+
+    #[test]
+    fn a_hunk_mark_survives_a_push_that_only_moves_the_hunk() {
+        let mut reviewed = lib_diff(FIRST_HUNK, SECOND_HUNK);
+        put_cursor_on(&mut reviewed, "+fn d2() {}");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let mut moved = lib_diff(FIRST_HUNK_GROWN, SECOND_HUNK_SHIFTED);
+        moved.restore_hunk_marks(&saved);
+
+        assert_eq!(reviewed_hunk_headers(&moved), ["@@ -10,2 +11,2 @@"]);
+    }
+
+    #[test]
+    fn a_hunk_mark_is_dropped_once_the_hunk_changes() {
+        let mut reviewed = lib_diff(FIRST_HUNK, SECOND_HUNK);
+        put_cursor_on(&mut reviewed, "+fn d2() {}");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let mut edited = lib_diff(FIRST_HUNK_GROWN, SECOND_HUNK_EDITED);
+        edited.restore_hunk_marks(&saved);
+
+        assert!(reviewed_hunk_headers(&edited).is_empty());
+        assert!(edited.hunk_marks().is_empty());
+    }
+
+    #[test]
+    fn identical_hunks_of_one_file_are_marked_apart() {
+        let twin = "@@ -1,1 +1,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let mut view = lib_diff(twin, other_twin);
+        view.cursor_idx = view
+            .lines
+            .iter()
+            .rposition(|line| line.content == "+y")
+            .expect("second twin");
+
+        view.toggle_hunk_reviewed();
+
+        assert_eq!(reviewed_hunk_headers(&view), ["@@ -20,1 +20,1 @@"]);
+    }
+
+    #[test]
+    fn editing_a_marked_twin_leaves_the_other_twin_unmarked() {
+        let twin = "@@ -1,1 +1,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let mut reviewed = lib_diff(twin, other_twin);
+        put_cursor_on(&mut reviewed, "+y");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let edited_twin = "@@ -1,1 +1,1 @@\n-x\n+z\n";
+        let other_twin_shifted = "@@ -20,1 +21,1 @@\n-x\n+y\n";
+        let mut pushed = lib_diff(edited_twin, other_twin_shifted);
+        pushed.restore_hunk_marks(&saved);
+
+        assert!(reviewed_hunk_headers(&pushed).is_empty());
+    }
+
+    #[test]
+    fn replacing_a_marked_twin_does_not_move_its_mark_to_another_twin() {
+        let twin = "@@ -1,1 +1,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let mut reviewed = lib_diff(twin, other_twin);
+        put_cursor_on(&mut reviewed, "+y");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let edited_twin = "@@ -1,1 +1,1 @@\n-x\n+z\n";
+        let added_twin = "@@ -30,1 +30,1 @@\n-x\n+y\n";
+        let mut pushed = lib_diff(edited_twin, &format!("{other_twin}{added_twin}"));
+        pushed.restore_hunk_marks(&saved);
+
+        assert!(reviewed_hunk_headers(&pushed).is_empty());
+    }
+
+    #[test]
+    fn a_base_shift_does_not_move_a_twin_mark_onto_the_other_twin() {
+        let twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -40,1 +40,1 @@\n-x\n+y\n";
+        let mut reviewed = lib_diff(twin, other_twin);
+        reviewed.cursor_idx = reviewed
+            .lines
+            .iter()
+            .rposition(|line| line.content == "+y")
+            .expect("second twin");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let twin_rebased = "@@ -40,1 +40,1 @@\n-x\n+y\n";
+        let other_twin_rebased = "@@ -60,1 +60,1 @@\n-x\n+y\n";
+        let mut rebased = lib_diff(twin_rebased, other_twin_rebased);
+        rebased.restore_hunk_marks(&saved);
+
+        assert!(reviewed_hunk_headers(&rebased).is_empty());
+    }
+
+    #[test]
+    fn a_twin_mark_survives_a_push_that_leaves_the_old_side_alone() {
+        let twin = "@@ -20,1 +20,1 @@\n-x\n+y\n";
+        let other_twin = "@@ -40,1 +40,1 @@\n-x\n+y\n";
+        let mut reviewed = lib_diff(twin, other_twin);
+        reviewed.cursor_idx = reviewed
+            .lines
+            .iter()
+            .rposition(|line| line.content == "+y")
+            .expect("second twin");
+        reviewed.toggle_hunk_reviewed();
+        let saved = reviewed.hunk_marks();
+
+        let other_twin_moved = "@@ -40,1 +45,1 @@\n-x\n+y\n";
+        let mut pushed = lib_diff(twin, other_twin_moved);
+        pushed.restore_hunk_marks(&saved);
+
+        assert_eq!(reviewed_hunk_headers(&pushed), ["@@ -40,1 +45,1 @@"]);
+    }
+
+    fn lockfile_diff() -> DiffView {
+        let diff = "\
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1,2 +1,2 @@
+ [[package]]
+-version = \"1\"
++version = \"2\"
+diff --git a/src/main.rs b/src/main.rs
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1 +1 @@
+-old
++new
+";
+        DiffView::new(3, "owner/repo".to_string(), diff.to_string())
+    }
+
+    fn select_tree_file(view: &mut DiffView, path: &str) {
+        view.selected_visible_idx = view
+            .visible_nodes
+            .iter()
+            .position(|node| node.file_path.as_deref() == Some(path))
+            .expect("file in the tree");
+        view.update_active_lines();
+    }
+
+    fn shown_rows(view: &DiffView) -> Vec<&str> {
+        view.lines
+            .iter()
+            .map(|line| line.content.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_default_config_folds_a_lockfile_into_one_row() {
+        let app = App::default();
+        let mut view = lockfile_diff();
+
+        app.apply_diff_folds(&mut view);
+        select_tree_file(&mut view, "Cargo.lock");
+
+        assert_eq!(
+            shown_rows(&view),
+            [
+                "diff --git a/Cargo.lock b/Cargo.lock",
+                "--- a/Cargo.lock",
+                "+++ b/Cargo.lock",
+                "2 changed line(s) folded",
+            ]
+        );
+        select_tree_file(&mut view, "src/main.rs");
+        assert_eq!(shown_rows(&view).len(), 6, "other files stay unfolded");
+    }
+
+    #[test]
+    fn toggling_a_folded_file_shows_its_hunks_again() {
+        let mut view = lockfile_diff();
+        view.fold_matching(&["*.lock".to_string()], &HashMap::new());
+        select_tree_file(&mut view, "Cargo.lock");
+
+        assert_eq!(
+            view.toggle_fold(),
+            Some((vec!["Cargo.lock".to_string()], false))
+        );
+
+        assert_eq!(
+            shown_rows(&view),
+            [
+                "diff --git a/Cargo.lock b/Cargo.lock",
+                "--- a/Cargo.lock",
+                "+++ b/Cargo.lock",
+                "@@ -1,2 +1,2 @@",
+                " [[package]]",
+                "-version = \"1\"",
+                "+version = \"2\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn folding_a_file_drops_the_line_selection() {
+        let mut view = lockfile_diff();
+        select_tree_file(&mut view, "Cargo.lock");
+        view.selection_start = Some(4);
+        view.selection_end = Some(6);
+
+        view.toggle_fold();
+
+        assert_eq!((view.selection_start, view.selection_end), (None, None));
+    }
+
+    #[test]
+    fn a_session_fold_choice_wins_over_the_configured_globs() {
+        let mut view = lockfile_diff();
+        let overrides = HashMap::from([
+            ("Cargo.lock".to_string(), false),
+            ("src/main.rs".to_string(), true),
+        ]);
+
+        view.fold_matching(&["*.lock".to_string()], &overrides);
+
+        assert_eq!(
+            view.folded_files,
+            HashSet::from(["src/main.rs".to_string()])
+        );
+    }
+
+    #[test]
+    fn jumping_to_a_comment_in_a_folded_file_unfolds_it() {
+        let mut view = lockfile_diff();
+        view.fold_matching(&["*.lock".to_string()], &HashMap::new());
+
+        let position = NotePosition {
+            new_path: Some("Cargo.lock".to_string()),
+            old_path: Some("Cargo.lock".to_string()),
+            new_line: Some(2),
+            old_line: None,
+            start_line: None,
+            line_range: None,
+        };
+        assert_eq!(
+            view.jump_to_anchor(&position).as_deref(),
+            Some("Cargo.lock")
+        );
+
+        assert!(view.folded_files.is_empty());
+        assert_eq!(view.lines[view.cursor_idx].content, "+version = \"2\"");
     }
 }

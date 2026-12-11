@@ -526,7 +526,7 @@ glab-tui review comment 42 --file src/a.rs --line 10 --end-line 14 --side old "b
 glab-tui review submit 42 --event approve --body "LGTM" --input comments.json
 glab-tui review submit 42 --event request-changes --input -  # comments from stdin
 glab-tui review reply 42 --thread <id> "body"
-glab-tui review resolve 42 --thread <id> [--unresolve]         # GitLab only
+glab-tui review resolve 42 --thread <id> [--unresolve]
 ```
 
 - **Output**: JSON on stdout. On failure (CLI not authenticated, MR/PR not found, a line outside the diff) nothing is printed to stdout, the error goes to stderr, and the exit code is non-zero.
@@ -542,7 +542,7 @@ glab-tui review resolve 42 --thread <id> [--unresolve]         # GitLab only
 - **One review**: `submit` posts every comment together. GitHub gets a single `pulls/{n}/reviews` call; GitLab gets one draft note per comment followed by one `bulk_publish`, then `glab mr approve` for `--event approve` and the `--body` summary as a note. If a draft note or `bulk_publish` fails on GitLab, the draft notes already created are deleted again, so retrying does not post them twice. A failure after publishing (the approval or the summary) leaves the comments posted. GitLab has no request-changes verdict, so `request-changes` there only publishes the comments and summary. `comment` is a one-comment review.
 - **Unchanged lines** carry both line numbers (GitLab requires both); GitHub anchors them on the new side.
 - **`threads`** prints, per thread: `id` (pass it to `reply`/`resolve`), `classification` (`general`, `in-diff`, `outdated` against the current diff), `anchor` (`file`, `line`, `side`), `resolvable`, `resolved` and the `notes` (`id`, `author`, `body`, `created_at`). On GitHub, a review comment thread's id is the id of its first comment. The PR's conversation comments and the summaries of submitted reviews are listed too, as `general` threads whose id is the comment's or review's node id (`IC_…`, `PRR_…`). A review summary also carries `review_state` (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or `DISMISSED`), and its note `id` is `null`. A review submitted without a body is not listed.
-- **`resolve`** on GitHub exits non-zero: it is not supported there. **`reply`** to a GitHub conversation comment or review summary exits non-zero too: GitHub only takes replies in review comment threads.
+- **`resolve`** takes the id `threads` prints. On GitHub it resolves (or with `--unresolve` reopens) a review comment thread through GraphQL, and exits non-zero for a conversation comment or review summary, which have no resolved state. **`reply`** to a GitHub conversation comment or review summary exits non-zero too: GitHub only takes replies in review comment threads.
 
 ---
 
@@ -764,10 +764,16 @@ Press `D` on an MR/PR to open its diff. Use `Tab` to move focus between the **fi
 | `a` | Open comment actions menu (reply, resolve, edit, delete) | `comment_actions` |
 | `T` | Review threads overview: every thread, including general and outdated ones | `review_threads` |
 | `r` | Submit review: pick Comment / Approve / Request changes / Keep as draft with `j`/`k`, move into the summary with `j` past the last verdict or `Tab`, type it (or `Ctrl+E` for `$EDITOR`) and submit. A failed submission shows its error in the dialog and keeps the drafts. On GitLab, a failure after the comments are published (the approval or the summary) leaves them posted: do not resubmit them | `submit_review` |
+| `x` / `X` | Resolve / reopen the thread on the current line, on GitLab and on GitHub. The thread flips at once and flips back with an error toast when the forge refuses | `resolve_thread` / `reopen_thread` |
+| `R` | Reply to the thread on the current line | `reply_thread` |
+| `t` | Collapse / expand the thread on the current line | `toggle_thread` |
+| `}` / `{` | Jump to the next / previous thread, across files | `next_thread` / `previous_thread` |
 | `/` / `f` | Search within diff | `search` |
 | `Ctrl+n` | Next search match | `search_next` |
 | `Ctrl+p` | Previous search match | `search_previous` |
 | `?` / `F1` | Show help | `global.help` |
+
+**Threads in the diff.** An unresolved thread is drawn open under its anchor line, with its notes and the keys that act on it. A resolved one collapses to one muted line, and `t` expands or collapses either. `}` and `{` jump to the next and previous thread across files, one thread at a time when a line holds several, and `x` / `X` / `R` resolve, reopen and reply to the thread on the cursor's row. The keys differ from the usual `]` / `[` and `r` because those already step between hunks and submit the review. Resolving works on GitLab (`glab mr note resolve`) and on GitHub (the `resolveReviewThread` / `unresolveReviewThread` GraphQL mutations, for review comment threads only). The thread changes state immediately, and returns to its former state with an error toast if the forge refuses.
 
 **Marking files as reviewed.** On a large MR, press `m` to tick off a file you are done with — from the file tree, or from the diff pane, where it marks the file you are currently reading. Reviewed files get a check indicator and fade to muted; a directory fades **and folds itself** once every file below it is reviewed — cascading up through parents, so a finished branch collapses to a single line — and the tree header shows your progress (`12/200`). Unmarking reopens the directory, and a completed directory you reopen by hand stays open. Press `M` to hide reviewed files altogether and leave only the pending ones. Marks are stored per MR/PR in `~/.cache/glab-tui/<repo>.json` together with a fingerprint of each file's diff, and restored the next time you open the same diff: a file whose diff changed since you marked it (a new push, or a rebase that moved its hunks) comes back unreviewed with a "changed since review" indicator (`~` with `icons = "ascii"`), counted in the tree header, while untouched files keep their mark. Files that are no longer part of the diff are dropped. Marks saved by versions before the fingerprint existed are dropped once, since the version they covered is unknown.
 

@@ -1289,6 +1289,7 @@ fn parse_mr_discussions(raw: &str) -> Result<Vec<DiscussionNote>> {
                     resolved: note.resolved,
                     resolvable: note.resolvable,
                     kind: crate::domain::mr::NoteKind::Discussion,
+                    thread_node_id: None,
                 })
         })
         .collect())

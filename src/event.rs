@@ -221,6 +221,13 @@ pub enum Event {
         job_id: u64,
         status: String,
     },
+    /// A thread resolve/reopen is done. A failure puts the thread back in its
+    /// prior state (`was_resolved`) and reports the error.
+    ThreadResolutionFinished {
+        thread_id: String,
+        was_resolved: bool,
+        result: Result<(), String>,
+    },
     /// A poll of a pipeline watched with `w`: its status, or why the poll
     /// failed. Sent unscoped, since a watch outlives a scope switch.
     WatchedPipelinePolled(crate::pipeline_watch::PollReply),

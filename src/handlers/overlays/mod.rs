@@ -297,6 +297,7 @@ diff --git a/src/lib.rs b/src/lib.rs
             resolved: Some(false),
             resolvable: Some(true),
             kind: crate::domain::mr::NoteKind::Discussion,
+            thread_node_id: None,
         }
     }
 

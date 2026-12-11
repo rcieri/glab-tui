@@ -2,9 +2,10 @@ use crate::backend::{BackendKind, Capabilities};
 use crate::command_log::{CommandLog, Invocation, LogRow, StatusFilter, TerminalCommand};
 use crate::config::{Config, FilterPreset, FilterPresets, Icons, Theme, Upsert};
 use crate::custom_commands::ConfigProblem;
+use crate::domain::diff_threads::{Direction as ThreadDirection, ThreadStop, adjacent_stop};
 use crate::domain::mr::{DiscussionNote, MergeMethod, NotePosition};
 use crate::domain::review::DraftComment;
-use crate::domain::review_threads::{ReviewThread, group_threads};
+use crate::domain::review_threads::{ResolutionState, ReviewThread, ThreadAnchor, group_threads};
 use crate::domain::state_query::{StateQueries, StateQuery};
 use crate::domain::viewed_files::{
     FileViewedState, Fingerprint, PrViewedFiles, SettleCount, ViewedSync,
@@ -573,12 +574,12 @@ impl Selector {
 
     /// Actions on one pushed review comment. `None` for a note without a
     /// REST id (a GitHub review summary): nothing can be done with it.
-    pub fn comment_actions(comment: &DiscussionNote, mr_iid: u64, is_github: bool) -> Option<Self> {
+    pub fn comment_actions(comment: &DiscussionNote, mr_iid: u64) -> Option<Self> {
         let comment_id = comment.id?;
         let mut actions = Vec::new();
         if comment.kind.accepts_replies() {
             actions.push("Reply to Thread".to_string());
-            if !is_github {
+            if comment.resolvable.unwrap_or(false) {
                 actions.push(if comment.resolved.unwrap_or(false) {
                     "Unresolve Thread".to_string()
                 } else {
@@ -680,7 +681,7 @@ impl TerminalInspector {
 
 /// The review threads overlay opened from the diff view. `threads` is a
 /// snapshot of the MR's notes classified against the loaded diff; it is
-/// rebuilt whenever the diff and its notes are re-fetched.
+/// rebuilt with the diff's threads (`App::refresh_diff_threads`).
 #[derive(Debug, Default)]
 pub struct ReviewThreadsOverview {
     pub threads: Vec<ReviewThread>,
@@ -1232,6 +1233,20 @@ pub fn note_position_anchors(
     path_matches && (new_line_matches || old_line_matches)
 }
 
+/// Whether the thread's root note is anchored on this diff row, with `left`
+/// and `right` as for [`note_position_anchors`].
+pub fn thread_anchors_row(
+    thread: &ReviewThread,
+    left: Option<&DiffLine>,
+    right: Option<&DiffLine>,
+) -> bool {
+    thread
+        .root()
+        .position
+        .as_ref()
+        .is_some_and(|position| note_position_anchors(position, left, right))
+}
+
 /// The session's diff layout: picked from the diff pane width, or pinned by a layout key.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DiffLayout {
@@ -1306,6 +1321,14 @@ pub struct DiffView {
     pub pull_request_id: Option<String>,
     /// Filter reviewed files out of the tree (`M`).
     pub hide_reviewed: bool,
+    /// The thread the thread keys act on while the cursor stays on its row.
+    pub focused_thread_id: Option<String>,
+    /// Threads the user collapsed or expanded, with the state they were in.
+    pub toggled_threads: HashMap<String, ResolutionState>,
+    /// The threads of `App::current_comments` anchored in this diff, oldest
+    /// first. Rebuilt by `refresh_threads` whenever those notes change, so a
+    /// redraw never regroups them against every line of the diff.
+    pub threads: Vec<ReviewThread>,
 }
 
 /// Narrowest line-number column, and what any diff under 10 000 lines gets —
@@ -1728,6 +1751,9 @@ impl DiffView {
             stale_marks: HashMap::new(),
             pull_request_id: None,
             hide_reviewed: false,
+            focused_thread_id: None,
+            toggled_threads: HashMap::new(),
+            threads: Vec::new(),
         };
 
         view.update_active_lines();
@@ -1912,6 +1938,189 @@ impl DiffView {
         self.all_lines
             .iter()
             .any(|line| note_position_anchors(position, Some(line), Some(line)))
+    }
+
+    /// Rebuilds `threads` from the MR's notes, and drops the toggles of the
+    /// threads that changed state since: resolving or reopening a thread
+    /// shows it as its new state says.
+    pub fn refresh_threads(&mut self, notes: &[DiscussionNote]) {
+        self.threads = group_threads(notes, |position| self.contains_anchor(position))
+            .into_iter()
+            .filter(|thread| matches!(thread.anchor, ThreadAnchor::InDiff { .. }))
+            .collect();
+        let threads = &self.threads;
+        self.toggled_threads.retain(|id, state| {
+            threads
+                .iter()
+                .any(|thread| thread.id == *id && thread.resolution_state() == *state)
+        });
+    }
+
+    /// The threads anchored on the row under the cursor.
+    pub fn threads_at_cursor(&self) -> Vec<&ReviewThread> {
+        let (left, right) = if self.side_by_side {
+            let Some(row) = self.side_by_side_lines.get(self.cursor_idx) else {
+                return Vec::new();
+            };
+            (row.left.as_ref(), row.right.as_ref())
+        } else {
+            let Some(line) = self.lines.get(self.cursor_idx) else {
+                return Vec::new();
+            };
+            (Some(line), Some(line))
+        };
+        self.threads
+            .iter()
+            .filter(|thread| thread_anchors_row(thread, left, right))
+            .collect()
+    }
+
+    /// The thread the thread keys act on: the last one stepped to when the
+    /// cursor is still on it, else the first thread on the cursor's row.
+    pub fn focused_thread(&self) -> Option<&ReviewThread> {
+        let at_cursor = self.threads_at_cursor();
+        at_cursor
+            .iter()
+            .copied()
+            .find(|thread| self.focused_thread_id.as_deref() == Some(thread.id.as_str()))
+            .or_else(|| at_cursor.first().copied())
+    }
+
+    /// Every thread's first anchor line in diff order, files included, so the
+    /// cursor can step between threads of different files.
+    pub fn thread_stops(&self) -> Vec<ThreadStop> {
+        let mut stops: Vec<ThreadStop> = self
+            .threads
+            .iter()
+            .filter_map(|thread| {
+                let position = thread.root().position.as_ref()?;
+                let row = self
+                    .all_lines
+                    .iter()
+                    .position(|line| note_position_anchors(position, Some(line), Some(line)))?;
+                Some(ThreadStop {
+                    thread_id: thread.id.clone(),
+                    row,
+                })
+            })
+            .collect();
+        stops.sort_by_key(|stop| stop.row);
+        stops
+    }
+
+    /// The cursor's line among every line of the diff, whichever file and
+    /// layout the pane shows.
+    fn cursor_diff_row(&self) -> Option<usize> {
+        let line_index = if self.side_by_side {
+            self.unified_line_of(self.cursor_idx)?
+        } else {
+            self.cursor_idx
+        };
+        let file_path = &self.lines.get(line_index)?.file_path;
+        let first_in_pane = self.lines.iter().position(|l| l.file_path == *file_path)?;
+        let first_in_diff = self
+            .all_lines
+            .iter()
+            .position(|l| l.file_path == *file_path)?;
+        Some(first_in_diff + line_index - first_in_pane)
+    }
+
+    /// The thread one step from the cursor, in diff order across files.
+    pub fn adjacent_thread(&self, direction: ThreadDirection) -> Option<&ReviewThread> {
+        let current = self.focused_thread().map(|thread| thread.id.as_str());
+        let cursor_row = self.cursor_diff_row().unwrap_or_default();
+        let stops = self.thread_stops();
+        let stop = adjacent_stop(&stops, current, cursor_row, direction)?;
+        self.threads
+            .iter()
+            .find(|thread| thread.id == stop.thread_id)
+    }
+
+    /// Puts the cursor on the thread's anchor line and makes it the focused
+    /// thread. Returns false when its file is not in the diff.
+    pub fn jump_to_thread(&mut self, thread: &ReviewThread) -> bool {
+        let Some(position) = thread.root().position.as_ref() else {
+            return false;
+        };
+        if !self.jump_to_anchor(position) {
+            return false;
+        }
+        self.focused_thread_id = Some(thread.id.clone());
+        true
+    }
+
+    /// Open threads show their notes and resolved ones one line, until the
+    /// user toggles the thread.
+    pub fn is_thread_expanded(&self, thread: &ReviewThread) -> bool {
+        let shown_by_default = thread.resolution_state() != ResolutionState::Resolved;
+        shown_by_default != self.toggled_threads.contains_key(&thread.id)
+    }
+
+    pub fn toggle_thread(&mut self, thread: &ReviewThread) {
+        if self.toggled_threads.remove(&thread.id).is_none() {
+            self.toggled_threads
+                .insert(thread.id.clone(), thread.resolution_state());
+        }
+    }
+
+    /// Takes over where the user left `previous`, the same diff fetched again
+    /// after a change to its comments: the folded directories, the cursor,
+    /// the selected file, the focus, the layout and the threads collapsed or
+    /// expanded. A diff that changed starts afresh.
+    pub fn resume_from(&mut self, previous: &DiffView) {
+        if self.raw_diff != previous.raw_diff {
+            return;
+        }
+        self.root_node = previous.root_node.clone();
+        self.root_node
+            .sync_expansion_to_review(&previous.reviewed_files, &self.reviewed_files);
+        self.rebuild_visible_nodes_keep_position();
+        self.focus_on_files = previous.focus_on_files;
+        self.file_tree_visible = previous.file_tree_visible;
+        self.set_side_by_side(previous.side_by_side);
+        self.focused_thread_id = previous.focused_thread_id.clone();
+        self.toggled_threads = previous.toggled_threads.clone();
+        let selected_path = previous
+            .visible_nodes
+            .get(previous.selected_visible_idx)
+            .map(|node| node.path_id.as_str());
+        if let Some(index) = selected_path.and_then(|path| {
+            self.visible_nodes
+                .iter()
+                .position(|node| node.path_id == path)
+        }) {
+            self.selected_visible_idx = index;
+            self.file_tree_scroll_offset = previous.file_tree_scroll_offset;
+            self.update_active_lines();
+        }
+        // The previous pane may have shown a whole directory while its
+        // selection already named one file of it, so its cursor index counts
+        // rows this view does not have: the line is found instead.
+        self.cursor_idx = previous
+            .layout_line(previous.cursor_idx)
+            .and_then(|line| self.active_row_of(line))
+            .unwrap_or(0);
+        self.scroll_offset =
+            (previous.scroll_offset + self.cursor_idx).saturating_sub(previous.cursor_idx);
+        self.index_active_rows();
+    }
+
+    /// The row of the active layout showing `line`, a line of another view
+    /// of the same diff.
+    fn active_row_of(&self, line: &DiffLine) -> Option<usize> {
+        if self.side_by_side {
+            let shows = |side: &Option<DiffLine>| {
+                side.as_ref()
+                    .is_some_and(|candidate| is_same_diff_line(candidate, line))
+            };
+            self.side_by_side_lines
+                .iter()
+                .position(|row| shows(&row.left) || shows(&row.right))
+        } else {
+            self.lines
+                .iter()
+                .position(|candidate| is_same_diff_line(candidate, line))
+        }
     }
 
     /// Whether every line the draft is anchored to is still in the diff.
@@ -2693,6 +2902,15 @@ fn nth_marker(types: impl Iterator<Item = DiffLineType>, nth: usize) -> Option<u
         .filter(|&(_, line_type)| is_marker(line_type))
         .nth(nth)
         .map(|(i, _)| i)
+}
+
+/// Whether `a` and `b` are the same line of one diff. Hunk headers and meta
+/// lines carry no line numbers, so their text tells them apart.
+fn is_same_diff_line(a: &DiffLine, b: &DiffLine) -> bool {
+    a.file_path == b.file_path
+        && a.old_line_num == b.old_line_num
+        && a.new_line_num == b.new_line_num
+        && a.content == b.content
 }
 
 /// Whether the side-by-side `row` shows the unified content line `unified`.
@@ -4401,6 +4619,10 @@ pub struct App {
     pub fetching_merge_methods: HashSet<String>,
     /// Worktree paths an MR/PR head is being checked out in.
     pub checking_out_worktrees: HashSet<String>,
+    /// Discussion ids of the threads a resolve or reopen is in flight for:
+    /// a second one could reach the forge first and leave the thread
+    /// opposite to the last key pressed.
+    pub resolving_threads: HashSet<String>,
     /// PR open in the inspector and when it got there. Its stack is fetched
     /// only once it has stayed selected for the debounce window.
     pub pr_stack_candidate: Option<((String, u64), std::time::Instant)>,
@@ -4641,6 +4863,7 @@ impl App {
             merge_methods: HashMap::new(),
             fetching_merge_methods: HashSet::new(),
             checking_out_worktrees: HashSet::new(),
+            resolving_threads: HashSet::new(),
             pr_stack_candidate: None,
             tab_fetches: crate::tab_fetches::TabFetches::default(),
             observed_state_queries: None,
@@ -5083,6 +5306,29 @@ impl App {
         match self.diff_view_mut() {
             Some(open) => *open = diff,
             None => self.modal_stack.insert(0, Modal::Diff(Box::new(diff))),
+        }
+    }
+
+    /// Rebuilds the open diff's threads, and those of the threads overview
+    /// open over it, from `current_comments`. Every change to
+    /// `current_comments` calls it, or `DiffView::refresh_threads` on a diff
+    /// taken off the modal stack.
+    pub fn refresh_diff_threads(&mut self) {
+        let comments = &self.current_comments;
+        let mut open_diff = None;
+        let mut overview = None;
+        for modal in &mut self.modal_stack {
+            match modal {
+                Modal::Diff(diff_view) => {
+                    diff_view.refresh_threads(comments);
+                    open_diff = Some(&**diff_view);
+                }
+                Modal::ReviewThreads(threads) => overview = Some(&mut **threads),
+                _ => {}
+            }
+        }
+        if let (Some(overview), Some(diff_view)) = (overview, open_diff) {
+            overview.refresh(comments, diff_view);
         }
     }
 
@@ -11480,6 +11726,97 @@ index abcdef..ffffff 100644
         assert_eq!(row.right.as_ref().and_then(|r| r.new_line_num), Some(21));
     }
 
+    /// `docs/` sorts before `src/`, so a view that lost track of `src/`
+    /// selects `docs/` instead.
+    const DIRECTORY_BEFORE_REVIEWED_DIRECTORY_DIFF: &str = "\
+diff --git a/docs/guide.md b/docs/guide.md
+--- a/docs/guide.md
++++ b/docs/guide.md
+@@ -1,2 +1,2 @@
+ intro
+-old guide
++new guide
+diff --git a/src/app.rs b/src/app.rs
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -1,2 +1,2 @@
+ fn app() {}
+-old app
++new app
+diff --git a/src/main.rs b/src/main.rs
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    old();
++    new();
+ }
+";
+
+    #[test]
+    fn a_refetch_keeps_a_reviewed_directory_the_user_reopened_and_the_cursor_inside_it() {
+        let open = || {
+            let mut view = DiffView::new(
+                42,
+                "owner/repo".to_string(),
+                DIRECTORY_BEFORE_REVIEWED_DIRECTORY_DIFF.to_string(),
+            );
+            view.restore_review_state(
+                &view.marks_on_this_diff(&["src/app.rs", "src/main.rs"]),
+                None,
+                false,
+            );
+            view
+        };
+        let mut before = open();
+        assert!(before.jump_to_anchor(&note_position("src/main.rs", Some(2), None)));
+
+        let mut refetched = open();
+        refetched.resume_from(&before);
+
+        assert_eq!(refetched.visible_nodes, before.visible_nodes);
+        assert_eq!(selected_tree_file(&refetched), Some("src/main.rs"));
+        let line = &refetched.lines[refetched.cursor_idx];
+        assert_eq!(
+            (line.file_path.as_str(), line.new_line_num),
+            ("src/main.rs", Some(2))
+        );
+    }
+
+    #[test]
+    fn a_refetch_keeps_the_cursor_on_its_line_after_it_moved_into_another_file_of_the_selected_directory()
+     {
+        for side_by_side in [false, true] {
+            let mut before = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+            before.selected_visible_idx = before
+                .visible_nodes
+                .iter()
+                .position(|node| node.is_dir)
+                .expect("src/ in tree");
+            before.update_active_lines();
+            before.focus_on_files = false;
+            let main_content = before
+                .lines
+                .iter()
+                .position(|line| line.new_line_num == Some(20))
+                .expect("src/main.rs:20 among the directory's lines");
+            before.move_by(true, main_content, false);
+            before.set_side_by_side(side_by_side);
+            assert_eq!(selected_tree_file(&before), Some("src/main.rs"));
+
+            let mut refetched =
+                DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
+            refetched.resume_from(&before);
+
+            let line = refetched.layout_line(refetched.cursor_idx).unwrap();
+            assert_eq!(
+                (line.file_path.as_str(), line.new_line_num),
+                ("src/main.rs", Some(20)),
+                "side by side: {side_by_side}"
+            );
+        }
+    }
+
     #[test]
     fn jump_to_anchor_unfolds_a_directory_folded_by_review_marks() {
         let mut diff_view = DiffView::new(42, "owner/repo".to_string(), TWO_FILE_DIFF.to_string());
@@ -12154,6 +12491,7 @@ diff --git a/foo.txt b/foo.txt
             resolved: Some(false),
             resolvable: Some(true),
             kind: Default::default(),
+            thread_node_id: None,
         };
 
         // 2. Thread 2: resolved
@@ -12175,6 +12513,7 @@ diff --git a/foo.txt b/foo.txt
             resolved: Some(true),
             resolvable: Some(true),
             kind: Default::default(),
+            thread_node_id: None,
         };
 
         // 3. Thread 3: unresolved because one reply is unresolved
@@ -12196,6 +12535,7 @@ diff --git a/foo.txt b/foo.txt
             resolved: Some(true),
             resolvable: Some(true),
             kind: Default::default(),
+            thread_node_id: None,
         };
         let note3_2 = DiscussionNote {
             id: Some(4),
@@ -12215,6 +12555,7 @@ diff --git a/foo.txt b/foo.txt
             resolved: Some(false),
             resolvable: Some(true),
             kind: Default::default(),
+            thread_node_id: None,
         };
 
         // System comment (should be ignored)
@@ -12229,6 +12570,7 @@ diff --git a/foo.txt b/foo.txt
             resolved: Some(false),
             resolvable: Some(true),
             kind: Default::default(),
+            thread_node_id: None,
         };
 
         app.current_comments = vec![note1, note2, note3_1, note3_2, note_system];

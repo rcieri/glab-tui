@@ -781,7 +781,8 @@ pub trait ReviewOps: Send + Sync {
         thread_id: &str,
         body: &str,
     ) -> Result<()>;
-    /// Resolve or reopen a discussion. GitLab only — see the GhBackend impl.
+    /// Resolve or reopen a discussion. `thread_id` is a GitLab discussion id,
+    /// or a GitHub review thread's node id (`ReviewThread::resolution_id`).
     async fn set_thread_resolved(
         &self,
         project: &str,

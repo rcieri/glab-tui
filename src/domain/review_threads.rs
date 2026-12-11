@@ -46,8 +46,8 @@ impl ThreadAnchor {
 /// One discussion: the root note followed by its replies, oldest first.
 #[derive(Debug, Clone)]
 pub struct ReviewThread {
-    /// The id `reply_to_thread` and `set_thread_resolved` take: the root's
-    /// discussion id, else its own id.
+    /// The id `reply_to_thread` takes, and `set_thread_resolved` on GitLab:
+    /// the root's discussion id, else its own id.
     pub id: String,
     /// Never empty; the first note is the one that opened the thread.
     pub notes: Vec<DiscussionNote>,
@@ -57,6 +57,15 @@ pub struct ReviewThread {
 impl ReviewThread {
     pub fn root(&self) -> &DiscussionNote {
         &self.notes[0]
+    }
+
+    /// The id `set_thread_resolved` takes: the review thread's node id on
+    /// GitHub, else [`ReviewThread::id`].
+    pub fn resolution_id(&self) -> &str {
+        self.notes
+            .iter()
+            .find_map(|note| note.thread_node_id.as_deref())
+            .unwrap_or(&self.id)
     }
 
     pub fn reply_count(&self) -> usize {
@@ -82,6 +91,25 @@ impl ReviewThread {
             .iter()
             .any(|n| n.resolvable.unwrap_or(false) && !n.resolved.unwrap_or(false))
     }
+
+    pub fn resolution_state(&self) -> ResolutionState {
+        if !self.is_resolvable() {
+            ResolutionState::NotResolvable
+        } else if self.is_unresolved() {
+            ResolutionState::Unresolved
+        } else {
+            ResolutionState::Resolved
+        }
+    }
+}
+
+/// Whether a thread can be resolved on the forge, and if so whether it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolutionState {
+    Unresolved,
+    Resolved,
+    /// A general comment, or a note the forge keeps no resolved state for.
+    NotResolvable,
 }
 
 /// Groups non-system notes into threads by discussion id, oldest thread first.
@@ -141,6 +169,7 @@ mod tests {
             resolved: None,
             resolvable: None,
             kind: NoteKind::Discussion,
+            thread_node_id: None,
         }
     }
 

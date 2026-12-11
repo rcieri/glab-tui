@@ -12,6 +12,7 @@ mod config;
 mod custom_keybindings;
 mod dashboard;
 mod diff_local_checkout;
+mod diff_threads;
 mod edit_people;
 mod environments;
 mod filter_presets;

@@ -2,6 +2,7 @@ pub mod cards;
 pub mod compaction;
 pub mod dashboard;
 mod diff;
+mod diff_threads;
 pub(crate) mod form;
 mod helpers;
 pub(crate) mod inspector;
@@ -25,6 +26,7 @@ use ratatui::{
 };
 
 use self::diff::{CommentAnchor, centered_rect_min, format_comment_with_suggestions};
+use self::diff_threads::{ThreadKeys, ThreadView, thread_rows};
 use self::helpers::{build_log_line, highlight_fuzzy_match};
 use self::modal::clear_area;
 use self::overlays::render_overlays;
@@ -790,6 +792,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
 
     if app.edit_menu().is_none() && app.diff_view().is_some() {
         let diff_layout = app.diff_layout;
+        let thread_keys = ThreadKeys::new(&app.config.keybindings);
         let unresolved_count = app.unresolved_threads_count();
         let unresolved_suffix = if unresolved_count > 0 {
             format!(
@@ -1173,6 +1176,33 @@ pub fn render(f: &mut Frame, app: &mut App) {
             let mut list_lines = Vec::new();
             let mut left_list_lines = Vec::new();
             let mut right_list_lines = Vec::new();
+
+            let focused_thread_id = updated_diff_view
+                .focused_thread()
+                .map(|thread| thread.id.as_str());
+            let diff_thread_rows = |left: Option<&crate::app::DiffLine>,
+                                    right: Option<&crate::app::DiffLine>,
+                                    is_cursor: bool| {
+                let mut rows = Vec::new();
+                for thread in updated_diff_view
+                    .threads
+                    .iter()
+                    .filter(|thread| crate::app::thread_anchors_row(thread, left, right))
+                {
+                    let view = ThreadView {
+                        thread,
+                        expanded: updated_diff_view.is_thread_expanded(thread),
+                        focused: is_cursor && focused_thread_id == Some(thread.id.as_str()),
+                    };
+                    rows.extend(thread_rows(
+                        ctx,
+                        &view,
+                        &thread_keys,
+                        &updated_diff_view.all_lines,
+                    ));
+                }
+                rows
+            };
 
             if updated_diff_view.side_by_side {
                 for idx in start..end {
@@ -1568,90 +1598,11 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         }
                     }
 
-                    let matching_current: Vec<_> = current_comments
-                        .iter()
-                        .filter(|c| {
-                            !c.system
-                                && c.position.as_ref().is_some_and(|pos| {
-                                    crate::app::note_position_anchors(
-                                        pos,
-                                        sline.left.as_ref(),
-                                        sline.right.as_ref(),
-                                    )
-                                })
-                        })
-                        .collect();
-
-                    for comment in matching_current {
-                        let comment_style =
-                            Style::default().fg(ctx.theme.blue).bg(ctx.theme.comment_bg);
-
-                        let prefix_style = Style::default()
-                            .fg(ctx.theme.blue)
-                            .add_modifier(Modifier::BOLD);
-
-                        let bubble = &ctx.icons.comment_bubble;
-                        let right_prefix_first =
-                            format!(" {bubble} @{}: ", comment.author.username);
-                        let left_prefix_first = format!(" {bubble} Comment ");
-                        let left_prefix_rest = " ".repeat(Span::raw(&left_prefix_first).width());
-
-                        let (start_new, end_new, start_old, end_old, file_path) =
-                            if let Some(ref pos) = comment.position {
-                                let (sn, en, so, eo) = pos.get_line_range();
-                                (
-                                    sn,
-                                    en,
-                                    so,
-                                    eo,
-                                    pos.new_path
-                                        .as_deref()
-                                        .or(pos.old_path.as_deref())
-                                        .unwrap_or("")
-                                        .to_string(),
-                                )
-                            } else {
-                                (None, None, None, None, String::new())
-                            };
-
-                        let formatted_lines = format_comment_with_suggestions(
-                            ctx,
-                            &comment.body,
-                            &CommentAnchor {
-                                file_path: &file_path,
-                                start_new,
-                                end_new,
-                                start_old,
-                                end_old,
-                            },
-                            &updated_diff_view.all_lines,
-                            &right_prefix_first,
-                            prefix_style,
-                        );
-
-                        for (i, (right_prefix, prefix_style, content_spans)) in
-                            formatted_lines.into_iter().enumerate()
-                        {
-                            let left_prefix = if i == 0 {
-                                &left_prefix_first
-                            } else {
-                                &left_prefix_rest
-                            };
-
-                            left_list_lines.push(
-                                Line::from(vec![
-                                    Span::styled("         ", Style::default()),
-                                    Span::styled(left_prefix.clone(), prefix_style),
-                                ])
-                                .style(comment_style),
-                            );
-
-                            let mut spans = vec![Span::styled(right_prefix, prefix_style)];
-                            for (style, text) in content_spans {
-                                spans.push(Span::styled(text, style));
-                            }
-                            right_list_lines.push(Line::from(spans).style(comment_style));
-                        }
+                    for row in
+                        diff_thread_rows(sline.left.as_ref(), sline.right.as_ref(), is_cursor)
+                    {
+                        left_list_lines.push(row.glyph.style(row.style));
+                        right_list_lines.push(row.body.style(row.style));
                     }
                 }
             } else {
@@ -1884,72 +1835,8 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         }
                     }
 
-                    let matching_current: Vec<_> = current_comments
-                        .iter()
-                        .filter(|c| {
-                            !c.system
-                                && c.position.as_ref().is_some_and(|pos| {
-                                    crate::app::note_position_anchors(pos, Some(line), Some(line))
-                                })
-                        })
-                        .collect();
-
-                    for comment in matching_current {
-                        let comment_style =
-                            Style::default().fg(ctx.theme.blue).bg(ctx.theme.comment_bg);
-
-                        let prefix_style = Style::default()
-                            .fg(ctx.theme.blue)
-                            .add_modifier(Modifier::BOLD);
-
-                        let right_prefix_first = format!(
-                            " {} @{}: ",
-                            ctx.icons.comment_bubble, comment.author.username
-                        );
-
-                        let (start_new, end_new, start_old, end_old, file_path) =
-                            if let Some(ref pos) = comment.position {
-                                let (sn, en, so, eo) = pos.get_line_range();
-                                (
-                                    sn,
-                                    en,
-                                    so,
-                                    eo,
-                                    pos.new_path
-                                        .as_deref()
-                                        .or(pos.old_path.as_deref())
-                                        .unwrap_or("")
-                                        .to_string(),
-                                )
-                            } else {
-                                (None, None, None, None, String::new())
-                            };
-
-                        let formatted_lines = format_comment_with_suggestions(
-                            ctx,
-                            &comment.body,
-                            &CommentAnchor {
-                                file_path: &file_path,
-                                start_new,
-                                end_new,
-                                start_old,
-                                end_old,
-                            },
-                            &updated_diff_view.all_lines,
-                            &right_prefix_first,
-                            prefix_style,
-                        );
-
-                        for (right_prefix, prefix_style, content_spans) in formatted_lines {
-                            let mut spans = vec![
-                                Span::styled("         ", Style::default()),
-                                Span::styled(right_prefix, prefix_style),
-                            ];
-                            for (style, text) in content_spans {
-                                spans.push(Span::styled(text, style));
-                            }
-                            list_lines.push(Line::from(spans).style(comment_style));
-                        }
+                    for row in diff_thread_rows(Some(line), Some(line), is_cursor) {
+                        list_lines.push(row.unified());
                     }
                 }
             }

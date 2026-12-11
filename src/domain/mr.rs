@@ -373,6 +373,20 @@ pub struct DiscussionNote {
     pub resolvable: Option<bool>,
     #[serde(default)]
     pub kind: NoteKind,
+    /// GitHub's GraphQL node id of the review thread the note belongs to,
+    /// which the resolve and reopen mutations are keyed by. `None` on GitLab
+    /// and on notes outside a review thread.
+    #[serde(default)]
+    pub thread_node_id: Option<String>,
+}
+
+impl DiscussionNote {
+    /// The id `Backend::set_thread_resolved` takes for the note's thread.
+    pub fn resolution_id(&self) -> Option<&str> {
+        self.thread_node_id
+            .as_deref()
+            .or(self.discussion_id.as_deref())
+    }
 }
 
 /// What a note is on the forge, which decides what can be done with it.

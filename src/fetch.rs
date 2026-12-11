@@ -458,7 +458,8 @@ pub fn dispatch_state_query_refetch(
 }
 
 /// Marks `tab` loading, begins a new request for its list and fetches it in
-/// the background.
+/// the background. Files goes through `spawn_refresh_files`, which keeps the
+/// pipeline the user picked.
 /// A tab the client cannot list begins no request, so the one in flight
 /// stays current.
 pub fn spawn_tab_refresh(
@@ -468,6 +469,10 @@ pub fn spawn_tab_refresh(
     tab: Tab,
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
+    if tab == Tab::Files {
+        spawn_refresh_files(fx, client, app, tx);
+        return;
+    }
     if !tab.is_listable_with(client.capabilities(&app.scope)) {
         return;
     }
@@ -757,7 +762,104 @@ async fn refresh_list(
                 ));
             }
         },
+        Tab::Files => refresh_files(client, scope, None, tx).await,
         Tab::Terminal => {}
+    }
+}
+
+/// Lists what the Files tab shows: the secure files where the host has them,
+/// and the artifacts of `picked` or else of the newest pipeline of the
+/// checked-out branch.
+pub(crate) async fn refresh_files(
+    client: domain::client::GitlabClient,
+    scope: crate::scope::Scope,
+    picked: Option<u64>,
+    tx: TabSender,
+) {
+    let project = scope.as_str().to_string();
+    let has_secure_files = client
+        .capabilities(&scope)
+        .contains(crate::backend::Capabilities::SECURE_FILES);
+    let secure_files = async {
+        if !has_secure_files {
+            return None;
+        }
+        Some(
+            domain::files::list_secure_files(&client, &project)
+                .await
+                .map_err(|e| format!("Failed to fetch secure files: {e}")),
+        )
+    };
+    let (secure_files, artifacts) = tokio::join!(
+        secure_files,
+        fetch_pipeline_artifacts(&client, &project, picked)
+    );
+    let _ = tx.send(Event::FilesFetched {
+        secure_files,
+        artifacts,
+    });
+}
+
+/// The artifacts of pipeline `picked`, else of the newest pipeline of the
+/// checked-out branch. A branch without a pipeline lists none.
+pub async fn fetch_pipeline_artifacts(
+    client: &domain::client::GitlabClient,
+    project: &str,
+    picked: Option<u64>,
+) -> Result<domain::files::PipelineArtifacts, String> {
+    let branch = match picked {
+        Some(_) => None,
+        None => Some(
+            tokio::task::spawn_blocking(get_current_branch)
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(|| {
+                    "Not on a git branch, so there is no pipeline to show.".to_string()
+                })?,
+        ),
+    };
+    let pipeline_id = match (picked, &branch) {
+        (Some(id), _) => id,
+        (None, Some(branch)) => {
+            match domain::pipelines::find_branch_pipeline_id(client, project, branch)
+                .await
+                .map_err(|e| format!("Failed to find the pipeline for branch '{branch}': {e}"))?
+            {
+                Some(id) => id,
+                None => return Ok(domain::files::PipelineArtifacts::default()),
+            }
+        }
+        (None, None) => return Ok(domain::files::PipelineArtifacts::default()),
+    };
+    let listing = domain::files::list_pipeline_artifacts(client, project, pipeline_id)
+        .await
+        .map_err(|e| format!("Failed to fetch artifacts of pipeline {pipeline_id}: {e}"))?;
+    Ok(domain::files::PipelineArtifacts {
+        pipeline: Some(domain::files::ArtifactPipeline {
+            id: pipeline_id,
+            ref_name: listing.ref_name.or(branch).unwrap_or_default(),
+            created_at: listing.created_at,
+        }),
+        artifacts: listing.artifacts,
+    })
+}
+
+/// Refreshes the Files tab, keeping the pipeline the user picked.
+fn spawn_refresh_files(
+    fx: &mut Effects,
+    client: &domain::client::GitlabClient,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    if Tab::Files.is_listable_with(client.capabilities(&app.scope)) {
+        let tx = app.start_tab_fetch(Tab::Files, tx.clone());
+        fx.spawn(refresh_files(
+            client.clone(),
+            app.scope.clone(),
+            app.files.picked_pipeline,
+            tx,
+        ));
     }
 }
 

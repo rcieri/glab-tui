@@ -109,6 +109,20 @@ elif [[ "$*" == "auth status"* ]]; then
         exit 1
     fi
     exit 0
+elif [[ "$*" == "run download "* ]]; then
+    # glab-tui always passes --dir explicitly, so honor it like the real
+    # CLI does rather than assuming -n names the directory.
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -n) name="$2"; shift ;;
+            --dir | -D) dir="$2"; shift ;;
+        esac
+        shift
+    done
+    dir="${dir:-$name}"
+    mkdir -p "$dir"
+    echo "mock artifact" > "$dir/content.txt"
+    exit 0
 elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* ]]; then
     # Mutations whose output glab-tui does not read.
     exit 0
@@ -336,6 +350,9 @@ if [[ "$*" == *"api"* ]]; then
         cat "$FIXTURES_DIR/gh_environments.json"
     elif [[ "$*" == *"/deployments"* ]]; then
         cat "$FIXTURES_DIR/gh_deployments.json"
+    elif [[ "$*" == *"/actions/runs/"*"/artifacts"* ]]; then
+        # Must precede /actions/runs: an artifacts URL contains it.
+        cat "$FIXTURES_DIR/gh_run_artifacts.json"
     elif [[ "$*" =~ /actions/runs/([0-9]+)$ ]]; then
         # A watched run that has finished since it was listed: the fixture
         # run, since the run object requires the fields the listing reads.

@@ -538,6 +538,22 @@ pub fn handle_key(
                         }
                     }
 
+                    app::SelectorPurpose::ArtifactPipeline => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = selector
+                            .selected_items
+                            .iter()
+                            .next()
+                            .or_else(|| filtered_items.get(selector.cursor_idx))
+                            .and_then(|choice| handlers::files::pipeline_choice_id(choice));
+                        match picked {
+                            Some(pipeline_id) => {
+                                handlers::files::pick_pipeline(app, pipeline_id, tx, fx);
+                            }
+                            None => app.push_modal(crate::app::Modal::Selector(selector)),
+                        }
+                    }
+
                     app::SelectorPurpose::CommentChoice { mr_iid } => {
                         let filtered_items = selector.get_filtered_items();
                         let mut selected_val = selector.selected_items.iter().next().cloned();
@@ -1299,6 +1315,37 @@ mod tests {
             .and_then(|menu| menu.fields.iter().find(|f| f.label == "Description"))
             .map(|f| f.value.clone());
         assert_eq!(description, Some("PR template".to_string()));
+    }
+
+    #[test]
+    fn confirming_a_pipeline_search_with_no_match_keeps_the_picker_open() {
+        let mut app = App::default();
+        app.open_selector(Selector {
+            title: "Pick Pipeline".to_string(),
+            all_items: vec!["#12345 — main (success)".to_string()],
+            selected_items: std::collections::HashSet::new(),
+            cursor_idx: 0,
+            search_query: "zzz".to_string(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: SelectorPurpose::ArtifactPipeline,
+            multi_select: false,
+            state: ListState::default(),
+            request: None,
+        });
+        let tx = app.tx.clone();
+        let enter = KeyPress::from(crossterm::event::KeyEvent::new(
+            KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+
+        handle_key(&mut app, &enter, &tx, &mut Effects::default());
+
+        let selector = app.selector().expect("the picker stays open");
+        assert_eq!(selector.get_filtered_items(), Vec::<String>::new());
+        assert_eq!(selector.search_query, "zzz");
     }
 
     /// Picking the blank template clears the Description Template row.

@@ -275,6 +275,22 @@
       }
     },
     {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/jobs/{job_id}/artifacts",
+      "code": [
+        "GlabBackend::download_pipeline_artifact (zip archive, streamed to a file)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "post",
+      "path": "/api/v4/projects/{id}/jobs/{job_id}/artifacts/keep",
+      "code": [
+        "GlabBackend::keep_artifact (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
       "method": "post",
       "path": "/api/v4/projects/{id}/jobs/{job_id}/play",
       "code": [
@@ -415,6 +431,7 @@
       "path": "/api/v4/projects/{id}/pipelines/{pipeline_id}/jobs",
       "code": [
         "GlabBackend::list_pipeline_jobs, GiJob",
+        "GlabBackend::list_pipeline_artifacts, GiJob (id, name, ref, created_at, artifacts_expire_at, archive size and filename)",
         "GlabBackend::retry_failed_jobs, FailedJob, scope[]=failed, reads id only"
       ],
       "read": {
@@ -430,12 +447,17 @@
         "web_url": {},
         "failure_reason": {},
         "artifacts": {
-          "file_type": {}
+          "file_type": {},
+          "size": {},
+          "filename": {}
         },
         "commit": {
           "title": {},
           "author_name": {}
-        }
+        },
+        "ref": {},
+        "created_at": {},
+        "artifacts_expire_at": {}
       }
     },
     {
@@ -506,6 +528,20 @@
           "authored_date": {},
           "committed_date": {}
         }
+      }
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/secure_files",
+      "code": [
+        "GlabBackend::list_secure_files, SecureFile"
+      ],
+      "read": {
+        "id": {},
+        "name": {},
+        "checksum": {},
+        "created_at": {},
+        "expires_at": {}
       }
     },
     {

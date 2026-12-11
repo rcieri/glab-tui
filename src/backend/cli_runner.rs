@@ -5,6 +5,10 @@
 //!
 //! * `run` / `run_capped` (bounded stdout) and `run_concurrent` (indexed
 //!   parallel requests) read output through `bounded_output::output_bounded`.
+//! * `run_to_file` streams stdout through `bounded_output::output_into_file`
+//!   into a temporary file beside its target, renamed over the target only
+//!   once the call succeeded within its limit, so a failed, cut or dropped
+//!   call leaves no partial file.
 //! * `raw_api` (`<program> api [-X <method>] [--input -] <endpoint>`) runs
 //!   through `subprocess::output`.
 //! * `open_url` runs `git web--browse` (logged, no timeout or rate-limit slot).
@@ -13,15 +17,24 @@
 //! * `CliRunner::git()` builds the runner for `git`; each backend holds one in
 //!   its `cli` field.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use std::path::Path;
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinSet;
 
-use super::bounded_output::{CapturedStdout, output_bounded};
+use super::bounded_output::{CapturedStdout, output_bounded, output_into_file};
 use super::logged_command::{ChildOutput, CommandFailed, LoggedCommand};
 use crate::command_log::{Invocation, Program};
 use crate::event::Event;
+
+/// What `CliRunner::run_to_file` left at its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SavedOutput {
+    Saved,
+    /// The command wrote more than the limit, so nothing was saved.
+    TooLarge,
+}
 
 #[derive(Clone, Debug)]
 pub struct CliRunner {
@@ -132,6 +145,69 @@ impl CliRunner {
             }
             Err(CommandFailed(format!("{binary} command failed: {reason}")).into())
         }
+    }
+
+    /// `run` writing stdout to `target` instead of returning it, at most
+    /// `max_stdout_bytes` of it. `target` is absolute: a repository switch
+    /// moves the process's directory while the call waits for its turn.
+    pub(crate) async fn run_to_file(
+        &self,
+        args: &[&str],
+        desc: &str,
+        target: &Path,
+        max_stdout_bytes: u64,
+    ) -> Result<SavedOutput> {
+        super::rate_limit::execute_with_retry(|| {
+            self.run_to_file_once(args, desc, target, max_stdout_bytes)
+        })
+        .await
+    }
+
+    async fn run_to_file_once(
+        &self,
+        args: &[&str],
+        desc: &str,
+        target: &Path,
+        max_stdout_bytes: u64,
+    ) -> Result<SavedOutput> {
+        let dir = match target.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+            _ => std::path::PathBuf::from("."),
+        };
+        let partial = tokio::task::spawn_blocking(move || partial_file_in(&dir))
+            .await?
+            .with_context(|| format!("creating a temporary file for {}", target.display()))?;
+        let mut file = tokio::fs::File::from_std(partial.as_file().try_clone()?);
+
+        let binary = self.program.binary();
+        let logged = LoggedCommand::start(desc, Invocation::new(self.program, args));
+        let output =
+            match output_into_file(Command::new(binary).args(args), &mut file, max_stdout_bytes)
+                .await
+            {
+                Ok(output) => output,
+                Err(e) => {
+                    logged.finish(self.tx(), format!("Failed: {e}"), ChildOutput::NOT_STARTED);
+                    return Err(e.into());
+                }
+            };
+        if !output.succeeded() {
+            let child_output = output.child_output();
+            let reason = logged.failure_reason(&child_output);
+            logged.finish(self.tx(), format!("Failed: {reason}"), child_output);
+            return Err(CommandFailed(format!("{binary} command failed: {reason}")).into());
+        }
+        logged.finish(self.tx(), "Success".to_string(), output.child_output());
+        if output.stdout.is_truncated {
+            return Ok(SavedOutput::TooLarge);
+        }
+        file.sync_all().await?;
+        drop(file);
+        let target_path = target.to_path_buf();
+        tokio::task::spawn_blocking(move || partial.persist(target_path))
+            .await?
+            .with_context(|| format!("saving {}", target.display()))?;
+        Ok(SavedOutput::Saved)
     }
 
     /// Runs every request concurrently and returns each response paired with
@@ -282,5 +358,68 @@ impl CliRunner {
         };
         logged.finish(self.tx(), status, child_output);
         Ok(())
+    }
+}
+
+/// An empty file in `dir` that deletes itself when dropped unpersisted.
+fn partial_file_in(dir: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".glab-tui-").suffix(".part");
+    // tempfile creates files 0600. Asking for 0666 before the umask, as
+    // `File::create` does, gives the saved file the usual mode.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    builder.tempfile_in(dir)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn leftovers(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn run_to_file_saves_the_whole_output_at_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("version.txt");
+        let saved = CliRunner::new(Program::Git)
+            .run_to_file(&["--version"], "Saving", &target, 1024)
+            .await
+            .unwrap();
+        assert_eq!(saved, SavedOutput::Saved);
+        assert!(
+            std::fs::read_to_string(&target)
+                .unwrap()
+                .starts_with("git version ")
+        );
+        assert_eq!(leftovers(dir.path()), vec!["version.txt"]);
+    }
+
+    #[tokio::test]
+    async fn run_to_file_past_the_limit_or_failing_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("version.txt");
+        let runner = CliRunner::new(Program::Git);
+
+        let saved = runner
+            .run_to_file(&["--version"], "Saving", &target, 3)
+            .await
+            .unwrap();
+        assert_eq!(saved, SavedOutput::TooLarge);
+        assert!(
+            runner
+                .run_to_file(&["no-such-git-command"], "Saving", &target, 1024)
+                .await
+                .is_err()
+        );
+        assert_eq!(leftovers(dir.path()), Vec::<String>::new());
     }
 }

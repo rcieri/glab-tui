@@ -1,15 +1,19 @@
 use super::bounded_output::CapturedStdout;
 use super::cli_args::{normalize_labels, strip_ats};
-use super::cli_runner::CliRunner;
+use super::cli_runner::{CliRunner, SavedOutput};
 use super::{
-    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    Backend, Capabilities, CiOps, DeploymentOps, FileOps, IssueOps, MilestoneOps, MrOps,
+    MrStateMap, NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
+use crate::domain::files::{
+    ARTIFACT_MAX_BYTES, Artifact, ArtifactListing, ArtifactPipeline, SecureFile,
+    is_plain_file_name, job_archive_file_name,
+};
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
@@ -2776,6 +2780,163 @@ impl CiOps for GlabBackend {
 }
 
 #[async_trait]
+impl FileOps for GlabBackend {
+    async fn list_secure_files(&self, project: &str, page_size: usize) -> Result<Vec<SecureFile>> {
+        let encoded = Self::encode_path(project);
+        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
+        let endpoint = format!("/projects/{encoded}/secure_files?per_page={per_page}");
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Secure Files")
+            .await?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    async fn download_secure_file(
+        &self,
+        project: &str,
+        file: &SecureFile,
+        dir: &std::path::Path,
+    ) -> Result<()> {
+        if !is_plain_file_name(&file.name) {
+            anyhow::bail!(
+                "secure file {:?} is not a plain file name, so it is not saved",
+                file.name
+            );
+        }
+        let id = file.id.to_string();
+        let path = dir.join(&file.name).to_string_lossy().into_owned();
+        // The subcommand verifies the download against the file's stored
+        // checksum, which a raw API read would leave to glab-tui.
+        self.cli
+            .run(
+                &[
+                    "securefile",
+                    "download",
+                    "--id",
+                    &id,
+                    "--path",
+                    &path,
+                    "-R",
+                    project,
+                ],
+                "Downloading Secure File",
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn list_pipeline_artifacts(
+        &self,
+        project: &str,
+        pipeline_id: u64,
+        page_size: usize,
+    ) -> Result<ArtifactListing> {
+        #[derive(Deserialize)]
+        struct GiJob {
+            id: u64,
+            name: String,
+            #[serde(default, rename = "ref")]
+            ref_name: Option<String>,
+            #[serde(default)]
+            created_at: Option<String>,
+            #[serde(default)]
+            artifacts_expire_at: Option<String>,
+            #[serde(default)]
+            artifacts: Option<Vec<GiArtifactFile>>,
+        }
+        #[derive(Deserialize)]
+        struct GiArtifactFile {
+            file_type: String,
+            #[serde(default)]
+            size: Option<u64>,
+            #[serde(default)]
+            filename: Option<String>,
+        }
+        let encoded = Self::encode_path(project);
+        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
+        let endpoint =
+            format!("/projects/{encoded}/pipelines/{pipeline_id}/jobs?per_page={per_page}");
+        let raw = self
+            .cli
+            .raw_api(&endpoint, "GET", None, "Fetching Artifacts")
+            .await?;
+        let jobs: Vec<GiJob> = serde_json::from_str(&raw)?;
+        let ref_name = jobs.iter().find_map(|job| job.ref_name.clone());
+        let created_at = jobs.iter().filter_map(|job| job.created_at.clone()).min();
+        let artifacts = jobs
+            .into_iter()
+            .filter_map(|job| {
+                let archive = job
+                    .artifacts
+                    .into_iter()
+                    .flatten()
+                    .find(|file| file.file_type == "archive")?;
+                Some(Artifact {
+                    id: job.id,
+                    job_name: job.name,
+                    name: archive
+                        .filename
+                        .unwrap_or_else(|| "artifacts.zip".to_string()),
+                    size_bytes: archive.size.unwrap_or_default(),
+                    expires_at: job.artifacts_expire_at,
+                    is_expired: false,
+                })
+            })
+            .collect();
+        Ok(ArtifactListing {
+            ref_name,
+            created_at,
+            artifacts,
+        })
+    }
+
+    async fn download_pipeline_artifact(
+        &self,
+        project: &str,
+        _pipeline: &ArtifactPipeline,
+        artifact: &Artifact,
+        dir: &std::path::Path,
+    ) -> Result<()> {
+        let too_large = || {
+            anyhow::anyhow!(
+                "the archive of job {} is larger than {} MiB, the most glab-tui saves of an artifact",
+                artifact.id,
+                ARTIFACT_MAX_BYTES / (1024 * 1024)
+            )
+        };
+        if artifact.size_bytes > ARTIFACT_MAX_BYTES {
+            return Err(too_large());
+        }
+        let encoded = Self::encode_path(project);
+        let endpoint = format!("/projects/{encoded}/jobs/{}/artifacts", artifact.id);
+        let file_name = job_archive_file_name(artifact.id, &artifact.job_name);
+        let saved = self
+            .cli
+            .run_to_file(
+                &["api", &endpoint],
+                "Downloading Artifact",
+                &dir.join(file_name),
+                ARTIFACT_MAX_BYTES,
+            )
+            .await?;
+        match saved {
+            SavedOutput::Saved => Ok(()),
+            SavedOutput::TooLarge => Err(too_large()),
+        }
+    }
+
+    async fn keep_artifact(&self, project: &str, artifact: &Artifact) -> Result<()> {
+        let encoded = Self::encode_path(project);
+        let endpoint = format!("/projects/{encoded}/jobs/{}/artifacts/keep", artifact.id);
+        self.cli
+            .raw_api(&endpoint, "POST", None, "Keeping Artifact")
+            .await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl RunnerOps for GlabBackend {
     async fn list_runners(&self, scope: &Scope, page_size: usize) -> Result<Vec<Runner>> {
         let project = match scope {
@@ -5110,6 +5271,36 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_artifact_listed_past_the_limit_is_refused_before_any_download() {
+        let artifact = Artifact {
+            id: 54321,
+            job_name: "rspec".to_string(),
+            name: "artifacts.zip".to_string(),
+            size_bytes: ARTIFACT_MAX_BYTES + 1,
+            expires_at: None,
+            is_expired: false,
+        };
+        let pipeline = ArtifactPipeline {
+            id: 7,
+            ref_name: "main".to_string(),
+            created_at: None,
+        };
+        let error = GlabBackend::new()
+            .download_pipeline_artifact(
+                "test-owner/test-repo",
+                &pipeline,
+                &artifact,
+                std::path::Path::new("/nonexistent"),
+            )
+            .await
+            .expect_err("the listed size is over the limit");
+        assert_eq!(
+            error.to_string(),
+            "the archive of job 54321 is larger than 1024 MiB, the most glab-tui saves of an artifact"
         );
     }
 }

@@ -1,6 +1,7 @@
 use crate::app::{App, EntityDocument, InspectorContent};
 use crate::command_log::StatusFilter;
 use crate::tab::Tab;
+use crate::ui::list_tab::Cursor;
 use crate::ui::list_tab::TableContext;
 use crate::ui::list_tab::issues::IssueCells;
 use crate::ui::list_tab::milestones::MilestoneCells;
@@ -34,7 +35,7 @@ fn settle_detail_scroll(app: &mut App, max: u16) {
 
 /// Draw `doc` read-only in a list tab's preview pane, or a placeholder when
 /// no row is selected.
-fn render_list_preview(
+pub(super) fn render_list_preview(
     f: &mut Frame,
     ctx: &RenderCtx<'_>,
     app: &mut App,
@@ -79,7 +80,7 @@ fn render_list_preview(
 /// The list and preview placeholders for a repository-only tab opened in
 /// group scope. Names the configured switch-repo key, since that is how the
 /// user gets out.
-fn group_scope_unavailable<'a>(
+pub(super) fn group_scope_unavailable<'a>(
     app: &App,
     theme: &crate::config::Theme,
     icons: &crate::config::Icons,
@@ -143,7 +144,11 @@ pub(crate) fn render_tab_issues(
     } else {
         // On the Dashboard the table previews the selected queue row, with no
         // issue highlighted until `Enter` opens the queue.
-        let show_cursor = app.active_tab != Tab::Dashboard;
+        let cursor = if app.active_tab == Tab::Dashboard {
+            Cursor::Detached
+        } else {
+            Cursor::Shown
+        };
         app.issues.render(
             f,
             content_area,
@@ -159,7 +164,7 @@ pub(crate) fn render_tab_issues(
                     app.selected_issues
                         .contains(&(issue.project_path.clone(), issue.iid))
                 }),
-                show_cursor,
+                cursor,
                 extra: IssueCells {
                     label_colors: &app.label_colors,
                     fetching_related_mrs: &app.fetching_related_mrs,
@@ -170,7 +175,7 @@ pub(crate) fn render_tab_issues(
         let doc = app
             .issues
             .cursor_row()
-            .filter(|_| show_cursor)
+            .filter(|_| cursor == Cursor::Shown)
             .map(|issue| {
                 crate::entity_editor::build_issue_document(
                     issue,
@@ -221,7 +226,11 @@ pub(crate) fn render_tab_merge_requests(
     } else {
         // On the Dashboard the table previews the selected queue row, with no
         // MR/PR highlighted until `Enter` opens the queue.
-        let show_cursor = app.active_tab != Tab::Dashboard;
+        let cursor = if app.active_tab == Tab::Dashboard {
+            Cursor::Detached
+        } else {
+            Cursor::Shown
+        };
         app.mrs.render(
             f,
             content_area,
@@ -237,7 +246,7 @@ pub(crate) fn render_tab_merge_requests(
                     app.selected_mrs
                         .contains(&(mr.project_path.clone(), mr.iid))
                 }),
-                show_cursor,
+                cursor,
                 extra: MrCells {
                     label_colors: &app.label_colors,
                     pipelines: app.pipelines.items(),
@@ -248,28 +257,34 @@ pub(crate) fn render_tab_merge_requests(
                 },
             },
         );
-        let doc = app.mrs.cursor_row().filter(|_| show_cursor).map(|mr| {
-            let is_github = ctx.kind.is_github();
-            let unresolved_threads = if is_github {
-                None
-            } else if app.diff_view().map(|d| d.mr_iid) == Some(mr.iid) {
-                Some(
-                    app.current_comments
-                        .iter()
-                        .filter(|c| c.resolvable.unwrap_or(false) && !c.resolved.unwrap_or(false))
-                        .count(),
+        let doc = app
+            .mrs
+            .cursor_row()
+            .filter(|_| cursor == Cursor::Shown)
+            .map(|mr| {
+                let is_github = ctx.kind.is_github();
+                let unresolved_threads = if is_github {
+                    None
+                } else if app.diff_view().map(|d| d.mr_iid) == Some(mr.iid) {
+                    Some(
+                        app.current_comments
+                            .iter()
+                            .filter(|c| {
+                                c.resolvable.unwrap_or(false) && !c.resolved.unwrap_or(false)
+                            })
+                            .count(),
+                    )
+                } else {
+                    None
+                };
+                crate::entity_editor::build_mr_document(
+                    mr,
+                    is_github,
+                    unresolved_threads,
+                    app.fetching_mr_related_issues.contains(&mr.iid),
+                    ctx.icons,
                 )
-            } else {
-                None
-            };
-            crate::entity_editor::build_mr_document(
-                mr,
-                is_github,
-                unresolved_threads,
-                app.fetching_mr_related_issues.contains(&mr.iid),
-                ctx.icons,
-            )
-        });
+            });
         render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_details);
     }
 }
@@ -358,7 +373,7 @@ pub(crate) fn render_tab_pipelines(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|p| app.selected_pipelines.contains(&p.id())),
-                show_cursor: true,
+                cursor: Cursor::Shown,
                 extra: PipelineCells {
                     pipeline_jobs: &app.pipeline_jobs,
                     watches: &app.pipeline_watches,
@@ -418,7 +433,7 @@ pub(crate) fn render_tab_jobs(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|job| app.selected_jobs.contains(&job.id())),
-                show_cursor: true,
+                cursor: Cursor::Shown,
                 extra: (),
             },
         );
@@ -649,7 +664,7 @@ pub(crate) fn render_tab_runners(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
-                show_cursor: true,
+                cursor: Cursor::Shown,
                 extra: (),
             },
         );
@@ -712,7 +727,7 @@ pub(crate) fn render_tab_releases(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
-                show_cursor: true,
+                cursor: Cursor::Shown,
                 extra: (),
             },
         );
@@ -785,7 +800,7 @@ pub(crate) fn render_tab_todos(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|todo| app.selected_todos.contains(&todo.id)),
-                show_cursor: true,
+                cursor: Cursor::Shown,
                 extra: (),
             },
         );
@@ -882,7 +897,7 @@ pub(crate) fn render_tab_milestones(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
-                show_cursor: true,
+                cursor: Cursor::Shown,
                 extra: MilestoneCells {
                     progress: &app.milestone_progress_cache,
                     issues: &app.milestone_issues_cache,
@@ -945,7 +960,7 @@ pub(crate) fn render_tab_branches(
                 icons,
                 query: &app.search_query,
                 is_checked: Some(&|branch| app.selected_branches.contains(&branch.name)),
-                show_cursor: true,
+                cursor: Cursor::Shown,
                 extra: (),
             },
         );
@@ -999,7 +1014,7 @@ pub(crate) fn render_tab_environments(
                 icons,
                 query: &app.search_query,
                 is_checked: None,
-                show_cursor: true,
+                cursor: Cursor::Shown,
                 extra: (),
             },
         );

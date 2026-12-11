@@ -269,6 +269,11 @@ pub fn handle_mouse_event(
                 return;
             }
 
+            if app.shown_tab() == crate::tab::Tab::Keys {
+                app.click_keys_row(row, col);
+                return;
+            }
+
             let table_rect = app.table_area();
             if let Some(table_rect) = table_rect
                 && rect_contains(table_rect, row, col)

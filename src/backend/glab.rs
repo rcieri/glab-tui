@@ -2,7 +2,7 @@ use super::bounded_output::CapturedStdout;
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
-    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
+    Backend, Capabilities, CiOps, DeploymentOps, IssueOps, KeyOps, MilestoneOps, MrOps, MrStateMap,
     NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
@@ -12,6 +12,10 @@ use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{Issue, RelatedMrRef};
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
+use crate::domain::keys::{
+    AccountIdentity, GpgKey, LocalGpgKey, SshKey, parse_account_identity, parse_gitlab_gpg_entries,
+    parse_gitlab_ssh_keys,
+};
 use crate::domain::labels::Label;
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::{
@@ -30,6 +34,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -3293,6 +3298,98 @@ impl NotificationOps for GlabBackend {
             )
             .await?;
         Ok(())
+    }
+}
+
+#[async_trait]
+impl KeyOps for GlabBackend {
+    async fn account_identity(&self) -> Result<AccountIdentity> {
+        let raw = self
+            .cli
+            .raw_api("user", "GET", None, "Fetching GitLab Account")
+            .await?;
+        Ok(parse_account_identity(&raw)?)
+    }
+
+    async fn list_ssh_keys(&self) -> Result<Vec<SshKey>> {
+        self.cli
+            .raw_api_all_pages("user/keys", "Fetching SSH Keys", parse_gitlab_ssh_keys)
+            .await
+    }
+
+    /// GitLab lists only each GPG key's armored text, so the local `gpg`
+    /// reads the key id, fingerprint, emails and dates out of it. Without
+    /// `gpg` the rows keep the server's id.
+    async fn list_gpg_keys(&self) -> Result<Vec<GpgKey>> {
+        let entries = self
+            .cli
+            .raw_api_all_pages(
+                "user/gpg_keys",
+                "Fetching GPG Keys",
+                parse_gitlab_gpg_entries,
+            )
+            .await?;
+        let mut keys = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let info = super::local_keys::describe_armored_key(&self.cli, &entry.key).await;
+            keys.push(entry.into_key(info));
+        }
+        Ok(keys)
+    }
+
+    async fn add_ssh_key(&self, key_file: &Path, title: &str) -> Result<()> {
+        let path = key_file.to_string_lossy();
+        // `glab ssh-key add` reads the key from its file: through `raw_api` it
+        // would be the request body, which the Terminal log records.
+        self.cli
+            .run(
+                &["ssh-key", "add", &path, "--title", title],
+                "Adding SSH Key",
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn add_gpg_key(&self, key_file: &Path) -> Result<()> {
+        let path = key_file.to_string_lossy();
+        // `glab gpg-key add` reads the key from its file: through `raw_api` it
+        // would be the request body, which the Terminal log records.
+        self.cli
+            .run(&["gpg-key", "add", &path], "Adding GPG Key")
+            .await
+            .map(|_| ())
+    }
+
+    async fn delete_ssh_key(&self, key: &SshKey) -> Result<()> {
+        self.cli
+            .raw_api(
+                &format!("user/keys/{}", key.id),
+                "DELETE",
+                None,
+                "Deleting SSH Key",
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn delete_gpg_key(&self, key: &GpgKey) -> Result<()> {
+        self.cli
+            .raw_api(
+                &format!("user/gpg_keys/{}", key.id),
+                "DELETE",
+                None,
+                "Deleting GPG Key",
+            )
+            .await
+            .map(|_| ())
+    }
+
+    async fn list_local_gpg_keys(&self) -> Result<Vec<LocalGpgKey>> {
+        super::local_keys::list_gpg_keys(&self.cli).await
+    }
+
+    async fn export_local_gpg_key(&self, fingerprint: &str) -> Result<String> {
+        super::local_keys::export_gpg_key(&self.cli, fingerprint).await
     }
 }
 

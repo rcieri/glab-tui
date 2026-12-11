@@ -896,6 +896,89 @@
         },
         "type": "object"
       },
+      "gpg-key": {
+        "additionalProperties": false,
+        "properties": {
+          "can_certify": {
+            "type": "boolean"
+          },
+          "can_encrypt_comms": {
+            "type": "boolean"
+          },
+          "can_encrypt_storage": {
+            "type": "boolean"
+          },
+          "can_sign": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "emails": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "email": {
+                  "type": "string"
+                },
+                "verified": {
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "primary_key_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "raw_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "subkeys": {}
+        },
+        "required": [
+          "created_at",
+          "emails",
+          "expires_at",
+          "id",
+          "key_id",
+          "raw_key",
+          "revoked"
+        ],
+        "type": "object"
+      },
       "issue": {
         "additionalProperties": false,
         "properties": {
@@ -1293,6 +1376,46 @@
         "required": [
           "action",
           "issue"
+        ],
+        "type": "object"
+      },
+      "key": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "last_used": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "key",
+          "title"
         ],
         "type": "object"
       },
@@ -2022,6 +2145,7 @@
           }
         },
         "required": [
+          "html_url",
           "login"
         ],
         "type": "object"
@@ -2183,6 +2307,7 @@
           }
         },
         "required": [
+          "html_url",
           "login"
         ],
         "type": "object"
@@ -3073,6 +3198,30 @@
         },
         "required": [
           "login"
+        ],
+        "type": "object"
+      },
+      "ssh-signing-key": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "created_at",
+          "id",
+          "key",
+          "title"
         ],
         "type": "object"
       },
@@ -5996,7 +6145,197 @@
           }
         },
         "x-read-at": [
-          "GhBackend::current_user, --jq .login, parse_gh_login"
+          "GhBackend::current_user, --jq .login, parse_gh_login",
+          "GhBackend::account_identity, parse_account_identity"
+        ]
+      }
+    },
+    "/user/gpg_keys": {
+      "get": {
+        "operationId": "UsersListGpgKeysForAuthenticatedUser",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/gpg-key"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_gpg_keys, parse_github_gpg_keys"
+        ]
+      }
+    },
+    "/user/gpg_keys/{gpg_key_id}": {
+      "delete": {
+        "operationId": "UsersDeleteGpgKeyForAuthenticatedUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "gpg_key_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_gpg_key"
+        ]
+      }
+    },
+    "/user/keys": {
+      "get": {
+        "operationId": "UsersListPublicSshKeysForAuthenticatedUser",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/key"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_ssh_keys, parse_github_ssh_keys"
+        ]
+      }
+    },
+    "/user/keys/{key_id}": {
+      "delete": {
+        "operationId": "UsersDeletePublicSshKeyForAuthenticatedUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_ssh_key"
+        ]
+      }
+    },
+    "/user/ssh_signing_keys": {
+      "get": {
+        "operationId": "UsersListSshSigningKeysForAuthenticatedUser",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ssh-signing-key"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GhBackend::list_ssh_keys, parse_github_ssh_keys"
+        ]
+      }
+    },
+    "/user/ssh_signing_keys/{ssh_signing_key_id}": {
+      "delete": {
+        "operationId": "UsersDeleteSshSigningKeyForAuthenticatedUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ssh_signing_key_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GhBackend::delete_ssh_key"
         ]
       }
     },

@@ -7,6 +7,7 @@ use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::issues::IssueColumn;
 use crate::ui::list_tab::jobs::JobColumn;
+use crate::ui::list_tab::keys::{GpgKeyColumn, SshKeyColumn};
 use crate::ui::list_tab::milestones::MilestoneColumn;
 use crate::ui::list_tab::mrs::MrColumn;
 use crate::ui::list_tab::pipelines::PipelineColumn;
@@ -31,11 +32,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Keys,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -47,6 +49,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Keys,
         Tab::Terminal,
     ];
 
@@ -63,6 +66,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Keys => "keys",
             Tab::Terminal => "terminal",
         }
     }
@@ -84,6 +88,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Keys
             | Tab::Terminal => false,
         }
     }
@@ -102,6 +107,7 @@ impl Tab {
             | Tab::MergeRequests
             | Tab::Jobs
             | Tab::Todos
+            | Tab::Keys
             | Tab::Terminal
             | Tab::Dashboard => Capabilities::empty(),
         }
@@ -150,6 +156,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "keys" | "ssh" | "gpg" => Some(Tab::Keys),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -186,6 +193,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Keys => format!("{} Keys", icons.tab_keys),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -202,6 +210,10 @@ impl Tab {
             Tab::Milestones => column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Keys => key_column_labels(
+                column_labels::<SshKeyColumn>(kind, is_group),
+                column_labels::<GpgKeyColumn>(kind, is_group),
+            ),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -218,6 +230,10 @@ impl Tab {
             Tab::Milestones => default_column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => default_column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Keys => key_column_labels(
+                default_column_labels::<SshKeyColumn>(kind, is_group),
+                default_column_labels::<GpgKeyColumn>(kind, is_group),
+            ),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -230,4 +246,10 @@ impl Tab {
     pub fn is_enabled_in(&self, config: &crate::config::Config) -> bool {
         *self != Tab::Dashboard || config.dashboard.enabled
     }
+}
+
+/// The columns of both Keys tables, SSH keys first.
+fn key_column_labels(mut ssh: Vec<&'static str>, gpg: Vec<&'static str>) -> Vec<&'static str> {
+    ssh.extend(gpg);
+    ssh
 }

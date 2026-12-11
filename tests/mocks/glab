@@ -130,7 +130,15 @@ if [[ "$*" == *"api"* ]]; then
         fi
         exit 0
     fi
-    if [[ "$2" == runners/* ]]; then
+    if [[ "$*" == "api user" ]]; then
+        echo '{"username": "test-user", "web_url": "https://gitlab.com/test-user"}'
+    elif [[ "$*" == "api user/keys?per_page=100&page=1" ]]; then
+        cat "$FIXTURES_DIR/ssh_keys.json"
+    elif [[ "$*" == "api user/gpg_keys?per_page=100&page=1" ]]; then
+        cat "$FIXTURES_DIR/gpg_keys.json"
+    elif [[ "$*" == "api -X DELETE user/keys/"* || "$*" == "api -X DELETE user/gpg_keys/"* ]]; then
+        :
+    elif [[ "$2" == runners/* ]]; then
         cat "$FIXTURES_DIR/runner_${2#runners/}.json"
     elif [[ "$*" =~ /events\?(.*\&)?page=1([^0-9]|$) ]]; then
         cat_relative "$FIXTURES_DIR/events.json"
@@ -296,6 +304,12 @@ elif [[ "$*" == *"mr view"* ]]; then
     sed "s/\"head0000\"/\"${TEST_GLAB_MR_HEAD_SHA:-head0000}\"/" "$FIXTURES_DIR/mr_view.json"
 elif [[ "$*" == *"mr note list"* ]]; then
     cat "$FIXTURES_DIR/mr_notes.json"
+elif [[ "$1 $2" == "ssh-key add" || "$1 $2" == "gpg-key add" ]]; then
+    # The key file is kept under <log>.added.<kind>, so a test can check
+    # what was uploaded by path. It is copied under a temporary name and
+    # renamed, so the test never reads a partial copy.
+    added="$LOG_FILE.added.${1%-key}"
+    cp "$3" "$added.tmp" && mv "$added.tmp" "$added"
 elif [[ "$*" == *"runner list"* ]]; then
     cat "$FIXTURES_DIR/runners.json"
 elif [[ "$*" == *"release list"* ]]; then

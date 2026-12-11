@@ -729,6 +729,16 @@ fn run_submit_action(
                 ));
             });
         }
+        crate::app::ConfirmAction::DeletePackageVersion { package, version } => {
+            crate::handlers::packages::spawn_delete_version(
+                app,
+                tx,
+                fx,
+                project_path,
+                *package,
+                *version,
+            );
+        }
         crate::app::ConfirmAction::RollbackDeployment {
             environment,
             deployment,

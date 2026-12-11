@@ -15,6 +15,10 @@
     {
       "key": "gitlab POST /api/v4/projects/{id}/repository/branches query ref",
       "reason": "GlabBackend::create_branch sends branch and ref as query parameters; the description lists them as required JSON body fields and no query parameter, and whether GitLab reads them from the query is not confirmed"
+    },
+    {
+      "key": "github GET /users/{username}/packages/{package_type}/{package_name}/versions query per_page",
+      "reason": "the description lists no pagination parameters for a user's package versions, though the organization's operation lists them. GhBackend::list_packages sends per_page to ask for the most versions one call returns, and whether GitHub honours it on this endpoint is not confirmed"
     }
   ],
   "findings": []

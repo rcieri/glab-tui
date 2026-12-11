@@ -1,0 +1,18 @@
+[
+  {
+    "id": 102,
+    "name": "1.1.0",
+    "html_url": "https://github.com/orgs/test-owner/packages/npm/package/tool/102",
+    "created_at": "2026-11-20T10:00:00Z",
+    "updated_at": "2026-11-20T10:00:00Z",
+    "metadata": {"package_type": "npm"}
+  },
+  {
+    "id": 101,
+    "name": "1.0.0",
+    "html_url": "https://github.com/orgs/test-owner/packages/npm/package/tool/101",
+    "created_at": "2026-10-01T10:00:00Z",
+    "updated_at": "2026-10-01T10:00:00Z",
+    "metadata": {"package_type": "npm"}
+  }
+]

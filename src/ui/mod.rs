@@ -534,6 +534,13 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 .add_modifier(Modifier::BOLD),
         ));
     }
+    if let Some(download) = &app.package_download {
+        title_spans.push(Span::raw(" "));
+        title_spans.push(Span::styled(
+            format!(" {} ", download.status_line(ctx.icons)),
+            Style::default().fg(ctx.theme.blue),
+        ));
+    }
     if let Some(status) = app.header_notice() {
         let text = crate::utils::format::sanitize_untrusted(status.text());
         title_spans.push(Span::raw(" "));
@@ -611,6 +618,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
         Tab::Dashboard => app.scope.display(),
         Tab::Pipelines => app.nav_breadcrumb(),
         Tab::Jobs => app.jobs_breadcrumb(),
+        Tab::Packages => app.packages_breadcrumb(),
         Tab::Todos if app.shows_read_todos() => "All".to_string(),
         Tab::Todos => "Unread".to_string(),
         _ => String::new(),
@@ -698,6 +706,14 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 main_block.clone(),
             ),
             Tab::Environments => tabs::render_tab_environments(
+                f,
+                ctx,
+                app,
+                content_area,
+                detail_rect,
+                main_block.clone(),
+            ),
+            Tab::Packages => tabs::render_tab_packages(
                 f,
                 ctx,
                 app,

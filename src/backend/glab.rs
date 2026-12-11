@@ -3,7 +3,7 @@ use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, PackageOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
@@ -19,6 +19,10 @@ use crate::domain::mr::{
     ensure_complete_diff,
 };
 use crate::domain::notifications::{Notification, NotificationDetail, NotificationTarget};
+use crate::domain::packages::{
+    Package, PackageFile, PackageSource, PackageVersion, group_gitlab_packages, is_plain_file_name,
+    parse_gitlab_container_repositories, parse_gitlab_package_entries, parse_gitlab_package_files,
+};
 use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
@@ -3710,6 +3714,172 @@ impl RepoOps for GlabBackend {
     }
 }
 
+/// How many pages of 100 package entries the Packages tab reads. GitLab lists
+/// a package per version, so a repository with long histories is cut here,
+/// which is why the list is asked for newest first: the cut drops the oldest.
+const PACKAGE_PAGE_LIMIT: usize = 5;
+
+/// GitLab answers a project's package list and its container repository list
+/// with 403 Forbidden when that registry is turned off for the project, and
+/// when the user may not read it: the project then has nothing there to list.
+fn is_registry_unavailable(error: &anyhow::Error) -> bool {
+    error.to_string().contains("403")
+}
+
+#[async_trait]
+impl PackageOps for GlabBackend {
+    async fn list_packages(&self, scope: &Scope, page_size: usize) -> Result<Vec<Package>> {
+        let project = match scope {
+            Scope::Repository(p) => p,
+            Scope::Group(_) => return Err(anyhow::anyhow!("Group-level packages not supported")),
+        };
+        let encoded_project = Self::encode_path(project);
+        let mut entries = Vec::new();
+        for page in 1..=PACKAGE_PAGE_LIMIT {
+            let endpoint = format!(
+                "/projects/{encoded_project}/packages?order_by=created_at&sort=desc&per_page={GITLAB_MAX_PER_PAGE}&page={page}"
+            );
+            let raw = match self
+                .cli
+                .raw_api(&endpoint, "GET", None, "Fetching Packages")
+                .await
+            {
+                Ok(raw) => raw,
+                Err(error) if page == 1 && is_registry_unavailable(&error) => break,
+                Err(error) => return Err(error),
+            };
+            let batch = parse_gitlab_package_entries(&raw)?;
+            let is_last_page = batch.len() < GITLAB_MAX_PER_PAGE;
+            entries.extend(batch);
+            if is_last_page {
+                break;
+            }
+        }
+        let host = tokio::task::spawn_blocking(gitlab_host_or_default)
+            .await
+            .unwrap_or_else(|_| DEFAULT_GITLAB_HOST.to_string());
+        let mut packages = group_gitlab_packages(entries, Some(&format!("https://{host}")));
+        let repositories = format!(
+            "/projects/{encoded_project}/registry/repositories?tags=true&tags_count=true&per_page={}",
+            page_size.clamp(1, GITLAB_MAX_PER_PAGE)
+        );
+        match self
+            .cli
+            .raw_api(
+                &repositories,
+                "GET",
+                None,
+                "Fetching Container Repositories",
+            )
+            .await
+        {
+            Ok(raw) => packages.extend(parse_gitlab_container_repositories(&raw)?),
+            Err(error) if is_registry_unavailable(&error) => {}
+            Err(error) => return Err(error),
+        }
+        packages.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(packages)
+    }
+
+    /// Reads every page, without a limit: a download saves what this lists,
+    /// so a cut list would save part of the version and report success.
+    async fn list_package_files(&self, project: &str, package_id: u64) -> Result<Vec<PackageFile>> {
+        let encoded_project = Self::encode_path(project);
+        let mut files = Vec::new();
+        for page in 1.. {
+            let endpoint = format!(
+                "/projects/{encoded_project}/packages/{package_id}/package_files?per_page={GITLAB_MAX_PER_PAGE}&page={page}"
+            );
+            let raw = self
+                .cli
+                .raw_api(&endpoint, "GET", None, "Fetching Package Files")
+                .await?;
+            let batch = parse_gitlab_package_files(&raw)?;
+            let is_last_page = batch.len() < GITLAB_MAX_PER_PAGE;
+            files.extend(batch);
+            if is_last_page {
+                break;
+            }
+        }
+        Ok(files)
+    }
+
+    async fn delete_package_version(
+        &self,
+        project: &str,
+        package: &Package,
+        version: &PackageVersion,
+    ) -> Result<()> {
+        let project = Self::encode_path(project);
+        let (endpoint, label) = match (&package.source, version.id) {
+            (PackageSource::GitLabContainer { repository_id }, _) => (
+                format!(
+                    "/projects/{project}/registry/repositories/{repository_id}/tags/{}",
+                    super::encode_path_segment(&version.name)
+                ),
+                "DELETING CONTAINER TAG",
+            ),
+            (PackageSource::GitLabRegistry, Some(id)) => (
+                format!("/projects/{project}/packages/{id}"),
+                "DELETING PACKAGE VERSION",
+            ),
+            _ => anyhow::bail!("{} {} has no GitLab package id", package.name, version.name),
+        };
+        self.cli.raw_api(&endpoint, "DELETE", None, label).await?;
+        Ok(())
+    }
+
+    async fn download_package_file(
+        &self,
+        project: &str,
+        package: &Package,
+        version: &PackageVersion,
+        file: &PackageFile,
+        destination: &std::path::Path,
+    ) -> Result<()> {
+        if !package.is_generic() {
+            anyhow::bail!("glab downloads generic packages only");
+        }
+        if !is_plain_file_name(&file.name) {
+            anyhow::bail!(
+                "refusing to save package file {:?}: not a plain file name in the download directory",
+                file.name
+            );
+        }
+        let directory = destination.to_str().ok_or_else(|| {
+            anyhow::anyhow!(
+                "the download directory {} is not valid UTF-8",
+                destination.display()
+            )
+        })?;
+        // A trailing separator makes `--path` a directory the file keeps its
+        // name in.
+        let directory = format!("{directory}{}", std::path::MAIN_SEPARATOR);
+        // The subcommand streams the file to disk, while `raw_api` collects
+        // the reply as text in memory.
+        self.cli
+            .run(
+                &[
+                    "packages",
+                    "download",
+                    "-R",
+                    project,
+                    "--name",
+                    &package.name,
+                    "--version",
+                    &version.name,
+                    "--filename",
+                    &file.name,
+                    "--path",
+                    &directory,
+                ],
+                "DOWNLOADING PACKAGE FILE",
+            )
+            .await?;
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl Backend for GlabBackend {
     fn kind(&self) -> super::BackendKind {
@@ -5111,5 +5281,21 @@ mod tests {
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
         );
+    }
+
+    #[test]
+    fn only_a_forbidden_registry_list_counts_as_an_empty_registry() {
+        let error = |reason: &str| anyhow::anyhow!("glab api failed: {reason}");
+        assert!(is_registry_unavailable(&error(
+            "glab: 403 Forbidden (HTTP 403)"
+        )));
+        for reason in [
+            "glab: 404 Not Found (HTTP 404)",
+            "glab: 429 Too Many Requests (HTTP 429)",
+            "glab: 401 Unauthorized (HTTP 401)",
+            "timed out after 120s",
+        ] {
+            assert!(!is_registry_unavailable(&error(reason)), "{reason}");
+        }
     }
 }

@@ -2200,6 +2200,9 @@ pub fn handle_active_tab_key(
         crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::tab::Tab::Packages => {
+            handled = crate::handlers::packages::handle_tab_key(app, key_event, tx, fx);
+        }
         crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -4487,7 +4490,7 @@ pub(crate) mod tests {
         ])
     }
 
-    fn key(code: KeyCode) -> KeyEvent {
+    pub(crate) fn key(code: KeyCode) -> KeyEvent {
         let modifiers = match code {
             KeyCode::Char(c) if c.is_ascii_uppercase() => KeyModifiers::SHIFT,
             _ => KeyModifiers::NONE,
@@ -4753,6 +4756,24 @@ pub(crate) mod tests {
                 app.active_tab = Tab::Todos;
                 app
             }
+            Action::PackagesDeleteVersion => {
+                let mut app = App::default();
+                app.active_tab = Tab::Packages;
+                app.packages.set_items(
+                    serde_json::from_value(serde_json::json!([
+                        {"kind": "Npm", "name": "tool", "source": "GitLabRegistry",
+                         "versions": [{"id": 1, "name": "1.0.0", "created_at": "",
+                                       "files": []}],
+                         "version_count": 1, "updated_at": "", "location": null,
+                         "web_url": null}
+                    ]))
+                    .expect("package fixture parses"),
+                );
+                app.sync_list_views();
+                app.packages.toggle_expanded();
+                crate::ui::list_tab::ListNavigation::next(&mut app.packages);
+                app
+            }
             other => panic!("no fixture for destructive action {other:?}"),
         }
     }
@@ -4889,6 +4910,16 @@ pub(crate) mod tests {
                 }]))
                 .expect("environment fixture"),
             ),
+            Tab::Packages => app.packages.set_items(
+                serde_json::from_value(serde_json::json!([
+                    {"kind": "Npm", "name": "tool", "source": "GitLabRegistry",
+                     "versions": [{"id": 1, "name": "1.0.0", "created_at": "",
+                                   "files": []}],
+                     "version_count": 1, "updated_at": "", "location": null,
+                     "web_url": null}
+                ]))
+                .expect("package fixture parses"),
+            ),
             other => panic!("no list fixture for {other:?}"),
         }
         app.list_navigation_mut(tab).expect("a list tab").first();
@@ -4940,6 +4971,7 @@ pub(crate) mod tests {
             Action::TodosCopyReference => "#1",
             Action::BranchesCopyBranch => "main",
             Action::EnvironmentsCopyUrl => "https://example.com",
+            Action::PackagesCopyInstallCommand => "npm install tool@1.0.0",
             other => panic!("no expected copy for {other:?}"),
         }
     }

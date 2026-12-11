@@ -365,6 +365,43 @@
     },
     {
       "method": "get",
+      "path": "/api/v4/projects/{id}/packages",
+      "code": [
+        "GlabBackend::list_packages, domain::packages::parse_gitlab_package_entries"
+      ],
+      "read": {
+        "id": {},
+        "name": {},
+        "version": {},
+        "package_type": {},
+        "created_at": {},
+        "_links": {
+          "web_path": {}
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/api/v4/projects/{id}/packages/{package_id}",
+      "code": [
+        "GlabBackend::delete_package_version (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/packages/{package_id}/package_files",
+      "code": [
+        "GlabBackend::list_package_files, domain::packages::parse_gitlab_package_files"
+      ],
+      "read": {
+        "id": {},
+        "file_name": {},
+        "size": {}
+      }
+    },
+    {
+      "method": "get",
       "path": "/api/v4/projects/{id}/pipelines",
       "code": [
         "GlabBackend::list_pipelines, GiPipe"
@@ -443,6 +480,32 @@
       "path": "/api/v4/projects/{id}/pipelines/{pipeline_id}/retry",
       "code": [
         "GlabBackend::retry_pipeline (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/registry/repositories",
+      "code": [
+        "GlabBackend::list_packages, domain::packages::parse_gitlab_container_repositories"
+      ],
+      "read": {
+        "id": {},
+        "name": {},
+        "path": {},
+        "location": {},
+        "created_at": {},
+        "tags_count": {},
+        "tags": {
+          "name": {}
+        }
+      }
+    },
+    {
+      "method": "delete",
+      "path": "/api/v4/projects/{id}/registry/repositories/{repository_id}/tags/{tag_name}",
+      "code": [
+        "GlabBackend::delete_package_version (response not parsed)"
       ],
       "read": {}
     },

@@ -489,6 +489,25 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .set_environments(app.environments.items());
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        Event::PackagesFetched(packages) => {
+            app.tab_fetches.succeed(Tab::Packages);
+            app.packages.set_items(packages);
+            app.update_filter_selection();
+            app.project_cache.data.packages = app.packages.rows.items().to_vec();
+            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            handlers::packages::request_missing_files(app, tx, fx);
+        }
+        Event::PackageFilesFetched {
+            package,
+            generation,
+            files,
+        } => {
+            app.packages.apply_files(&package, generation, files);
+            if !app.packages.is_listing_files() {
+                handlers::packages::request_missing_files(app, tx, fx);
+            }
+        }
+        Event::PackageDownload(step) => handlers::packages::apply_download_event(app, step),
         Event::DashboardRefreshed => {
             app.tab_fetches.complete(Tab::Dashboard);
         }

@@ -3,7 +3,7 @@ use super::cli_runner::CliRunner;
 use super::local_git::{has_commit, is_object_id, run_git_command};
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
-    NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
+    NotificationOps, PackageOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
 use crate::command_log::Program;
@@ -19,6 +19,10 @@ use crate::domain::mr::{
     NotePosition, ReviewState, ensure_complete_diff,
 };
 use crate::domain::notifications::{Notification, NotificationDetail};
+use crate::domain::packages::{
+    Package, PackageFile, PackageSource, PackageVersion, parse_github_package_versions,
+    parse_github_packages,
+};
 use crate::domain::pipelines::{CommitSummary, Job, Pipeline};
 use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
@@ -4594,11 +4598,7 @@ impl RepoOps for GhBackend {
             };
             let raw = match self.cli.raw_api(&endpoint, "GET", None, desc).await {
                 Ok(raw) => raw,
-                Err(e)
-                    if !is_user
-                        && (e.to_string().contains("404")
-                            || e.to_string().to_lowercase().contains("not found")) =>
-                {
+                Err(e) if !is_user && is_not_found_error(&e) => {
                     is_user = true;
                     let user_endpoint = format!("/users/{group}/repos?per_page={per}&page={page}");
                     self.cli
@@ -4616,6 +4616,154 @@ impl RepoOps for GhBackend {
         }
         out.truncate(page_size);
         Ok(out)
+    }
+}
+
+/// The `package_type` values GitHub's package list takes.
+const GITHUB_PACKAGE_TYPES: [&str; 6] =
+    ["npm", "maven", "rubygems", "docker", "nuget", "container"];
+
+/// Packages one page of GitHub's package list holds, the most one call returns.
+const GITHUB_PACKAGES_PER_PAGE: usize = 100;
+
+/// How many pages of packages one type reads: the list spans everything the
+/// owner publishes, not only this repository's packages.
+const GITHUB_PACKAGE_PAGE_LIMIT: usize = 5;
+
+/// Versions a package's row holds. GitHub's page is the most one call returns.
+const GITHUB_PACKAGE_VERSIONS_PER_PAGE: usize = 100;
+
+fn is_not_found_error(error: &anyhow::Error) -> bool {
+    let message = error.to_string();
+    message.contains("404") || message.to_lowercase().contains("not found")
+}
+
+fn github_package_endpoint(owner_path: &str, package: &Package) -> String {
+    format!(
+        "/{owner_path}/packages/{}/{}",
+        package.kind.api_name(),
+        super::encode_path_segment(&package.name)
+    )
+}
+
+impl GhBackend {
+    /// One page of the owner's packages of `kind`. `owner_path` starts as the
+    /// organization endpoint and turns into the user one once GitHub says the
+    /// owner is no organization.
+    async fn list_owner_package_page(
+        &self,
+        owner_path: &mut String,
+        owner: &str,
+        kind: &str,
+        page: usize,
+    ) -> Result<String> {
+        let list = |owner_path: &str| {
+            format!(
+                "/{owner_path}/packages?package_type={kind}&per_page={GITHUB_PACKAGES_PER_PAGE}&page={page}"
+            )
+        };
+        match self
+            .cli
+            .raw_api(&list(owner_path), "GET", None, "Fetching Packages")
+            .await
+        {
+            Err(error) if owner_path.starts_with("orgs/") && is_not_found_error(&error) => {
+                *owner_path = format!("users/{owner}");
+                self.cli
+                    .raw_api(&list(owner_path), "GET", None, "Fetching User Packages")
+                    .await
+            }
+            result => result,
+        }
+    }
+}
+
+#[async_trait]
+impl PackageOps for GhBackend {
+    async fn list_packages(&self, scope: &Scope, _page_size: usize) -> Result<Vec<Package>> {
+        let project = match scope {
+            Scope::Repository(p) => p,
+            Scope::Group(_) => {
+                return Err(anyhow::anyhow!(
+                    "Org-level packages not supported on GitHub"
+                ));
+            }
+        };
+        let (owner, _) = project.split_once('/').unwrap_or((project, project));
+        let mut owner_path = format!("orgs/{owner}");
+        let mut packages = Vec::new();
+        for kind in GITHUB_PACKAGE_TYPES {
+            for page in 1..=GITHUB_PACKAGE_PAGE_LIMIT {
+                let raw = self
+                    .list_owner_package_page(&mut owner_path, owner, kind, page)
+                    .await?;
+                let listed = parse_github_packages(&raw, project, &owner_path)?;
+                packages.extend(listed.packages);
+                if listed.listed < GITHUB_PACKAGES_PER_PAGE {
+                    break;
+                }
+            }
+        }
+        let requests: Vec<Vec<String>> = packages
+            .iter()
+            .filter_map(|package| match &package.source {
+                PackageSource::GitHub { owner_path } => Some(vec![
+                    "api".to_string(),
+                    format!(
+                        "{}/versions?per_page={GITHUB_PACKAGE_VERSIONS_PER_PAGE}",
+                        github_package_endpoint(owner_path, package)
+                    ),
+                ]),
+                _ => None,
+            })
+            .collect();
+        let responses = self
+            .cli
+            .run_concurrent(requests, "Fetching Package Versions")
+            .await;
+        for (package, (_, response)) in packages.iter_mut().zip(responses) {
+            package.versions = parse_github_package_versions(&response?)?;
+        }
+        packages.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        Ok(packages)
+    }
+
+    async fn list_package_files(
+        &self,
+        _project: &str,
+        _package_id: u64,
+    ) -> Result<Vec<PackageFile>> {
+        anyhow::bail!("GitHub package versions list no files")
+    }
+
+    async fn delete_package_version(
+        &self,
+        _project: &str,
+        package: &Package,
+        version: &PackageVersion,
+    ) -> Result<()> {
+        let (PackageSource::GitHub { owner_path }, Some(id)) = (&package.source, version.id) else {
+            anyhow::bail!("{} {} has no GitHub version id", package.name, version.name);
+        };
+        let endpoint = format!(
+            "{}/versions/{id}",
+            github_package_endpoint(owner_path, package)
+        );
+        self.cli
+            .raw_api(&endpoint, "DELETE", None, "DELETING PACKAGE VERSION")
+            .await?;
+        Ok(())
+    }
+
+    async fn download_package_file(
+        &self,
+        _project: &str,
+        _package: &Package,
+        _version: &PackageVersion,
+        _file: &PackageFile,
+        _destination: &std::path::Path,
+    ) -> Result<()> {
+        anyhow::bail!("GitHub's package API has no file download")
     }
 }
 
@@ -4702,7 +4850,9 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 /// GitHub's runner API cannot pause, resume or rename a runner anywhere.
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
-        Scope::Repository(_) => Capabilities::all() - Capabilities::MANAGE_RUNNERS,
+        Scope::Repository(_) => {
+            Capabilities::all() - Capabilities::MANAGE_RUNNERS - Capabilities::DOWNLOAD_PACKAGES
+        }
         Scope::Group(_) => Capabilities::LIST_PIPELINES,
     }
 }

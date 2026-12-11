@@ -700,6 +700,49 @@ fn apply_page_scroll(app: &mut App, key_event: &KeyPress) -> bool {
     false
 }
 
+/// Opens the edit menu of the highlighted issue, on the row labelled
+/// `focus` when it has one.
+fn open_issue_editor(app: &mut App, focus: Option<&str>) {
+    let doc = {
+        let Some(issue) = app.issues.cursor_row() else {
+            return;
+        };
+        (
+            issue.iid,
+            issue.project_path.clone(),
+            crate::entity_editor::build_issue_edit_document(
+                issue,
+                app.is_github(),
+                app.capabilities(),
+                app.fetching_related_mrs.contains(&issue.iid),
+            ),
+        )
+    };
+    let (iid, project, doc) = doc;
+    let focused_idx = focus
+        .and_then(|label| doc.fields.iter().position(|field| field.label == label))
+        .unwrap_or(0);
+    app.open_edit_menu(crate::app::EditMenu {
+        title: format!("Edit Issue #{iid}"),
+        entity_project: project,
+        fields: doc.fields,
+        initial_fields: std::collections::HashMap::new(),
+        selected_idx: focused_idx,
+        entity_iid: iid,
+        entity_kind: crate::app::EditEntityKind::EditIssue,
+        state: {
+            let mut s = ListState::default();
+            s.select(Some(focused_idx));
+            s
+        },
+        workflow_inputs: vec![],
+        cursor_pos: 0,
+        editing: false,
+        desc_scroll: 0,
+        source_on_forge: false,
+    });
+}
+
 pub fn handle_active_tab_key(
     app: &mut App,
     key_event: &KeyPress,
@@ -816,37 +859,23 @@ pub fn handle_active_tab_key(
                         desc_scroll: 0,
                         source_on_forge: false,
                     });
-                } else if let Some(issue) = app.issues.cursor_row() {
-                    let is_github = app.is_github();
-                    let mut doc = crate::entity_editor::build_issue_document(
-                        issue,
-                        is_github,
-                        app.fetching_related_mrs.contains(&issue.iid),
-                    );
-                    doc.fields.push(crate::app::Field::text(
-                        "Description",
-                        issue.description.clone().unwrap_or_default(),
-                    ));
-                    app.open_edit_menu(crate::app::EditMenu {
-                        title: format!("Edit Issue #{}", issue.iid),
-                        entity_project: issue.project_path.clone(),
-                        fields: doc.fields,
-                        initial_fields: std::collections::HashMap::new(),
-                        selected_idx: 0,
-                        entity_iid: issue.iid,
-                        entity_kind: crate::app::EditEntityKind::EditIssue,
-                        state: {
-                            let mut s = ListState::default();
-                            s.select(Some(0));
-                            s
-                        },
-                        workflow_inputs: vec![],
-                        cursor_pos: 0,
-                        editing: false,
-                        desc_scroll: 0,
-                        source_on_forge: false,
-                    });
+                } else {
+                    open_issue_editor(app, None);
                 }
+            }
+            _ if app
+                .config
+                .keybindings
+                .matches(Action::IssuesEditClassification, key_event) =>
+            {
+                open_issue_editor(app, Some("Type"));
+            }
+            _ if app
+                .config
+                .keybindings
+                .matches(Action::IssuesToggleEpicTree, key_event) =>
+            {
+                app.toggle_epic_tree();
             }
             _ if app
                 .config
@@ -2375,37 +2404,7 @@ pub fn handle_active_tab_key(
                             // Already zoomed in! Second Enter enters edit mode
                             match app.active_tab {
                                 crate::tab::Tab::Issues => {
-                                    if let Some(issue) = app.issues.cursor_row() {
-                                        let is_github = app.is_github();
-                                        let mut doc = crate::entity_editor::build_issue_document(
-                                            issue,
-                                            is_github,
-                                            app.fetching_related_mrs.contains(&issue.iid),
-                                        );
-                                        doc.fields.push(crate::app::Field::text(
-                                            "Description",
-                                            issue.description.clone().unwrap_or_default(),
-                                        ));
-                                        app.open_edit_menu(crate::app::EditMenu {
-                                            title: format!("Edit Issue #{}", issue.iid),
-                                            entity_project: issue.project_path.clone(),
-                                            fields: doc.fields,
-                                            initial_fields: std::collections::HashMap::new(),
-                                            selected_idx: 0,
-                                            entity_iid: issue.iid,
-                                            entity_kind: crate::app::EditEntityKind::EditIssue,
-                                            state: {
-                                                let mut s = ListState::default();
-                                                s.select(Some(0));
-                                                s
-                                            },
-                                            workflow_inputs: vec![],
-                                            cursor_pos: 0,
-                                            editing: false,
-                                            desc_scroll: 0,
-                                            source_on_forge: false,
-                                        });
-                                    }
+                                    open_issue_editor(app, None);
                                 }
                                 crate::tab::Tab::MergeRequests => {
                                     if let Some(mr) = app.mrs.cursor_row() {
@@ -3143,6 +3142,10 @@ pub(crate) mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
 
         app.issues
@@ -3291,6 +3294,10 @@ pub(crate) mod tests {
                     web_url: String::new(),
                     project_path: String::new(),
                     related_mrs: None,
+                    issue_type: None,
+                    severity: None,
+                    weight: None,
+                    epic: None,
                 })
                 .collect(),
         );
@@ -4671,6 +4678,10 @@ pub(crate) mod tests {
                     web_url: String::new(),
                     project_path: "acme/a".to_string(),
                     related_mrs: None,
+                    issue_type: None,
+                    severity: None,
+                    weight: None,
+                    epic: None,
                 }]);
                 app.refresh_list_view(crate::tab::Tab::Issues);
                 app
@@ -4822,6 +4833,10 @@ pub(crate) mod tests {
                 web_url: "https://gitlab.com/acme/a/-/issues/1".to_string(),
                 project_path: "acme/a".to_string(),
                 related_mrs: None,
+                issue_type: None,
+                severity: None,
+                weight: None,
+                epic: None,
             }]),
             Tab::MergeRequests => app.mrs.set_items(vec![mr_in("acme/a", 1, "user")]),
             Tab::Pipelines => app.pipelines.set_items(vec![pipeline]),

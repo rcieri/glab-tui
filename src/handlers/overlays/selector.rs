@@ -916,6 +916,13 @@ pub fn handle_key(
                                         selected_list = vec![query];
                                     }
                                 }
+                            } else if matches!(
+                                field,
+                                app::SelectorField::IssueType
+                                    | app::SelectorField::Severity
+                                    | app::SelectorField::Epic
+                            ) {
+                                selected_list = vec![item.clone()];
                             } else if !selector.multi_select
                                 && selected_list.is_empty()
                                 && field != app::SelectorField::Milestone

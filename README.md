@@ -669,6 +669,8 @@ These two sections apply to every tab.
 | `Space` | Select issue for bulk editing | `select_issue` |
 | `v` | Toggle select mode (yazi-style contiguous selection) | `selection_toggle` |
 | `M` | Jump to related Merge Requests / Pull Requests (single target jumps directly; multiple targets open a selector) | `jump_related_mrs` |
+| `T` | Open the edit menu on the Type row (Severity, Weight and Epic follow it) | `edit_classification` |
+| `E` | Switch between the table and the epic tree, issues grouped under their epic (GitLab) or parent issue (GitHub) | `toggle_epic_tree` |
 | `J` | Scroll description panel down | `scroll_down` |
 | `K` | Scroll description panel up | `scroll_up` |
 
@@ -682,8 +684,15 @@ These two sections apply to every tab.
 | Milestone | Searchable single-select (fetched from project) |
 | Confidential | Single-select: Public / Confidential *(GitLab only)* |
 | Due Date | Interactive calendar date picker (`Enter` to open; `h`/`l` month, `j`/`k` day) *(GitLab only)* |
-| Weight | Inline text input (integer) *(GitLab only)* |
+| Weight | Inline text input (integer, empty or `--` removes it) *(GitLab only)* |
+| Type | Single-select: the project's types (GitLab: issue, incident, task, test_case; GitHub: the repository's Issue Types, else issue, incident and task kept as `type::` labels) |
+| Severity | Single-select: S1 to S4 or none (GitLab sets it on incidents only; GitHub keeps it in a `severity::S1` to `severity::S4` label, created when the repository lacks it) |
+| Epic | Searchable single-select over the epics of the project's group and the groups above (GitLab, Premium), or over the open issues (GitHub, the parent issue). `--` removes it |
 | Description | Opens `$EDITOR` (or press `Ctrl+E`) |
+
+**Type, severity, weight and epic**
+
+The Issues tab has a `Type` and a `Severity` column (shown by default on GitLab, in the Configure View on GitHub), and `Epic` and `Weight` (GitLab) columns. The type is a glyph and its name, the severity `S1` to `S4`, `S?` for an incident that has none and a dash for an issue without one. Each can be filtered by value in the Configure View, sorted on, and searched: besides the fuzzy search, the search text takes `type:`, `sev:` (or `severity:`) and `epic:` qualifiers, for example `type:incident sev:s1 login`. A value is matched by prefix (`sev:1`, `sev:s1` and `sev:crit` all find S1), `epic:` takes a part of the epic's number or title, and `none` finds the issues without one. All qualifiers must hold. A GitHub organization lists issue types but no epics, so it has no `Epic` column and no tree.
 
 ---
 

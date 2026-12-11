@@ -571,6 +571,10 @@ pub fn handle_key(
                         due_date: None,
                         weight: None,
                         confidential: None,
+                        issue_type: None,
+                        severity: None,
+                        epic: None,
+                        current_labels: Vec::new(),
                     };
 
                     if update.is_empty() {
@@ -1107,6 +1111,58 @@ pub fn handle_key(
                         .map(|f| f.value.trim().to_string())
                         .unwrap_or_default();
 
+                    let project = if !menu.entity_project.is_empty() {
+                        menu.entity_project.clone()
+                    } else {
+                        app.scope.as_str().to_string()
+                    };
+                    let issue_key = app.issue_key(&project, entity_iid);
+                    let listed_issue = issue_key
+                        .as_ref()
+                        .and_then(|key| app.issues.get(key))
+                        .cloned();
+                    let classification = match listed_issue.as_ref().map(|issue| {
+                        crate::entity_editor::classification_edit(
+                            issue,
+                            &menu.fields,
+                            &menu.initial_fields,
+                            &app.epic_choices,
+                            app.kind(),
+                        )
+                    }) {
+                        Some(Err(reason)) => {
+                            app.show_error(reason);
+                            app.push_modal(crate::app::Modal::EditMenu(menu));
+                            return;
+                        }
+                        Some(Ok(edit)) => edit,
+                        None if crate::entity_editor::changes_classification(
+                            &menu.fields,
+                            &menu.initial_fields,
+                        ) =>
+                        {
+                            app.show_error(format!(
+                                "Issue #{entity_iid} is not listed; refresh the Issues tab to change its type, severity or epic"
+                            ));
+                            app.push_modal(crate::app::Modal::EditMenu(menu));
+                            return;
+                        }
+                        None => crate::entity_editor::ClassificationEdit::default(),
+                    };
+                    let weight_change = match crate::entity_editor::parse_weight(&weight) {
+                        Ok(to) => {
+                            let from = menu.initial_fields.get("Weight").and_then(|initial| {
+                                crate::entity_editor::parse_weight(initial).ok().flatten()
+                            });
+                            (to != from).then_some(to)
+                        }
+                        Err(reason) => {
+                            app.show_error(reason);
+                            app.push_modal(crate::app::Modal::EditMenu(menu));
+                            return;
+                        }
+                    };
+
                     let initial_title = menu
                         .initial_fields
                         .get("Title")
@@ -1126,11 +1182,6 @@ pub fn handle_key(
                     let initial_due_date = menu
                         .initial_fields
                         .get("Due Date")
-                        .map(|s| s.trim())
-                        .unwrap_or_default();
-                    let initial_weight = menu
-                        .initial_fields
-                        .get("Weight")
                         .map(|s| s.trim())
                         .unwrap_or_default();
                     let initial_confidential = menu
@@ -1211,11 +1262,7 @@ pub fn handle_key(
                         } else {
                             None
                         },
-                        weight: if !weight.is_empty() && weight != initial_weight {
-                            Some(weight.clone())
-                        } else {
-                            None
-                        },
+                        weight: weight_change,
                         confidential: if !confidential.is_empty()
                             && confidential != initial_confidential
                         {
@@ -1226,18 +1273,18 @@ pub fn handle_key(
                         } else {
                             None
                         },
+                        issue_type: classification.issue_type,
+                        severity: classification.severity,
+                        epic: classification.epic,
+                        current_labels: listed_issue.map(|issue| issue.labels).unwrap_or_default(),
                     };
 
                     app.close_edit_menu();
-                    app.issues
-                        .update_first(|i| i.iid == entity_iid, |item| update.apply_to(item));
+                    if let Some(key) = &issue_key {
+                        app.issues.update(key, |item| update.apply_to(item));
+                    }
 
                     let client = app.gitlab_client.clone().unwrap();
-                    let project = if !menu.entity_project.is_empty() {
-                        menu.entity_project.clone()
-                    } else {
-                        app.scope.as_str().to_string()
-                    };
                     let tx = tx.clone();
                     let tab = app.active_tab;
                     fx.spawn(async move {
@@ -1695,6 +1742,13 @@ pub fn handle_key(
                 if field == Some(crate::app::SelectorField::Confidential) {
                     all_items = vec!["Public".to_string(), "Confidential".to_string()];
                     is_loading = false;
+                } else if field == Some(crate::app::SelectorField::Severity) {
+                    all_items = crate::domain::issues::Severity::ALL
+                        .iter()
+                        .map(|severity| severity.label().to_string())
+                        .chain(std::iter::once(crate::entity_editor::NO_VALUE.to_string()))
+                        .collect();
+                    is_loading = false;
                 } else if field == Some(crate::app::SelectorField::DraftStatus) {
                     all_items = vec!["Draft".to_string(), "Ready".to_string()];
                     is_loading = false;
@@ -1923,6 +1977,29 @@ pub fn handle_key(
                             current_set.insert(current_val);
                         }
                     }
+                } else if entity_type == "issue"
+                    && matches!(
+                        field,
+                        Some(
+                            crate::app::SelectorField::IssueType
+                                | crate::app::SelectorField::Severity
+                                | crate::app::SelectorField::Epic
+                        )
+                    )
+                {
+                    let pending = menu.fields[menu.selected_idx].value.trim();
+                    // An issue that opened without a type keeps the cursor on
+                    // the first type: `--` is listed last.
+                    let opened_without_type = field == Some(crate::app::SelectorField::IssueType)
+                        && pending == crate::entity_editor::NO_VALUE
+                        && menu
+                            .initial_fields
+                            .get(field_name.as_str())
+                            .map(|v| v.trim())
+                            == Some(crate::entity_editor::NO_VALUE);
+                    if !opened_without_type {
+                        current_set.insert(pending.to_string());
+                    }
                 } else if entity_type == "issue" {
                     if let Some(issue) = app.issues.items().iter().find(|i| i.iid == entity_iid) {
                         match field {
@@ -2013,9 +2090,33 @@ pub fn handle_key(
                 if let (Some(request), Some(client)) = (request, &app.gitlab_client) {
                     let client = client.clone();
                     let scope = target_scope;
+                    let issue_project = if target_project.is_empty() {
+                        app.scope.as_str().to_string()
+                    } else {
+                        target_project.clone()
+                    };
                     let tx = app.scoped_sender(tx.clone());
                     fx.spawn(async move {
+                        if field == Some(crate::app::SelectorField::Epic) {
+                            let epics = client
+                                .list_epics(&issue_project)
+                                .await
+                                .map_err(|e| e.to_string());
+                            let _ = tx.send(Event::EpicsFetched { request, epics });
+                            return;
+                        }
                         let res = match field {
+                            Some(crate::app::SelectorField::IssueType) => {
+                                client.list_issue_types(&issue_project).await.map(|types| {
+                                    types
+                                        .iter()
+                                        .map(|t| t.name().to_string())
+                                        .chain(std::iter::once(
+                                            crate::entity_editor::NO_VALUE.to_string(),
+                                        ))
+                                        .collect()
+                                })
+                            }
                             Some(crate::app::SelectorField::Labels) => client
                                 .fetch_labels(&scope)
                                 .await
@@ -2193,7 +2294,14 @@ pub fn handle_key(
                             .find(|m| m.iid == entity_iid)
                             .map(|m| m.target_branch.clone())
                             .unwrap_or_default(),
-                        "weight" => "0".to_string(),
+                        "weight" => {
+                            let pending = menu.fields[menu.selected_idx].value.trim();
+                            if pending == crate::entity_editor::NO_VALUE {
+                                String::new()
+                            } else {
+                                pending.to_string()
+                            }
+                        }
                         _ => String::new(),
                     }
                 };
@@ -2428,9 +2536,26 @@ mod tests {
         assert!(fx.into_vec().is_empty(), "no update may be sent");
     }
 
-    #[tokio::test]
-    async fn submitting_an_issue_edit_shows_every_changed_field_in_its_row() {
-        let mut app = App::default();
+    fn listed_issue(fields: serde_json::Value) -> crate::domain::issues::Issue {
+        let mut issue = serde_json::json!({
+            "iid": 7, "title": "t", "state": "opened", "updated_at": "",
+            "author": { "username": "u" }
+        });
+        issue
+            .as_object_mut()
+            .expect("issue fixture is an object")
+            .extend(fields.as_object().expect("fields are an object").clone());
+        serde_json::from_value(issue).expect("issue fixture")
+    }
+
+    /// Submits an issue edit menu on `project` whose rows went from
+    /// `initial` to `now`.
+    fn submit_issue_edit(
+        app: &mut App,
+        project: &str,
+        initial: &[(&str, &str)],
+        now: &[(&str, &str)],
+    ) -> Effects {
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
             is_github: false,
             backend: crate::backend::create_backend(false),
@@ -2440,36 +2565,18 @@ mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.issues.set_items(vec![
-            serde_json::from_value(serde_json::json!({
-                "iid": 7,
-                "title": "Title",
-                "state": "opened",
-                "labels": ["bug"],
-                "updated_at": "2026-01-01T00:00:00Z",
-                "author": {"username": "ann"},
-                "description": "Text"
-            }))
-            .unwrap(),
-        ]);
-        let initial_fields = [
-            ("Title", "Title"),
-            ("Description", "Text"),
-            ("Labels", "bug"),
-        ]
-        .into_iter()
-        .map(|(label, value)| (label.to_string(), value.to_string()))
-        .collect();
         app.push_modal(crate::app::Modal::EditMenu(Box::new(
             crate::app::EditMenu {
                 title: "Edit Issue #7".to_string(),
-                entity_project: "acme/alpha".to_string(),
-                fields: vec![
-                    crate::app::Field::text("Title", "Title".to_string()),
-                    crate::app::Field::text("Description", "Text".to_string()),
-                    crate::app::Field::multi_select("Labels", "bug, docs".to_string()),
-                ],
-                initial_fields,
+                entity_project: project.to_string(),
+                fields: now
+                    .iter()
+                    .map(|(label, value)| crate::app::Field::text(label, value.to_string()))
+                    .collect(),
+                initial_fields: initial
+                    .iter()
+                    .map(|(label, value)| (label.to_string(), value.to_string()))
+                    .collect(),
                 selected_idx: 0,
                 entity_iid: 7,
                 entity_kind: crate::app::EditEntityKind::EditIssue,
@@ -2487,8 +2594,119 @@ mod tests {
             KeyCode::Char('x'),
             KeyModifiers::CONTROL,
         ));
+        handle_key(app, &ctrl_x, &tx, &mut fx);
+        fx
+    }
 
-        handle_key(&mut app, &ctrl_x, &tx, &mut fx);
+    #[tokio::test]
+    async fn an_issue_edit_in_a_group_is_checked_against_its_own_project_issue() {
+        let mut app = App::default();
+        app.scope = crate::scope::Scope::Group("acme".to_string());
+        app.issues.set_items(vec![
+            listed_issue(
+                serde_json::json!({ "project_path": "acme/alpha", "issue_type": "issue" }),
+            ),
+            listed_issue(
+                serde_json::json!({ "project_path": "acme/beta", "issue_type": "incident" }),
+            ),
+        ]);
+
+        let fx = submit_issue_edit(
+            &mut app,
+            "acme/beta",
+            &[("Severity", "--")],
+            &[("Severity", "S1")],
+        );
+
+        assert_eq!(app.toast_notice().map(|n| n.text()), None);
+        assert!(app.edit_menu().is_none(), "the edit is sent");
+        assert!(!fx.into_vec().is_empty(), "the update task is queued");
+    }
+
+    #[tokio::test]
+    async fn a_weight_removal_leaves_the_listed_weight_until_the_host_confirms_it() {
+        let mut app = App::default();
+        app.issues
+            .set_items(vec![listed_issue(serde_json::json!({ "weight": 5 }))]);
+
+        let fx = submit_issue_edit(&mut app, "", &[("Weight", "5")], &[("Weight", "")]);
+
+        assert!(!fx.into_vec().is_empty(), "the update task is queued");
+        assert_eq!(
+            app.issues
+                .items()
+                .iter()
+                .map(|i| i.weight)
+                .collect::<Vec<_>>(),
+            [Some(5)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_type_change_on_an_issue_no_longer_listed_keeps_the_menu_open() {
+        let mut app = App::default();
+        app.issues.set_items(vec![listed_issue(
+            serde_json::json!({ "project_path": "acme/alpha" }),
+        )]);
+
+        let fx = submit_issue_edit(
+            &mut app,
+            "acme/beta",
+            &[("Title", "t"), ("Type", "issue")],
+            &[("Title", "t"), ("Type", "incident")],
+        );
+
+        let menu = app.edit_menu().expect("edit menu still open");
+        let values: Vec<&str> = menu.fields.iter().map(|f| f.value.as_str()).collect();
+        assert_eq!(values, vec!["t", "incident"]);
+        assert_eq!(
+            app.toast_notice().map(|n| n.text()),
+            Some(
+                "Issue #7 is not listed; refresh the Issues tab to change its type, severity or epic"
+            )
+        );
+        assert!(fx.into_vec().is_empty(), "no update may be sent");
+    }
+
+    #[tokio::test]
+    async fn a_title_change_on_an_issue_no_longer_listed_is_still_sent() {
+        let mut app = App::default();
+
+        let fx = submit_issue_edit(
+            &mut app,
+            "acme/beta",
+            &[("Title", "t"), ("Type", "issue")],
+            &[("Title", "renamed"), ("Type", "issue")],
+        );
+
+        assert_eq!(app.toast_notice().map(|n| n.text()), None);
+        assert!(app.edit_menu().is_none(), "the edit is sent");
+        assert!(!fx.into_vec().is_empty(), "the update task is queued");
+    }
+
+    #[tokio::test]
+    async fn submitting_an_issue_edit_shows_every_changed_field_in_its_row() {
+        let mut app = App::default();
+        app.issues.set_items(vec![listed_issue(serde_json::json!({
+            "title": "Title",
+            "labels": ["bug"],
+            "description": "Text"
+        }))]);
+
+        submit_issue_edit(
+            &mut app,
+            "",
+            &[
+                ("Title", "Title"),
+                ("Description", "Text"),
+                ("Labels", "bug"),
+            ],
+            &[
+                ("Title", "Title"),
+                ("Description", "Text"),
+                ("Labels", "bug, docs"),
+            ],
+        );
 
         assert!(app.edit_menu().is_none());
         assert_eq!(app.issues.items()[0].labels, ["bug", "docs"]);

@@ -100,6 +100,22 @@
     "IssueState": {
       "kind": "enum"
     },
+    "IssueType": {
+      "fields": {
+        "name": {
+          "type": "String!"
+        }
+      },
+      "kind": "object"
+    },
+    "IssueTypeConnection": {
+      "fields": {
+        "nodes": {
+          "type": "[IssueType]"
+        }
+      },
+      "kind": "object"
+    },
     "MarkFileAsViewedPayload": {
       "fields": {
         "clientMutationId": {
@@ -399,6 +415,16 @@
             "number"
           ],
           "type": "Issue"
+        },
+        "issueTypes": {
+          "args": [
+            "after",
+            "before",
+            "first",
+            "last",
+            "orderBy"
+          ],
+          "type": "IssueTypeConnection"
         },
         "pullRequest": {
           "args": [

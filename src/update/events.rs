@@ -498,6 +498,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }
+        Event::EpicsFetched { request, epics } => app.apply_epic_choices(request, epics),
         Event::RepoAttributesFetched { labels, members } => {
             if !labels.is_empty() {
                 let names: Vec<String> = labels.iter().map(|l| l.name.clone()).collect();

@@ -995,6 +995,223 @@
         },
         "type": "object"
       },
+      "APIEntitiesEpic": {
+        "additionalProperties": false,
+        "properties": {
+          "_links": {},
+          "author": {},
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confidential": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "downvotes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "due_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_date_fixed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_date_from_inherited_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_date_from_milestones": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "due_date_is_fixed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "end_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "iid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "imported": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "imported_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "labels": {},
+          "parent_id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "parent_iid": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "references": {},
+          "start_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_date_fixed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_date_from_inherited_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_date_from_milestones": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_date_is_fixed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subscribed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "text_color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upvotes": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "web_edit_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "web_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "work_item_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "APIEntitiesEvent": {
         "additionalProperties": false,
         "properties": {
@@ -1245,7 +1462,16 @@
               "null"
             ]
           },
-          "epic": {},
+          "epic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EpicBaseEntity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "epic_iid": {
             "type": [
               "string",
@@ -4398,6 +4624,54 @@
           }
         },
         "type": "object"
+      },
+      "EpicBaseEntity": {
+        "additionalProperties": false,
+        "properties": {
+          "group_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "human_readable_end_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "human_readable_timestamp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "iid": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       }
     }
   },
@@ -4421,6 +4695,213 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v4/groups/{id}/epics": {
+      "get": {
+        "operationId": "GetApiV4GroupsIdEpics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "author_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "author_username",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confidential",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "created_before",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_ancestor_groups",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_descendant_groups",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "labels",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "my_reaction_emoji",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "not",
+            "schema": {
+              "type": "object"
+            }
+          },
+          {
+            "in": "query",
+            "name": "not[author_id]",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "not[author_username]",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "not[labels]",
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order_by",
+            "schema": {
+              "enum": [
+                "created_at",
+                "updated_at",
+                "title"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "enum": [
+                "opened",
+                "closed",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "updated_after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "updated_before",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "with_labels_details",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/APIEntitiesEpic"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::list_epics, EpicRef"
+        ]
+      }
+    },
     "/api/v4/groups/{id}/issues": {
       "get": {
         "operationId": "GetApiV4GroupsIdIssues",
@@ -6325,6 +6806,199 @@
         },
         "x-read-at": [
           "GlabBackend::list_contribution_page, domain::contributions::parse_gitlab_events"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/issues/{issue_iid}": {
+      "put": {
+        "operationId": "PutApiV4ProjectsIdIssuesIssueIid",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "in": "path",
+            "name": "issue_iid",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "add_labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "assignee_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "assignee_ids": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "confidential": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "created_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "description": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "discussion_locked": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "due_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "epic_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "epic_iid": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "issue_type": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "milestone": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "milestone_id": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "remove_labels": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "severity": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "start_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state_event": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "updated_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "weight": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::update_issue (response not parsed)"
         ]
       }
     },

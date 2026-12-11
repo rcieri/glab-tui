@@ -1373,6 +1373,10 @@ mod tests {
             web_url: String::new(),
             project_path: "group/project".to_string(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         }
     }
 

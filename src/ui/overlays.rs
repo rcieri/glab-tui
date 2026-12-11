@@ -2116,7 +2116,7 @@ command = "true"
     fn a_click_on_a_configure_setting_acts_on_the_setting_drawn_there() {
         let mut app = App::default();
         app.open_configure();
-        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(120, 50)).unwrap();
         let icons = crate::config::Icons::ascii();
         let ctx = &crate::ui::render_ctx::RenderCtx {
             theme: crate::config::Theme::default(),

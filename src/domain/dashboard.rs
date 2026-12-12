@@ -828,7 +828,11 @@ mod tests {
 
         for queue in MrQueue::ALL.into_iter().filter(|q| q.needs_review_state()) {
             for person in [Person::Everyone, ADA] {
-                assert_eq!(mr_queue(queue, &mrs, person), Vec::<u64>::new());
+                assert_eq!(
+                    mr_queue(queue, &mrs, person),
+                    Vec::<u64>::new(),
+                    "{queue:?} for {person:?}"
+                );
             }
         }
         assert_eq!(mr_queue(MrQueue::Open, &mrs, ADA), vec![1]);

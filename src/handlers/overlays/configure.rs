@@ -511,7 +511,7 @@ mod tests {
         enter_page_size(&mut app, "200");
 
         for tab in [Tab::Issues, Tab::MergeRequests, Tab::Dashboard] {
-            assert!(!app.tab_fetches.is_refreshed(tab));
+            assert!(!app.tab_fetches.is_refreshed(tab), "{tab:?} reads again");
         }
         assert!(app.tab_fetches.is_loading(Tab::Issues));
     }

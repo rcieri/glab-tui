@@ -404,6 +404,7 @@ Every `glab` / `gh` call glab-tui makes is listed per backend and operation in [
 * **Dependencies:** Do not add large dependencies (like `reqwest` or `hyper`) for HTTP API calls. The architecture strictly dictates delegating HTTP requests to `gh` and `glab` CLI binaries via `tokio::process::Command` in `GitlabClient`.
 * **Before a change is done:** run `just check`. It runs the recipes that CI's AGENTS.md size, Rustfmt, Clippy and Test jobs run: `agents-md-size`, `fmt-check` (`just fmt` fixes it), `lint` (Clippy over all targets with warnings denied), `test` (unit tests) and `e2e` (needs `cargo-nextest`). The Justfile is the source of truth for these commands.
 * **Tests:** Unit tests live in the library, and `just test` covers them. `cargo test --bin glab-tui` alone only covers the tests in `main.rs`.
+* **Several inputs:** a test over several inputs is an `#[rstest]` test (`rstest` dev-dependency) with one named `#[case::name(..)]` per input, so every input runs and the report names the one that failed. A loop whose assert message names its input may stay a loop. A loop over steps that build on each other stays a loop.
 * **Bug fixes start with a test:** a bug fix starts with a test that fails without the fix, in the same PR.
 * **MSRV:** The Minimum Supported Rust Version is `1.88`. Edition 2024
   requires Rust 1.85+, but current transitive dependencies raise the floor

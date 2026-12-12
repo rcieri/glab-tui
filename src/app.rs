@@ -8634,6 +8634,7 @@ mod tests {
     use super::*;
     use crate::domain::issues::{Author, Issue};
     use crate::domain::milestones::Milestone;
+    use rstest::rstest;
 
     /// The issues the Issues table lists, in table order.
     fn listed_issues(app: &mut App) -> Vec<&Issue> {
@@ -8718,21 +8719,21 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_repository_lists_every_tab_and_only_gitlab_manages_runners() {
+    #[rstest]
+    #[case::gitlab(BackendKind::GitLab)]
+    #[case::github(BackendKind::GitHub)]
+    fn a_repository_lists_every_tab_and_only_gitlab_manages_runners(#[case] kind: BackendKind) {
         let repo = crate::scope::Scope::Repository("acme/app".to_string());
-        for kind in [BackendKind::GitLab, BackendKind::GitHub] {
-            let capabilities = kind.capabilities(&repo);
-            assert!(
-                Tab::ALL
-                    .iter()
-                    .all(|tab| tab.is_listable_with(capabilities))
-            );
-            assert_eq!(
-                capabilities.contains(Capabilities::MANAGE_RUNNERS),
-                kind.is_gitlab()
-            );
-        }
+        let capabilities = kind.capabilities(&repo);
+        assert!(
+            Tab::ALL
+                .iter()
+                .all(|tab| tab.is_listable_with(capabilities))
+        );
+        assert_eq!(
+            capabilities.contains(Capabilities::MANAGE_RUNNERS),
+            kind.is_gitlab()
+        );
     }
 
     #[test]

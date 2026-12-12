@@ -4889,6 +4889,7 @@ pub fn parse_github_actions_runs(raw: &str) -> Result<Vec<Pipeline>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn a_run_view_status_maps_to_gitlab_vocabulary_whatever_its_empty_conclusion() {
@@ -5169,17 +5170,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn merged_and_enqueued_async_merges_are_settled() {
-        for raw in [
-            r#"{"status":"merged","details":{"message":"Pull request merged","sha":"abc"}}"#,
-            r#"{"status":"enqueued","details":{"message":"Added to the merge queue"}}"#,
-        ] {
-            assert_eq!(
-                parse_async_merge_result(raw).unwrap(),
-                AsyncMergeProgress::Settled
-            );
-        }
+    #[rstest]
+    #[case::merged(
+        r#"{"status":"merged","details":{"message":"Pull request merged","sha":"abc"}}"#
+    )]
+    #[case::enqueued(r#"{"status":"enqueued","details":{"message":"Added to the merge queue"}}"#)]
+    fn merged_and_enqueued_async_merges_are_settled(#[case] raw: &str) {
+        assert_eq!(
+            parse_async_merge_result(raw).unwrap(),
+            AsyncMergeProgress::Settled
+        );
     }
 
     #[test]

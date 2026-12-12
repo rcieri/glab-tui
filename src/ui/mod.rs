@@ -2078,6 +2078,7 @@ mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use rstest::rstest;
 
     #[test]
     fn error_toast_strips_escape_sequences_from_cli_stderr() {
@@ -2551,16 +2552,18 @@ diff --git a/a.rs b/a.rs
         assert!(hits.iter().any(|(_, t)| *t == active_tab));
     }
 
-    #[test]
-    fn top_nav_keeps_active_tab_centred_while_scrolling() {
+    #[rstest]
+    #[case::left_of_the_middle(-1)]
+    #[case::the_middle(0)]
+    #[case::right_of_the_middle(1)]
+    fn top_nav_keeps_active_tab_centred_while_scrolling(#[case] offset: isize) {
         let count = App::default().available_tabs().len();
-        for active in [count / 2 - 1, count / 2, count / 2 + 1] {
-            let (hits, tab) = top_nav_hits_at(60, active);
-            let (rect, _) = hits.iter().find(|(_, t)| *t == tab).unwrap();
-            let center = rect.x + rect.width / 2;
-            assert!(center.abs_diff(30) <= 1, "{tab:?} centred at {center}");
-            assert!(hits.iter().all(|(r, _)| r.right() <= 60));
-        }
+        let active = (count / 2).checked_add_signed(offset).unwrap();
+        let (hits, tab) = top_nav_hits_at(60, active);
+        let (rect, _) = hits.iter().find(|(_, t)| *t == tab).unwrap();
+        let center = rect.x + rect.width / 2;
+        assert!(center.abs_diff(30) <= 1, "{tab:?} centred at {center}");
+        assert!(hits.iter().all(|(r, _)| r.right() <= 60));
     }
 
     #[test]

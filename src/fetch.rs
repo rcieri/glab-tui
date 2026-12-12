@@ -1337,6 +1337,7 @@ mod tests {
     use super::*;
     use crate::domain::mr::{Author, MergeRequest};
     use crate::domain::mr_state::{ApprovalState, WorkflowStatus};
+    use rstest::rstest;
 
     fn mr_fixture(iid: u64, author: &str, approval: Option<ApprovalState>) -> MergeRequest {
         MergeRequest {
@@ -1640,24 +1641,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_fetches_no_stack_the_session_already_settled() {
-        for known in [None, Some(pr_stack_of_11())] {
-            let mut app = app_inspecting_pr_11();
-            let client = app.gitlab_client.clone().unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-            app.record_pr_stack("owner/repo", 11, known);
-            app.pr_stack_candidate =
-                Some((pr_11(), std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
+    #[rstest]
+    #[case::no_stack(None)]
+    #[case::a_stack(Some(pr_stack_of_11()))]
+    fn inspector_fetches_no_stack_the_session_already_settled(
+        #[case] known: Option<crate::domain::mr::PrStack>,
+    ) {
+        let mut app = app_inspecting_pr_11();
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.record_pr_stack("owner/repo", 11, known);
+        app.pr_stack_candidate = Some((pr_11(), std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
 
-            assert!(!dispatch_inspected_pr_stack_fetch(
-                &mut crate::effect::Effects::default(),
-                &client,
-                &mut app,
-                &tx
-            ));
-            assert_eq!(app.pr_stack_candidate, None);
-        }
+        assert!(!dispatch_inspected_pr_stack_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx
+        ));
+        assert_eq!(app.pr_stack_candidate, None);
     }
 
     #[test]
@@ -1733,36 +1735,37 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_fetches_no_notification_body_already_known_or_failed() {
-        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
-        let mut known = app_inspecting_notification_1();
-        known
-            .todos
+    #[rstest]
+    #[case::known(|app: &mut app::App| {
+        app.todos
             .update(&"1".to_string(), |t| t.body = Some("Hello".to_string()));
-        let mut failed = app_inspecting_notification_1();
-        failed
-            .failed_todo_details
+    })]
+    #[case::failed(|app: &mut app::App| {
+        app.failed_todo_details
             .insert("1".to_string(), "HTTP 404".to_string());
-        let mut gitlab = app_inspecting_notification_1();
-        gitlab
-            .todos
+    })]
+    #[case::gitlab(|app: &mut app::App| {
+        app.todos
             .update(&"1".to_string(), |t| t.detail_api_path = None);
+    })]
+    fn inspector_fetches_no_notification_body_already_known_or_failed(
+        #[case] prepare: fn(&mut app::App),
+    ) {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_inspecting_notification_1();
+        prepare(&mut app);
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.todo_detail_candidate = Some(("1".to_string(), rested));
 
-        for mut app in [known, failed, gitlab] {
-            let client = app.gitlab_client.clone().unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-            app.todo_detail_candidate = Some(("1".to_string(), rested));
-
-            assert!(!dispatch_inspected_todo_detail_fetch(
-                &mut crate::effect::Effects::default(),
-                &client,
-                &mut app,
-                &tx
-            ));
-            assert!(app.fetching_todo_details.is_empty());
-            assert_eq!(app.todo_detail_candidate, None);
-        }
+        assert!(!dispatch_inspected_todo_detail_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx
+        ));
+        assert!(app.fetching_todo_details.is_empty());
+        assert_eq!(app.todo_detail_candidate, None);
     }
 
     #[tokio::test]

@@ -245,6 +245,7 @@ fn lists_linked_worktree(listed: &str, checkout: &Path, path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     /// The project the MR/PR heads belong to. No remote of the test clones
     /// names it unless a test adds one, so fetches fall back to `origin`.
@@ -347,34 +348,37 @@ mod tests {
         (clone, head)
     }
 
+    #[rstest]
+    #[case::github("refs/pull/7/head")]
+    #[case::gitlab("refs/merge-requests/7/head")]
     #[tokio::test]
-    async fn worktree_of_a_github_or_gitlab_head_leaves_the_clone_untouched() {
-        for head_ref in ["refs/pull/7/head", "refs/merge-requests/7/head"] {
-            let root = tempfile::tempdir().unwrap();
-            let (clone, head) = clone_without_head(root.path(), head_ref);
-            let before = clone_state(&clone);
-            let worktree = root.path().join("clone-review-7");
+    async fn worktree_of_a_github_or_gitlab_head_leaves_the_clone_untouched(
+        #[case] head_ref: &str,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let (clone, head) = clone_without_head(root.path(), head_ref);
+        let before = clone_state(&clone);
+        let worktree = root.path().join("clone-review-7");
 
-            let checked_out = check_out_detached_worktree(
-                None,
-                clone.to_str().unwrap(),
-                PROJECT,
-                head_ref,
-                &head,
-                worktree.to_str().unwrap(),
-            )
-            .await
-            .unwrap();
+        let checked_out = check_out_detached_worktree(
+            None,
+            clone.to_str().unwrap(),
+            PROJECT,
+            head_ref,
+            &head,
+            worktree.to_str().unwrap(),
+        )
+        .await
+        .unwrap();
 
-            assert_eq!(checked_out, WorktreeCheckout::Added);
+        assert_eq!(checked_out, WorktreeCheckout::Added);
 
-            assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), head);
-            assert_eq!(
-                std::fs::read_to_string(worktree.join("kept.txt")).unwrap(),
-                "head\n"
-            );
-            assert_eq!(clone_state(&clone), before, "{head_ref}");
-        }
+        assert_eq!(git(&worktree, &["rev-parse", "HEAD"]).trim(), head);
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("kept.txt")).unwrap(),
+            "head\n"
+        );
+        assert_eq!(clone_state(&clone), before, "{head_ref}");
     }
 
     #[tokio::test]
@@ -545,8 +549,15 @@ mod tests {
     /// the MR/PR worktree path a symlink to the main checkout or to the
     /// checkout glab-tui runs in.
     #[cfg(unix)]
+    #[rstest]
+    #[case::main_checkout_to_itself(false, false)]
+    #[case::linked_worktree_to_the_main_checkout(true, false)]
+    #[case::linked_worktree_to_itself(true, true)]
     #[tokio::test]
-    async fn symlink_to_the_checkout_or_its_main_worktree_is_not_moved() {
+    async fn symlink_to_the_checkout_or_its_main_worktree_is_not_moved(
+        #[case] runs_in_linked: bool,
+        #[case] links_to_linked: bool,
+    ) {
         let root = tempfile::tempdir().unwrap();
         let head_ref = "refs/pull/7/head";
         let (clone, head) = clone_without_head(root.path(), head_ref);
@@ -562,30 +573,23 @@ mod tests {
             ],
         );
         let link = root.path().join("clone-pr-7");
+        let checkout = if runs_in_linked { &linked } else { &clone };
+        let target = if links_to_linked { &linked } else { &clone };
 
-        for (checkout, target) in [(&clone, &clone), (&linked, &clone), (&linked, &linked)] {
-            std::os::unix::fs::symlink(target, &link).unwrap();
-            let before = git(target, &["rev-parse", "HEAD"]);
-            let (checkout_path, link_path) = (checkout.to_str().unwrap(), link.to_str().unwrap());
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        let before = git(target, &["rev-parse", "HEAD"]);
+        let (checkout_path, link_path) = (checkout.to_str().unwrap(), link.to_str().unwrap());
 
-            let error = check_out_detached_worktree(
-                None,
-                checkout_path,
-                PROJECT,
-                head_ref,
-                &head,
-                link_path,
-            )
-            .await
-            .unwrap_err();
+        let error =
+            check_out_detached_worktree(None, checkout_path, PROJECT, head_ref, &head, link_path)
+                .await
+                .unwrap_err();
 
-            assert_eq!(
-                error.to_string(),
-                format!("{link_path} exists and is not a worktree of {checkout_path}")
-            );
-            assert_eq!(git(target, &["rev-parse", "HEAD"]), before);
-            std::fs::remove_file(&link).unwrap();
-        }
+        assert_eq!(
+            error.to_string(),
+            format!("{link_path} exists and is not a worktree of {checkout_path}")
+        );
+        assert_eq!(git(target, &["rev-parse", "HEAD"]), before);
     }
 
     #[tokio::test]

@@ -360,6 +360,7 @@ pub(crate) fn minutes(n: u64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     fn nothing(reason: &str) -> Kept {
         Kept::Nothing {
@@ -479,18 +480,19 @@ mod tests {
     const TIMER_ELAPSED: Trigger = Trigger::Timer { elapsed: true };
     const TIMER_RUNNING: Trigger = Trigger::Timer { elapsed: false };
 
-    #[test]
-    fn a_failed_tab_is_due_once_its_wait_since_the_last_failure_passed() {
+    #[rstest]
+    #[case::unrefreshed(Trigger::Unrefreshed)]
+    #[case::timer_elapsed(TIMER_ELAPSED)]
+    #[case::timer_running(TIMER_RUNNING)]
+    fn a_failed_tab_is_due_once_its_wait_since_the_last_failure_passed(#[case] trigger: Trigger) {
         let base = Instant::now();
         let mut fetches = TabFetches::default();
 
         fetches.fail(Tab::Issues, Kept::Rows, base);
         fetches.fail(Tab::Issues, Kept::Rows, base + minutes(1));
 
-        for trigger in [Trigger::Unrefreshed, TIMER_ELAPSED, TIMER_RUNNING] {
-            assert!(!fetches.is_due(Tab::Issues, base + minutes(2), trigger));
-            assert!(fetches.is_due(Tab::Issues, base + minutes(3), trigger));
-        }
+        assert!(!fetches.is_due(Tab::Issues, base + minutes(2), trigger));
+        assert!(fetches.is_due(Tab::Issues, base + minutes(3), trigger));
     }
 
     #[test]

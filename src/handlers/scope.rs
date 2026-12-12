@@ -71,8 +71,9 @@ pub(crate) fn apply_client_ready(
     };
     client.page_size = app.config.page_size;
     client.api_per_page = app.config.api_per_page_clamped();
-    client.tx = Some(tx.clone());
-    client.backend.set_tx(tx.clone());
+    let commands = crate::event::terminal_command_sender(tx.clone());
+    client.tx = Some(commands.clone());
+    client.backend.set_tx(commands);
     app.gitlab_client = Some(client.clone());
     if !active_tab.is_listable_with(client.capabilities(&app.scope)) {
         app.tab_fetches.stop_loading(active_tab);

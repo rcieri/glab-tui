@@ -41,7 +41,7 @@ fn issue_list_calls(session: &TestSession) -> Vec<String> {
 /// The wait keeps reading the terminal: macOS blocks a PTY writer once about
 /// 2 KiB of output is unread, which stalls the app's draw and with it the
 /// fetch being waited for.
-fn wait_for_issue_list_calls(session: &mut TestSession, expected: usize) -> Vec<String> {
+pub(crate) fn wait_for_issue_list_calls(session: &mut TestSession, expected: usize) -> Vec<String> {
     let deadline = Instant::now() + Duration::from_millis(15000);
     while Instant::now() < deadline && issue_list_calls(session).len() < expected {
         session.settle(50);
@@ -60,7 +60,7 @@ fn wait_for_issue_list_calls(session: &mut TestSession, expected: usize) -> Vec<
 }
 
 /// The `--page N` values across the given calls, sorted.
-fn pages_requested(calls: &[String]) -> Vec<u32> {
+pub(crate) fn pages_requested(calls: &[String]) -> Vec<u32> {
     let mut pages: Vec<u32> = calls
         .iter()
         .map(|call| {
@@ -94,7 +94,7 @@ fn per_page_of(call: &str) -> u32 {
         .unwrap_or_else(|_| panic!("unparseable --per-page in: {call}"))
 }
 
-fn assert_all_use_per_page(calls: &[String], per_page: u32) {
+pub(crate) fn assert_all_use_per_page(calls: &[String], per_page: u32) {
     for call in calls {
         assert_eq!(per_page_of(call), per_page, "wrong --per-page in: {call}");
     }

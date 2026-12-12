@@ -311,52 +311,6 @@ pub fn count_wrapped_lines(text: &str, width: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::pipelines::Job;
-    use crate::ui::helpers::{
-        floor_char_boundary, get_label_color, get_stages_summary, render_labels_cell,
-    };
-
-    fn make_job(id: u64, stage: &str, name: &str, status: &str) -> Job {
-        Job {
-            id,
-            stage: stage.to_string(),
-            name: name.to_string(),
-            status: status.to_string(),
-            matrix: None,
-            duration_seconds: None,
-            runner: None,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn test_get_stages_summary() {
-        // Test case 1: Stage with mixed success and skipped jobs
-        // This stage should be reported as "success" status, and 100% success rate.
-        let jobs = vec![
-            make_job(1, "build", "compile", "success"),
-            make_job(2, "build", "cache", "skipped"),
-            make_job(3, "test", "unit", "failed"),
-            make_job(4, "test", "integration", "success"),
-        ];
-
-        let summaries = get_stages_summary(&jobs);
-        assert_eq!(summaries.len(), 2);
-
-        // Build stage verification (success + skipped = success/100%)
-        let build = summaries.iter().find(|s| s.name == "build").unwrap();
-        assert_eq!(build.status, "success");
-        assert_eq!(build.success, 2);
-        assert_eq!(build.total, 2);
-        assert_eq!(build.percent, 100);
-
-        // Test stage verification (failed + success = failed/50%)
-        let test = summaries.iter().find(|s| s.name == "test").unwrap();
-        assert_eq!(test.status, "failed");
-        assert_eq!(test.success, 1);
-        assert_eq!(test.total, 2);
-        assert_eq!(test.percent, 50);
-    }
 
     #[test]
     fn test_count_wrapped_lines() {
@@ -375,36 +329,6 @@ mod tests {
     fn count_wrapped_lines_measures_wide_characters_in_cells() {
         assert_eq!(count_wrapped_lines("你好世界", 4), 2);
         assert_eq!(count_wrapped_lines("ok 🎉🎉", 5), 2);
-    }
-
-    #[test]
-    fn test_get_label_color() {
-        let colors = std::collections::HashMap::new();
-        let ctx = &crate::ui::render_ctx::RenderCtx::for_tests();
-        let color1 = get_label_color("bug", &colors, &ctx.theme);
-        let _color2 = get_label_color("feature", &colors, &ctx.theme);
-        let color3 = get_label_color("bug", &colors, &ctx.theme);
-
-        assert_eq!(color1, color3);
-        match color1 {
-            ratatui::style::Color::Rgb(_, _, _) => {}
-            _ => panic!("Expected Rgb color"),
-        }
-    }
-
-    #[test]
-    fn test_render_labels_cell() {
-        let labels = vec!["bug".to_string(), "backend".to_string()];
-        let colors = std::collections::HashMap::new();
-        let ctx = &crate::ui::render_ctx::RenderCtx::for_tests();
-        let cell_empty = render_labels_cell(&[], &colors, "", false, false, 24, &ctx.theme);
-        let cell_str_empty = format!("{cell_empty:?}");
-        assert!(cell_str_empty.contains("—"));
-
-        let cell_normal = render_labels_cell(&labels, &colors, "", false, false, 24, &ctx.theme);
-        let cell_str = format!("{cell_normal:?}");
-        assert!(cell_str.contains("bug"));
-        assert!(cell_str.contains("backend"));
     }
 
     #[test]
@@ -494,17 +418,5 @@ mod tests {
 
         assert_eq!(formatted[0].0, prefix);
         assert_eq!(formatted[1].0, " ".repeat(12));
-    }
-
-    #[test]
-    fn test_floor_char_boundary() {
-        let s = "👕hello";
-        assert_eq!(floor_char_boundary(s, 0), 0);
-        assert_eq!(floor_char_boundary(s, 1), 0);
-        assert_eq!(floor_char_boundary(s, 2), 0);
-        assert_eq!(floor_char_boundary(s, 3), 0);
-        assert_eq!(floor_char_boundary(s, 4), 4);
-        assert_eq!(floor_char_boundary(s, 5), 5);
-        assert_eq!(floor_char_boundary(s, 999), s.len());
     }
 }

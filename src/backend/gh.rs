@@ -6,7 +6,7 @@ use super::{
     NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
     merge_tolerating_partial_failure,
 };
-use crate::command_log::Program;
+use crate::command_log::{Program, TerminalCommandSender};
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
@@ -24,13 +24,11 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
-use crate::event::Event;
 use crate::scope::Scope;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use serde::Deserialize;
 use std::collections::HashMap;
-use tokio::sync::mpsc::UnboundedSender;
 
 #[derive(Deserialize)]
 struct GhRepo {
@@ -776,7 +774,7 @@ fn pr_head_ref(pr_number: u64) -> String {
 /// maps fetched refs through the configured `remote.origin.fetch` refspecs),
 /// so the clone's branches, index and working tree are left as they were.
 async fn diff_pr_in_checkout(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     pr_number: u64,
     commits: &PrDiffCommits,
@@ -4625,7 +4623,7 @@ impl Backend for GhBackend {
         super::BackendKind::GitHub
     }
 
-    fn set_tx(&mut self, tx: UnboundedSender<Event>) {
+    fn set_tx(&mut self, tx: TerminalCommandSender) {
         self.cli.set_tx(tx);
     }
 

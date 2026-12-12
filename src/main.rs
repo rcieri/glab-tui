@@ -183,7 +183,7 @@ async fn main() -> Result<()> {
     if let Ok(mut client) = domain::client::GitlabClient::new(&app.config).await {
         client.page_size = app.config.page_size;
         client.api_per_page = app.config.api_per_page_clamped();
-        client.tx = Some(events.sender());
+        client.tx = Some(crate::event::terminal_command_sender(events.sender()));
         app.gitlab_client = Some(client.clone());
         // Remember the group implied by the current repo scope so the
         // Switch view accumulates every group worked in, not just explicit

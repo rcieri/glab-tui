@@ -5,12 +5,11 @@ use std::time::Instant;
 
 use chrono::{DateTime, Local};
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
 
 use crate::command_log::{
-    Execution, Invocation, MAX_CAPTURED_OUTPUT_BYTES, Program, TerminalCommand, captured_text,
+    Execution, Invocation, MAX_CAPTURED_OUTPUT_BYTES, Program, TerminalCommand,
+    TerminalCommandSender, captured_text,
 };
-use crate::event::Event;
 
 /// What a finished child left behind.
 pub(crate) struct ChildOutput<'a> {
@@ -109,7 +108,7 @@ impl LoggedCommand {
 
     pub(crate) fn finish(
         self,
-        tx: Option<&UnboundedSender<Event>>,
+        tx: Option<&TerminalCommandSender>,
         status: String,
         output: ChildOutput<'_>,
     ) {
@@ -123,7 +122,7 @@ impl LoggedCommand {
             status,
             execution: self.into_execution(output),
         };
-        let _ = tx.send(Event::TerminalCommandLogged(Box::new(entry)));
+        tx.send(entry);
     }
 
     fn into_execution(self, output: ChildOutput<'_>) -> Execution {

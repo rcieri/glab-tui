@@ -5,14 +5,12 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
 
 use super::WorktreeCheckout;
 use super::bounded_output::{CapturedStdout, output_bounded};
 use super::cli_runner::CliRunner;
 use super::logged_command::{CommandFailed, LoggedCommand};
-use crate::command_log::{Invocation, Program};
-use crate::event::Event;
+use crate::command_log::{Invocation, Program, TerminalCommandSender};
 
 pub(crate) async fn list_branches(cli: &CliRunner) -> Result<Vec<String>> {
     let raw = cli
@@ -71,7 +69,7 @@ pub(crate) async fn has_commit(checkout: &str, oid: &str) -> bool {
 }
 
 pub(crate) async fn run_git_command(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     args: &[&str],
     desc: &str,
@@ -108,7 +106,7 @@ pub(crate) async fn run_git_command(
 /// overwrite, and, with `--no-overwrite-ignore`, whose ignored files it
 /// would: by default it replaces those silently.
 pub(crate) async fn check_out_detached_worktree(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     project: &str,
     head_ref: &str,
@@ -152,7 +150,7 @@ pub(crate) async fn check_out_detached_worktree(
 /// fork `origin` is the fork, while MR/PR head refs live only on the project
 /// the MR/PR was opened against.
 async fn ensure_commit(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     project: &str,
     head_ref: &str,
@@ -188,7 +186,7 @@ async fn remote_of_project(checkout: &str, project: &str) -> Option<String> {
 }
 
 async fn is_worktree_of(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     path: &str,
 ) -> Result<bool> {

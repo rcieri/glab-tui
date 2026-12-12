@@ -15,6 +15,7 @@
 //! response fields or whole operations (`absent_ok`, `spec_absent_ok`) are inputs of `scripts/gen-api-descriptions.py`, which
 //! fails when one is stale. They are only listed here.
 
+use rstest::rstest;
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
@@ -314,32 +315,32 @@ fn lists() -> Lists {
     .unwrap()
 }
 
-#[test]
-fn an_entry_without_a_reason_a_key_or_an_issue_link_is_refused() {
-    for (json, error) in [
-        (
-            r#"{"exceptions": [{"key": "k", "reason": " "}], "findings": []}"#,
-            "exception \"k\" has no reason",
-        ),
-        (
-            r#"{"exceptions": [{"key": "", "reason": "r"}], "findings": []}"#,
-            "exception: \"\" is not a usable key",
-        ),
-        (
-            r#"{"exceptions": [], "findings": [{"key": "k", "reason": "r"}]}"#,
-            "finding \"k\" has no link to its issue",
-        ),
-        (
-            r#"{"exceptions": [], "findings": [{"key": "k", "reason": "r", "issue": "soon"}]}"#,
-            "finding \"k\" has no link to its issue",
-        ),
-        (
-            r#"{"exceptions": [{"key": "k", "reason": "r"}, {"key": "k", "reason": "s"}], "findings": []}"#,
-            "exception \"k\" is listed twice",
-        ),
-    ] {
-        assert_eq!(Lists::parse(json).unwrap_err(), error);
-    }
+#[rstest]
+#[case::exception_without_reason(
+    r#"{"exceptions": [{"key": "k", "reason": " "}], "findings": []}"#,
+    "exception \"k\" has no reason"
+)]
+#[case::exception_with_empty_key(
+    r#"{"exceptions": [{"key": "", "reason": "r"}], "findings": []}"#,
+    "exception: \"\" is not a usable key"
+)]
+#[case::finding_without_issue(
+    r#"{"exceptions": [], "findings": [{"key": "k", "reason": "r"}]}"#,
+    "finding \"k\" has no link to its issue"
+)]
+#[case::finding_whose_issue_is_no_link(
+    r#"{"exceptions": [], "findings": [{"key": "k", "reason": "r", "issue": "soon"}]}"#,
+    "finding \"k\" has no link to its issue"
+)]
+#[case::exception_listed_twice(
+    r#"{"exceptions": [{"key": "k", "reason": "r"}, {"key": "k", "reason": "s"}], "findings": []}"#,
+    "exception \"k\" is listed twice"
+)]
+fn an_entry_without_a_reason_a_key_or_an_issue_link_is_refused(
+    #[case] json: &str,
+    #[case] error: &str,
+) {
+    assert_eq!(Lists::parse(json).unwrap_err(), error);
 }
 
 #[test]

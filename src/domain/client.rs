@@ -130,6 +130,7 @@ impl GitlabClient {
                     .list_group_projects(group, self.page_size, self.api_per_page)
                     .await
             }
+            crate::scope::Scope::RepoGroup { repos, .. } => Ok(repos.clone()),
             crate::scope::Scope::Repository(project) => Ok(vec![project.clone()]),
         }
     }

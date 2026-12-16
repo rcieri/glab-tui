@@ -160,10 +160,13 @@ async fn main() -> Result<()> {
 
     // Initialize scope context
     if let Some(group) = cli.group {
-        app.scope = crate::scope::Scope::Group(group.clone());
+        app.scope = crate::scope::Scope::resolve_group(&group, &app.config);
         crate::utils::cache::add_recent_group(&group);
     } else if let Some(repo) = custom_repo {
         app.scope = crate::scope::Scope::Repository(repo);
+    } else if let Some(group) = app.config.group.clone() {
+        app.scope = crate::scope::Scope::resolve_group(&group, &app.config);
+        crate::utils::cache::add_recent_group(&group);
     } else if let Ok(context) = domain::client::get_project_context() {
         app.scope = crate::scope::Scope::Repository(context);
     }

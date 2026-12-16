@@ -25,7 +25,9 @@ pub fn handle_switch_repo(app: &mut App, key_event: &KeyPress) -> bool {
         // group implied by the current repo) stays visible even before the
         // recent-group cache has been warmed.
         let current_group = match &app.scope {
-            crate::scope::Scope::Group(g) => Some(g.clone()),
+            crate::scope::Scope::Group(g) | crate::scope::Scope::RepoGroup { name: g, .. } => {
+                Some(g.clone())
+            }
             crate::scope::Scope::Repository(r) => r.rsplit_once('/').map(|(g, _)| g.to_string()),
         };
         if let Some(g) = current_group
@@ -58,6 +60,14 @@ pub fn handle_switch_repo(app: &mut App, key_event: &KeyPress) -> bool {
         }
         crate::utils::cache::add_recent_groups(&new_groups);
 
+        // Include custom repository groups configured in [groups.<name>].
+        for g in app.config.groups.keys() {
+            if !g.trim().is_empty() && seen.insert(g.clone()) {
+                switch_repo_groups.insert(g.clone());
+                items.push(g.clone());
+            }
+        }
+
         // Finally the repositories. A repo that shares a display name with
         // an already-listed group yields to the group.
         for repo in crate::utils::cache::get_switchable_repos() {
@@ -76,7 +86,8 @@ pub fn handle_switch_repo(app: &mut App, key_event: &KeyPress) -> bool {
             selected_items: {
                 let mut s = std::collections::HashSet::new();
                 match &app.scope {
-                    crate::scope::Scope::Group(g) => {
+                    crate::scope::Scope::Group(g)
+                    | crate::scope::Scope::RepoGroup { name: g, .. } => {
                         s.insert(g.clone());
                     }
                     crate::scope::Scope::Repository(_) => {

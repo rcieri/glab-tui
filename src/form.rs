@@ -158,7 +158,8 @@ impl Toggles {
 
 /// One line of text. A [`Preview`] right after it is its body: `$EDITOR`
 /// edits both as one text, the line first, then a blank line, then the body,
-/// the layout of a commit message.
+/// the layout of a commit message. A wrapped input with no [`Preview`] after
+/// it takes the editor's whole text, line breaks included.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LineInput {
     pub buffer: TextBuffer,
@@ -865,14 +866,9 @@ impl Form {
 
     /// Splits `text` from `$EDITOR` back into the line input at `path` (its
     /// first line) and the preview after it (the rest, without the blank
-    /// line between them).
+    /// line between them). A wrapped input with no preview after it keeps
+    /// the whole text.
     pub fn apply_editor_text(&mut self, path: GroupPath, text: &str) {
-        let mut lines = text.trim_end().lines();
-        let first = lines.next().unwrap_or_default().trim_end().to_string();
-        let rest: Vec<String> = lines
-            .skip_while(|line| line.trim().is_empty())
-            .map(str::to_string)
-            .collect();
         let preview_path = self.body_preview_path(path);
         let Some(group) = self.group_at_mut(path) else {
             return;
@@ -880,12 +876,25 @@ impl Form {
         let GroupKind::LineInput(input) = &mut group.kind else {
             return;
         };
-        if input.buffer.value() != first {
-            input.buffer.set_value(first);
+        let text = text.trim_end();
+        let mut lines = text.lines();
+        let value = if preview_path.is_none() && input.is_wrapped {
+            text
+        } else {
+            lines.next().unwrap_or_default().trim_end()
+        };
+        if input.buffer.value() != value {
+            input.buffer.set_value(value.to_string());
             group.is_touched = true;
         }
-        if let Some(preview_path) = preview_path
-            && let Some(group) = self.group_at_mut(preview_path)
+        let Some(preview_path) = preview_path else {
+            return;
+        };
+        let rest: Vec<String> = lines
+            .skip_while(|line| line.trim().is_empty())
+            .map(str::to_string)
+            .collect();
+        if let Some(group) = self.group_at_mut(preview_path)
             && let GroupKind::Preview(preview) = &mut group.kind
             && preview.lines != rest
         {

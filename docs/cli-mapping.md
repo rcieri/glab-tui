@@ -89,6 +89,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List issues | `gh issue list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call (N = page_size × 10). `<s>` is `open` / `closed` when the State filter selects exactly that state, otherwise `all` |
 | Get single issue | `gh issue view <iid> --json ... -R <repo>` | N/A |
 | List PRs | `gh pr list --json number,title,state,... -R <repo> --state <s> --limit <N>` | Single `--limit` call. `<s>` is `open` / `merged` / `closed` when the State filter selects exactly that state, otherwise `all`. `closed` also returns merged PRs, which the State filter hides. No review or merge fields: see PR review and merge state |
+| Lock state | `gh issue\|pr list --search "is:locked sort:created-desc" --json number -R <repo> --state <s> --limit <N>`, beside each repository list | Single call. `gh` lists no lock state. Sorted newest first like the list, so the same limit covers every listed locked row |
 | Get single PR | `gh pr view <iid> --json ... -R <repo>` | N/A |
 | Get PR diff | `gh pr diff <iid> -R <repo>` | N/A |
 | Get PR diff over 20,000 lines (only after `gh pr diff` fails with `too_large`) | `gh pr view <iid> -R <repo> --json baseRefOid,headRefOid`, then in the local clone: `git fetch --no-tags --refmap= origin <baseRefOid> pull/<iid>/head` (skipped when both commits are local) and `git diff <baseRefOid>...<headRefOid>` | N/A |
@@ -166,6 +167,8 @@ Key handlers in [src/handlers/](../src/handlers/) (`tabs.rs`, `overlays/`, `diff
 | Edit issue/MR | `gh issue edit` / `gh pr edit` / `glab issue update` / `glab mr update` (with field flags; people as `--add-assignee` / `--remove-assignee`, `--add-reviewer` / `--remove-reviewer` on GitHub, `--assignee=+user` / `--assignee=!user`, `--reviewer=+user` / `--reviewer=!user` on GitLab) |
 | Close issue/MR | `gh issue\|pr close <iid>` / `glab issue\|mr close <iid>` |
 | Reopen issue/MR | `gh issue\|pr reopen <iid>` / `glab issue\|mr reopen <iid>` |
+| Lock conversation | `gh issue\|pr lock <iid> [--reason <r>]` / `glab issue\|mr update <iid> --lock-discussion`, then the comment: `gh issue\|pr comment` / `glab issue note`, `glab mr note create` |
+| Unlock conversation | `gh issue\|pr unlock <iid>` / `glab issue\|mr update <iid> --unlock-discussion` |
 | Delete issue (Glab) | `glab issue delete <iid> -R <repo>` |
 | Delete MR (Glab) | `glab mr delete <iid> -R <repo>` |
 | Delete issue (GH) | `gh issue delete <iid> -R <repo> --yes` |

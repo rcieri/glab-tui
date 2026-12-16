@@ -39,6 +39,7 @@ mod state_filter;
 mod tabs;
 mod todos;
 mod unhandled_calls;
+mod variables;
 mod viewed_files;
 mod workspace;
 

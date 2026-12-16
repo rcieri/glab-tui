@@ -19,7 +19,8 @@ FIXTURES_DIR="${TEST_FIXTURES_DIR}"
 echo "glab $*" >> "$LOG_FILE"
 # One file per call with the exact argument boundaries, checked against the
 # generated CLI reference by the e2e harness, and beside it, under the same
-# name plus `.stdin`, the request body piped with `--input -`, and `.stdout`,
+# name plus `.stdin`, the request body piped with `--input -` or the value
+# `variable set` and `variable update` read, and `.stdout`,
 # what the mock printed. A shared file would interleave concurrent calls.
 # Each is written under a dot name and renamed once complete, the body
 # first and the output on exit, so the harness can wait for the record. The
@@ -30,7 +31,7 @@ if [[ -n "$TEST_LOG_PATH" ]]; then
     mkdir -p "$TEST_LOG_PATH.argv.d"
     argv_record=$(mktemp "$TEST_LOG_PATH.argv.d/.XXXXXXXX")
     record="${argv_record%/.*}/${argv_record##*/.}"
-    if [[ " $* " == *" --input - "* ]]; then
+    if [[ " $* " == *" --input - "* || "$1 $2" == "variable set" || "$1 $2" == "variable update" ]]; then
         cat > "$argv_record.stdin"
         mv "$argv_record.stdin" "$record.stdin"
     fi
@@ -177,6 +178,13 @@ if [[ "$*" == *"api"* ]]; then
     elif [[ "$*" == *"/repository/branches/"* && " $* " == *" -X DELETE "* ]]; then
         # GitLab answers a branch deletion with 204 and no body.
         echo ""
+    elif [[ "$*" == *"/variables/"* && " $* " == *" -X DELETE "* ]]; then
+        # GitLab answers a variable deletion with 204 and no body.
+        :
+    elif [[ "$*" =~ /variables/([^/?]+) ]]; then
+        # The value glab-tui reads for the edit overlay, derived from the key.
+        key=${BASH_REMATCH[1]}
+        echo "{\"key\": \"$key\", \"value\": \"value-of-$key\", \"variable_type\": \"env_var\"}"
     elif [[ "$*" == *"/branches"* ]]; then
         branches_json
     elif [[ "$*" == *"/environments"* ]]; then
@@ -306,6 +314,19 @@ elif [[ "$*" == *"milestone list"* ]]; then
     cat "$FIXTURES_DIR/milestones.json"
 elif [[ "$*" == "label list"* ]]; then
     echo "[]"
+elif [[ "$*" == "variable list "* ]]; then
+    # The list is asked for without values (`--jq`), as this fixture is.
+    # Pages are requested in turn; only the first carries the fixture.
+    if [[ " $* " != *" --page 1 "* ]]; then
+        echo "[]"
+    elif [[ " $* " == *" --group "* ]]; then
+        cat "$FIXTURES_DIR/group_variables.json"
+    else
+        cat "$FIXTURES_DIR/variables.json"
+    fi
+elif [[ "$*" == "variable set "* || "$*" == "variable update "* ]]; then
+    # Mutations whose output glab-tui does not read.
+    :
 elif [[ "$*" == "auth status"* ]]; then
     echo "Logged in to gitlab.com as test-user" >&2
 elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* \

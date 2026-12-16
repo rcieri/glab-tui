@@ -7,6 +7,8 @@
 //!   parallel requests) read output through `bounded_output::output_bounded`.
 //! * `raw_api` (`<program> api [-X <method>] [--input -] <endpoint>`) runs
 //!   through `subprocess::output`.
+//! * `run_secret` runs a call that reads a secret on stdin or prints one: the
+//!   Terminal tab logs it without either, and the entry cannot be re-run.
 //! * `open_url` runs `git web--browse` (logged, no timeout or rate-limit slot).
 //! * `open_with_cli` has the CLI open a page itself, with the backend's web
 //!   flag (`-w` for glab, `--web` for gh).
@@ -22,6 +24,7 @@ use super::bounded_output::{CapturedStdout, output_bounded};
 use super::logged_command::{ChildOutput, CommandFailed, LoggedCommand};
 use crate::command_log::{Invocation, Program};
 use crate::event::Event;
+use crate::secret::SecretText;
 
 #[derive(Clone, Debug)]
 pub struct CliRunner {
@@ -132,6 +135,58 @@ impl CliRunner {
             }
             Err(CommandFailed(format!("{binary} command failed: {reason}")).into())
         }
+    }
+
+    /// Runs a call that handles a secret: `stdin` is written to the child's
+    /// stdin and the secret the child prints is returned. The Terminal tab
+    /// logs the call without either, and its entry cannot be re-run. stderr
+    /// is logged and returned in errors with the stdin secret replaced.
+    pub(crate) async fn run_secret(
+        &self,
+        args: &[&str],
+        stdin: Option<&SecretText>,
+        desc: &str,
+    ) -> Result<SecretText> {
+        super::rate_limit::execute_with_retry(|| self.run_secret_once(args, stdin, desc)).await
+    }
+
+    async fn run_secret_once(
+        &self,
+        args: &[&str],
+        stdin: Option<&SecretText>,
+        desc: &str,
+    ) -> Result<SecretText> {
+        let binary = self.program.binary();
+        let logged =
+            LoggedCommand::start(desc, Invocation::new(self.program, args)).without_replay();
+        let output = super::subprocess::output(
+            Command::new(binary).args(args),
+            stdin.map(|secret| secret.expose().as_bytes()),
+        )
+        .await;
+        let output = match output {
+            Ok(output) => output,
+            Err(e) => {
+                logged.finish(self.tx(), format!("Failed: {e}"), ChildOutput::NOT_STARTED);
+                return Err(e);
+            }
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stdin.map_or_else(|| stderr.to_string(), |secret| secret.redact_in(&stderr));
+        let child_output = ChildOutput {
+            exit_code: output.status.code(),
+            stdout: &[],
+            stderr: stderr.as_bytes(),
+        };
+        if !output.status.success() {
+            let reason = logged.failure_reason(&child_output);
+            logged.finish(self.tx(), format!("Failed: {reason}"), child_output);
+            anyhow::bail!("{binary} command failed: {reason}");
+        }
+        logged.finish(self.tx(), "Success".to_string(), child_output);
+        let printed = String::from_utf8(output.stdout)
+            .map_err(|_| anyhow::anyhow!("{binary} printed text that is not UTF-8"))?;
+        Ok(SecretText::new(printed))
     }
 
     /// Runs every request concurrently and returns each response paired with

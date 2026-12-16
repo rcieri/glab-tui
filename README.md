@@ -68,6 +68,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Milestones** — progress bar column, inline editing, and milestone issue caching
 - **Branches** — browse branches with commit details, ahead/behind status, and default/protected markers; switch/checkout (`C`), create MR/PR from branch (`m`), visual and bulk selection (`Space`, `v`, `Ctrl+a`), create and bulk delete branches inline
 - **Environments & Deployments** — browse environments and their deployment status, walk an environment's deployment history with `Enter`, inspect each deployment's commit, deployer, job and notes, roll back with `R`, stop an environment with `d` and copy its URL with `y`
+- **Variables & Secrets** — list a project's or group's CI/CD variables (GitLab) or a repository's, its environments' and an organization's variables and secrets (GitHub) without ever listing a value; create, edit and delete them, with a masking warning for GitLab values and values passed on stdin only
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
 - **Real label colors** — the Labels column renders each label with its actual color from the API (`glab label list` / `gh label list`), falling back to the theme palette for light GitHub-style background-fill colors; toggle with `fetch_label_colors` in `config.toml`
 - **Columns Config Modal** — press `Tab` / `,` to open a centered popup overlay to toggle column visibility (`Space`), reorder columns (`J`/`K`), group by any column, set sort order, page size and theme, and arrange the tabs and panes for every tab
@@ -249,7 +250,7 @@ theme_preset = "default"   # default | tokyo-night | gruvbox | nord | catppuccin
 # appearance = "light"   # dark | light
 
 # Tab to open on launch. Valid: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, variables, terminal. Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -490,7 +491,7 @@ glab-tui --tab pipelines
 | `-g`, `--group` | `group` | Launch glab-tui for a GitLab group or GitHub organization context |
 | `-d`, `--dir` | `/path/to/dir` | Launch glab-tui in a custom repository directory |
 | `-c`, `--config` | `/path/to/config.toml` | Use this config file instead of `~/.config/glab-tui/config.toml` (a repo-local `.glab-tui/config.toml` still applies on top); `Save View → Global` rewrites that file without its comments |
-| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
+| `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|variables\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |
 | `-u`, `--update` | | Check for and install updates |
 | `-h`, `--help` | | Print usage help details |
 | `-V`, `--version` | | Print version information |
@@ -957,6 +958,27 @@ Select items with `Space`, or with `v` and the cursor (yazi-style), then press `
 | `d` | Stop the environment (with confirmation). GitLab runs its stop action. GitHub, which has no stop, marks its live deployment (the newest whose latest status is success) inactive | `stop_environment` |
 | `y` | Copy the environment's external URL | `copy_url` |
 | `o` | Open environment in browser | `open_in_browser` |
+
+---
+
+### Variables tab
+
+Lists CI/CD variables and secrets: GitLab project or group variables (`glab variable`), and on GitHub a repository's variables and secrets, those of each of its environments, or an organization's (`gh variable`, `gh secret`). A GitLab masked or hidden variable counts as a secret. GitLab's API has no update time, so the Updated column is GitHub only.
+
+A row never holds a value, so no list, preview, cache entry or Terminal log shows one. `Enter` (or `e`) reads the current value for the overlay, which draws it masked until `v` reveals it (`Ctrl+V` while typing), edits it in `$EDITOR` with `e`, and overwrites it when it closes. The value goes to `glab` / `gh` on stdin, never in a command line, so the Terminal tab logs the call without it and cannot re-run it. GitHub never returns a secret's value, nor GitLab a hidden variable's: their overlay opens blank and the new value replaces the current one.
+
+GitLab's overlay has `Masked`, `Protected`, `Expand` and `File` toggles, and warns while `Masked` is ticked and the value breaks GitLab's rules (at least 8 characters, one line, no spaces, and only letters, digits and `_ : @ - + . ~ = /` while `Expand` is on). Its environment scope is typed when creating and fixed afterwards. On GitHub the row of flags names the scope instead, and an organization's variable picks who can read it.
+
+Not offered, and why: `glab variable update` and `delete` take no `--scope` for a group variable, so a group variable with an environment scope (or sharing its key with another) cannot be edited or deleted there. `gh` sets an organization variable shared with selected repositories only with `--repos`, so those rows cannot be edited.
+
+> Remappable via `[keybindings.variables]` in `config.toml`.
+
+| Key | Action | Config |
+|---|---|---|
+| `n` | Create a variable or secret | `create` |
+| `Enter`, `e` | Edit the selected one: read its value, then open the overlay | `edit` |
+| `d` | Delete the selected one (with confirmation) | `delete` |
+| `y` | Copy the key name, never the value | `copy_key` |
 
 ---
 

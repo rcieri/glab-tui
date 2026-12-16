@@ -27,7 +27,7 @@
 //! | `stop_loading` | kept | cleared | kept |
 //! | `succeed` | refreshed | cleared | cleared |
 //! | `complete` | refreshed, a failed tab stays failed | cleared | kept |
-//! | `fail` | failed, one more failure in a row | cleared | `RefreshFailed` over kept rows, else kept |
+//! | `fail` | failed, one more failure in a row | cleared | `RefreshFailed` over kept rows, cleared over incomplete ones, else kept |
 //! | `restore_from_cache` | loaded if it was not | kept | `FromCache` |
 //! | `invalidate_refreshed` | refreshed and failed become loaded | cleared | kept |
 //! | `mark_refresh_failed` / `clear_stale` | kept | kept | set / cleared |
@@ -75,6 +75,9 @@ pub struct RequestId(u64);
 pub enum Kept {
     /// The rows it had, now stale.
     Rows,
+    /// The rows the fetch did list, current, while some of the places the
+    /// tab reads failed.
+    Incomplete,
     /// No rows; `reason` says why the fetch failed.
     Nothing { reason: String },
 }
@@ -122,6 +125,8 @@ struct Failure {
     /// Why the last one failed, while the tab has no rows and no Dashboard
     /// `Full` refresh dropped it.
     reason: Option<String>,
+    /// Whether the last one listed some of the tab's places (`Kept::Incomplete`).
+    is_incomplete: bool,
     failures: u32,
     last_failure: Instant,
 }
@@ -160,6 +165,14 @@ impl TabFetches {
     pub fn is_refreshed(&self, tab: Tab) -> bool {
         self.state(tab)
             .is_some_and(|state| matches!(state.listing, Listing::Refreshed))
+    }
+
+    /// Whether the last fetch of `tab` listed only some of its places
+    /// (`Kept::Incomplete`) and none has succeeded since.
+    pub fn is_incomplete(&self, tab: Tab) -> bool {
+        self.state(tab).is_some_and(
+            |state| matches!(&state.listing, Listing::Failed(failure) if failure.is_incomplete),
+        )
     }
 
     /// Why `tab`'s rows may be out of date, until its own fetch succeeds.
@@ -237,16 +250,22 @@ impl TabFetches {
 
     /// A fetch of `tab` failed at `now`. The tab counts as loaded, since it
     /// shows what it has, but not as refreshed. Kept rows are marked
-    /// `StaleData::RefreshFailed`; without rows the reason is kept.
+    /// `StaleData::RefreshFailed`, incomplete ones are current; without rows
+    /// the reason is kept.
     pub fn fail(&mut self, tab: Tab, kept: Kept, now: Instant) {
         let state = self.state_mut(tab);
         let failures = match &state.listing {
             Listing::Failed(failure) => failure.failures,
             _ => 0,
         };
+        let is_incomplete = matches!(kept, Kept::Incomplete);
         let reason = match kept {
             Kept::Rows => {
                 state.stale = Some(StaleData::RefreshFailed);
+                None
+            }
+            Kept::Incomplete => {
+                state.stale = None;
                 None
             }
             Kept::Nothing { reason } => Some(reason),
@@ -254,6 +273,7 @@ impl TabFetches {
         state.loading = false;
         state.listing = Listing::Failed(Failure {
             reason,
+            is_incomplete,
             failures: failures.saturating_add(1),
             last_failure: now,
         });
@@ -436,6 +456,20 @@ mod tests {
 
         assert_eq!(fetches.failure_reason(Tab::Issues), None);
         assert_eq!(fetches.stale(Tab::Issues), Some(StaleData::RefreshFailed));
+    }
+
+    #[test]
+    fn an_incomplete_listing_is_retried_like_a_failure_without_marking_its_rows_stale() {
+        let base = Instant::now();
+        let mut fetches = TabFetches::default();
+        fetches.restore_from_cache(Tab::Variables);
+
+        fetches.fail(Tab::Variables, Kept::Incomplete, base);
+
+        assert_eq!(fetches.stale(Tab::Variables), None);
+        assert!(fetches.is_incomplete(Tab::Variables));
+        assert!(!fetches.is_due(Tab::Variables, base, Trigger::Unrefreshed));
+        assert!(fetches.is_due(Tab::Variables, base + minutes(1), Trigger::Unrefreshed));
     }
 
     #[test]

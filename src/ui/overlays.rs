@@ -173,6 +173,7 @@ pub(crate) fn render_overlays(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App,
     }
 
     render_submit_dialog(f, ctx, app, size);
+    render_variable_form(f, ctx, app, size);
 
     super::review_submit::render_review_submit(f, ctx, app, size);
     render_help(f, ctx, app, size);
@@ -656,6 +657,16 @@ fn render_submit_dialog(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size:
         .push((crate::app::OverlayKind::ConfirmPopup, area));
 }
 
+fn render_variable_form(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect) {
+    let Some(overlay) = app.variable_form_mut() else {
+        return;
+    };
+    let title = format!("{} {}", ctx.icons.tab_variable, overlay.form.title);
+    let area = render_form(f, ctx, size, &FormFrame::dialog(&title), &mut overlay.form);
+    app.overlay_stack
+        .push((crate::app::OverlayKind::VariableForm, area));
+}
+
 fn configure_heading(
     ctx: &RenderCtx<'_>,
     section: crate::configure_view::ConfigureSection,
@@ -847,6 +858,7 @@ fn submit_dialog_icon<'a>(action: &crate::app::ConfirmAction, icons: &'a Icons) 
         | ConfirmAction::BulkDeleteBranches(_)
         | ConfirmAction::DeleteIssue(_)
         | ConfirmAction::DeleteMr(_)
+        | ConfirmAction::DeleteVariable(_)
         | ConfirmAction::DeleteFilterPreset { .. } => &icons.action_delete,
         ConfirmAction::CloseIssue(_)
         | ConfirmAction::CloseMr(_)
@@ -890,6 +902,7 @@ fn help_category(context: KeyContext, is_github: bool) -> &'static str {
             Tab::Milestones => "Milestones",
             Tab::Branches => "Branches",
             Tab::Environments => "Environments",
+            Tab::Variables => "Variables",
             Tab::Terminal => "Terminal",
             Tab::Dashboard => "Dashboard",
         },
@@ -1110,6 +1123,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
             Tab::Todos => &["Global & Nav", "TODOs", CUSTOM_COMMANDS_CATEGORY],
             Tab::Branches => &["Global & Nav", "Branches", CUSTOM_COMMANDS_CATEGORY],
             Tab::Environments => &["Global & Nav", "Environments", CUSTOM_COMMANDS_CATEGORY],
+            Tab::Variables => &["Global & Nav", "Variables", CUSTOM_COMMANDS_CATEGORY],
             Tab::Terminal => &["Global & Nav", "Terminal", CUSTOM_COMMANDS_CATEGORY],
             Tab::Dashboard => &["Global & Nav", "Dashboard", CUSTOM_COMMANDS_CATEGORY],
         }

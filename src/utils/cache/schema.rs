@@ -74,6 +74,8 @@ pub struct CacheData {
     pub pipeline_jobs: HashMap<u64, Vec<Job>>,
     pub branches: Vec<crate::domain::branches::Branch>,
     pub environments: Vec<Environment>,
+    /// Variable and secret rows. They never hold a value.
+    pub variables: Vec<crate::domain::variables::Variable>,
     /// Deployments by environment name, only for listed environments.
     pub deployments: HashMap<String, Vec<Deployment>>,
     /// Issues by milestone iid, only for listed milestones.

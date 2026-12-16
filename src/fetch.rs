@@ -757,6 +757,17 @@ async fn refresh_list(
                 ));
             }
         },
+        Tab::Variables => match domain::variables::list_variables(&client, &scope).await {
+            Ok(listing) => {
+                let _ = tx.send(Event::VariablesFetched(listing));
+            }
+            Err(e) => {
+                let _ = tx.send(Event::FetchFailed(
+                    tab,
+                    format!("Failed to fetch variables: {e}"),
+                ));
+            }
+        },
         Tab::Terminal => {}
     }
 }

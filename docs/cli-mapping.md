@@ -22,6 +22,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List todos | `glab todo list --output=json` | Single call (done todos are added from the raw API only while the Todos tab shows read items) |
 | List labels | `glab label list --output json -R <repo> --per-page <api_per_page>` | Single call (label colors feed the Labels column) |
 | Merge settings (merge dialog) | `glab repo view --output json -- <repo>` (reads `merge_method` and `squash_option`) | Single call per project, once per session |
+| List variables | `glab variable list --output json --jq 'map(del(.value))' -R <repo>\|--group <group> --per-page <N> --page <P>` (the `--jq` drops every value, so none reaches the Terminal tab or the cache) | Pages of `min(page_size, 100)` until a short page or `page_size` variables. A subcommand because `glab api` has no `--jq` to drop the values |
 
 ### Mutations — Native Subcommands
 
@@ -48,6 +49,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Review summary note | `glab mr note create <iid> -R <repo> -m <body>` |
 | Reply to review thread | `glab mr note create <iid> -R <repo> --reply <discussion-id> -m <body>` |
 | Resolve/reopen review thread | `glab mr note resolve\|reopen <iid> <discussion-id> -R <repo>` |
+| Create variable | `glab variable set <key> -R <repo>\|--group <group> [--scope <env>] [--masked] [--protected] [--raw] [--type file] [--description <d>]`, the value on stdin through `CliRunner::run_secret` (`--raw` when Expand is off). A subcommand because the bare value on stdin is what `run_secret` redacts from stderr, which a JSON request body would not allow |
+| Update variable | `glab variable update <key> …` with the same flags and stdin. `--scope` only for a project variable: `update` takes none for a group variable and keeps the scope it finds |
 
 ### Data Fetching — Raw API
 
@@ -79,6 +82,8 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List group milestones | `GET /groups/{}/milestones?per_page=<N>` | Native `glab milestone list --group` returns only the group's own milestones per project |
 | List group labels | `GET /groups/{}/labels?per_page=<N>` | `glab label list -g` has no pagination control |
 | Review draft notes | `POST /projects/{}/merge_requests/{}/draft_notes` per comment, then one `POST .../draft_notes/bulk_publish`. When a later draft note or `bulk_publish` fails, `DELETE .../draft_notes/{id}` for each note the attempt created, so a retry does not publish them twice | `glab mr note create` posts one note at a time and cannot batch them into a review |
+| Read a variable's value (Variables edit overlay) | `GET /projects/{}/variables/{key}?filter[environment_scope]=<env or *>` or `GET /groups/{}/variables/{key}`, through `CliRunner::run_secret`, which logs the call without its reply | None: `glab variable get` wraps the same endpoint. The project filter is always sent, since an unfiltered request fails once the key exists in two scopes. The group endpoint takes no environment filter |
+| Delete variable | `DELETE /projects/{}/variables/{key}?filter[environment_scope]=<env or *>` or `DELETE /groups/{}/variables/{key}` | None: `glab variable delete` wraps the same endpoint |
 
 ## GhBackend (`src/backend/gh.rs`)
 
@@ -116,6 +121,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete release | `gh release delete <tag> -R <repo> -y` |
 | Rebase PR | `gh pr update-branch <iid> -R <repo> --rebase` |
 | Resolve review thread | not supported — `Backend::set_thread_resolved` errors on GitHub |
+| Create/update variable or secret | `gh variable\|secret set <name> -R <repo> [--env <env>]` or `--org <org> [--visibility <v>]`, the value on stdin through `CliRunner::run_secret`. Setting an existing name updates it. A subcommand because `gh secret set` encrypts the value with the public key of the repository, environment or organization, and `gh variable set` creates or updates in one call and resolves the repository id an environment variable needs |
 
 ### Data Fetching — Raw API
 
@@ -155,6 +161,9 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete milestone | `DELETE repos/{}/milestones/{}` | No `gh milestone` command |
 | Submit review | `POST /repos/{}/pulls/{}/reviews` (`body`, `event`, `comments[]` with `side`/`start_line`) | `gh pr review` has no inline comments; one call carries the whole review |
 | Reply to review thread | `POST /repos/{}/pulls/{}/comments` with `in_reply_to` | `gh pr comment` cannot reply to a review comment |
+| List variables and secrets | `gh api --paginate --jq '.variables[] \| {name, updated_at}' repos/{}/actions/variables?per_page=100`, the same for `secrets`, then both for each environment that `gh api --paginate --jq '.environments[].name' repos/{}/environments?per_page=100` names (`repos/{}/environments/{}/variables\|secrets`), all run concurrently. At org scope `orgs/{}/actions/variables\|secrets` with `visibility` kept too. A place that fails is named in an error while the others' rows are shown | None: `gh variable list` / `gh secret list` wrap the same endpoints. The `--jq` drops each variable's `value` |
+| Read a variable's value (Variables edit overlay) | `GET repos/{}/actions/variables/{name}`, `repos/{}/environments/{}/variables/{name}` or `orgs/{}/actions/variables/{name}`, through `CliRunner::run_secret`, which logs the call without its reply. Never for a secret, which GitHub does not return | None: `gh variable get` wraps the same endpoints |
+| Delete variable or secret | `DELETE` on the variable's or secret's path above | None: `gh variable delete` / `gh secret delete` wrap the same endpoints |
 
 ## User-Triggered Mutations
 
@@ -177,6 +186,7 @@ Key handlers in [src/handlers/](../src/handlers/) (`tabs.rs`, `overlays/`, `diff
 | Create branch | `glab api POST ...repository/branches` / `gh api POST ...git/refs` |
 | Delete branch | `glab api DELETE ...repository/branches/{}` / `gh api DELETE ...git/refs/heads/{}` |
 | Run pipeline | `gh workflow run` / `glab ci run [--mr]` |
+| Create/edit/delete variable or secret | `glab variable set\|update` / `gh variable\|secret set`, value on stdin, and the API deletes (see the backend sections) |
 | Open in browser | `gh issue\|pr\|run view --web` / `glab issue\|mr view -w`. GitLab pipelines open by URL through `git web--browse`, since `glab ci view` refuses to run without a terminal, even with `-w` |
 
 > `glab ci run` notes: variables/inputs are passed via the plural `--variables k:v` / `--input k:v` flags (not `--variable`), and `--mr` is only passed when no variables or `workflow_dispatch` inputs are set.

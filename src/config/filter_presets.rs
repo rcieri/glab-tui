@@ -461,7 +461,7 @@ name = "+ Save current view as…"
 "#,
         );
         let tabs = "issues, mrs, pipelines, jobs, runners, releases, todos, milestones, \
-                    branches, environments";
+                    branches, environments, variables";
 
         assert_eq!(
             presets.problems(),

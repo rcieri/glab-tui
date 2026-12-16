@@ -489,6 +489,36 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .set_environments(app.environments.items());
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        Event::VariablesFetched(listing) => {
+            let was_incomplete = app.tab_fetches.is_incomplete(Tab::Variables);
+            if listing.unread_places.is_empty() {
+                app.tab_fetches.succeed(Tab::Variables);
+            } else {
+                app.tab_fetches.fail(
+                    Tab::Variables,
+                    crate::tab_fetches::Kept::Incomplete,
+                    app.last_tick,
+                );
+            }
+            app.variables.set_items(listing.variables);
+            app.update_filter_selection();
+            app.project_cache.data.variables = app.variables.items().to_vec();
+            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            if !listing.unread_places.is_empty() && !was_incomplete {
+                app.show_cli_error(format!(
+                    "Failed to list {}",
+                    listing.unread_places.join(", ")
+                ));
+            }
+        }
+        Event::VariableValueFetched {
+            request,
+            variable,
+            result,
+        } if app.take_pending_variable_edit(request) => {
+            crate::handlers::variables::open_edit_form(app, *variable, result);
+        }
+        Event::VariableValueFetched { .. } => {}
         Event::DashboardRefreshed => {
             app.tab_fetches.complete(Tab::Dashboard);
         }

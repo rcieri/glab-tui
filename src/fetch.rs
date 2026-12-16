@@ -56,7 +56,22 @@ pub async fn fetch_diff_view(
             }
             DiffScope::Range(kept) => {
                 let current = client.find_reviewed_range(project_path, mr_iid).await?;
-                let range = kept.following_head(current);
+                let range = match current {
+                    Some(current) => kept.following_head(Some(current)),
+                    None => {
+                        let head_sha = client
+                            .backend
+                            .get_mr(project_path, mr_iid)
+                            .await
+                            .ok()
+                            .and_then(|mr| mr.sha)
+                            .filter(|sha| !sha.is_empty());
+                        match head_sha {
+                            Some(head_sha) => domain::review::ReviewedRange { head_sha, ..kept },
+                            None => kept,
+                        }
+                    }
+                };
                 since_review_diffs(client, project_path, mr_iid, range).await
             }
         }

@@ -262,6 +262,32 @@ fn hunk_header_fg(ctx: &RenderCtx<'_>, is_reviewed: bool) -> Color {
     }
 }
 
+fn push_hunk_header_spans<'a>(
+    spans: &mut Vec<Span<'a>>,
+    ctx: &RenderCtx<'_>,
+    line: &'a crate::app::DiffLine,
+    is_reviewed: bool,
+    search_fg: Option<Color>,
+    sel_bg: Option<Color>,
+    is_cursor: bool,
+) {
+    let mut style = Style::default()
+        .fg(search_fg.unwrap_or(hunk_header_fg(ctx, is_reviewed)))
+        .add_modifier(Modifier::BOLD);
+    if let Some(bg) = sel_bg {
+        style = style.bg(bg);
+    }
+    if is_cursor {
+        style = style
+            .add_modifier(Modifier::UNDERLINED)
+            .add_modifier(Modifier::BOLD);
+    }
+    if is_reviewed {
+        spans.push(Span::styled(format!("{} ", ctx.icons.file_reviewed), style));
+    }
+    spans.push(Span::styled(&line.content, style));
+}
+
 /// Render a diff line's content: syntax colors (not on a search match), fuzzy
 /// search matches and, on an unhighlighted row, the emphasis background on the
 /// words that differ from its paired line.
@@ -1329,25 +1355,15 @@ pub fn render(f: &mut Frame, app: &mut App) {
                             }
                             crate::app::DiffLineType::HunkHeader => {
                                 let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
-                                let mut s = Style::default()
-                                    .fg(search_fg.unwrap_or(hunk_header_fg(ctx, is_reviewed)))
-                                    .add_modifier(Modifier::BOLD);
-                                if let Some(bg) = sel_bg {
-                                    s = s.bg(bg);
-                                }
-                                let final_style = if is_cursor {
-                                    s.add_modifier(Modifier::UNDERLINED)
-                                        .add_modifier(Modifier::BOLD)
-                                } else {
-                                    s
-                                };
-                                if is_reviewed {
-                                    left_spans.push(Span::styled(
-                                        format!("{} ", ctx.icons.file_reviewed),
-                                        final_style,
-                                    ));
-                                }
-                                left_spans.push(Span::styled(&line.content, final_style));
+                                push_hunk_header_spans(
+                                    &mut left_spans,
+                                    ctx,
+                                    line,
+                                    is_reviewed,
+                                    search_fg,
+                                    sel_bg,
+                                    is_cursor,
+                                );
                             }
                             _ => {}
                         }
@@ -1475,25 +1491,15 @@ pub fn render(f: &mut Frame, app: &mut App) {
                             }
                             crate::app::DiffLineType::HunkHeader => {
                                 let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
-                                let mut s = Style::default()
-                                    .fg(search_fg.unwrap_or(hunk_header_fg(ctx, is_reviewed)))
-                                    .add_modifier(Modifier::BOLD);
-                                if let Some(bg) = sel_bg {
-                                    s = s.bg(bg);
-                                }
-                                let final_style = if is_cursor {
-                                    s.add_modifier(Modifier::UNDERLINED)
-                                        .add_modifier(Modifier::BOLD)
-                                } else {
-                                    s
-                                };
-                                if is_reviewed {
-                                    right_spans.push(Span::styled(
-                                        format!("{} ", ctx.icons.file_reviewed),
-                                        final_style,
-                                    ));
-                                }
-                                right_spans.push(Span::styled(&line.content, final_style));
+                                push_hunk_header_spans(
+                                    &mut right_spans,
+                                    ctx,
+                                    line,
+                                    is_reviewed,
+                                    search_fg,
+                                    sel_bg,
+                                    is_cursor,
+                                );
                             }
                             _ => {}
                         }
@@ -1842,25 +1848,15 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         }
                         crate::app::DiffLineType::HunkHeader => {
                             let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
-                            let mut s = Style::default()
-                                .fg(search_fg.unwrap_or(hunk_header_fg(ctx, is_reviewed)))
-                                .add_modifier(Modifier::BOLD);
-                            if let Some(bg) = sel_bg {
-                                s = s.bg(bg);
-                            }
-                            let final_style = if is_cursor {
-                                s.add_modifier(Modifier::UNDERLINED)
-                                    .add_modifier(Modifier::BOLD)
-                            } else {
-                                s
-                            };
-                            if is_reviewed {
-                                line_spans.push(Span::styled(
-                                    format!("{} ", ctx.icons.file_reviewed),
-                                    final_style,
-                                ));
-                            }
-                            line_spans.push(Span::styled(&line.content, final_style));
+                            push_hunk_header_spans(
+                                &mut line_spans,
+                                ctx,
+                                line,
+                                is_reviewed,
+                                search_fg,
+                                sel_bg,
+                                is_cursor,
+                            );
                         }
                     }
                     list_lines.push(Line::from(line_spans));

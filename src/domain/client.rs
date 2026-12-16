@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 pub struct GitlabClient {
     pub is_github: bool,
     pub backend: Box<dyn Backend>,
-    pub tx: Option<tokio::sync::mpsc::UnboundedSender<crate::event::Event>>,
+    pub tx: Option<crate::command_log::TerminalCommandSender>,
     pub page_size: usize,
     pub api_per_page: usize,
     /// Whether the Todos tab lists read (GitHub) or done (GitLab) items too.
@@ -795,11 +795,14 @@ pub fn get_project_context() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::Event;
+    use crate::command_log::TerminalCommandSender;
 
     #[tokio::test]
     async fn muted_clone_does_not_log_cli_calls() {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (entries, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tx = TerminalCommandSender::new(move |entry| {
+            let _ = entries.send(entry);
+        });
         let mut backend = crate::backend::create_backend(false);
         backend.set_tx(tx.clone());
         let client = GitlabClient {
@@ -814,9 +817,6 @@ mod tests {
 
         let _ = client.clone().muted().list_local_tags().await;
 
-        assert!(!matches!(
-            rx.try_recv(),
-            Ok(Event::TerminalCommandLogged(_))
-        ));
+        assert!(rx.try_recv().is_err());
     }
 }

@@ -1,3 +1,7 @@
+//! The backend and the domain layer it serves never depend on `crate::event`
+//! or `crate::app`: CLI calls are reported through
+//! `command_log::TerminalCommandSender`, which the caller builds.
+
 mod bounded_output;
 mod capabilities;
 mod cli_args;
@@ -12,6 +16,7 @@ pub mod subprocess;
 pub use capabilities::Capabilities;
 pub(crate) use local_git::is_linked_worktree_of;
 
+use crate::command_log::TerminalCommandSender;
 use crate::domain::branches::Branch;
 use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
@@ -25,12 +30,10 @@ use crate::domain::releases::Release;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
-use crate::event::Event;
 use crate::scope::Scope;
 use anyhow::Result;
 use async_trait::async_trait;
 use std::collections::HashMap;
-use tokio::sync::mpsc::UnboundedSender;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -388,7 +391,7 @@ pub trait Backend:
 {
     fn kind(&self) -> BackendKind;
 
-    fn set_tx(&mut self, tx: UnboundedSender<Event>);
+    fn set_tx(&mut self, tx: TerminalCommandSender);
 
     /// What this backend can do in `scope`. A method outside it returns an
     /// error there.

@@ -6501,6 +6501,11 @@ impl App {
                 .map(|problem| ("Layout", problem)),
         );
         problems.extend(
+            std::mem::take(&mut self.config.dashboard.problems)
+                .into_iter()
+                .map(|problem| ("Dashboard", problem)),
+        );
+        problems.extend(
             self.config
                 .filter_presets
                 .problems()

@@ -269,6 +269,51 @@ pub enum DashboardCard {
 }
 
 impl DashboardCard {
+    pub const ALL: [DashboardCard; 6] = [
+        Self::MergeRequests,
+        Self::Issues,
+        Self::Contributors,
+        Self::Pipelines,
+        Self::Milestones,
+        Self::Releases,
+    ];
+
+    pub fn config_name(self) -> &'static str {
+        match self {
+            Self::MergeRequests => "merge_requests",
+            Self::Issues => "issues",
+            Self::Contributors => "contributors",
+            Self::Pipelines => "pipelines",
+            Self::Milestones => "milestones",
+            Self::Releases => "releases",
+        }
+    }
+
+    pub fn from_config_name(name: &str) -> Option<Self> {
+        let normalized = name.trim().to_ascii_lowercase().replace('-', "_");
+        match normalized.as_str() {
+            "merge_requests" | "mergerequests" | "mr" | "mrs" | "pull_requests"
+            | "pullrequests" | "pr" | "prs" => Some(Self::MergeRequests),
+            "issues" | "issue" => Some(Self::Issues),
+            "contributors" | "contributor" => Some(Self::Contributors),
+            "pipelines" | "pipeline" => Some(Self::Pipelines),
+            "milestones" | "milestone" => Some(Self::Milestones),
+            "releases" | "release" => Some(Self::Releases),
+            _ => None,
+        }
+    }
+
+    pub fn title(self, kind: BackendKind, icons: &crate::config::Icons) -> String {
+        match self {
+            Self::MergeRequests => Tab::MergeRequests.title(kind, icons),
+            Self::Issues => Tab::Issues.title(kind, icons),
+            Self::Contributors => "Contributors".to_string(),
+            Self::Pipelines => Tab::Pipelines.title(kind, icons),
+            Self::Milestones => Tab::Milestones.title(kind, icons),
+            Self::Releases => Tab::Releases.title(kind, icons),
+        }
+    }
+
     /// The card summarizing `tab`'s list.
     pub fn for_tab(tab: Tab) -> Option<Self> {
         match tab {
@@ -712,9 +757,28 @@ impl App {
     }
 
     /// The Dashboard's cards in the current scope, in order, without the
-    /// tabs the config disables. Contributors follows the MR/PR and issue
-    /// cards it draws on.
+    /// tabs the config disables. When `[dashboard] cards` is unset, uses the
+    /// built-in order with Contributors following the MR/PR and issue cards
+    /// it draws on.
     pub fn dashboard_cards(&self) -> Vec<DashboardCard> {
+        let available = self.available_tabs();
+        let sources = Tab::dashboard_sources(&self.scope, self.kind());
+        if let Some(configured) = &self.config.dashboard.cards {
+            let mut cards = Vec::with_capacity(configured.len());
+            for &card in configured {
+                if cards.contains(&card) {
+                    continue;
+                }
+                let is_allowed = match card.tab() {
+                    Some(tab) => sources.contains(&tab) && available.contains(&tab),
+                    None => true,
+                };
+                if is_allowed {
+                    cards.push(card);
+                }
+            }
+            return cards;
+        }
         let mut cards: Vec<DashboardCard> = self
             .shown_dashboard_sources()
             .filter_map(DashboardCard::for_tab)
@@ -738,6 +802,21 @@ impl App {
             .filter(move |tab| available.contains(tab))
     }
 
+    /// The tabs whose lists the shown Dashboard cards summarize (including
+    /// MR/PR and Issues when Contributors is shown).
+    fn needed_dashboard_sources(&self) -> Vec<Tab> {
+        let cards = self.dashboard_cards();
+        let has_contributors = cards.contains(&DashboardCard::Contributors);
+        self.shown_dashboard_sources()
+            .filter(|tab| {
+                let card_shown = DashboardCard::for_tab(*tab).is_some_and(|c| cards.contains(&c));
+                let needed_by_contributors =
+                    has_contributors && matches!(tab, Tab::MergeRequests | Tab::Issues);
+                card_shown || needed_by_contributors
+            })
+            .collect()
+    }
+
     /// The lists, and whether the activity feed, a `refresh` reads. Lists
     /// already loading are left to the fetch in flight.
     pub fn dashboard_fetch_plan(&self, refresh: DashboardRefresh) -> DashboardFetchPlan {
@@ -746,7 +825,8 @@ impl App {
             .slow_refreshed_at
             .is_none_or(|at| at.elapsed() >= SLOW_REFRESH_INTERVAL);
         let sources: Vec<Tab> = self
-            .shown_dashboard_sources()
+            .needed_dashboard_sources()
+            .into_iter()
             .filter(|tab| {
                 tab.is_listable_with(self.capabilities()) && !self.tab_fetches.is_loading(*tab)
             })
@@ -767,9 +847,13 @@ impl App {
                 }
             })
             .collect();
+        let needs_activity = self.scope.is_repository()
+            && self
+                .dashboard_cards()
+                .contains(&DashboardCard::Contributors);
         let restarts_slow_refresh = match refresh {
             DashboardRefresh::Full => true,
-            DashboardRefresh::Missing if self.scope.is_group() => !sources.is_empty(),
+            DashboardRefresh::Missing if !needs_activity => !sources.is_empty(),
             DashboardRefresh::Missing => {
                 matches!(self.dashboard.contributions, ContributionFeed::NotLoaded)
             }
@@ -777,7 +861,7 @@ impl App {
         };
         DashboardFetchPlan {
             sources,
-            reads_activity: self.scope.is_repository() && restarts_slow_refresh,
+            reads_activity: needs_activity && restarts_slow_refresh,
             restarts_slow_refresh,
         }
     }
@@ -2465,5 +2549,93 @@ mod tests {
             gitlab.dashboard_count_cut(DashboardCard::MergeRequests),
             None
         );
+    }
+
+    #[test]
+    fn dashboard_cards_honors_custom_order_subset_empty_and_tab_gating() {
+        let mut app = App::default();
+        app.config.dashboard.enabled = true;
+        app.config.dashboard.cards = Some(vec![
+            DashboardCard::Releases,
+            DashboardCard::Contributors,
+            DashboardCard::Pipelines,
+        ]);
+        assert_eq!(
+            app.dashboard_cards(),
+            vec![
+                DashboardCard::Releases,
+                DashboardCard::Contributors,
+                DashboardCard::Pipelines,
+            ]
+        );
+
+        // Disabling the Pipelines tab still hides the Pipelines card.
+        app.config.layout.tabs = Some(vec![Tab::Dashboard, Tab::Releases]);
+        assert_eq!(
+            app.dashboard_cards(),
+            vec![DashboardCard::Releases, DashboardCard::Contributors]
+        );
+
+        // Empty list yields zero cards.
+        app.config.dashboard.cards = Some(vec![]);
+        assert!(app.dashboard_cards().is_empty());
+    }
+
+    #[test]
+    fn dashboard_fetch_plan_respects_configured_cards() {
+        let mut app = listing_app(false, Scope::Repository("g/r".to_string()), 50);
+        app.config.dashboard.cards = Some(vec![DashboardCard::Pipelines]);
+        let plan = app.dashboard_fetch_plan(DashboardRefresh::Full);
+        assert_eq!(plan.sources, vec![Tab::Pipelines]);
+        assert!(!plan.reads_activity);
+
+        app.config.dashboard.cards = Some(vec![]);
+        let empty_plan = app.dashboard_fetch_plan(DashboardRefresh::Full);
+        assert!(empty_plan.fetches_nothing());
+
+        app.config.dashboard.cards = Some(vec![DashboardCard::Contributors]);
+        let contrib_plan = app.dashboard_fetch_plan(DashboardRefresh::Full);
+        assert_eq!(contrib_plan.sources, vec![Tab::MergeRequests, Tab::Issues]);
+        assert!(contrib_plan.reads_activity);
+    }
+
+    #[test]
+    fn dashboard_navigation_works_with_reordered_subset_and_zero_cards() {
+        let mut app = App::default();
+        app.config.dashboard.enabled = true;
+        app.config.dashboard.cards = Some(vec![
+            DashboardCard::Releases,
+            DashboardCard::Pipelines,
+            DashboardCard::Issues,
+        ]);
+        app.dashboard.grid_columns.set(3);
+        app.dashboard.focus = DashboardFocus::Cards;
+
+        let now = app.dashboard_now();
+        let rows = app.dashboard_rows(now);
+        assert_eq!(
+            app.dashboard.selected_card(&rows),
+            Some(DashboardCard::Releases)
+        );
+
+        app.step_dashboard_sideways(CardStep::Right);
+        assert_eq!(
+            app.dashboard.selected_card(&rows),
+            Some(DashboardCard::Pipelines)
+        );
+
+        app.step_dashboard_sideways(CardStep::Right);
+        assert_eq!(
+            app.dashboard.selected_card(&rows),
+            Some(DashboardCard::Issues)
+        );
+
+        // Zero cards: navigation and Enter/Esc do not panic.
+        app.config.dashboard.cards = Some(vec![]);
+        app.step_dashboard(true);
+        app.step_dashboard_sideways(CardStep::Left);
+        app.select_first_on_dashboard();
+        app.select_last_on_dashboard();
+        let _ = app.enter_dashboard();
     }
 }

@@ -679,6 +679,10 @@ async fn refresh_list(
                 ));
             }
         },
+        Tab::Keys => {
+            let keys = client.fetch_account_keys().await;
+            let _ = tx.send(Event::KeysFetched(Box::new(keys)));
+        }
         Tab::Runners => match domain::runners::list_runners(&client, &scope).await {
             Ok(runners) => {
                 let _ = tx.send(Event::RunnersFetched(runners));
@@ -1126,7 +1130,7 @@ pub fn spawn_refresh_all_tabs(
         .into_iter()
         .filter(|tab| {
             *tab != app.active_tab
-                && !matches!(tab, Tab::Terminal | Tab::Dashboard)
+                && !matches!(tab, Tab::Terminal | Tab::Dashboard | Tab::Keys)
                 && tab.is_listable_with(client.capabilities(&app.scope))
                 && !app.tab_fetches.is_loading(*tab)
                 && !app.tab_fetches.is_loaded(*tab)

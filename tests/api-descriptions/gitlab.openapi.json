@@ -1099,6 +1099,31 @@
         },
         "type": "object"
       },
+      "APIEntitiesGpgKey": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "APIEntitiesGroupLabel": {
         "additionalProperties": false,
         "properties": {
@@ -4255,6 +4280,55 @@
         },
         "type": "object"
       },
+      "APIEntitiesSSHKey": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usage_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "APIEntitiesTodo": {
         "additionalProperties": false,
         "properties": {
@@ -4391,6 +4465,274 @@
             ]
           },
           "web_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "APIEntitiesUserPublic": {
+        "additionalProperties": false,
+        "properties": {
+          "avatar_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bot": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "can_create_group": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "can_create_project": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "color_scheme_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "commit_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "custom_attributes": {},
+          "discord": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "extra_shared_runners_minutes_limit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "followers": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "following": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "github": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "identities": {},
+          "is_followed": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_activity_on": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_sign_in_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linkedin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "local_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locked": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preferred_language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "private_profile": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "projects_limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pronouns": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "public_email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scim_identities": {},
+          "shared_runners_minutes_limit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "theme_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "twitter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "two_factor_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "web_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "website_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "work_information": {
             "type": [
               "string",
               "null"
@@ -8078,6 +8420,157 @@
         },
         "x-read-at": [
           "GlabBackend::list_notifications, GiTodo, parse_gitlab_todos"
+        ]
+      }
+    },
+    "/api/v4/user": {
+      "get": {
+        "operationId": "GetApiV4User",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIEntitiesUserPublic"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::account_identity, parse_account_identity"
+        ]
+      }
+    },
+    "/api/v4/user/gpg_keys": {
+      "get": {
+        "operationId": "GetApiV4UserGpgKeys",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/APIEntitiesGpgKey"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::list_gpg_keys, parse_gitlab_gpg_entries"
+        ]
+      }
+    },
+    "/api/v4/user/gpg_keys/{key_id}": {
+      "delete": {
+        "operationId": "DeleteApiV4UserGpgKeysKeyId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "x-bodyless": true
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::delete_gpg_key"
+        ]
+      }
+    },
+    "/api/v4/user/keys": {
+      "get": {
+        "operationId": "GetApiV4UserKeys",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/APIEntitiesSSHKey"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::list_ssh_keys, parse_gitlab_ssh_keys"
+        ]
+      }
+    },
+    "/api/v4/user/keys/{key_id}": {
+      "delete": {
+        "operationId": "DeleteApiV4UserKeysKeyId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::delete_ssh_key"
         ]
       }
     }

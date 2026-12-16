@@ -843,6 +843,78 @@ pub fn build_runner_document(
     }
 }
 
+pub fn build_ssh_key_document(
+    key: &crate::domain::keys::SshKey,
+    now: chrono::DateTime<chrono::Utc>,
+) -> crate::app::EntityDocument {
+    let or_placeholder = |value: &str| {
+        if value.is_empty() {
+            "--".to_string()
+        } else {
+            value.to_string()
+        }
+    };
+    let mut fields = vec![
+        crate::app::Field::read_only("Title", key.title.clone()),
+        crate::app::Field::read_only("Type", or_placeholder(&key.key_type)),
+        crate::app::Field::read_only("Fingerprint", or_placeholder(&key.fingerprint)),
+        crate::app::Field::read_only("Usage", key.usage.label().to_string()),
+        crate::app::Field::read_only("Expires", key.expiry(now).label()),
+    ];
+    if let Some(created_at) = key.created_at {
+        fields.push(crate::app::Field::read_only(
+            "Added",
+            created_at.format("%Y-%m-%d").to_string(),
+        ));
+    }
+    crate::app::EntityDocument {
+        title: key.title.clone(),
+        fields,
+        content: crate::app::InspectorContent::Markdown(key.public_key.clone()),
+    }
+}
+
+pub fn build_gpg_key_document(key: &crate::domain::keys::GpgKey) -> crate::app::EntityDocument {
+    let mut fields = vec![
+        crate::app::Field::read_only("Key ID", key.display_id()),
+        crate::app::Field::read_only("Status", key.status.label().to_string()),
+    ];
+    if let Some(fingerprint) = &key.fingerprint {
+        fields.push(crate::app::Field::read_only(
+            "Fingerprint",
+            fingerprint.clone(),
+        ));
+    }
+    for email in &key.emails {
+        let verified = match email.is_verified {
+            Some(true) => " (verified)",
+            Some(false) => " (unverified)",
+            None => "",
+        };
+        fields.push(crate::app::Field::read_only(
+            "Email",
+            format!("{}{verified}", email.email),
+        ));
+    }
+    if let Some(created_at) = key.created_at {
+        fields.push(crate::app::Field::read_only(
+            "Created",
+            created_at.format("%Y-%m-%d").to_string(),
+        ));
+    }
+    if let Some(expires_at) = key.expires_at {
+        fields.push(crate::app::Field::read_only(
+            "Expires",
+            expires_at.format("%Y-%m-%d").to_string(),
+        ));
+    }
+    crate::app::EntityDocument {
+        title: format!("GPG key {}", key.display_id()),
+        fields,
+        content: crate::app::InspectorContent::Markdown(key.public_key.clone()),
+    }
+}
+
 pub fn build_todo_document(
     todo: &crate::domain::notifications::Notification,
     kind: crate::backend::BackendKind,

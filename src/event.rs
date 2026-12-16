@@ -51,6 +51,10 @@ pub enum Event {
     ),
     PipelinesFetched(Vec<crate::domain::pipelines::Pipeline>),
     RunnersFetched(Vec<crate::domain::runners::Runner>),
+    KeysFetched(Box<crate::domain::keys::AccountKeys>),
+    /// The clipboard read behind `A` on the Keys tab: the public key it holds,
+    /// or why it holds none.
+    ClipboardKeyRead(Result<crate::domain::keys::KeyMaterial, String>),
     ReleasesFetched(Vec<crate::domain::releases::Release>),
     /// The options a selector asked for, tagged with the request it started
     /// so a reply for a selector that has since closed is dropped.

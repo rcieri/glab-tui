@@ -19,6 +19,7 @@ mod gitlab_merge;
 mod group_scope_actions;
 mod job_trace;
 mod keybindings;
+mod keys;
 mod layout;
 mod list_tab;
 mod merge_dialog;
@@ -438,15 +439,17 @@ impl Sandbox {
         let mock_gh = manifest_dir.join("tests").join("mocks").join("gh");
         let mock_glab = manifest_dir.join("tests").join("mocks").join("glab");
         let mock_browser = manifest_dir.join("tests").join("mocks").join("browser");
+        let mock_gpg = manifest_dir.join("tests").join("mocks").join("gpg");
         let mock_notifier = manifest_dir.join("tests").join("mocks").join("notifier");
         std::fs::copy(&mock_gh, bin_dir.join("gh"))?;
         std::fs::copy(&mock_glab, bin_dir.join("glab"))?;
         std::fs::copy(&mock_browser, bin_dir.join("browser"))?;
+        std::fs::copy(&mock_gpg, bin_dir.join("gpg"))?;
         std::fs::copy(&mock_notifier, bin_dir.join("notify-send"))?;
         std::fs::copy(&mock_notifier, bin_dir.join("osascript"))?;
 
         use std::os::unix::fs::PermissionsExt;
-        for mock in ["gh", "glab", "browser", "notify-send", "osascript"] {
+        for mock in ["gh", "glab", "browser", "gpg", "notify-send", "osascript"] {
             std::fs::set_permissions(bin_dir.join(mock), std::fs::Permissions::from_mode(0o755))?;
         }
 

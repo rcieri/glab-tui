@@ -5481,7 +5481,7 @@ impl App {
     }
 
     pub fn selected_milestone_issue_stat(&self) -> MilestoneIssueStat {
-        let rows = MilestoneIssueStat::rows(!self.is_github());
+        let rows = MilestoneIssueStat::rows(self.shows_due_dates());
         let idx = self
             .milestone_drill
             .as_ref()
@@ -5534,7 +5534,7 @@ impl App {
     }
 
     pub fn step_milestone_drill_stat(&mut self, down: bool) {
-        let is_gitlab = !self.is_github();
+        let is_gitlab = self.shows_due_dates();
         let Some(drill) = &mut self.milestone_drill else {
             return;
         };
@@ -5560,7 +5560,7 @@ impl App {
     }
 
     pub fn select_milestone_drill_stat(&mut self, kind: MilestoneItemsKind, row: usize) {
-        let is_gitlab = !self.is_github();
+        let is_gitlab = self.shows_due_dates();
         if self.focus_milestone_drill_kind(kind).is_none() {
             return;
         }
@@ -5579,6 +5579,14 @@ impl App {
         self.update_filter_selection();
     }
 
+    /// Returns the repository-wide issues list even while a milestone drill-down
+    /// has swapped `self.issues` to a milestone-scoped subset.
+    pub fn repo_issues(&self) -> &[crate::domain::issues::Issue] {
+        self.saved_repo_issues
+            .as_deref()
+            .unwrap_or_else(|| self.issues.items())
+    }
+
     /// Swaps `issues` to the active milestone's cached issues when available,
     /// saving the repo-wide list in `saved_repo_issues`.
     pub fn sync_milestone_drill_issues(&mut self) {
@@ -5587,7 +5595,6 @@ impl App {
         };
         let Some(cached) = self
             .milestone_issues(iid)
-            .filter(|c| !c.is_empty())
             .map(<[crate::domain::issues::Issue]>::to_vec)
         else {
             return;
@@ -5596,40 +5603,6 @@ impl App {
             self.saved_repo_issues = Some(self.issues.items().to_vec());
         }
         self.issues.set_items(cached);
-    }
-
-    /// Keeps only the issues belonging to the currently drilled-down milestone
-    /// and matching the selected stat row.
-    pub fn retain_milestone_issues(&self, issues: &mut Vec<&crate::domain::issues::Issue>) {
-        let Some(drill) = &self.milestone_drill else {
-            return;
-        };
-        let stat = self.selected_milestone_issue_stat();
-        let now = self.dashboard_now();
-        issues.retain(|i| {
-            i.milestone.as_ref().map(|ms| ms.title.as_str()) == Some(drill.milestone_title.as_str())
-                && stat.holds(i, now)
-        });
-    }
-
-    /// Keeps only the MRs/PRs belonging to the currently drilled-down milestone
-    /// and matching the selected stat row.
-    pub fn retain_milestone_mrs(&self, mrs: &mut Vec<&crate::domain::mr::MergeRequest>) {
-        let Some(drill) = &self.milestone_drill else {
-            return;
-        };
-        let queue = self.selected_milestone_mr_stat();
-        let signed_in = self.dashboard_signed_in_user();
-        let now = self.dashboard_now();
-        mrs.retain(|m| {
-            m.milestone.as_ref().map(|ms| ms.title.as_str()) == Some(drill.milestone_title.as_str())
-                && queue.holds(
-                    m,
-                    crate::domain::dashboard::Person::Everyone,
-                    signed_in,
-                    now,
-                )
-        });
     }
 
     /// Switch to the Milestones tab, drop filters that would hide the
@@ -7077,7 +7050,7 @@ impl App {
         match tab {
             Tab::Issues => match (&milestone_drill, &issue_queue) {
                 (Some((title, in_pane, issue_row, _, stat, _)), _) => {
-                    let key = (title.as_str(), *issue_row);
+                    let key = (title.as_str(), *issue_row, dashboard_now);
                     let holds = |issue: &crate::domain::issues::Issue| {
                         issue.milestone.as_ref().map(|ms| ms.title.as_str()) == Some(title.as_str())
                             && stat.holds(issue, dashboard_now)
@@ -7108,7 +7081,7 @@ impl App {
             },
             Tab::MergeRequests => match (&milestone_drill, &mr_queue) {
                 (Some((title, in_pane, _, mr_row, _, queue)), _) => {
-                    let key = (title.as_str(), *mr_row);
+                    let key = (title.as_str(), *mr_row, dashboard_now);
                     let holds = |mr: &crate::domain::mr::MergeRequest| {
                         mr.milestone.as_ref().map(|ms| ms.title.as_str()) == Some(title.as_str())
                             && queue.holds(
@@ -8630,7 +8603,7 @@ impl App {
             let closed = issues.iter().filter(|i| i.state == "closed").count();
             map.insert(iid, (closed, total));
         }
-        for issue in self.issues.items() {
+        for issue in self.repo_issues() {
             let Some(m) = issue.milestone.as_ref() else {
                 continue;
             };

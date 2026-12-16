@@ -2755,6 +2755,47 @@ fn open_from_dashboard(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effe
     }
 }
 
+/// Fetches all issues belonging to milestone `iid` and reports them via
+/// `Event::MilestoneIssuesFetched`.
+pub(crate) fn spawn_milestone_issues_fetch(
+    app: &App,
+    iid: u64,
+    title: String,
+    project_path: String,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let project_context = if !project_path.is_empty() {
+        project_path
+    } else {
+        app.scope.as_str().to_string()
+    };
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        match crate::domain::milestones::list_milestone_issues(
+            &client,
+            &project_context,
+            iid,
+            &title,
+        )
+        .await
+        {
+            Ok(issues) => {
+                let _ = tx.send(Event::MilestoneIssuesFetched(iid, issues));
+            }
+            Err(e) => {
+                let _ = tx.send(Event::CommandCompleted(
+                    crate::tab::Tab::Milestones,
+                    Err(format!("Failed to fetch milestone issues: {e}")),
+                ));
+            }
+        }
+    });
+}
+
 /// Opens the drill-down on milestone `iid` and fetches what it shows that is
 /// not loaded yet: the Issues and MRs/PRs lists and the milestone's issues.
 fn enter_milestone_drill(
@@ -2768,35 +2809,8 @@ fn enter_milestone_drill(
     app.open_milestone_drill(iid, title.clone(), crate::app::MilestoneItemsKind::Issues);
     load_tab_if_needed(app, crate::tab::Tab::Issues, tx, fx);
     load_tab_if_needed(app, crate::tab::Tab::MergeRequests, tx, fx);
-    if !app.milestone_issues_cache.contains_key(&iid)
-        && let Some(client) = app.gitlab_client.clone()
-    {
-        let project_context = if !project_path.is_empty() {
-            project_path
-        } else {
-            app.scope.as_str().to_string()
-        };
-        let tx = app.scoped_sender(tx.clone());
-        fx.spawn(async move {
-            match crate::domain::milestones::list_milestone_issues(
-                &client,
-                &project_context,
-                iid,
-                &title,
-            )
-            .await
-            {
-                Ok(issues) => {
-                    let _ = tx.send(Event::MilestoneIssuesFetched(iid, issues));
-                }
-                Err(e) => {
-                    let _ = tx.send(Event::CommandCompleted(
-                        crate::tab::Tab::Milestones,
-                        Err(format!("Failed to fetch milestone issues: {e}")),
-                    ));
-                }
-            }
-        });
+    if !app.milestone_issues_cache.contains_key(&iid) {
+        spawn_milestone_issues_fetch(app, iid, title, project_path, tx, fx);
     }
 }
 

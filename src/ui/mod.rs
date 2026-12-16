@@ -445,6 +445,12 @@ pub fn render(f: &mut Frame, app: &mut App) {
 
     // Minimum terminal size guard
     if plan.is_too_small {
+        if let Some(d) = &mut app.milestone_drill {
+            d.milestone_area = None;
+            d.issues_area = None;
+            d.mrs_area = None;
+            d.table_area = None;
+        }
         let msg = format!(
             "Terminal too small — resize to at least {}×{}",
             layout::MIN_TERMINAL_WIDTH,
@@ -614,7 +620,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
         Tab::Milestones => app
             .milestone_drill
             .as_ref()
-            .map(|d| d.milestone_title.clone())
+            .map(|d| sanitize_untrusted(&d.milestone_title).into_owned())
             .unwrap_or_default(),
         Tab::Todos if app.shows_read_todos() => "All".to_string(),
         Tab::Todos => "Unread".to_string(),

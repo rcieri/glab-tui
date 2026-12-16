@@ -968,10 +968,9 @@ pub(crate) fn render_milestone_drill_down(
         .cloned();
 
     let mr_label = ctx.kind.term("mr_plural");
-    let milestone_issues: Vec<crate::domain::issues::Issue> = app
+    let milestone_issues: Vec<&crate::domain::issues::Issue> = app
         .milestone_issues(drill.milestone_iid)
-        .filter(|cached| !cached.is_empty())
-        .map(|cached| cached.to_vec())
+        .map(|cached| cached.iter().collect())
         .unwrap_or_else(|| {
             app.issues
                 .items()
@@ -980,24 +979,10 @@ pub(crate) fn render_milestone_drill_down(
                     i.milestone.as_ref().map(|ms| ms.title.as_str())
                         == Some(drill.milestone_title.as_str())
                 })
-                .cloned()
                 .collect()
         });
     let issue_count = app.issues.view_rows().count();
 
-    let milestone_mrs: Vec<crate::domain::mr::MergeRequest> = if show_mrs {
-        app.mrs
-            .items()
-            .iter()
-            .filter(|m| {
-                m.milestone.as_ref().map(|ms| ms.title.as_str())
-                    == Some(drill.milestone_title.as_str())
-            })
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
     let mr_count = if show_mrs {
         app.mrs.view_rows().count()
     } else {
@@ -1137,7 +1122,16 @@ pub(crate) fn render_milestone_drill_down(
             use crate::domain::dashboard::Person;
             let selected_idx = drill.mr_row.min(MILESTONE_MR_STATS.len() - 1);
             for (idx, queue) in MILESTONE_MR_STATS.iter().enumerate() {
-                let count = queue.count(&milestone_mrs, Person::Everyone, signed_in, now);
+                let count = app
+                    .mrs
+                    .items()
+                    .iter()
+                    .filter(|m| {
+                        m.milestone.as_ref().map(|ms| ms.title.as_str())
+                            == Some(drill.milestone_title.as_str())
+                            && queue.holds(m, Person::Everyone, signed_in, now)
+                    })
+                    .count();
                 let (icon, color) = super::cards::mr_queue_style(*queue, icons, theme);
                 body.push(milestone_stat_line(
                     count,
@@ -1275,7 +1269,10 @@ fn render_milestone_description(
         lines.push(Line::from(vec![
             Span::styled(format!("{} ", icons.link), Style::default().fg(theme.blue)),
             Span::styled("URL  ", Style::default().fg(theme.text_muted)),
-            Span::styled(url.to_string(), Style::default().fg(theme.blue)),
+            Span::styled(
+                sanitize_untrusted(url).into_owned(),
+                Style::default().fg(theme.blue),
+            ),
         ]));
         lines.push(Line::default());
     }

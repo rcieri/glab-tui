@@ -330,7 +330,8 @@ pub fn handle_key(
                                 if group_name.is_empty() {
                                     return;
                                 }
-                                app.scope = crate::scope::Scope::Group(group_name.clone());
+                                app.scope =
+                                    crate::scope::Scope::resolve_group(&group_name, &app.config);
                                 app.reset_on_scope_change();
                                 crate::utils::cache::add_recent_group(&group_name);
                                 app.restore_cache(crate::utils::cache::load_cache(

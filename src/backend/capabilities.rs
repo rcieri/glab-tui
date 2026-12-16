@@ -13,9 +13,13 @@
 //!   `App::offers` consumes every other tab action and omits it from Help.
 //! * In a GitLab group only Milestones (`LIST_MILESTONES`) is listed among the
 //!   flagged tabs: Pipelines, Runners, Releases, Branches and Environments are
-//!   not fetched.
+//!   not fetched. In a custom repo group (`Scope::RepoGroup`), Pipelines and
+//!   Milestones (`LIST_PIPELINES | LIST_MILESTONES`) are listed by fanning out
+//!   per repository.
 //! * In a GitHub org only Pipelines (`LIST_PIPELINES`, enumerating
 //!   `orgs/{org}/repos` then `repos/{repo}/actions/runs` per repo) is listed.
+//!   In a custom repo group (`Scope::RepoGroup`), Pipelines (`LIST_PIPELINES`)
+//!   is listed by looping over the configured repositories.
 //! * Issues, MRs, Jobs, Todos and Terminal take no flag: issues and MRs
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.

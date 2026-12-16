@@ -804,7 +804,7 @@ impl App {
     }
 
     /// GitHub issues have no due date.
-    fn shows_due_dates(&self) -> bool {
+    pub(crate) fn shows_due_dates(&self) -> bool {
         self.kind().is_gitlab()
     }
 

@@ -153,19 +153,26 @@ pub fn handle_mouse_event(
 
             // Fallback: content area scrolling
             if let Some(drill) = app.milestone_drill.as_ref()
-                && drill.on_milestone
                 && !drill.in_pane
-                && (drill
-                    .milestone_area
-                    .is_some_and(|r| rect_contains(r, row, col))
-                    || drill.table_area.is_some_and(|r| rect_contains(r, row, col)))
             {
-                if scroll_down {
-                    app.detail_scroll = app.detail_scroll.saturating_add(1);
-                } else {
-                    app.detail_scroll = app.detail_scroll.saturating_sub(1);
+                if drill.on_milestone
+                    && (drill
+                        .milestone_area
+                        .is_some_and(|r| rect_contains(r, row, col))
+                        || drill.table_area.is_some_and(|r| rect_contains(r, row, col)))
+                {
+                    if scroll_down {
+                        app.detail_scroll = app.detail_scroll.saturating_add(1);
+                    } else {
+                        app.detail_scroll = app.detail_scroll.saturating_sub(1);
+                    }
+                    return;
                 }
-                return;
+                if !drill.on_milestone
+                    && drill.table_area.is_some_and(|r| rect_contains(r, row, col))
+                {
+                    return;
+                }
             }
             let table_rect = app.table_area();
             if let Some(table_rect) = table_rect

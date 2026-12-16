@@ -657,7 +657,7 @@ These two sections apply to every tab.
 | `h` / `l` / `←` / `→` | Move to the card on the left / right (on the tab level they switch tabs) | — |
 | `j` / `k` / `↓` / `↑` | Move to the card below / above, the next / previous queue or person inside a card, or the next / previous item in the list | — |
 | `Home` / `End` | The first / last card, row or item | — |
-| `Enter` (in the item list) | Open the issue, MR/PR, pipeline, milestone or release in its tab with the preview open | — |
+| `Enter` (in the item list) | Open the issue, MR/PR, pipeline or release in its tab with the preview open; a milestone opens its drill-down view | — |
 | `w` | Contributors: open work, then activity in the last 24 hours, 7 days, 30 days | `cycle_window` |
 | `>` / `<` / `=` | Sort contributors by the next / previous column, highest first / reverse | `sort_next` / `sort_prev` / `sort_reverse` (global) |
 
@@ -909,7 +909,7 @@ The preview lists each runner's type (instance, group or project), tags, version
 
 ### Milestones tab
 
-Press `Enter` on a milestone to open its drill-down view (filtering Issues and MRs/PRs to that milestone with an overview banner, progress bar, and due-date urgency); press `Enter` again to step into the item list, `Tab` / `[` / `]` to switch between Issues and MRs/PRs, and `Esc` to step back.
+Press `Enter` on a milestone to open its drill-down view on the Milestone card (overview, progress bar, due-date urgency, and description). Press `Enter` or `l` to move to the Issues / MRs cards (`h`/`l` switches cards), `Enter` to pick a stat row with `j`/`k`, `Enter` again to step into the item list, `Tab` / `[` / `]` to switch between Issues and MRs/PRs, and `Esc` to step back.
 
 > Remappable via `[keybindings.milestones]` in `config.toml`.
 

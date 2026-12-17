@@ -233,28 +233,26 @@ fn gh_resolved() -> Option<GhDefaultRepo> {
     parse_gh_resolved(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Extracts `namespace/project` from the URL of the named remote.
-pub fn remote_project_path(remote: &str) -> Option<String> {
+/// Reads the fetch URL of the named remote from local Git configuration.
+pub fn remote_url(remote: &str) -> Option<String> {
     let output = std::process::Command::new("git")
         .args(["remote", "get-url", remote])
         .output()
         .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_project_path(&String::from_utf8_lossy(&output.stdout))
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Extracts `namespace/project` from the URL of the named remote.
+pub fn remote_project_path(remote: &str) -> Option<String> {
+    parse_project_path(&remote_url(remote)?)
 }
 
 /// Extracts the host from the URL of the named remote.
 pub fn remote_host(remote: &str) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .args(["remote", "get-url", remote])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_remote_host(&String::from_utf8_lossy(&output.stdout))
+    parse_remote_host(&remote_url(remote)?)
 }
 
 /// The project the user pointed `gh` at, or `None` when they never did.

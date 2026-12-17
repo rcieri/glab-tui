@@ -6,6 +6,16 @@ use crate::{Sandbox, find_glab_tui_binary};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+fn set_origin(sandbox: &Sandbox, remote: &str) {
+    let status = Command::new("git")
+        .args(["remote", "set-url", "origin", remote])
+        .current_dir(&sandbox.repo_dir)
+        .envs(sandbox.envs())
+        .status()
+        .expect("git should start");
+    assert!(status.success(), "should set the test repository's origin");
+}
+
 fn run_open(sandbox: &Sandbox, entity: &str, id: &str) {
     let status = Command::new(find_glab_tui_binary())
         .args(["open", entity, id])
@@ -46,6 +56,36 @@ fn open_pipeline_opens_the_pipeline_id_of_the_origin_project() {
     wait_for_browser(
         &sandbox,
         "https://gitlab.com/test-owner/test-repo/-/pipelines/4242",
+    );
+}
+
+#[test]
+fn open_pipeline_preserves_the_web_scheme_and_port() {
+    for scheme in ["http", "https"] {
+        let sandbox = Sandbox::new(false).unwrap();
+        set_origin(
+            &sandbox,
+            &format!("{scheme}://git@gitlab.example.test:8443/team/subgroup/project.git"),
+        );
+        run_open(&sandbox, "pipeline", "4242");
+        wait_for_browser(
+            &sandbox,
+            &format!("{scheme}://gitlab.example.test:8443/team/subgroup/project/-/pipelines/4242"),
+        );
+    }
+}
+
+#[test]
+fn open_pipeline_does_not_use_the_ssh_port() {
+    let sandbox = Sandbox::new(false).unwrap();
+    set_origin(
+        &sandbox,
+        "ssh://git@gitlab.example.test:2222/team/subgroup/project.git",
+    );
+    run_open(&sandbox, "pipeline", "4242");
+    wait_for_browser(
+        &sandbox,
+        "https://gitlab.example.test/team/subgroup/project/-/pipelines/4242",
     );
 }
 

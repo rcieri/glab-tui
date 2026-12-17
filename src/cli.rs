@@ -478,7 +478,9 @@ pub async fn run_open_in_browser(entity: &str, id: &str) {
             if is_github {
                 ("gh", vec!["run", "view", id, "--web"])
             } else {
-                ("glab", vec!["ci", "view", id, "-w"])
+                // Like the TUI, open the pipeline URL: glab ci view needs a TTY.
+                web_url = gitlab_web_url_or_exit("pipelines", id);
+                ("git", vec!["web--browse", web_url.as_str()])
             }
         }
         "job" => {

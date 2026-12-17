@@ -1,5 +1,5 @@
 //! End-to-end coverage for `glab-tui open <entity> <id>` on GitLab, whose
-//! job and milestone pages are opened by URL through `git web--browse`
+//! pipeline, job and milestone pages are opened by URL through `git web--browse`
 //! (the mock browser logs `browser <url>`).
 
 use crate::{Sandbox, find_glab_tui_binary};
@@ -37,6 +37,16 @@ fn wait_for_browser(sandbox: &Sandbox, url: &str) {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn open_pipeline_opens_the_pipeline_id_of_the_origin_project() {
+    let sandbox = Sandbox::new(false).unwrap();
+    run_open(&sandbox, "pipeline", "4242");
+    wait_for_browser(
+        &sandbox,
+        "https://gitlab.com/test-owner/test-repo/-/pipelines/4242",
+    );
 }
 
 #[test]

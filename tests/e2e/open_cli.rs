@@ -112,6 +112,22 @@ fn open_preserves_bracketed_ipv6_ssh_host_without_the_ssh_port() {
 }
 
 #[test]
+fn open_pipeline_preserves_bracketed_ipv6_scp_origins() {
+    for user in ["git@", ""] {
+        let sandbox = Sandbox::new(false).unwrap();
+        set_origin(
+            &sandbox,
+            &format!("{user}[2001:db8::1]:team/subgroup/project.git"),
+        );
+        run_open(&sandbox, "pipeline", "4242");
+        wait_for_browser(
+            &sandbox,
+            "https://[2001:db8::1]/team/subgroup/project/-/pipelines/4242",
+        );
+    }
+}
+
+#[test]
 fn open_job_opens_the_job_page_of_the_origin_project() {
     let sandbox = Sandbox::new(false).unwrap();
     run_open(&sandbox, "job", "4242");

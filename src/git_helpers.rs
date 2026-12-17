@@ -20,6 +20,17 @@ pub fn get_current_branch() -> Option<String> {
     None
 }
 
+/// Split `[user@]host:path` at the path separator, not inside an IPv6 literal.
+pub(crate) fn split_scp_remote(remote: &str) -> Option<(&str, &str)> {
+    let (prefix, path) = remote.split_once(':')?;
+    if prefix.rsplit('@').next()?.starts_with('[') {
+        let (authority, rest) = remote.split_at(remote.find(']')? + 1);
+        Some((authority, rest.strip_prefix(':')?))
+    } else {
+        Some((prefix, path))
+    }
+}
+
 /// Extracts the `namespace/project` path from a git remote URL.
 ///
 /// Accepts `scheme://[user[:pass]@]host[:port]/namespace/project[.git]` and
@@ -34,7 +45,7 @@ pub fn parse_project_path(url: &str) -> Option<String> {
     // Splitting on "://" must be tried first, since those URLs also contain ':'.
     let path = if let Some((_scheme, rest)) = url.split_once("://") {
         rest.split_once('/')?.1
-    } else if let Some((_host, rest)) = url.split_once(':') {
+    } else if let Some((_host, rest)) = split_scp_remote(url) {
         rest
     } else {
         return None;

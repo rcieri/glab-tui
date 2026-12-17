@@ -616,7 +616,14 @@ fn gitlab_web_url(origin: &str, page: &str, id: &str) -> Option<String> {
                 format!("https://{}", git_helpers::parse_remote_host(origin)?)
             }
         }
-        None => format!("https://{}", git_helpers::parse_remote_host(origin)?),
+        None => {
+            let (authority, _) = git_helpers::split_scp_remote(origin)?;
+            let host = authority.rsplit('@').next()?;
+            if host.is_empty() || host == "[]" {
+                return None;
+            }
+            format!("https://{}", host.to_ascii_lowercase())
+        }
     };
     Some(format!("{base}/{project}/-/{page}/{id}"))
 }

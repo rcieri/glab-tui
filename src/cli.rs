@@ -598,17 +598,25 @@ pub async fn run_update() {
 fn gitlab_web_url(origin: &str, page: &str, id: &str) -> Option<String> {
     let project = git_helpers::parse_project_path(origin)?;
     let base = match origin.split_once("://") {
-        Some((scheme, rest))
-            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") =>
-        {
+        Some((scheme, rest)) => {
             let (authority, _) = rest.split_once('/')?;
             let host_and_port = authority.rsplit('@').next()?;
             if host_and_port.is_empty() {
                 return None;
             }
-            format!("{}://{host_and_port}", scheme.to_ascii_lowercase())
+            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+                format!("{}://{host_and_port}", scheme.to_ascii_lowercase())
+            } else if let Some(ipv6) = host_and_port.strip_prefix('[') {
+                let (address, _) = ipv6.split_once(']')?;
+                if address.is_empty() {
+                    return None;
+                }
+                format!("https://[{address}]")
+            } else {
+                format!("https://{}", git_helpers::parse_remote_host(origin)?)
+            }
         }
-        _ => format!("https://{}", git_helpers::parse_remote_host(origin)?),
+        None => format!("https://{}", git_helpers::parse_remote_host(origin)?),
     };
     Some(format!("{base}/{project}/-/{page}/{id}"))
 }

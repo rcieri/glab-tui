@@ -90,6 +90,28 @@ fn open_pipeline_does_not_use_the_ssh_port() {
 }
 
 #[test]
+fn open_preserves_bracketed_ipv6_ssh_host_without_the_ssh_port() {
+    for port in ["", ":2222"] {
+        let sandbox = Sandbox::new(false).unwrap();
+        set_origin(
+            &sandbox,
+            &format!("ssh://git@[2001:db8::1]{port}/team/subgroup/project.git"),
+        );
+        for (entity, page, id) in [
+            ("pipeline", "pipelines", "4242"),
+            ("job", "jobs", "4242"),
+            ("milestone", "milestones", "2"),
+        ] {
+            run_open(&sandbox, entity, id);
+            wait_for_browser(
+                &sandbox,
+                &format!("https://[2001:db8::1]/team/subgroup/project/-/{page}/{id}"),
+            );
+        }
+    }
+}
+
+#[test]
 fn open_job_opens_the_job_page_of_the_origin_project() {
     let sandbox = Sandbox::new(false).unwrap();
     run_open(&sandbox, "job", "4242");

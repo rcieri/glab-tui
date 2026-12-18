@@ -182,6 +182,17 @@ pub(crate) fn render_tab_dashboard(
         focus: app.dashboard.focus,
     };
     let cards = app.dashboard_cards();
+    if cards.is_empty() {
+        app.dashboard.grid_columns.set(1);
+        f.render_widget(
+            Paragraph::new(Line::styled(
+                "No Dashboard tiles enabled. Press , to configure tiles.",
+                Style::default().fg(ctx.theme.text_muted),
+            )),
+            inner,
+        );
+        return None;
+    }
     let selected_index = ctx
         .selected_card
         .and_then(|card| cards.iter().position(|c| *c == card))
@@ -1767,5 +1778,60 @@ mod tests {
 
         ctx.selected = Some(DashboardRow::Issue(IssueQueue::Overdue));
         assert_eq!(item_list_title(&ctx), "# Issues: Overdue");
+    }
+
+    #[test]
+    fn render_tab_dashboard_handles_zero_cards_and_reordered_subset() {
+        use ratatui::{Terminal, backend::TestBackend, widgets::Block};
+
+        let mut app = dashboard_app(repository());
+        app.config.dashboard.cards = Some(vec![]);
+        let icons = Icons::ascii();
+        let render = RenderCtx {
+            kind: BackendKind::GitLab,
+            icons: &icons,
+            theme: Theme::default(),
+        };
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                let slot = render_tab_dashboard(f, &render, &app, f.area(), Block::bordered());
+                assert!(slot.is_none());
+            })
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("No Dashboard tiles enabled"), "{text}");
+
+        app.config.dashboard.cards = Some(vec![DashboardCard::Releases, DashboardCard::Pipelines]);
+        terminal
+            .draw(|f| {
+                let slot = render_tab_dashboard(f, &render, &app, f.area(), Block::bordered());
+                assert!(slot.is_none());
+            })
+            .unwrap();
+        let subset_text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        let rel_pos = subset_text
+            .find("Releases")
+            .expect("Releases card rendered");
+        let pipe_pos = subset_text
+            .find("Pipelines")
+            .expect("Pipelines card rendered");
+        assert!(
+            rel_pos < pipe_pos,
+            "Releases should appear before Pipelines"
+        );
+        assert!(!subset_text.contains("Milestones"));
     }
 }

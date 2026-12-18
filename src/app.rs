@@ -4302,12 +4302,21 @@ pub const MILESTONE_MR_STATS: [crate::domain::dashboard::MrQueue; 7] = [
     crate::domain::dashboard::MrQueue::Drafts,
 ];
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedMarkdownCache {
+    pub markdown: String,
+    pub width: u16,
+    pub theme: crate::config::Theme,
+    pub lines: Vec<ratatui::text::Line<'static>>,
+}
+
 /// Embedded drill-down into a milestone's Issues or Merge Requests, keeping
 /// `App::shown_tab()` on `Tab::Milestones` while `App::active_tab` uses the
 /// focused section's tab, preview, and actions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MilestoneDrillDown {
     pub milestone_iid: u64,
+    pub milestone_project: String,
     pub milestone_title: String,
     pub kind: MilestoneItemsKind,
     pub focus: crate::ui::cards::CardFocus,
@@ -4642,6 +4651,8 @@ pub struct App {
     /// Milestones progress column to avoid per-row API calls.
     pub milestone_progress_cache: std::collections::HashMap<u64, (usize, usize)>,
     pub milestone_drill: Option<MilestoneDrillDown>,
+    pub milestone_desc_cache: Option<RenderedMarkdownCache>,
+    pub milestone_issue_gen: std::collections::HashMap<u64, u64>,
     /// Repo-wide issues saved while `milestone_drill` temporarily swaps
     /// `issues` to a milestone's cached issues.
     pub saved_repo_issues: Option<Vec<crate::domain::issues::Issue>>,
@@ -4823,6 +4834,8 @@ impl App {
             milestone_issues_cache: std::collections::HashMap::new(),
             milestone_progress_cache: std::collections::HashMap::new(),
             milestone_drill: None,
+            milestone_desc_cache: None,
+            milestone_issue_gen: std::collections::HashMap::new(),
             saved_repo_issues: None,
             terminal_scroll: 0,
             dashboard: crate::dashboard::DashboardState::default(),
@@ -5316,6 +5329,8 @@ impl App {
         self.selected_milestone_issues = None;
         self.selected_milestone_iid = None;
         self.milestone_prefetch = None;
+        self.milestone_desc_cache = None;
+        self.milestone_issue_gen.clear();
         self.issues.reset_cursor();
         self.mrs.reset_cursor();
         self.pipelines.reset_cursor();
@@ -5379,18 +5394,86 @@ impl App {
         self.pipelines.view_rows().any(|p| p.id() == id) && self.pipelines.select(&id)
     }
 
+    /// Returns the milestone currently on screen: the drill-down's milestone
+    /// while a drill-down is open, or the highlighted Milestones row otherwise.
+    pub fn current_milestone(&self) -> Option<&crate::domain::milestones::Milestone> {
+        if let Some(drill) = &self.milestone_drill {
+            return self.milestones.items().iter().find(|m| {
+                m.iid == drill.milestone_iid && m.project_path == drill.milestone_project
+            });
+        }
+        self.milestones.cursor_row()
+    }
+
+    /// Whether the current scope and backend can list issues/MRs inside a
+    /// milestone drill-down.
+    pub fn can_drill_milestone_items(&self) -> bool {
+        self.capabilities()
+            .contains(crate::backend::Capabilities::MILESTONE_ITEMS)
+    }
+
+    /// The tab whose list a periodic or manual refresh targets.
+    pub fn refresh_target_tab(&self) -> Tab {
+        if self.shown_tab() == Tab::Dashboard {
+            Tab::Dashboard
+        } else {
+            self.active_tab
+        }
+    }
+
+    pub fn bump_milestone_issue_gen(&mut self, iid: u64) -> u64 {
+        let next = self.milestone_issue_gen.get(&iid).copied().unwrap_or(0) + 1;
+        self.milestone_issue_gen.insert(iid, next);
+        next
+    }
+
+    pub fn current_milestone_issue_gen(&self, iid: u64) -> u64 {
+        self.milestone_issue_gen.get(&iid).copied().unwrap_or(0)
+    }
+
+    pub fn rendered_milestone_description(
+        &mut self,
+        md: &str,
+        theme: &crate::config::Theme,
+        width: u16,
+    ) -> &[ratatui::text::Line<'static>] {
+        let hit = self
+            .milestone_desc_cache
+            .as_ref()
+            .is_some_and(|c| c.markdown == md && c.width == width && c.theme == *theme);
+        if !hit {
+            let lines = crate::utils::markdown::render_markdown(md, theme, width);
+            self.milestone_desc_cache = Some(RenderedMarkdownCache {
+                markdown: md.to_string(),
+                width,
+                theme: *theme,
+                lines,
+            });
+        }
+        &self
+            .milestone_desc_cache
+            .as_ref()
+            .expect("populated above")
+            .lines
+    }
+
     /// Opens an embedded drill-down view for `milestone_title` at the Milestone
     /// overview level (`in_pane = false`) while keeping `shown_tab()` on
     /// `Tab::Milestones`.
     pub fn open_milestone_drill(
         &mut self,
         milestone_iid: u64,
+        milestone_project: String,
         milestone_title: String,
         kind: MilestoneItemsKind,
     ) {
         self.switch_to_tab(Tab::Milestones);
+        self.search_query.clear();
+        self.detail_scroll = 0;
+        self.detail_scroll_to_bottom = false;
         self.milestone_drill = Some(MilestoneDrillDown {
             milestone_iid,
+            milestone_project,
             milestone_title,
             kind,
             focus: crate::ui::cards::CardFocus::Cards,
@@ -5415,6 +5498,9 @@ impl App {
         &mut self,
         kind: MilestoneItemsKind,
     ) -> Option<MilestoneItemsKind> {
+        if !self.can_drill_milestone_items() {
+            return None;
+        }
         let mut drill = self.milestone_drill.take()?;
         if !kind.tab().is_listable_with(self.capabilities()) {
             self.milestone_drill = Some(drill);
@@ -5437,6 +5523,9 @@ impl App {
     /// milestone drill-down, or returns to the Milestone overview card when
     /// `enter` is false.
     pub fn set_milestone_drill_in_pane(&mut self, enter: bool) -> bool {
+        if enter && !self.can_drill_milestone_items() {
+            return false;
+        }
         let Some(mut drill) = self.milestone_drill.take() else {
             return false;
         };
@@ -5534,6 +5623,9 @@ impl App {
     }
 
     pub fn step_milestone_drill_stat(&mut self, down: bool) {
+        if !self.can_drill_milestone_items() {
+            return;
+        }
         let is_gitlab = self.shows_due_dates();
         let Some(drill) = &mut self.milestone_drill else {
             return;
@@ -6907,6 +6999,7 @@ impl App {
             Tab::Pipelines => Some(&mut self.pipelines),
             Tab::Jobs => Some(&mut self.jobs),
             Tab::Todos => Some(&mut self.todos),
+            Tab::Milestones if self.milestone_drill.is_some() => None,
             Tab::Milestones => Some(&mut self.milestones),
             Tab::Runners => Some(&mut self.runners),
             Tab::Releases => Some(&mut self.releases),
@@ -7418,6 +7511,9 @@ impl App {
     /// column filter shows. Several states, an unknown value or no filter
     /// need every state.
     pub fn state_filter_query(&self, tab: Tab) -> StateQuery {
+        if self.milestone_drill.is_some() && matches!(tab, Tab::Issues | Tab::MergeRequests) {
+            return StateQuery::All;
+        }
         let Some(selected) = self.get_column_filter(tab, "State") else {
             return StateQuery::All;
         };
@@ -7504,10 +7600,14 @@ impl App {
         let Self {
             ref mut issues,
             ref mut mrs,
+            ref mut saved_repo_issues,
             ..
         } = *self;
-        issues.update_all(|issues| {
-            mrs.update_all(|mrs| crate::fetch::sync_linked_references(issues, mrs));
+        mrs.update_all(|mrs| {
+            issues.update_all(|issues| crate::fetch::sync_linked_references(issues, mrs));
+            if let Some(saved) = saved_repo_issues.as_mut() {
+                crate::fetch::sync_linked_references(saved, mrs);
+            }
         });
     }
 
@@ -7766,6 +7866,10 @@ impl App {
 
     /// Opens the filter preset selector of the active tab.
     pub fn open_filter_presets(&mut self) {
+        if self.milestone_drill.is_some() {
+            self.show_notice("Filter presets are unavailable in milestone drill-down");
+            return;
+        }
         let tab = self.active_tab;
         if !FilterPresets::supports(tab) {
             self.show_notice("This tab has no filters to save as a preset");
@@ -9902,7 +10006,12 @@ mod tests {
             std::collections::HashSet::from(["OPEN".to_string()]),
         );
 
-        app.open_milestone_drill(5, "v5.0".to_string(), MilestoneItemsKind::Issues);
+        app.open_milestone_drill(
+            5,
+            String::new(),
+            "v5.0".to_string(),
+            MilestoneItemsKind::Issues,
+        );
         app.select_milestone_drill_stat(MilestoneItemsKind::Issues, 1);
         assert_eq!(
             app.selected_milestone_issue_stat(),
@@ -9911,6 +10020,51 @@ mod tests {
 
         let closed: Vec<u64> = app.issues.view_rows().map(|i| i.iid).collect();
         assert_eq!(closed, vec![2]);
+    }
+
+    #[test]
+    fn related_mrs_fetched_updates_project_cache_issues_while_drill_open() {
+        let mut app = App::default();
+        let mut issue_in_ms = issue_with_milestone(1, "opened", 5);
+        issue_in_ms.milestone.as_mut().unwrap().title = "v5.0".to_string();
+        let mut other_issue = issue_with_no_milestone("opened");
+        other_issue.iid = 2;
+
+        app.issues.set_items(vec![issue_in_ms.clone(), other_issue]);
+        app.milestone_issues_cache.insert(5, vec![issue_in_ms]);
+        app.open_milestone_drill(
+            5,
+            String::new(),
+            "v5.0".to_string(),
+            MilestoneItemsKind::Issues,
+        );
+        assert!(app.saved_repo_issues.is_some());
+
+        crate::update::update(
+            &mut app,
+            crate::event::Event::RelatedMrsFetched {
+                issue_iid: 2,
+                result: Ok(vec![crate::domain::issues::RelatedMrRef {
+                    iid: 10,
+                    title: "Fix".to_string(),
+                    state: "opened".to_string(),
+                    project_path: None,
+                }]),
+            },
+        );
+
+        let cached_issue = app
+            .project_cache
+            .data
+            .issues
+            .iter()
+            .find(|i| i.iid == 2)
+            .expect("other issue should remain in project_cache.data.issues");
+        assert!(matches!(
+            cached_issue.related_mrs,
+            Some(crate::domain::issues::RelatedMrsState::Items(ref items))
+                if items.iter().any(|r| r.iid == 10)
+        ));
     }
 
     #[test]

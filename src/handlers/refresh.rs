@@ -31,9 +31,9 @@ pub fn handle_refresh(
         app.last_attr_refresh = Instant::now();
         if let Some(client) = app.gitlab_client.clone() {
             let scoped = app.scoped_sender(tx.clone());
-            let shown_tab = app.shown_tab();
-            if !app.tab_fetches.is_loading(shown_tab) {
-                if shown_tab == crate::tab::Tab::Milestones {
+            let target_tab = app.refresh_target_tab();
+            if !app.tab_fetches.is_loading(target_tab) {
+                if target_tab == crate::tab::Tab::Milestones {
                     app.milestone_prefetch = None;
                 }
                 spawn_refresh_shown_tab(

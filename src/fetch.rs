@@ -524,6 +524,25 @@ pub fn spawn_refresh_shown_tab(
     } else {
         let tab = app.active_tab;
         spawn_tab_refresh(fx, client, app, tab, tx);
+        if tab == Tab::Issues
+            && app.can_drill_milestone_items()
+            && let Some((iid, project_path, title)) = app.milestone_drill.as_ref().map(|d| {
+                (
+                    d.milestone_iid,
+                    d.milestone_project.clone(),
+                    d.milestone_title.clone(),
+                )
+            })
+        {
+            crate::handlers::tabs::spawn_milestone_issues_fetch(
+                app,
+                iid,
+                title,
+                project_path,
+                tx,
+                fx,
+            );
+        }
     }
 }
 
@@ -1276,7 +1295,7 @@ fn select_milestone_issues(
             && app.selected_milestone_iid != Some(milestone_iid)
         {
             app.selected_milestone_iid = Some(milestone_iid);
-            if app.scope.is_group() {
+            if !app.can_drill_milestone_items() {
                 // In group scope milestones aggregate across projects; per-milestone
                 // issue previews require repository scope. Skip the fetch and rely on
                 // the progress cache + drill-in via the project selector.
@@ -1302,6 +1321,7 @@ fn select_milestone_issues(
                     // `glab issue list --milestone` filters by milestone
                     // title, not iid — passing the title here is required
                     // for the glab backend to return any issues.
+                    let req_gen = app.bump_milestone_issue_gen(milestone_iid);
                     let tx = app.scoped_sender(tx.clone());
                     fx.spawn(async move {
                         match domain::milestones::list_milestone_issues(
@@ -1313,8 +1333,11 @@ fn select_milestone_issues(
                         .await
                         {
                             Ok(issues) => {
-                                let _ =
-                                    tx.send(Event::MilestoneIssuesFetched(milestone_iid, issues));
+                                let _ = tx.send(Event::MilestoneIssuesFetched(
+                                    milestone_iid,
+                                    req_gen,
+                                    issues,
+                                ));
                             }
                             Err(e) => {
                                 // Don't silently substitute an empty list: that

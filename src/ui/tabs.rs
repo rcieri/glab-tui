@@ -940,7 +940,8 @@ pub(crate) fn render_milestone_drill_down(
     }
     let theme = &ctx.theme;
     let icons = ctx.icons;
-    let show_mrs = Tab::MergeRequests.is_listable_with(app.capabilities());
+    let show_items = app.can_drill_milestone_items();
+    let show_mrs = show_items && Tab::MergeRequests.is_listable_with(app.capabilities());
     let focused_kind = if show_mrs {
         drill.kind
     } else {
@@ -955,17 +956,14 @@ pub(crate) fn render_milestone_drill_down(
         content_area
     };
 
-    app.refresh_list_view(Tab::Issues);
-    if show_mrs {
-        app.refresh_list_view(Tab::MergeRequests);
+    if show_items {
+        app.refresh_list_view(Tab::Issues);
+        if show_mrs {
+            app.refresh_list_view(Tab::MergeRequests);
+        }
     }
 
-    let milestone = app
-        .milestones
-        .items()
-        .iter()
-        .find(|m| m.iid == drill.milestone_iid)
-        .cloned();
+    let milestone = app.current_milestone().cloned();
 
     let mr_label = ctx.kind.term("mr_plural");
     let milestone_issues: Vec<&crate::domain::issues::Issue> = app
@@ -989,8 +987,14 @@ pub(crate) fn render_milestone_drill_down(
         0
     };
 
-    let card_count = if show_mrs { 3 } else { 2 };
-    let selected_card = if drill.on_milestone {
+    let card_count = if show_mrs {
+        3
+    } else if show_items {
+        2
+    } else {
+        1
+    };
+    let selected_card = if drill.on_milestone || !show_items {
         0
     } else if show_mrs && focused_kind == crate::app::MilestoneItemsKind::MergeRequests {
         2
@@ -1005,8 +1009,16 @@ pub(crate) fn render_milestone_drill_down(
         in_pane,
     );
     let header_area = grid_layout.card_areas.first().copied().flatten();
-    let issues_card_area = grid_layout.card_areas.get(1).copied().flatten();
-    let mrs_card_area = grid_layout.card_areas.get(2).copied().flatten();
+    let issues_card_area = if show_items {
+        grid_layout.card_areas.get(1).copied().flatten()
+    } else {
+        None
+    };
+    let mrs_card_area = if show_mrs {
+        grid_layout.card_areas.get(2).copied().flatten()
+    } else {
+        None
+    };
     let list_area = grid_layout.list_area;
 
     if let Some(header_rect) = header_area {
@@ -1156,7 +1168,7 @@ pub(crate) fn render_milestone_drill_down(
         };
         let card_block = super::cards::card_block(
             Line::from(super::cards::header_title(
-                format!(" {} {} ", icons.tab_pr, mr_label),
+                format!(" {} {} (loaded) ", icons.tab_pr, mr_label),
                 theme,
             )),
             border,
@@ -1204,11 +1216,12 @@ pub(crate) fn render_milestone_drill_down(
             let queue = crate::app::MILESTONE_MR_STATS
                 [drill.mr_row.min(crate::app::MILESTONE_MR_STATS.len() - 1)];
             format!(
-                " {} {}: {} · {} ",
+                " {} {}: {} · {} in loaded {} ",
                 icons.tab_pr,
                 mr_label,
                 capitalize_first(milestone_mr_stat_label(queue, now)),
-                mr_count
+                mr_count,
+                mr_label.to_lowercase()
             )
         }
     };
@@ -1281,11 +1294,11 @@ fn render_milestone_description(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     match desc_text {
-        Some(md) => lines.extend(crate::utils::markdown::render_markdown(
-            md,
-            theme,
-            desc_inner.width,
-        )),
+        Some(md) => lines.extend(
+            app.rendered_milestone_description(md, theme, desc_inner.width)
+                .iter()
+                .cloned(),
+        ),
         None => lines.push(Line::styled(
             "(no description)",
             Style::default()
@@ -3164,6 +3177,7 @@ mod tests {
 
         app.open_milestone_drill(
             5,
+            String::new(),
             "v5.0".to_string(),
             crate::app::MilestoneItemsKind::Issues,
         );

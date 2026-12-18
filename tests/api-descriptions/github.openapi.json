@@ -3958,6 +3958,7 @@
           }
         },
         "x-read-at": [
+          "GhBackend::get_pipeline, GhRun",
           "GhBackend::get_pipeline_status, RunStatus"
         ]
       }

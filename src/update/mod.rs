@@ -65,6 +65,7 @@ mod tests {
     use crate::keybinding::KeyPress;
     use crate::tab::Tab;
     use crate::tab_fetches::minutes;
+    use crate::ui::list_tab::ListNavigation;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     fn app_with_client() -> App {
@@ -1076,6 +1077,54 @@ mod tests {
     }
 
     #[test]
+    fn folding_a_stage_onto_another_job_closes_the_log_and_ends_follow_mode() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('z'), KeyModifiers::NONE));
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(
+            app.job_trace.is_none(),
+            "job 71's log is not shown under job 70"
+        );
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
+    fn folding_every_stage_from_the_first_job_of_one_keeps_its_log() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.jobs.select(&70);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('Z'), KeyModifiers::SHIFT));
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(app.job_trace.is_some());
+    }
+
+    #[test]
+    fn the_preview_toggle_hides_the_jobs_preview_with_its_log_and_shows_it_again() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.detail_visible = true;
+        app.details_zoomed = true;
+        app.job_trace_follow = true;
+
+        update(&mut app, press(KeyCode::Char('i'), KeyModifiers::NONE));
+
+        assert!(!app.detail_visible);
+        assert!(!app.details_zoomed);
+        assert!(app.job_trace.is_none(), "the log lives in the preview");
+        assert!(!app.job_trace_follow);
+
+        update(&mut app, press(KeyCode::Char('i'), KeyModifiers::NONE));
+
+        assert!(app.detail_visible);
+        assert_eq!(app.active_tab, Tab::Jobs);
+    }
+
+    #[test]
     fn a_refresh_of_the_shown_pipeline_keeps_the_selected_job_and_its_log() {
         let mut app = jobs_tab_showing_pipeline_7();
 
@@ -1160,6 +1209,289 @@ mod tests {
         app.sync_list_views();
         assert_eq!(app.selected_job().map(|job| job.id), Some(80));
         assert!(app.job_trace.is_none());
+    }
+
+    #[test]
+    fn the_jobs_header_shows_a_listed_pipeline_as_a_later_branch_lookup_read_it() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        let mut listed = pipeline(7, "running");
+        listed.actor_login = "ana".to_string();
+        app.pipelines.set_items(vec![listed]);
+        let mut looked_up = pipeline(7, "success");
+        looked_up.updated_at = "2026-01-01T00:05:00Z".to_string();
+
+        update(&mut app, Event::JobsPipelineFetched(Box::new(looked_up)));
+
+        let shown = app.active_pipeline().expect("pipeline 7 is known");
+        assert_eq!(shown.status(), "success");
+        assert_eq!(shown.actor_login(), "ana");
+        assert_eq!(
+            shown.duration_seconds(),
+            None,
+            "the listed duration ended running"
+        );
+    }
+
+    #[test]
+    fn the_jobs_header_keeps_a_listed_pipeline_newer_than_the_branch_lookup() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        let mut listed = pipeline(7, "success");
+        listed.updated_at = "2026-01-01T00:05:00Z".to_string();
+        listed.duration_seconds = Some(300);
+        app.pipelines.set_items(vec![listed]);
+        app.jobs_pipeline = Some(pipeline(7, "running"));
+
+        let shown = app.active_pipeline().expect("pipeline 7 is known");
+        assert_eq!(shown.status(), "success");
+        assert_eq!(shown.duration_seconds(), Some(300));
+    }
+
+    fn failed(id: u64) -> crate::domain::pipelines::Job {
+        let mut job = job(id);
+        job.status = "failed".to_string();
+        job
+    }
+
+    #[test]
+    fn a_pipeline_with_failures_opens_on_its_first_failed_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(8, vec![job(80), failed(81), failed(82), job(83)]),
+        );
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(81));
+    }
+
+    #[test]
+    fn a_pipeline_opens_on_the_first_failed_job_the_search_leaves() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.search_query = "deploy".to_string();
+        let named = |id: u64, name: &str, status: &str| -> crate::domain::pipelines::Job {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "status": status, "stage": "test", "name": name
+            }))
+            .expect("job fixture")
+        };
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(
+                8,
+                vec![
+                    named(80, "deploy-docs", "success"),
+                    named(81, "lint", "failed"),
+                    named(82, "deploy-app", "failed"),
+                ],
+            ),
+        );
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(82));
+    }
+
+    #[test]
+    fn a_pipeline_without_failures_opens_on_its_first_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+
+        update(&mut app, Event::JobsTabFetched(8, jobs(&[80, 81])));
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(80));
+    }
+
+    #[test]
+    fn refreshing_the_shown_pipeline_does_not_move_the_cursor_to_a_failed_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(7, vec![failed(70), job(71)]),
+        );
+
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(71));
+    }
+
+    #[test]
+    fn opening_the_pipeline_already_listed_starts_the_tab_over_on_its_first_failed_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+
+        app.open_pipeline_in_jobs_tab(7);
+        update(
+            &mut app,
+            Event::JobsTabFetched(7, vec![job(70), failed(71)]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(71));
+        assert!(!app.jobs_opened_afresh);
+    }
+
+    #[test]
+    fn a_refresh_after_opening_a_listed_pipeline_keeps_the_job_and_log_chosen_since() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.active_tab = Tab::Pipelines;
+        app.pipelines.set_items(vec![pipeline(9, "failed")]);
+        update(
+            &mut app,
+            Event::PipelineOpened {
+                pipeline_id: 9,
+                opening: crate::handlers::tabs::PipelineOpening::OwnJobs,
+                result: Ok(crate::handlers::tabs::PipelineContents::Jobs(vec![
+                    failed(90),
+                    job(91),
+                ])),
+            },
+        );
+        app.sync_list_views();
+        app.jobs.select(&91);
+        app.job_trace = Some(open_log());
+
+        update(
+            &mut app,
+            Event::JobsTabFetched(9, vec![failed(90), job(91)]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(91));
+        assert!(app.job_trace.is_some());
+    }
+
+    #[test]
+    fn a_new_pipeline_opens_with_every_stage_unfolded() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.sync_list_views();
+        app.jobs.toggle_all_groups();
+
+        update(&mut app, Event::JobsTabFetched(8, jobs(&[80, 81])));
+
+        app.sync_list_views();
+        let listed: Vec<u64> = (0..2)
+            .filter_map(|row| {
+                app.jobs.select_visible_row(row);
+                app.selected_job().map(|job| job.id)
+            })
+            .collect();
+        assert_eq!(listed, [80, 81]);
+    }
+
+    #[test]
+    fn a_fetched_log_tail_is_kept_only_for_the_highlighted_job() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        let tail = |job_id, request| Event::JobTailFetched {
+            job_id,
+            request,
+            status: "running".to_string(),
+            result: Ok(Box::new(
+                crate::domain::job_trace::JobTrace::from_read(b"a\nb\n", false).tail(1),
+            )),
+        };
+        app.fetching_job_tail = Some(70);
+        app.job_tail_request = 1;
+
+        update(&mut app, tail(70, 1));
+        assert!(app.job_tail.is_none(), "job 70 is not the highlighted one");
+        assert_eq!(app.fetching_job_tail, None);
+
+        app.fetching_job_tail = Some(71);
+        app.job_tail_request = 2;
+        update(&mut app, tail(71, 2));
+        let shown = app.job_tail.as_ref().expect("the highlighted job's tail");
+        assert_eq!(shown.job_id, 71);
+        assert_eq!(shown.outcome.as_ref().unwrap().total_lines, 2);
+        assert_eq!(app.fetching_job_tail, None);
+    }
+
+    /// The Jobs tab previewing running job 71's tail `a`, `b`, read as tail
+    /// read 1, with no log open.
+    fn jobs_tab_previewing_job_71s_tail() -> (App, crate::domain::job_trace::JobTrace) {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.job_tail_request = 1;
+        let log = crate::domain::job_trace::JobTrace::from_read(b"a\nb\n", false);
+        update(
+            &mut app,
+            Event::JobTailFetched {
+                job_id: 71,
+                request: 1,
+                status: "running".to_string(),
+                result: Ok(Box::new(log.tail(crate::fetch::JOB_TAIL_LINES))),
+            },
+        );
+        (app, log)
+    }
+
+    fn shown_tail(app: &App) -> &str {
+        app.job_tail
+            .as_ref()
+            .expect("the highlighted job's tail")
+            .outcome
+            .as_ref()
+            .expect("a tail, not an error")
+            .view
+            .trace()
+            .text()
+    }
+
+    #[test]
+    fn what_a_running_jobs_log_gained_is_appended_to_its_tail() {
+        let (mut app, log) = jobs_tab_previewing_job_71s_tail();
+        app.fetching_job_tail = Some(71);
+        app.job_tail_request = 2;
+
+        update(
+            &mut app,
+            Event::JobTailFollowed {
+                job_id: 71,
+                request: 2,
+                result: Ok(log.cursor().append_update(b"c\n".to_vec(), false)),
+            },
+        );
+
+        assert_eq!(shown_tail(&app), "a\nb\nc\n");
+        let shown = app.job_tail.as_ref().unwrap().outcome.as_ref().unwrap();
+        assert_eq!(shown.total_lines, 3);
+        assert_eq!(app.fetching_job_tail, None);
+    }
+
+    #[test]
+    fn an_older_tail_read_that_failed_never_replaces_the_newer_one() {
+        for stale_first in [true, false] {
+            let (mut app, log) = jobs_tab_previewing_job_71s_tail();
+            app.fetching_job_tail = Some(71);
+            app.job_tail_request = 4;
+            let stale = Event::JobTailFollowed {
+                job_id: 71,
+                request: 2,
+                result: Err("HTTP 502".to_string()),
+            };
+            let current = Event::JobTailFollowed {
+                job_id: 71,
+                request: 4,
+                result: Ok(log.cursor().append_update(b"c\n".to_vec(), false)),
+            };
+
+            if stale_first {
+                update(&mut app, stale);
+                assert_eq!(app.fetching_job_tail, Some(71), "read 4 is in flight");
+                update(&mut app, current);
+            } else {
+                update(&mut app, current);
+                update(&mut app, stale);
+            }
+
+            assert_eq!(
+                shown_tail(&app),
+                "a\nb\nc\n",
+                "stale reply first: {stale_first}"
+            );
+            assert_eq!(app.fetching_job_tail, None);
+        }
     }
 
     #[test]
@@ -1494,23 +1826,108 @@ mod tests {
     fn a_job_log_arriving_on_the_pipelines_tab_is_not_shown_there() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.job_trace = None;
-        app.job_trace_loading = true;
+        app.fetching_job_trace = Some(71);
         app.active_tab = Tab::Pipelines;
 
-        update(
-            &mut app,
-            Event::JobTraceFetched(
-                71,
-                Ok(crate::domain::job_trace::JobTrace::from_read(
-                    b"line 1\n",
-                    false,
-                )),
-            ),
-        );
+        update(&mut app, fetched_log(71, 0));
 
         assert!(app.job_trace.is_none());
         assert!(!app.details_zoomed);
-        assert!(!app.job_trace_loading);
+        assert_eq!(app.fetching_job_trace, None);
+    }
+
+    fn fetched_log(job_id: u64, request: u64) -> Event {
+        Event::JobTraceFetched {
+            job_id,
+            request,
+            result: Ok(crate::domain::job_trace::JobTrace::from_read(
+                b"line 1\n",
+                false,
+            )),
+        }
+    }
+
+    #[test]
+    fn a_job_log_hidden_while_loading_stays_hidden_and_opens_when_asked_again() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.detail_visible = true;
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(app.fetching_job_trace, Some(71));
+        update(&mut app, press(KeyCode::Char('i'), KeyModifiers::NONE));
+        update(&mut app, fetched_log(71, 1));
+
+        assert!(!app.detail_visible);
+        assert!(!app.details_zoomed);
+        assert!(app.job_trace.is_none());
+
+        update(&mut app, press(KeyCode::Char('i'), KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, fetched_log(71, 2));
+
+        assert!(app.job_trace.is_some(), "a later open still shows the log");
+    }
+
+    #[test]
+    fn a_job_log_cancelled_with_esc_while_loading_stays_closed() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.detail_visible = true;
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+        update(&mut app, fetched_log(71, 1));
+
+        assert_eq!(app.active_tab, Tab::Jobs);
+        assert!(app.job_trace.is_none());
+        assert!(!app.details_zoomed);
+    }
+
+    #[test]
+    fn only_the_log_of_the_job_asked_last_opens() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.detail_visible = true;
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Char('k'), KeyModifiers::NONE));
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, fetched_log(71, 1));
+
+        assert!(
+            app.job_trace.is_none(),
+            "job 71's log is not shown under job 70"
+        );
+        assert_eq!(app.fetching_job_trace, Some(70));
+
+        update(&mut app, fetched_log(70, 2));
+
+        assert!(app.job_trace.is_some());
+    }
+
+    #[test]
+    fn a_log_reply_from_before_esc_does_not_replace_the_log_asked_again() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.detail_visible = true;
+
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        update(
+            &mut app,
+            Event::JobTraceFetched {
+                job_id: 71,
+                request: 1,
+                result: Err("first request failed".to_string()),
+            },
+        );
+        update(&mut app, fetched_log(71, 2));
+
+        assert!(app.job_trace.is_some());
     }
 
     /// The Jobs tab with job 71's log open and followed, shown beside the

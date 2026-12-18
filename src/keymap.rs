@@ -277,10 +277,14 @@ registry! {
     PipelinesSelectAll => ActionSpec::new(PIPELINES, "select_all", &["Ctrl+a"], "Select all filtered pipelines (in select mode)");
 
     JobsEnterPipeline => ActionSpec::new(JOBS, "enter_pipeline", &["p"], "Switch to pipeline selector");
+    JobsTogglePreview => ActionSpec::new(JOBS, "toggle_preview", &["i"], "Show / hide the job preview (log tail)");
     JobsSelectJob => ActionSpec::new(JOBS, "select_job", &["Space"], "Check / uncheck job for bulk retry/cancel");
     JobsRetry => ActionSpec::new(JOBS, "retry", &["r"], "Retry selected job(s)");
+    JobsRetryPipeline => ActionSpec::new(JOBS, "retry_pipeline", &["R"], "Retry the whole pipeline these jobs belong to");
     JobsStartJob => ActionSpec::new(JOBS, "start_job", &["S"], "Start manual job").only(Support::GitLab);
     JobsSelectStage => ActionSpec::new(JOBS, "select_stage", &["s"], "Select all jobs in stage");
+    JobsToggleStage => ActionSpec::new(JOBS, "toggle_stage", &["z"], "Fold / unfold the stage of the selected job").only(Support::GitLab);
+    JobsToggleAllStages => ActionSpec::new(JOBS, "toggle_all_stages", &["Z"], "Fold every stage, or unfold them all when any is folded").only(Support::GitLab);
     JobsCancel => ActionSpec::new(JOBS, "cancel", &["c"], "Cancel selected job(s)").destructive().only(Support::GitLab);
     JobsDownloadArtifact => ActionSpec::new(JOBS, "download_artifact", &["d"], "Download job artifact");
     JobsOpenInBrowser => ActionSpec::new(JOBS, "open_in_browser", &["o"], "Open selected job in browser");

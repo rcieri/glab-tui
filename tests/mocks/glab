@@ -202,6 +202,10 @@ if [[ "$*" == *"api"* ]]; then
             fi
             reads=$(grep -c "/trace" "$LOG_FILE")
             echo "follow line $reads" >> "$TEST_GLAB_TRACE_FILE"
+        elif [[ -n "$TEST_GLAB_TRACE_DIR" ]]; then
+            # One log per job, named by the job id.
+            job=$(sed -n 's#.*/jobs/\([0-9]*\)/trace.*#\1#p' <<< "$*")
+            cat "$TEST_GLAB_TRACE_DIR/$job.log"
         else
             echo "mock gitlab job trace output"
         fi
@@ -209,6 +213,8 @@ if [[ "$*" == *"api"* ]]; then
         # Must precede /pipelines: /pipelines/:id/jobs contains it.
         if [[ -n "$TEST_GLAB_EMPTY_JOBS" ]]; then
             echo '[]'
+        elif [[ -n "$TEST_GLAB_STAGED_JOBS" ]]; then
+            cat "$FIXTURES_DIR/pipeline_staged_jobs.json"
         elif [[ -n "$TEST_GLAB_FAILED_JOBS_PAGES" && "$*" == *"scope[]=failed"* ]]; then
             # A full first page of 100 failed jobs, then one more on page 2.
             if [[ "$*" =~ [?\&]page=1([^0-9]|$) ]]; then
@@ -233,16 +239,33 @@ if [[ "$*" == *"api"* ]]; then
  {"id": 54322, "status": "failed", "stage": "test", "name": "rubocop",
   "failure_reason": "script_failure", $commit}]
 EOF
+        elif [[ -n "$TEST_GLAB_RUNNING_JOB" ]]; then
+            # The fixture job still running, so its log tail is read again.
+            sed 's/"status": "success"/"status": "running"/' "$FIXTURES_DIR/pipeline_jobs.json"
         else
             cat "$FIXTURES_DIR/pipeline_jobs.json"
         fi
     elif [[ "$*" =~ /pipelines/([0-9]+)$ ]]; then
-        # A watched pipeline that has finished since it was listed.
-        echo "{\"id\": ${BASH_REMATCH[1]}, \"status\": \"success\"}"
+        # One pipeline by id: the listed record under that id, or, with
+        # TEST_GLAB_PIPELINE_STATUS, that status read after the listing.
+        id="${BASH_REMATCH[1]}"
+        if [[ -n "$TEST_GLAB_MR_PIPELINE" ]]; then
+            listed="$FIXTURES_DIR/pipelines_merge_request.json"
+        else
+            listed="$FIXTURES_DIR/pipelines.json"
+        fi
+        record=$(sed '1d;$d' "$listed" | sed "s/\"id\": [0-9]*/\"id\": $id/")
+        if [[ -n "$TEST_GLAB_PIPELINE_STATUS" ]]; then
+            record=$(sed -e "s/\"status\": \"[a-z_]*\"/\"status\": \"$TEST_GLAB_PIPELINE_STATUS\"/" \
+                -e 's/"updated_at": "[^"]*"/"updated_at": "2026-07-06T12:05:00Z"/' <<< "$record")
+        fi
+        echo "$record"
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
         # TEST_GLAB_PIPELINE_RUNNING lists the fixture pipeline as running,
         # for tests that watch it.
-        if [[ -n "$TEST_GLAB_PIPELINE_RUNNING" ]]; then
+        if [[ -n "$TEST_GLAB_MR_PIPELINE" ]]; then
+            cat "$FIXTURES_DIR/pipelines_merge_request.json"
+        elif [[ -n "$TEST_GLAB_PIPELINE_RUNNING" ]]; then
             sed 's/"status": "success"/"status": "running"/' "$FIXTURES_DIR/pipelines.json"
         else
             cat "$FIXTURES_DIR/pipelines.json"

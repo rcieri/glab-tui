@@ -210,12 +210,27 @@ impl PipelineRetry {
     }
 }
 
-/// Retries every selected pipeline, or `pipe_id` when none is selected,
-/// showing them running until the refresh that follows.
+/// Retries every selected pipeline, or `pipe_id` when none is selected.
 fn spawn_pipeline_retry(
     app: &mut App,
     tx: &UnboundedSender<Event>,
     pipe_id: u64,
+    retry: PipelineRetry,
+    fx: &mut Effects,
+) {
+    let pipe_ids: Vec<u64> = if app.selected_pipelines.is_empty() {
+        vec![pipe_id]
+    } else {
+        app.selected_pipelines.drain().collect()
+    };
+    spawn_retry_of_pipelines(app, tx, pipe_ids, retry, fx);
+}
+
+/// Retries `pipe_ids`, showing them running until the refresh that follows.
+fn spawn_retry_of_pipelines(
+    app: &mut App,
+    tx: &UnboundedSender<Event>,
+    pipe_ids: Vec<u64>,
     retry: PipelineRetry,
     fx: &mut Effects,
 ) {
@@ -224,11 +239,7 @@ fn spawn_pipeline_retry(
     };
     let tab = app.active_tab;
     let tx = app.scoped_sender(tx.clone());
-    let pipe_ids: Vec<u64> = if app.selected_pipelines.is_empty() {
-        vec![pipe_id]
-    } else {
-        app.selected_pipelines.drain().collect()
-    };
+
     let projects: std::collections::HashMap<u64, String> = pipe_ids
         .iter()
         .map(|&id| (id, app.project_path_for_pipeline(id)))
@@ -308,13 +319,16 @@ pub(crate) fn spawn_job_trace_fetch(
     };
     let project_context = app.project_path_for_jobs();
     let tx = app.scoped_sender(tx.clone());
-    app.job_trace_loading = true;
+    app.fetching_job_trace = Some(job_id);
+    app.job_trace_request += 1;
+    let request = app.job_trace_request;
     fx.spawn(async move {
         let res = crate::domain::pipelines::get_job_trace(&client, &project_context, job_id).await;
-        let _ = tx.send(Event::JobTraceFetched(
+        let _ = tx.send(Event::JobTraceFetched {
             job_id,
-            res.map_err(|e| e.to_string()),
-        ));
+            request,
+            result: res.map_err(|e| e.to_string()),
+        });
     });
     true
 }
@@ -1617,6 +1631,16 @@ pub fn handle_active_tab_key(
                     },
                     request: None,
                 });
+            } else if app
+                .config
+                .keybindings
+                .matches(Action::JobsTogglePreview, key_event)
+            {
+                app.detail_visible = !app.detail_visible;
+                app.details_zoomed = false;
+                if !app.detail_visible {
+                    app.close_job_trace();
+                }
             } else if let Some((job_id, job_name)) =
                 app.selected_job().map(|j| (j.id(), j.name().to_string()))
             {
@@ -1670,6 +1694,43 @@ pub fn handle_active_tab_key(
                                     });
                                 }
                             });
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsRetryPipeline, key_event) =>
+                    {
+                        if let Some(pipe_id) = app.active_pipeline_id {
+                            spawn_retry_of_pipelines(
+                                app,
+                                tx,
+                                vec![pipe_id],
+                                PipelineRetry::Pipeline,
+                                fx,
+                            );
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsToggleStage, key_event) =>
+                    {
+                        if !app.is_github() {
+                            app.jobs.toggle_cursor_group();
+                            app.sync_list_views();
+                            app.close_job_trace_if_highlight_moved(Some(job_id));
+                        }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::JobsToggleAllStages, key_event) =>
+                    {
+                        if !app.is_github() {
+                            app.jobs.toggle_all_groups();
+                            app.sync_list_views();
+                            app.close_job_trace_if_highlight_moved(Some(job_id));
                         }
                     }
                     _ if app
@@ -1816,6 +1877,9 @@ pub fn handle_active_tab_key(
                             app.job_trace_follow = !app.job_trace_follow;
                             if app.job_trace_follow {
                                 app.detail_scroll_to_bottom = true;
+                                if app.job_trace.is_none() && app.fetching_job_trace.is_none() {
+                                    spawn_job_trace_fetch(app, tx, job_id, fx);
+                                }
                             }
                         }
                     }
@@ -2300,16 +2364,14 @@ pub fn handle_active_tab_key(
             _ if app.config.keybindings.matches(Action::ListBack, key_event) => {
                 if app.clear_selections() {
                     app.clear_info_notices();
-                } else if app.job_trace_loading {
-                    app.job_trace_loading = false;
-                    app.pending_job_trace_editor = None;
-                    app.pending_job_trace_failure = None;
+                } else if app.fetching_job_trace.is_some() {
+                    app.close_job_trace();
                 } else if app.details_zoomed {
                     app.details_zoomed = false;
                     if app.active_tab == crate::tab::Tab::Jobs {
                         app.close_job_trace();
                     }
-                } else if app.detail_visible {
+                } else if app.detail_visible && app.active_tab != crate::tab::Tab::Jobs {
                     app.detail_visible = false;
                 } else if app.active_tab == crate::tab::Tab::Jobs {
                     if app.job_trace.is_some() {
@@ -2871,7 +2933,7 @@ pub fn apply_opened_pipeline(
                 app.jobs.set_items(jobs);
                 app.tab_fetches.succeed(crate::tab::Tab::Jobs);
                 app.open_pipeline_in_jobs_tab(pipeline_id);
-                app.jobs.reset_cursor();
+                app.open_jobs_on_first_failure();
                 app.detail_scroll = 0;
                 app.close_job_trace();
                 app.set_active_tab_keeping_preview(crate::tab::Tab::Jobs);

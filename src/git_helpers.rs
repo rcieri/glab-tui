@@ -85,7 +85,7 @@ pub fn parse_group(url: &str) -> Option<String> {
     let url = url.trim();
     let path = if let Some((_scheme, rest)) = url.split_once("://") {
         rest.split_once('/')?.1
-    } else if let Some((_host, rest)) = url.split_once(':') {
+    } else if let Some((_host, rest)) = split_scp_remote(url) {
         rest
     } else {
         return None;
@@ -94,19 +94,30 @@ pub fn parse_group(url: &str) -> Option<String> {
     (!path.is_empty() && !path.contains('/')).then(|| path.to_string())
 }
 
+/// DNS labels and IPv6 hex digits are case-insensitive; a zone ID is not.
+pub(crate) fn normalize_host(host: &str) -> String {
+    let mut normalized = host.to_owned();
+    let end = normalized.find('%').unwrap_or(normalized.len());
+    normalized[..end].make_ascii_lowercase();
+    normalized
+}
+
 pub fn parse_remote_host(url: &str) -> Option<String> {
     let url = url.trim();
     let authority = if let Some((_, rest)) = url.split_once("://") {
         rest.split('/').next()?
     } else {
-        url.split_once(':')?.0
+        split_scp_remote(url)?.0
     };
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    let host = host.trim_matches(['[', ']']);
-    let host = host.split(':').next().unwrap_or(host);
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+    let host = if let Some(literal) = host.strip_prefix('[') {
+        literal.split_once(']')?.0
+    } else {
+        host.split(':').next()?
+    };
+    (!host.is_empty()).then(|| normalize_host(host))
 }
 
 pub async fn detect_backend(remote_url: &str, override_kind: Option<BackendKind>) -> BackendKind {
@@ -630,6 +641,30 @@ mod tests {
             parse_remote_host("ssh://git@gitlab.example.com:2222/org/repo.git").as_deref(),
             Some("gitlab.example.com")
         );
+    }
+
+    #[test]
+    fn ipv6_remote_host_keeps_the_entire_address() {
+        for remote in [
+            "git@[2001:DB8::1]:Team/Project.git",
+            "[2001:DB8::1]:Team/Project.git",
+            "ssh://git@[2001:DB8::1]:2222/Team/Project.git",
+        ] {
+            assert_eq!(parse_remote_host(remote).as_deref(), Some("2001:db8::1"));
+        }
+        assert_eq!(
+            parse_remote_host("ssh://git@[FE80::1%25EtherNet]:22/team/repo.git").as_deref(),
+            Some("fe80::1%25EtherNet")
+        );
+    }
+
+    #[test]
+    fn ipv6_scp_group_starts_after_the_address() {
+        assert_eq!(
+            super::parse_group("git@[::1]:Team.git").as_deref(),
+            Some("Team")
+        );
+        assert_eq!(super::parse_group("git@[::1]:Team/Project.git"), None);
     }
 
     #[tokio::test]

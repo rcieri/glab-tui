@@ -605,15 +605,18 @@ fn gitlab_web_url(origin: &str, page: &str, id: &str) -> Option<String> {
                 return None;
             }
             if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
-                format!("{}://{host_and_port}", scheme.to_ascii_lowercase())
-            } else if let Some(ipv6) = host_and_port.strip_prefix('[') {
-                let (address, _) = ipv6.split_once(']')?;
-                if address.is_empty() {
-                    return None;
-                }
-                format!("https://[{address}]")
+                format!(
+                    "{}://{}",
+                    scheme.to_ascii_lowercase(),
+                    git_helpers::normalize_host(host_and_port)
+                )
             } else {
-                format!("https://{}", git_helpers::parse_remote_host(origin)?)
+                let host = git_helpers::parse_remote_host(origin)?;
+                if host_and_port.starts_with('[') {
+                    format!("https://[{host}]")
+                } else {
+                    format!("https://{host}")
+                }
             }
         }
         None => {
@@ -622,7 +625,7 @@ fn gitlab_web_url(origin: &str, page: &str, id: &str) -> Option<String> {
             if host.is_empty() || host == "[]" {
                 return None;
             }
-            format!("https://{}", host.to_ascii_lowercase())
+            format!("https://{}", git_helpers::normalize_host(host))
         }
     };
     Some(format!("{base}/{project}/-/{page}/{id}"))

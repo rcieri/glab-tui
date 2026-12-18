@@ -65,12 +65,12 @@ fn open_pipeline_preserves_the_web_scheme_and_port() {
         let sandbox = Sandbox::new(false).unwrap();
         set_origin(
             &sandbox,
-            &format!("{scheme}://git@gitlab.example.test:8443/team/subgroup/project.git"),
+            &format!("{scheme}://git@GitLab.Example.Test:8443/team/subgroup/Project.git"),
         );
         run_open(&sandbox, "pipeline", "4242");
         wait_for_browser(
             &sandbox,
-            &format!("{scheme}://gitlab.example.test:8443/team/subgroup/project/-/pipelines/4242"),
+            &format!("{scheme}://gitlab.example.test:8443/team/subgroup/Project/-/pipelines/4242"),
         );
     }
 }
@@ -95,7 +95,7 @@ fn open_preserves_bracketed_ipv6_ssh_host_without_the_ssh_port() {
         let sandbox = Sandbox::new(false).unwrap();
         set_origin(
             &sandbox,
-            &format!("ssh://git@[2001:db8::1]{port}/team/subgroup/project.git"),
+            &format!("ssh://git@[2001:DB8::1]{port}/team/subgroup/project.git"),
         );
         for (entity, page, id) in [
             ("pipeline", "pipelines", "4242"),

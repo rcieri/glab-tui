@@ -81,11 +81,11 @@ impl Scope {
         }
     }
 
-    pub fn api_path_prefix(&self) -> String {
+    pub fn api_path_prefix(&self) -> Option<String> {
         match self {
-            Scope::Repository(s) => format!("projects/{}", s.replace('/', "%2F")),
-            Scope::Group(s) => format!("groups/{}", s.replace('/', "%2F")),
-            Scope::RepoGroup { name, .. } => format!("groups/{}", name.replace('/', "%2F")),
+            Scope::Repository(s) => Some(format!("projects/{}", s.replace('/', "%2F"))),
+            Scope::Group(s) => Some(format!("groups/{}", s.replace('/', "%2F"))),
+            Scope::RepoGroup { .. } => None,
         }
     }
 
@@ -147,9 +147,30 @@ mod tests {
         assert_eq!(scope.display(), "Group: mine");
         assert!(scope.cli_repo_arg().is_none());
         assert!(scope.cli_group_arg().is_none());
+        assert!(scope.api_path_prefix().is_none());
         assert!(scope.contains_project("MY-ORG/repo-a"));
         assert!(scope.contains_project("me/dotfiles"));
         assert!(!scope.contains_project("my-org/repo-c"));
+    }
+
+    #[test]
+    fn api_path_prefix_returns_encoded_platform_prefix_or_none_for_repo_group() {
+        assert_eq!(
+            Scope::Repository("owner/repo".to_string()).api_path_prefix(),
+            Some("projects/owner%2Frepo".to_string())
+        );
+        assert_eq!(
+            Scope::Group("acme/sub".to_string()).api_path_prefix(),
+            Some("groups/acme%2Fsub".to_string())
+        );
+        assert_eq!(
+            Scope::RepoGroup {
+                name: "mine".to_string(),
+                repos: vec!["owner/repo".to_string()],
+            }
+            .api_path_prefix(),
+            None
+        );
     }
 
     #[test]

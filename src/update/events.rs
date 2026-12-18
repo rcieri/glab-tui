@@ -364,8 +364,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.project_cache.data.releases = app.releases.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
-        Event::MilestonesFetched(milestones) => {
+        Event::MilestonesFetched(mut milestones) => {
             app.tab_fetches.succeed(Tab::Milestones);
+            milestones.sort_by(|a, b| {
+                crate::domain::milestones::default_milestone_sort_key(a)
+                    .cmp(&crate::domain::milestones::default_milestone_sort_key(b))
+            });
             app.milestones.set_items(milestones);
             app.update_filter_selection();
             app.project_cache.data.milestones = app.milestones.items().to_vec();
@@ -387,11 +391,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
             if let Some(drill) = app.milestone_drill.as_mut()
-                && let Some(ms) = app
-                    .milestones
-                    .items()
-                    .iter()
-                    .find(|m| m.iid == drill.milestone_iid)
+                && let Some(ms) = app.milestones.items().iter().find(|m| {
+                    m.iid == drill.milestone_iid && m.project_path == drill.milestone_project
+                })
                 && drill.milestone_title != ms.title
             {
                 drill.milestone_title = ms.title.clone();
@@ -399,11 +401,16 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             }
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
 
-            if app.scope.is_repository() {
+            if app.can_drill_milestone_items() {
                 let client = app.gitlab_client.clone();
                 let tx = app.scoped_sender(tx.clone());
                 let repo_path = app.scope.as_str().to_string();
                 let milestones = app.milestones.items().to_vec();
+                let gens: std::collections::HashMap<u64, u64> = milestones
+                    .iter()
+                    .filter(|m| m.iid > 0)
+                    .map(|m| (m.iid, app.bump_milestone_issue_gen(m.iid)))
+                    .collect();
                 if let Some(client) = client {
                     let prefetch = fx.spawn_cancellable(async move {
                         for (i, m) in milestones.iter().filter(|m| m.iid > 0).enumerate() {
@@ -415,6 +422,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                             } else {
                                 &repo_path
                             };
+                            let req_gen = gens.get(&m.iid).copied().unwrap_or(0);
                             match crate::domain::milestones::list_milestone_issues(
                                 &client,
                                 project_context,
@@ -425,7 +433,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                             {
                                 Ok(issues) => {
                                     if tx
-                                        .send(Event::MilestoneIssuesFetched(m.iid, issues))
+                                        .send(Event::MilestoneIssuesFetched(m.iid, req_gen, issues))
                                         .is_err()
                                     {
                                         break;
@@ -448,7 +456,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
         }
-        Event::MilestoneIssuesFetched(iid, issues) => {
+        Event::MilestoneIssuesFetched(iid, req_gen, issues) => {
+            if req_gen < app.current_milestone_issue_gen(iid) {
+                return;
+            }
             let total = issues.len();
             let closed = issues.iter().filter(|i| i.state == "closed").count();
             app.milestone_progress_cache.insert(iid, (closed, total));
@@ -482,6 +493,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 if app.selected_milestone_iid == Some(iid) {
                     app.selected_milestone_iid = None;
                     app.selected_milestone_issues = None;
+                }
+                if app.milestone_drill.as_ref().is_some_and(|d| {
+                    d.milestone_iid == iid
+                        && app.scope.project_of(&d.milestone_project) == project_path
+                }) {
+                    app.close_milestone_drill();
                 }
             }
             app.rebuild_milestone_progress_cache();

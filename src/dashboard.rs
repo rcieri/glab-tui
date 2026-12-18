@@ -710,9 +710,12 @@ impl App {
     pub fn table_area(&self) -> Option<Rect> {
         self.dashboard
             .queue_table_area
-            .or(self.milestone_drill.as_ref().and_then(|d| d.table_area))
-            .or(self.content_rect)
-            .or_else(|| self.layout.as_ref().map(|l| l.content_area))
+            .or_else(|| match self.milestone_drill.as_ref() {
+                Some(drill) => drill.table_area,
+                None => self
+                    .content_rect
+                    .or_else(|| self.layout.as_ref().map(|l| l.content_area)),
+            })
     }
 
     /// The Dashboard's cards in the current scope, in order, without the

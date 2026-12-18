@@ -1187,7 +1187,6 @@ fn wrap_text_with_offsets(text: &str, max_width: usize) -> Vec<(usize, String)> 
         .collect()
 }
 
-/// One styled line per related milestone issue: `[STATE] #iid Title`. Mirrors
 pub(crate) fn render_inspector_content(
     f: &mut Frame,
     ctx: &RenderCtx<'_>,

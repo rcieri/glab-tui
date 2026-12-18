@@ -333,6 +333,17 @@ pub fn handle_mouse_event(
                     let row_idx = (row - table_rect.y - 2) as usize;
                     app.click_active_table_row(row_idx);
                 }
+                if app.milestone_drill.as_ref().is_some_and(|d| d.in_pane) {
+                    match app.active_tab {
+                        crate::tab::Tab::Issues => {
+                            crate::handlers::tabs::maybe_fetch_related_mrs(app, tx);
+                        }
+                        crate::tab::Tab::MergeRequests => {
+                            crate::handlers::tabs::maybe_fetch_mr_related_issues(app, tx);
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
         _ => {}

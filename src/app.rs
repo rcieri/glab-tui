@@ -339,6 +339,8 @@ pub enum SelectorPurpose {
     StackEntries,
     LinkedIssues,
     PipelineSelect,
+    /// The pipeline whose artifacts the Files tab lists.
+    ArtifactPipeline,
     CommentChoice {
         mr_iid: u64,
     },
@@ -365,6 +367,12 @@ impl SelectorPurpose {
                 | SelectorPurpose::RelatedMrs
                 | SelectorPurpose::LinkedIssues
         )
+    }
+
+    /// Whether a search no entry matches offers a `+ Create "<query>"` row.
+    /// A picker over the host's own entries has nothing to create.
+    pub fn offers_create(&self) -> bool {
+        !matches!(self, SelectorPurpose::ArtifactPipeline)
     }
 }
 
@@ -504,7 +512,7 @@ impl Selector {
                         items.push((format!("+ Fetch {label} from API"), None));
                     }
                 }
-            } else {
+            } else if self.purpose.offers_create() {
                 items.push((format!("+ Create \"{query}\""), None));
             }
         }
@@ -4547,6 +4555,7 @@ pub struct App {
     pub dashboard_clock: crate::domain::dashboard::Now,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub files: crate::files_tab::FilesTab,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -4722,6 +4731,7 @@ impl App {
             dashboard_clock: crate::domain::dashboard::Now::current(config.dashboard.idle_days()),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            files: crate::files_tab::FilesTab::default(),
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5177,6 +5187,8 @@ impl App {
         }
         self.dashboard.reset_for_scope(person);
         self.pipeline_jobs.clear();
+        self.pipeline_nav.clear();
+        self.pending_triggers.clear();
         self.fetching_pipelines.clear();
         self.fetching_related_mrs.clear();
         self.pending_related_mrs_iid = None;
@@ -5206,6 +5218,7 @@ impl App {
         self.pipelines.reset_cursor();
         self.runners.reset_cursor();
         self.releases.reset_cursor();
+        self.files.reset();
         self.todos.reset_cursor();
         self.milestones.reset_cursor();
         self.branches.reset_cursor();
@@ -6538,8 +6551,8 @@ impl App {
     }
 
     /// Whether `action` can act in the current scope: a tab action needs its
-    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits need
-    /// `MANAGE_RUNNERS`.
+    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and the actions this match
+    /// gates need the capability each one names.
     pub fn offers(&self, action: crate::keymap::Action) -> bool {
         use crate::keymap::{Action, KeyContext, UNLISTED_TAB_ACTIONS};
         let capabilities = self.capabilities();
@@ -6549,11 +6562,15 @@ impl App {
         if !tab.is_listable_with(capabilities) {
             return UNLISTED_TAB_ACTIONS.contains(&action);
         }
-        let edits_runner = matches!(
-            action,
-            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription
-        );
-        !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
+        let needs = match action {
+            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription => {
+                Capabilities::MANAGE_RUNNERS
+            }
+            Action::FilesKeepArtifact => Capabilities::KEEP_ARTIFACTS,
+            Action::FilesSwitchSection => Capabilities::SECURE_FILES,
+            _ => Capabilities::empty(),
+        };
+        capabilities.contains(needs)
     }
 
     /// The `ListTab` behind `tab`. Only the active tab's view is brought up
@@ -6571,6 +6588,7 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Files => Some(self.files.focused_list_mut()),
             _ => None,
         }
     }
@@ -6593,6 +6611,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Files => Some(&self.files.secure_files),
             _ => None,
         }
     }
@@ -6655,6 +6674,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut files,
             ref pipeline_jobs,
             ref pipeline_watches,
             ref milestone_progress_cache,
@@ -6741,6 +6761,10 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Files => {
+                files.secure_files.refresh(inputs);
+                files.artifacts.refresh(inputs);
+            }
             _ => {}
         }
     }
@@ -6804,6 +6828,7 @@ impl App {
             Tab::Milestones => !self.milestones.items().is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Files => self.files.has_rows(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7322,6 +7347,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Files => &self.config.files,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -7509,6 +7535,7 @@ impl App {
     pub fn tick(&mut self) {
         let open_request = self.open_modal_request();
         self.notices.expire(std::time::Instant::now(), open_request);
+        self.files.advance_download_animation();
     }
 
     pub fn unresolved_threads_count(&self) -> usize {
@@ -8430,6 +8457,9 @@ impl App {
 
     pub fn collect_unique_column_values(&self, tab: Tab, col: &str) -> Vec<String> {
         use std::collections::BTreeSet;
+        if tab == Tab::Files {
+            return self.files.distinct_filter_values(col, self.kind());
+        }
         let mut values: BTreeSet<String> = BTreeSet::new();
         // Rows listed for one state cannot offer the others, so every state
         // stays selectable while the server narrows the list.
@@ -8525,6 +8555,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Files => &mut cfg.files,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);
@@ -15492,6 +15523,38 @@ index 123456..789012 100644
         assert!(
             !app.ascend(),
             "at the top level there is nothing to ascend to"
+        );
+    }
+
+    #[test]
+    fn a_scope_switch_forgets_the_pipeline_descent_of_the_previous_scope() {
+        let mut app = App::default();
+        app.pipelines
+            .set_items(vec![nav_pipe(1001), nav_pipe(1002)]);
+        app.descend_into(
+            1002,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![nav_pipe(2001)],
+                pending: vec![crate::domain::pipelines::PendingTrigger {
+                    bridge_id: 92,
+                    name: "trigger:deploy".to_string(),
+                    status: "manual".to_string(),
+                }],
+            },
+        );
+
+        app.reset_on_scope_change();
+        app.pipelines.set_items(vec![nav_pipe(3001)]);
+
+        assert_eq!(app.nav_depth(), 0);
+        assert!(app.pending_triggers.is_empty());
+        assert_eq!(
+            app.root_pipelines()
+                .iter()
+                .map(|p| p.id)
+                .collect::<Vec<_>>(),
+            vec![3001],
+            "the new scope's pipelines, not the saved roots of the old one"
         );
     }
 

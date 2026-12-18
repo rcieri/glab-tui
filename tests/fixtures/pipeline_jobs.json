@@ -13,7 +13,10 @@
     "web_url": "https://gitlab.com/test-owner/test-repo/-/jobs/54321",
     "artifacts": [
       {
-        "file_type": "archive"
+        "file_type": "archive",
+        "size": 4299161,
+        "filename": "artifacts.zip",
+        "file_format": "zip"
       },
       {
         "file_type": "trace"
@@ -21,6 +24,9 @@
       {
         "file_type": "junit"
       }
-    ]
+    ],
+    "ref": "main",
+    "created_at": "2026-07-06T11:58:00.000Z",
+    "artifacts_expire_at": "2099-01-04T11:58:00.000Z"
   }
 ]

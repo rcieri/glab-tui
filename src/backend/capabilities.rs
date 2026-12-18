@@ -20,6 +20,10 @@
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
 //! * `MANAGE_RUNNERS` (pause, resume, rename) is GitLab repository scope only.
+//! * `LIST_FILES` (the Files tab: pipeline artifacts, and secure files where
+//!   `SECURE_FILES` holds) is repository scope on both hosts. `SECURE_FILES`
+//!   and `KEEP_ARTIFACTS` are GitLab repository scope only: GitHub has no
+//!   secure files and expires artifacts by retention alone.
 //! * Backend methods still return `Err` outside their capabilities, so a new
 //!   capability check goes through the table, never a host or scope test at the
 //!   call site.
@@ -39,5 +43,11 @@ bitflags::bitflags! {
         const LIST_BRANCHES = 1 << 5;
         /// Environments and their deployments.
         const LIST_ENVIRONMENTS = 1 << 6;
+        /// The Files tab: the artifacts of one pipeline.
+        const LIST_FILES = 1 << 7;
+        /// Project secure files, the Files tab's top section.
+        const SECURE_FILES = 1 << 8;
+        /// Keeping an artifact past its expiry.
+        const KEEP_ARTIFACTS = 1 << 9;
     }
 }

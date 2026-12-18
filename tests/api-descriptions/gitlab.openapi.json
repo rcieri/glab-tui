@@ -646,6 +646,56 @@
         },
         "type": "object"
       },
+      "APIEntitiesCiSecureFile": {
+        "additionalProperties": false,
+        "properties": {
+          "checksum": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checksum_algorithm": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_extension": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "metadata": {},
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "APIEntitiesCommit": {
         "additionalProperties": false,
         "properties": {
@@ -6376,6 +6426,138 @@
         ]
       }
     },
+    "/api/v4/projects/{id}/jobs/{job_id}/artifacts": {
+      "get": {
+        "operationId": "GetApiV4ProjectsIdJobsJobIdArtifacts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download_mode",
+            "schema": {
+              "enum": [
+                "proxy",
+                "direct"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file_type",
+            "schema": {
+              "enum": [
+                "accessibility",
+                "api_fuzzing",
+                "archive",
+                "cobertura",
+                "jacoco",
+                "codequality",
+                "container_scanning",
+                "dast",
+                "dependency_scanning",
+                "dotenv",
+                "junit",
+                "license_scanning",
+                "lsif",
+                "metrics",
+                "performance",
+                "browser_performance",
+                "load_performance",
+                "sast",
+                "secret_detection",
+                "requirements",
+                "requirements_v2",
+                "cluster_image_scanning",
+                "cyclonedx",
+                "sarif"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "job_token",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "No content"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::download_pipeline_artifact (zip archive, streamed to a file)"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/jobs/{job_id}/artifacts/keep": {
+      "post": {
+        "operationId": "PostApiV4ProjectsIdJobsJobIdArtifactsKeep",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::keep_artifact (response not parsed)"
+        ]
+      }
+    },
     "/api/v4/projects/{id}/jobs/{job_id}/play": {
       "post": {
         "operationId": "PostApiV4ProjectsIdJobsJobIdPlay",
@@ -7591,6 +7773,7 @@
         },
         "x-read-at": [
           "GlabBackend::list_pipeline_jobs, GiJob",
+          "GlabBackend::list_pipeline_artifacts, GiJob (id, name, ref, created_at, artifacts_expire_at, archive size and filename)",
           "GlabBackend::retry_failed_jobs, FailedJob, scope[]=failed, reads id only"
         ]
       }
@@ -7854,6 +8037,60 @@
         },
         "x-read-at": [
           "GlabBackend::list_branches, GiBr"
+        ]
+      }
+    },
+    "/api/v4/projects/{id}/secure_files": {
+      "get": {
+        "operationId": "GetApiV4ProjectsIdSecureFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/APIEntitiesCiSecureFile"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "x-read-at": [
+          "GlabBackend::list_secure_files, SecureFile"
         ]
       }
     },

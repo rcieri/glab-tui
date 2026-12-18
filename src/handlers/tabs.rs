@@ -706,8 +706,15 @@ pub fn handle_active_tab_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) -> bool {
-    if Action::in_context(KeyContext::Tab(app.active_tab))
-        .any(|a| !app.offers(a) && app.config.keybindings.matches(a, key_event))
+    // An action the host lacks still takes its key, so the custom-command
+    // shadow report stays true. A key the preview scroll also claims is
+    // the exception: swallowing it would leave the preview unscrollable.
+    let scrolls_preview = [Action::GlobalScrollDown, Action::GlobalScrollUp]
+        .into_iter()
+        .any(|action| app.config.keybindings.matches(action, key_event));
+    if !scrolls_preview
+        && Action::in_context(KeyContext::Tab(app.active_tab))
+            .any(|a| !app.offers(a) && app.config.keybindings.matches(a, key_event))
     {
         return true;
     }
@@ -2200,6 +2207,9 @@ pub fn handle_active_tab_key(
         crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::tab::Tab::Files => {
+            handled = crate::handlers::files::handle_key(app, key_event, tx, fx);
+        }
         crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -3120,6 +3130,66 @@ pub(crate) mod tests {
             &KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT),
         );
         assert_eq!(app.detail_scroll, 6, "the old default no longer fires");
+    }
+
+    fn files_tab_app(is_github: bool) -> App {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github,
+            backend: crate::backend::create_backend(is_github),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.active_tab = crate::tab::Tab::Files;
+        app.scope = crate::scope::Scope::Repository("group/project".to_string());
+        app.files
+            .set_artifacts(crate::domain::files::PipelineArtifacts {
+                pipeline: None,
+                artifacts: vec![crate::domain::files::Artifact {
+                    id: 1,
+                    job_name: String::new(),
+                    name: "dist".to_string(),
+                    size_bytes: 10,
+                    expires_at: Some("2999-01-01T00:00:00Z".to_string()),
+                    is_expired: false,
+                }],
+            });
+        app.sync_list_views();
+        app.detail_visible = true;
+        app.detail_scroll = 5;
+        app
+    }
+
+    #[tokio::test]
+    async fn j_and_k_scroll_the_files_preview_on_github_and_keep_nothing() {
+        let mut app = files_tab_app(true);
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+        let shift = |c| KeyPress::from(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT));
+
+        handle_active_tab_key(&mut app, &shift('J'), &tx, &mut fx);
+        assert_eq!(app.detail_scroll, 6);
+        handle_active_tab_key(&mut app, &shift('K'), &tx, &mut fx);
+        assert_eq!(app.detail_scroll, 5);
+        assert!(fx.into_vec().is_empty(), "no keep call on GitHub");
+    }
+
+    #[tokio::test]
+    async fn j_and_k_stay_files_actions_on_gitlab() {
+        let mut app = files_tab_app(false);
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+        let shift = |c| KeyPress::from(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT));
+
+        handle_active_tab_key(&mut app, &shift('J'), &tx, &mut fx);
+        assert_eq!(app.files.focus, crate::files_tab::FilesSection::SecureFiles);
+        handle_active_tab_key(&mut app, &shift('J'), &tx, &mut fx);
+        handle_active_tab_key(&mut app, &shift('K'), &tx, &mut fx);
+        assert_eq!(app.detail_scroll, 5);
+        assert_eq!(fx.into_vec().len(), 1, "K keeps the highlighted artifact");
     }
 
     #[tokio::test]

@@ -60,6 +60,25 @@ if [[ -n "$TEST_GH_HANG_MATCH" && "$*" == *"$TEST_GH_HANG_MATCH"* ]]; then
     exec sleep 300
 fi
 
+# Gists: three, the first with two files, each read whole from
+# gh_gist_<id>.json. Pages are requested one after the other; the first holds
+# every gist. An update or a delete prints nothing glab-tui reads.
+if [[ "$1" == "api" && " $* " == *" /gists"* ]]; then
+    gist_endpoint="${!#}"
+    if [[ " $* " == *" -X PATCH "* || " $* " == *" -X DELETE "* ]]; then
+        :
+    elif [[ "$gist_endpoint" == "/gists?per_page="*"&page=1" ]]; then
+        cat "$FIXTURES_DIR/gh_gists.json"
+    elif [[ "$gist_endpoint" == "/gists?per_page="* ]]; then
+        echo "[]"
+    elif [[ -f "$FIXTURES_DIR/gh_gist_${gist_endpoint#/gists/}.json" ]]; then
+        cat "$FIXTURES_DIR/gh_gist_${gist_endpoint#/gists/}.json"
+    else
+        unhandled "$@"
+    fi
+    exit 0
+fi
+
 # Merge settings the merge dialog reads: every method, squash preselected.
 if [[ "$*" == "repo view --json mergeCommitAllowed"* ]]; then
     echo '{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,"viewerDefaultMergeMethod":"SQUASH"}'

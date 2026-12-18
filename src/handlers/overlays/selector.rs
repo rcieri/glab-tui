@@ -584,6 +584,15 @@ pub fn handle_key(
                         app.close_selector();
                     }
 
+                    app::SelectorPurpose::SnippetVisibility { snippet_id } => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = filtered_items.get(selector.cursor_idx).cloned();
+                        app.close_selector();
+                        if let Some(picked) = picked {
+                            handlers::snippets::set_visibility(app, &snippet_id, &picked, tx, fx);
+                        }
+                    }
+
                     app::SelectorPurpose::DraftActions { index: draft_idx } => {
                         let filtered_items = selector.get_filtered_items();
                         let mut selected_val = selector.selected_items.iter().next().cloned();

@@ -707,6 +707,9 @@ fn run_submit_action(
                 fx,
             );
         }
+        crate::app::ConfirmAction::DeleteSnippet(snippet) => {
+            crate::handlers::snippets::delete(app, *snippet, &tx, fx);
+        }
         crate::app::ConfirmAction::StopEnvironment(environment) => {
             let Some(client) = app.gitlab_client.clone() else {
                 return;

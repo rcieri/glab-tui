@@ -110,6 +110,32 @@ branches_json() {
     fi
 }
 
+# Snippets: the user's three (the first with two files) and the repository's
+# one. A file's text is the fixture of the same name under snippet_files/.
+# Pages are requested concurrently; only the first carries the fixture. An
+# update or a delete prints nothing glab-tui reads.
+if [[ "$1" == "api" && "$*" == *"snippets"* ]]; then
+    if [[ "$*" == *"/files/HEAD/"*"/raw" ]]; then
+        snippet_args="$*"
+        snippet_file="${snippet_args#*/files/HEAD/}"
+        snippet_file="${snippet_file%/raw}"
+        cat "$FIXTURES_DIR/snippet_files/${snippet_file//%2F//}"
+    elif [[ " $* " == *" -X PUT "* || " $* " == *" -X DELETE "* ]]; then
+        echo ""
+    elif [[ "$*" == *"?per_page="* && "$*" == *"&page=1"* ]]; then
+        if [[ "$*" == *"/projects/"* ]]; then
+            cat "$FIXTURES_DIR/project_snippets.json"
+        else
+            cat "$FIXTURES_DIR/snippets.json"
+        fi
+    elif [[ "$*" == *"?per_page="* ]]; then
+        echo "[]"
+    else
+        unhandled "$@"
+    fi
+    exit 0
+fi
+
 # Match arguments to determine response
 if [[ "$*" == *"api"* ]]; then
     if [[ "$2" == "graphql" && "$*" == *"runners(first"* ]]; then

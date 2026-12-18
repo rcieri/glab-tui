@@ -2200,6 +2200,9 @@ pub fn handle_active_tab_key(
         crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::tab::Tab::Snippets => {
+            handled = crate::handlers::snippets::handle_key(app, key_event, tx, fx);
+        }
         crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -3975,6 +3978,37 @@ pub(crate) mod tests {
         );
     }
 
+    /// Snippet rows take two lines, so half a page holds half as many rows.
+    #[tokio::test]
+    async fn ctrl_d_moves_two_line_snippet_rows_by_half_of_the_rows_shown() {
+        let mut app = App::default();
+        app.active_tab = crate::tab::Tab::Snippets;
+        let snippets: Vec<serde_json::Value> = (1..=25)
+            .map(|id| serde_json::json!({"id": id, "title": "t", "visibility": "private"}))
+            .collect();
+        app.snippets.set_items(
+            crate::domain::snippets::parse_gitlab_snippets(
+                &serde_json::Value::from(snippets).to_string(),
+                None,
+            )
+            .expect("snippet fixture parses"),
+        );
+        app.sync_list_views();
+        // 4 rows of table chrome leave 20 lines, ten two-line rows.
+        app.content_rect = Some(ratatui::layout::Rect::new(0, 0, 80, 24));
+        app.detail_visible = false;
+
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+        );
+
+        assert_eq!(
+            app.snippets.cursor_row().map(|snippet| snippet.id.as_str()),
+            Some("6")
+        );
+    }
+
     /// While the detail pane shows, `Ctrl+d` keeps scrolling the pane and
     /// leaves the list selection alone.
     #[tokio::test]
@@ -4753,6 +4787,20 @@ pub(crate) mod tests {
                 app.active_tab = Tab::Todos;
                 app
             }
+            Action::SnippetsDeleteSnippet => {
+                let mut app = App::default();
+                app.active_tab = Tab::Snippets;
+                app.snippets.set_items(
+                    crate::domain::snippets::parse_gitlab_snippets(
+                        r#"[{"id": 1, "title": "notes", "visibility": "private",
+                             "files": [{"path": "notes.md"}]}]"#,
+                        None,
+                    )
+                    .expect("snippet fixture parses"),
+                );
+                app.sync_list_views();
+                app
+            }
             other => panic!("no fixture for destructive action {other:?}"),
         }
     }
@@ -4889,6 +4937,34 @@ pub(crate) mod tests {
                 }]))
                 .expect("environment fixture"),
             ),
+            Tab::Snippets => {
+                let snippet = crate::domain::snippets::Snippet {
+                    id: "1".to_string(),
+                    title: "Snippet 1".to_string(),
+                    visibility: crate::domain::snippets::SnippetVisibility::Private,
+                    files: vec!["a.rs".to_string()],
+                    file_count: 1,
+                    updated_at: String::new(),
+                    web_url: "https://gitlab.com/-/snippets/1".to_string(),
+                    project_path: None,
+                };
+                let mut viewer = crate::snippet_viewer::SnippetViewer::open(&snippet);
+                let request = viewer.start_read(&mut Default::default());
+                viewer.apply(
+                    request,
+                    &snippet.id,
+                    0,
+                    Ok(crate::snippet_viewer::ReadFile {
+                        files: snippet.files.clone(),
+                        file: crate::snippet_viewer::LoadedSnippetFile::new(
+                            "a.rs",
+                            "fn main() {}\n".to_string(),
+                        ),
+                    }),
+                );
+                app.snippets.set_items(vec![snippet]);
+                app.snippet_viewer = Some(viewer);
+            }
             other => panic!("no list fixture for {other:?}"),
         }
         app.list_navigation_mut(tab).expect("a list tab").first();
@@ -4940,6 +5016,8 @@ pub(crate) mod tests {
             Action::TodosCopyReference => "#1",
             Action::BranchesCopyBranch => "main",
             Action::EnvironmentsCopyUrl => "https://example.com",
+            Action::SnippetsCopyUrl => "https://gitlab.com/-/snippets/1",
+            Action::SnippetsCopyContent => "fn main() {}\n",
             other => panic!("no expected copy for {other:?}"),
         }
     }

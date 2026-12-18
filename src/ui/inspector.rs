@@ -146,7 +146,9 @@ pub(crate) fn render_entity_inspector(
                 InspectorContent::Markdown(m) => !m.trim().is_empty(),
                 InspectorContent::MilestoneRelated { .. } => true,
                 InspectorContent::PipelineStages(jobs) => !jobs.is_empty(),
-                InspectorContent::Custom(lines) => !lines.is_empty(),
+                InspectorContent::Custom(lines) | InspectorContent::Code(lines) => {
+                    !lines.is_empty()
+                }
             },
             FieldList::read_only(&doc.fields, label_colors),
         ),
@@ -1401,6 +1403,13 @@ pub(crate) fn render_inspector_content(
                     .wrap(ratatui::widgets::Wrap { trim: true }),
                 area,
             );
+            max_scroll
+        }
+        InspectorContent::Code(lines) => {
+            let total_lines = rendered_line_count(lines, area.width as usize, false);
+            let max_scroll =
+                u16::try_from(total_lines.saturating_sub(area.height as usize)).unwrap_or(u16::MAX);
+            f.render_widget(Paragraph::new(lines.clone()).scroll((scroll, 0)), area);
             max_scroll
         }
         InspectorContent::Empty(msg) => {

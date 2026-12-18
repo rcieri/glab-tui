@@ -489,6 +489,32 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .set_environments(app.environments.items());
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
+        Event::SnippetsFetched { source, snippets } => {
+            if source != app.snippet_source {
+                return;
+            }
+            app.tab_fetches.succeed(Tab::Snippets);
+            let reads_again = crate::snippet_viewer::SnippetViewer::apply_listing(
+                &mut app.snippet_viewer,
+                &snippets,
+                &mut app.snippet_reads,
+            );
+            app.snippets.set_items(snippets);
+            app.update_filter_selection();
+            if reads_again {
+                crate::fetch::read_viewed_snippet_file(fx, app, tx);
+            }
+        }
+        Event::SnippetFileFetched {
+            request,
+            snippet_id,
+            file_index,
+            result,
+        } => {
+            if let Some(viewer) = app.snippet_viewer.as_mut() {
+                viewer.apply(request, &snippet_id, file_index, result.map(|read| *read));
+            }
+        }
         Event::DashboardRefreshed => {
             app.tab_fetches.complete(Tab::Dashboard);
         }

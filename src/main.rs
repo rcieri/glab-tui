@@ -146,10 +146,11 @@ async fn main() -> Result<()> {
             Some(tab) => {
                 app.active_tab = tab;
                 app.land_on_available_tab();
+                app.detail_visible = app.active_tab.previews_by_default();
             }
             None => {
                 eprintln!(
-                    "Error: --tab '{tab_str}' is not a recognised tab.\nValid values: dashboard, issues, mrs, pr, pipelines, jobs, runners, releases, todos, milestones, branches, environments, terminal."
+                    "Error: --tab '{tab_str}' is not a recognised tab.\nValid values: dashboard, issues, mrs, pr, pipelines, jobs, runners, releases, todos, milestones, branches, environments, snippets, gists, terminal."
                 );
                 std::process::exit(2);
             }

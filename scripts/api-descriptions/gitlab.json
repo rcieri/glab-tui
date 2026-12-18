@@ -509,12 +509,120 @@
       }
     },
     {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/snippets",
+      "code": [
+        "GlabBackend::list_snippets, domain::snippets::GitlabSnippet"
+      ],
+      "read": {
+        "id": {},
+        "title": {},
+        "visibility": {},
+        "updated_at": {},
+        "web_url": {},
+        "file_name": {},
+        "files": {
+          "path": {}
+        }
+      },
+      "absent_ok": {
+        "files.path": "APIEntitiesProjectSnippet.files is a bare array of {type: object}: the spec cannot describe a file's fields, which carry the path and raw_url"
+      }
+    },
+    {
+      "method": "post",
+      "path": "/api/v4/projects/{id}/snippets",
+      "code": [
+        "GlabBackend::create_snippet (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "delete",
+      "path": "/api/v4/projects/{id}/snippets/{snippet_id}",
+      "code": [
+        "GlabBackend::delete_snippet (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "put",
+      "path": "/api/v4/projects/{id}/snippets/{snippet_id}",
+      "code": [
+        "GlabBackend::update_snippet_file, GlabBackend::set_snippet_visibility (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/snippets/{snippet_id}/files/{ref}/{file_path}/raw",
+      "code": [
+        "GlabBackend::read_snippet_file (plain text, read as bytes)"
+      ],
+      "read": {},
+      "response_content_type": "text/plain"
+    },
+    {
       "method": "put",
       "path": "/api/v4/runners/{id}",
       "code": [
         "GlabBackend::update_runner_description (response not parsed)"
       ],
       "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/snippets",
+      "code": [
+        "GlabBackend::list_snippets, domain::snippets::GitlabSnippet"
+      ],
+      "read": {
+        "id": {},
+        "title": {},
+        "visibility": {},
+        "updated_at": {},
+        "web_url": {},
+        "file_name": {},
+        "files": {
+          "path": {}
+        }
+      },
+      "absent_ok": {
+        "files.path": "APIEntitiesSnippet.files is a bare array of {type: object}: the spec cannot describe a file's fields, which carry the path and raw_url"
+      }
+    },
+    {
+      "method": "post",
+      "path": "/api/v4/snippets",
+      "code": [
+        "GlabBackend::create_snippet (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "delete",
+      "path": "/api/v4/snippets/{id}",
+      "code": [
+        "GlabBackend::delete_snippet (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "put",
+      "path": "/api/v4/snippets/{id}",
+      "code": [
+        "GlabBackend::update_snippet_file, GlabBackend::set_snippet_visibility (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
+      "path": "/api/v4/snippets/{id}/files/{ref}/{file_path}/raw",
+      "code": [
+        "GlabBackend::read_snippet_file (plain text, read as bytes)"
+      ],
+      "read": {},
+      "response_content_type": "text/plain"
     },
     {
       "method": "get",

@@ -1,8 +1,10 @@
 use crate::app::App;
 use crate::backend::WorktreeCheckout;
+use crate::domain::diff_threads::Direction as ThreadDirection;
 use crate::domain::review::{DraftComment, ReviewEvent};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event, WorktreeFailure};
+use crate::handlers::diff_threads;
 use crate::keybinding::{KeyPress, is_shortcut};
 use crate::keymap::{Action, KeyContext};
 use crate::tab::Tab;
@@ -26,6 +28,33 @@ pub(crate) fn spawn_mr_review_task(
             .map_err(|e| format!("{e:#}"));
         let _ = tx.send(Event::CommandCompleted(Tab::MergeRequests, result));
     });
+}
+
+/// Tells why a key that acts on a diff line did nothing: the file tree has
+/// the focus, as it does when the diff opens, so the first press would
+/// otherwise be silent.
+pub(crate) fn show_focus_hint(app: &mut App, action: Action) {
+    let keys = &app.config.keybindings;
+    let error = format!(
+        "Press `{}` or `{}` to focus the diff before pressing `{}` on a line.",
+        keys.display(Action::DiffFocusDiff),
+        keys.display(Action::DiffToggleFocus),
+        keys.display(action),
+    );
+    app.show_error(error);
+}
+
+/// Keeps reviewed files shown once a jump to a thread had to turn the
+/// reviewed filter off to reach it.
+pub(crate) fn keep_reviewed_files_shown(
+    app: &mut App,
+    was_hiding_reviewed: bool,
+    is_hiding_reviewed: bool,
+) {
+    if was_hiding_reviewed && !is_hiding_reviewed {
+        app.hide_reviewed_files = false;
+        app.show_notice("Showing reviewed files to reach the thread");
+    }
 }
 
 /// Posts one diff comment right away, outside review mode, as a single-comment
@@ -508,19 +537,7 @@ pub fn handle_key(
         Some(Action::DiffCommentActions) => {
             let mut selector_to_open = None;
             if diff_view.focus_on_files {
-                // `a` only acts on diff-side lines; the
-                // tree opening with focus on files makes
-                // the very first press silently no-op.
-                // Surface that explicitly via the floating
-                // toast (#483).
-                let keys = &app.config.keybindings;
-                let error = format!(
-                    "Press `{}` or `{}` to focus the diff before pressing `{}` on a line.",
-                    keys.display(Action::DiffFocusDiff),
-                    keys.display(Action::DiffToggleFocus),
-                    keys.display(Action::DiffCommentActions),
-                );
-                app.show_error(error);
+                show_focus_hint(app, Action::DiffCommentActions);
             } else {
                 let sline = if diff_view.side_by_side {
                     diff_view
@@ -572,11 +589,8 @@ pub fn handle_key(
                         app.show_error("No comments on this line to interact with.".to_string());
                     } else if matching_current.len() + matching_drafts.len() == 1 {
                         if let Some(comment) = matching_current.first() {
-                            let selector = crate::app::Selector::comment_actions(
-                                comment,
-                                diff_view.mr_iid,
-                                app.is_github(),
-                            );
+                            let selector =
+                                crate::app::Selector::comment_actions(comment, diff_view.mr_iid);
                             match selector {
                                 Some(selector) => selector_to_open = Some(selector),
                                 None => app.show_error(
@@ -663,6 +677,33 @@ pub fn handle_key(
             let project_path = diff_view.project_path.clone();
             app.push_modal(crate::app::Modal::Diff(diff_view));
             crate::handlers::review_submit::open(app, mr_iid, project_path);
+        }
+        Some(Action::DiffResolveThread) => {
+            diff_threads::set_focused_resolved(app, &mut diff_view, true, tx, fx);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+        }
+        Some(Action::DiffReopenThread) => {
+            diff_threads::set_focused_resolved(app, &mut diff_view, false, tx, fx);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+        }
+        Some(Action::DiffReplyThread) => {
+            let input = diff_threads::reply_input(app, &diff_view);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+            if let Some(input) = input {
+                app.open_text_input(input);
+            }
+        }
+        Some(Action::DiffToggleThread) => {
+            diff_threads::toggle_focused(app, &mut diff_view);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+        }
+        Some(Action::DiffNextThread) => {
+            diff_threads::step(app, &mut diff_view, ThreadDirection::Next);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
+        }
+        Some(Action::DiffPreviousThread) => {
+            diff_threads::step(app, &mut diff_view, ThreadDirection::Previous);
+            app.push_modal(crate::app::Modal::Diff(diff_view));
         }
         Some(Action::DiffSuggest) => {
             if let Some(range) = diff_view.get_comment_range() {

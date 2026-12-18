@@ -11,15 +11,13 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
 
 use super::WorktreeCheckout;
 use super::bounded_output::{CapturedStdout, output_bounded};
 use super::cli_runner::CliRunner;
 use super::logged_command::{CommandFailed, LoggedCommand};
-use crate::command_log::{Invocation, Program};
+use crate::command_log::{Invocation, Program, TerminalCommandSender};
 use crate::domain::mr::{MR_DIFF_MAX_BYTES, ensure_complete_diff};
-use crate::event::Event;
 
 pub(crate) async fn list_branches(cli: &CliRunner) -> Result<Vec<String>> {
     let raw = cli
@@ -108,7 +106,7 @@ async fn has_commit(checkout: &str, oid: &str) -> bool {
 }
 
 async fn run_git_command(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     args: &[&str],
     desc: &str,
@@ -139,7 +137,7 @@ async fn run_git_command(
 /// fetched refs through the configured `remote.origin.fetch` refspecs), so
 /// the clone's branches, index and working tree are left as they were.
 pub(crate) async fn diff_commits(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     commits: &CommitDiff<'_>,
 ) -> Result<String> {
@@ -215,7 +213,7 @@ pub(crate) async fn diff_commits(
 /// overwrite, and, with `--no-overwrite-ignore`, whose ignored files it
 /// would: by default it replaces those silently.
 pub(crate) async fn check_out_detached_worktree(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     project: &str,
     head_ref: &str,
@@ -259,7 +257,7 @@ pub(crate) async fn check_out_detached_worktree(
 /// fork `origin` is the fork, while MR/PR head refs live only on the project
 /// the MR/PR was opened against.
 async fn ensure_commit(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     project: &str,
     head_ref: &str,
@@ -295,7 +293,7 @@ async fn remote_of_project(checkout: &str, project: &str) -> Option<String> {
 }
 
 async fn is_worktree_of(
-    tx: Option<&UnboundedSender<Event>>,
+    tx: Option<&TerminalCommandSender>,
     checkout: &str,
     path: &str,
 ) -> Result<bool> {

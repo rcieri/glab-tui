@@ -1,0 +1,4 @@
+[
+  {"id": 111, "package_id": 11, "file_name": "glab-tui-x86_64-linux.tar.gz", "size": 4300000},
+  {"id": 112, "package_id": 11, "file_name": "glab-tui-aarch64-darwin.tar.gz", "size": 4000000}
+]

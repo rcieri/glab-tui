@@ -295,6 +295,7 @@ pub struct Icons {
     pub tab_milestone: String,
     pub tab_branch: String,
     pub tab_environment: String,
+    pub tab_package: String,
     pub tab_terminal: String,
     pub status_success: String,
     pub status_failed: String,
@@ -422,6 +423,7 @@ impl Icons {
             tab_milestone: "\u{f45d}".to_string(),
             tab_branch: "\u{f418}".to_string(),
             tab_environment: "\u{f450}".to_string(),
+            tab_package: "\u{f487}".to_string(),
             tab_terminal: "\u{f489}".to_string(),
             status_success: "\u{f49e}".to_string(),
             status_failed: "\u{f52f}".to_string(),
@@ -551,6 +553,7 @@ impl Icons {
             tab_milestone: "%".to_string(),
             tab_branch: "/".to_string(),
             tab_environment: "=".to_string(),
+            tab_package: "&".to_string(),
             tab_terminal: "$".to_string(),
             status_success: "+".to_string(),
             status_failed: "x".to_string(),
@@ -1054,7 +1057,7 @@ fn repo_local_config_paths() -> Vec<PathBuf> {
 }
 
 /// The pane names serialized in `save_layout`.
-pub const PANE_KEYS: [&str; 10] = [
+pub const PANE_KEYS: [&str; 11] = [
     "issues",
     "mrs",
     "pipelines",
@@ -1065,10 +1068,11 @@ pub const PANE_KEYS: [&str; 10] = [
     "milestones",
     "branches",
     "environments",
+    "packages",
 ];
 
 /// The top-level keys `save_layout` writes.
-const SAVED_KEYS: [&str; 14] = [
+const SAVED_KEYS: [&str; 15] = [
     "theme_preset",
     "page_size",
     "prefetch_tabs",
@@ -1083,6 +1087,7 @@ const SAVED_KEYS: [&str; 14] = [
     PANE_KEYS[7],
     PANE_KEYS[8],
     PANE_KEYS[9],
+    PANE_KEYS[10],
 ];
 
 /// For each value `repo_local` sets, puts back in `written` what `global`
@@ -1588,6 +1593,7 @@ pub struct Config {
     pub milestones: PaneConfig,
     pub branches: PaneConfig,
     pub environments: PaneConfig,
+    pub packages: PaneConfig,
     pub terminal: PaneConfig,
     pub filter_presets: FilterPresets,
 }
@@ -1627,6 +1633,7 @@ impl Default for Config {
             milestones: PaneConfig::default(),
             branches: PaneConfig::default(),
             environments: PaneConfig::default(),
+            packages: PaneConfig::default(),
             terminal: PaneConfig::default(),
             filter_presets: FilterPresets::default(),
         }
@@ -1693,7 +1700,8 @@ theme_preset = "default"
 # appearance = "dark"
 
 # Tab to open on launch. Valid values: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, packages, terminal.
+# Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -1768,7 +1776,7 @@ page_size = 100
 # tab, and a name that is no tab is skipped (reported in the Terminal tab). A
 # [layout] value its key cannot hold keeps the default and is reported too.
 # Names: issues, mrs, pipelines, jobs, runners, releases, todos, milestones,
-# branches, environments, terminal.
+# branches, environments, packages, terminal.
 # tabs = ["mrs", "issues", "pipelines", "todos", "terminal"]
 # nav_visible = true            # navigation sidebar (toggle_nav, Alt+n)
 # nav_width = 22
@@ -2161,6 +2169,7 @@ impl Config {
             (PANE_KEYS[7], &self.milestones, &base_config.milestones),
             (PANE_KEYS[8], &self.branches, &base_config.branches),
             (PANE_KEYS[9], &self.environments, &base_config.environments),
+            (PANE_KEYS[10], &self.packages, &base_config.packages),
         ] {
             if pane != base_pane {
                 let val = pane_to_value(pane);

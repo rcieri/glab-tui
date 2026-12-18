@@ -1077,6 +1077,83 @@ pub fn build_environment_document(
     }
 }
 
+pub fn build_package_document(
+    package: &crate::domain::packages::Package,
+    selected_version: Option<&crate::domain::packages::PackageVersion>,
+    keys: &crate::keymap::Keymap,
+    can_download: bool,
+) -> crate::app::EntityDocument {
+    use crate::keymap::Action;
+    let mut fields = vec![
+        crate::app::Field::read_only("Package", package.name.clone()),
+        crate::app::Field::read_only("Type", package.kind.label().to_string()),
+        crate::app::Field::read_only(
+            "Latest",
+            package
+                .latest_version()
+                .map_or_else(|| "--".to_string(), |version| version.name.clone()),
+        ),
+        crate::app::Field::read_only("Versions", package.version_count.to_string()),
+        crate::app::Field::read_only(
+            "Updated",
+            crate::utils::format::time_ago(&package.updated_at),
+        ),
+    ];
+    if let Some(location) = &package.location {
+        fields.push(crate::app::Field::read_only("Registry", location.clone()));
+    }
+    if let Some(url) = &package.web_url {
+        fields.push(crate::app::Field::read_only("URL", url.clone()));
+    }
+    if let Some(version) = selected_version {
+        fields.push(crate::app::Field::read_only(
+            "Version",
+            version.name.clone(),
+        ));
+        if !version.created_at.is_empty() {
+            fields.push(crate::app::Field::read_only(
+                "Published",
+                crate::utils::format::time_ago(&version.created_at),
+            ));
+        }
+        if version.size_bytes() > 0 {
+            fields.push(crate::app::Field::read_only(
+                "Size",
+                crate::utils::format::format_size(version.size_bytes()),
+            ));
+        }
+    }
+    let mut action_lines = vec![
+        format!(
+            "- `{}` opens the versions, or closes them again",
+            keys.display(Action::PackagesToggleVersions)
+        ),
+        format!(
+            "- `{}` copies the install command of the selected version",
+            keys.display(Action::PackagesCopyInstallCommand)
+        ),
+    ];
+    if can_download {
+        action_lines.push(format!(
+            "- `{}` downloads the selected version's files to the working directory",
+            keys.display(Action::PackagesDownload)
+        ));
+    }
+    action_lines.push(format!(
+        "- `{}` deletes the selected version",
+        keys.display(Action::PackagesDeleteVersion)
+    ));
+    action_lines.push(format!(
+        "- `{}` cycles the type filter",
+        keys.display(Action::PackagesCycleType)
+    ));
+    crate::app::EntityDocument {
+        title: format!("Package {}", package.name),
+        fields,
+        content: crate::app::InspectorContent::Markdown(action_lines.join("\n")),
+    }
+}
+
 pub fn build_deployment_document(
     deployment: &crate::domain::deployments::Deployment,
 ) -> crate::app::EntityDocument {

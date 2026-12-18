@@ -61,6 +61,7 @@ pub fn tab_table(tab: Tab) -> &'static str {
         Tab::Milestones => "milestones",
         Tab::Branches => "branches",
         Tab::Environments => "environments",
+        Tab::Packages => "packages",
         Tab::Terminal => "terminal",
     }
 }
@@ -182,6 +183,7 @@ const TODOS: KeyContext = KeyContext::Tab(Tab::Todos);
 const MILESTONES: KeyContext = KeyContext::Tab(Tab::Milestones);
 const BRANCHES: KeyContext = KeyContext::Tab(Tab::Branches);
 const ENVIRONMENTS: KeyContext = KeyContext::Tab(Tab::Environments);
+const PACKAGES: KeyContext = KeyContext::Tab(Tab::Packages);
 const TERMINAL: KeyContext = KeyContext::Tab(Tab::Terminal);
 const DASHBOARD: KeyContext = KeyContext::Tab(Tab::Dashboard);
 
@@ -347,6 +349,12 @@ registry! {
     EnvironmentsStopEnvironment => ActionSpec::new(ENVIRONMENTS, "stop_environment", &["d"], "Stop environment").destructive();
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
+
+    PackagesToggleVersions => ActionSpec::new(PACKAGES, "toggle_versions", &["Enter"], "Open the package's versions (a generic version's files), close it, or show every version");
+    PackagesCopyInstallCommand => ActionSpec::new(PACKAGES, "copy_install_command", &["y"], "Copy the install command of the selected version");
+    PackagesDownload => ActionSpec::new(PACKAGES, "download", &["D"], "Download the selected generic version's files to the working directory").only(Support::GitLab);
+    PackagesDeleteVersion => ActionSpec::new(PACKAGES, "delete_version", &["d"], "Delete the selected version").destructive();
+    PackagesCycleType => ActionSpec::new(PACKAGES, "cycle_type", &["t"], "Cycle the type filter: each package type listed, then all");
 
     TerminalToggleWrap => ActionSpec::new(TERMINAL, "toggle_wrap", &["w"], "Toggle terminal line wrapping");
     TerminalClearLog => ActionSpec::new(TERMINAL, "clear_log", &["C"], "Clear the terminal log");

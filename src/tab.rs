@@ -9,6 +9,7 @@ use crate::ui::list_tab::issues::IssueColumn;
 use crate::ui::list_tab::jobs::JobColumn;
 use crate::ui::list_tab::milestones::MilestoneColumn;
 use crate::ui::list_tab::mrs::MrColumn;
+use crate::ui::list_tab::packages::PackageColumn;
 use crate::ui::list_tab::pipelines::PipelineColumn;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
@@ -31,11 +32,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Packages,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -47,6 +49,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Packages,
         Tab::Terminal,
     ];
 
@@ -63,6 +66,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Packages => "packages",
             Tab::Terminal => "terminal",
         }
     }
@@ -84,6 +88,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Packages
             | Tab::Terminal => false,
         }
     }
@@ -98,6 +103,7 @@ impl Tab {
             Tab::Milestones => Capabilities::LIST_MILESTONES,
             Tab::Branches => Capabilities::LIST_BRANCHES,
             Tab::Environments => Capabilities::LIST_ENVIRONMENTS,
+            Tab::Packages => Capabilities::LIST_PACKAGES,
             Tab::Issues
             | Tab::MergeRequests
             | Tab::Jobs
@@ -150,6 +156,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "packages" => Some(Tab::Packages),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -186,6 +193,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Packages => format!("{} Packages", icons.tab_package),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -202,6 +210,7 @@ impl Tab {
             Tab::Milestones => column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Packages => column_labels::<PackageColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -218,6 +227,7 @@ impl Tab {
             Tab::Milestones => default_column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => default_column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Packages => default_column_labels::<PackageColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }

@@ -74,6 +74,7 @@ pub struct CacheData {
     pub pipeline_jobs: HashMap<u64, Vec<Job>>,
     pub branches: Vec<crate::domain::branches::Branch>,
     pub environments: Vec<Environment>,
+    pub packages: Vec<crate::domain::packages::Package>,
     /// Deployments by environment name, only for listed environments.
     pub deployments: HashMap<String, Vec<Deployment>>,
     /// Issues by milestone iid, only for listed milestones.

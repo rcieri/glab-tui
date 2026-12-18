@@ -316,6 +316,7 @@ registry! {
     MilestonesReopenMilestone => ActionSpec::new(MILESTONES, "reopen_milestone", &["r"], "Reopen selected milestone").destructive();
     MilestonesDeleteMilestone => ActionSpec::new(MILESTONES, "delete_milestone", &["d"], "Delete selected milestone").destructive();
     MilestonesOpenInBrowser => ActionSpec::new(MILESTONES, "open_in_browser", &["o"], "Open milestone in browser");
+    MilestonesSwitchDrillKind => ActionSpec::new(MILESTONES, "switch_drill_kind", &["Tab", "[", "]"], "Switch between Issues and {merge_request}s in milestone drill-down");
 
     TodosMarkAsRead => ActionSpec::new(TODOS, "mark_as_read", &["Enter"], "Open todo target & mark read (selection: mark all selected read)");
     TodosOpenInBrowser => ActionSpec::new(TODOS, "open_in_browser", &["o"], "Open todo in browser");

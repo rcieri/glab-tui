@@ -129,7 +129,7 @@ fn delete_release(app: &mut App) {
 }
 
 fn selected_milestone(app: &mut App, build: fn(Milestone) -> ConfirmAction) {
-    let Some(milestone) = app.milestones.cursor_row().cloned() else {
+    let Some(milestone) = app.current_milestone().cloned() else {
         return;
     };
     let project_path = app.scope.project_of(&milestone.project_path).to_string();

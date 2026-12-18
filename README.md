@@ -65,7 +65,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Runners** — list runners with structured details panel and monitor live runner status; pause/resume and edit descriptions (GitLab)
 - **Releases** — browse, create, and edit project releases directly in the terminal
 - **Todos / Notifications** — tab with badges, relative timestamps, fuzzy search, and an Updated column
-- **Milestones** — progress bar column, inline editing, and milestone issue caching
+- **Milestones** — visual progress bars, due-date urgency indicators, interactive drill-down into milestone issues and MRs/PRs, inline editing, and milestone issue caching
 - **Branches** — browse branches with commit details, ahead/behind status, and default/protected markers; switch/checkout (`C`), create MR/PR from branch (`m`), visual and bulk selection (`Space`, `v`, `Ctrl+a`), create and bulk delete branches inline
 - **Environments & Deployments** — browse environments and their deployment status, walk an environment's deployment history with `Enter`, inspect each deployment's commit, deployer, job and notes, roll back with `R`, stop an environment with `d` and copy its URL with `y`
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
@@ -646,7 +646,7 @@ These two sections apply to every tab.
 | `h` / `l` / `←` / `→` | Move to the card on the left / right (on the tab level they switch tabs) | — |
 | `j` / `k` / `↓` / `↑` | Move to the card below / above, the next / previous queue or person inside a card, or the next / previous item in the list | — |
 | `Home` / `End` | The first / last card, row or item | — |
-| `Enter` (in the item list) | Open the issue, MR/PR, pipeline, milestone or release in its tab with the preview open | — |
+| `Enter` (in the item list) | Open the issue, MR/PR, pipeline or release in its tab with the preview open; a milestone opens its drill-down view | — |
 | `w` | Contributors: open work, then activity in the last 24 hours, 7 days, 30 days | `cycle_window` |
 | `>` / `<` / `=` | Sort contributors by the next / previous column, highest first / reverse | `sort_next` / `sort_prev` / `sort_reverse` (global) |
 
@@ -884,6 +884,8 @@ The preview lists each runner's type (instance, group or project), tags, version
 
 ### Milestones tab
 
+Press `Enter` on a milestone to open its drill-down view on the Milestone card (overview, progress bar, due-date urgency, and description). Press `Enter` or `l` to move to the Issues / MRs cards (`h`/`l` switches cards), `Enter` to pick a stat row with `j`/`k`, `Enter` again to step into the item list, `Tab` / `[` / `]` to switch between Issues and MRs/PRs, and `Esc` to step back.
+
 > Remappable via `[keybindings.milestones]` in `config.toml`.
 
 | Key | Action | Config |
@@ -894,6 +896,7 @@ The preview lists each runner's type (instance, group or project), tags, version
 | `r` | Reopen selected milestone | `reopen_milestone` |
 | `d` | Delete selected milestone (with confirmation) | `delete_milestone` |
 | `o` | Open milestone in browser | `open_in_browser` |
+| `Tab` / `[` / `]` | Switch between Issues and MRs/PRs in milestone drill-down | `switch_drill_kind` |
 
 ---
 

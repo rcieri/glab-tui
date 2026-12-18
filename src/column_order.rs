@@ -50,6 +50,12 @@ impl ShownColumns {
     pub fn labels(&self) -> &[&'static str] {
         &self.0
     }
+
+    /// Returns a copy without `column`.
+    pub fn without(mut self, column: &str) -> Self {
+        self.0.retain(|label| !same_column(label, column));
+        self
+    }
 }
 
 fn rank(order: &[String], label: &str) -> Option<usize> {

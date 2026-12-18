@@ -39,5 +39,7 @@ bitflags::bitflags! {
         const LIST_BRANCHES = 1 << 5;
         /// Environments and their deployments.
         const LIST_ENVIRONMENTS = 1 << 6;
+        /// Listing issues and MRs inside a milestone drill-down (repository scope only).
+        const MILESTONE_ITEMS = 1 << 7;
     }
 }

@@ -20,6 +20,8 @@
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
 //! * `MANAGE_RUNNERS` (pause, resume, rename) is GitLab repository scope only.
+//! * `ISSUE_EPICS` (the Epic column, the Epic edit row and the epic tree) is
+//!   everywhere but a GitHub org: its issue search names no parent issue.
 //! * Backend methods still return `Err` outside their capabilities, so a new
 //!   capability check goes through the table, never a host or scope test at the
 //!   call site.
@@ -39,5 +41,7 @@ bitflags::bitflags! {
         const LIST_BRANCHES = 1 << 5;
         /// Environments and their deployments.
         const LIST_ENVIRONMENTS = 1 << 6;
+        /// The epic (GitLab) or parent issue (GitHub) of each issue.
+        const ISSUE_EPICS = 1 << 13;
     }
 }

@@ -97,7 +97,8 @@ elif [[ "$*" == "run view "*"--json jobs"* ]]; then
 EOF
     exit 0
 elif [[ "$*" == "issue list"* ]]; then
-    cat "$FIXTURES_DIR/gh_issues.json"
+    # TEST_GH_ISSUES names another fixture, for tests that need other issues.
+    cat "$FIXTURES_DIR/${TEST_GH_ISSUES:-gh_issues.json}"
     exit 0
 elif [[ "$*" == "label list"* ]]; then
     echo "[]"
@@ -109,7 +110,8 @@ elif [[ "$*" == "auth status"* ]]; then
         exit 1
     fi
     exit 0
-elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* ]]; then
+elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* \
+        || "$*" == "issue edit "* || "$*" == "label create "* ]]; then
     # Mutations whose output glab-tui does not read.
     exit 0
 fi
@@ -148,6 +150,16 @@ if [[ "$*" == "api graphql"*"entries(first"* ]]; then
     {"position":1,"pullRequest":{"number":10,"title":"Stack bottom","state":"OPEN","isDraft":false}},
     {"position":2,"pullRequest":{"number":11,"title":"Stack top","state":"OPEN","isDraft":false}}]}}}}}}
 EOF
+    exit 0
+fi
+
+# The repository's Issue Types, none when TEST_GH_NO_ISSUE_TYPES is set.
+if [[ "$*" == "api graphql"*"issueTypes"* ]]; then
+    if [[ -n "$TEST_GH_NO_ISSUE_TYPES" ]]; then
+        echo '{"data":{"repository":{"issueTypes":null}}}'
+    else
+        echo '{"data":{"repository":{"issueTypes":{"nodes":[{"name":"Task"},{"name":"Bug"},{"name":"Feature"}]}}}}'
+    fi
     exit 0
 fi
 

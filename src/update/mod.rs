@@ -2796,6 +2796,182 @@ mod tests {
         assert!(app.job_trace_follow);
     }
 
+    fn epic(id: u64, iid: u64, title: &str) -> crate::domain::issues::EpicRef {
+        crate::domain::issues::EpicRef {
+            id,
+            iid,
+            title: title.to_string(),
+            url: String::new(),
+        }
+    }
+
+    fn loading_epic_selector(request: crate::notice::RequestTag) -> crate::app::Selector {
+        crate::app::Selector {
+            title: "Select Epic".to_string(),
+            all_items: Vec::new(),
+            selected_items: std::collections::HashSet::new(),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: true,
+            entity_iid: 1,
+            entity_type: "issue".to_string(),
+            purpose: crate::app::SelectorPurpose::Field(crate::app::SelectorField::Epic),
+            multi_select: false,
+            state: ratatui::widgets::ListState::default(),
+            request: Some(request),
+        }
+    }
+
+    #[test]
+    fn epics_fetched_for_a_replaced_selector_keep_the_choices_of_the_one_showing() {
+        let mut app = App::default();
+        let stale = app.next_request_tag();
+        let current = app.next_request_tag();
+        app.open_selector(loading_epic_selector(current));
+        app.epic_choices = vec![epic(40, 3, "Sub epic")];
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request: stale,
+                epics: Ok(vec![epic(33, 3, "Parent epic")]),
+            },
+        );
+
+        assert_eq!(app.epic_choices, vec![epic(40, 3, "Sub epic")]);
+    }
+
+    #[test]
+    fn epics_fetched_for_the_open_selector_become_its_choices() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+        app.open_selector(loading_epic_selector(request));
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request,
+                epics: Ok(vec![epic(33, 12, "Auth hardening")]),
+            },
+        );
+
+        assert_eq!(app.epic_choices, vec![epic(33, 12, "Auth hardening")]);
+        let selector = app.selector().expect("selector stays open");
+        assert_eq!(selector.all_items, vec!["--", "&12 Auth hardening"]);
+    }
+
+    /// An issue edit menu on #7, whose epic is `epic`, with its Epic selector
+    /// open and loading.
+    fn editing_the_epic_of(
+        epic: crate::domain::issues::EpicRef,
+    ) -> (App, crate::notice::RequestTag) {
+        let mut app = App::default();
+        let row = epic.label('&');
+        let mut issue: crate::domain::issues::Issue = serde_json::from_value(serde_json::json!({
+            "iid": 7, "title": "t", "state": "opened", "updated_at": "",
+            "author": { "username": "u" }
+        }))
+        .expect("issue fixture");
+        issue.epic = Some(epic);
+        app.issues.set_items(vec![issue]);
+        app.push_modal(crate::app::Modal::EditMenu(Box::new(
+            crate::app::EditMenu {
+                title: "Edit Issue #7".to_string(),
+                entity_project: String::new(),
+                fields: vec![crate::app::Field::multi_select("Epic", row.clone())],
+                initial_fields: std::collections::HashMap::from([(
+                    "Epic".to_string(),
+                    row.clone(),
+                )]),
+                selected_idx: 0,
+                entity_iid: 7,
+                entity_kind: crate::app::EditEntityKind::EditIssue,
+                state: ratatui::widgets::ListState::default(),
+                workflow_inputs: vec![],
+                cursor_pos: 0,
+                editing: false,
+                desc_scroll: 0,
+                source_on_forge: false,
+            },
+        )));
+        let request = app.next_request_tag();
+        let mut selector = loading_epic_selector(request);
+        selector.entity_iid = 7;
+        selector.selected_items.insert(row);
+        app.open_selector(selector);
+        (app, request)
+    }
+
+    fn highlighted_line(app: &App) -> Option<String> {
+        let selector = app.selector()?;
+        selector
+            .get_filtered_items()
+            .get(selector.cursor_idx)
+            .cloned()
+    }
+
+    #[test]
+    fn the_current_epic_stays_highlighted_when_its_line_names_its_group() {
+        let in_group = |id, group: &str| crate::domain::issues::EpicRef {
+            url: format!("https://gitlab.com/groups/{group}/-/epics/12"),
+            ..epic(id, 12, "Auth")
+        };
+        let (mut app, request) = editing_the_epic_of(crate::domain::issues::EpicRef {
+            url: "/groups/acme/sub/-/epics/12".to_string(),
+            ..epic(40, 12, "Auth")
+        });
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request,
+                epics: Ok(vec![in_group(33, "acme"), in_group(40, "acme/sub")]),
+            },
+        );
+
+        assert_eq!(
+            app.selector().map(|s| s.all_items.clone()),
+            Some(vec![
+                "--".to_string(),
+                "acme&12 Auth".to_string(),
+                "acme/sub&12 Auth".to_string()
+            ])
+        );
+        assert_eq!(highlighted_line(&app).as_deref(), Some("acme/sub&12 Auth"));
+    }
+
+    #[test]
+    fn the_current_epic_is_listed_and_highlighted_when_the_fetch_left_it_out() {
+        let current = crate::domain::issues::EpicRef {
+            url: "/groups/acme/-/epics/12".to_string(),
+            ..epic(33, 12, "Auth hardening")
+        };
+        let (mut app, request) = editing_the_epic_of(current.clone());
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request,
+                epics: Ok(vec![epic(40, 15, "Docs")]),
+            },
+        );
+
+        assert_eq!(
+            app.selector().map(|s| s.all_items.clone()),
+            Some(vec![
+                "--".to_string(),
+                "&12 Auth hardening".to_string(),
+                "&15 Docs".to_string()
+            ])
+        );
+        assert_eq!(
+            highlighted_line(&app).as_deref(),
+            Some("&12 Auth hardening")
+        );
+        assert_eq!(app.epic_choices, vec![current, epic(40, 15, "Docs")]);
+    }
+
     fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {
             update(app, press(KeyCode::Char(c), KeyModifiers::NONE));

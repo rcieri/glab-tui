@@ -109,6 +109,17 @@ impl GitlabClient {
         self.backend.fetch_labels(scope, self.api_per_page).await
     }
 
+    pub async fn list_epics(&self, project: &str) -> Result<Vec<crate::domain::issues::EpicRef>> {
+        self.backend.list_epics(project).await
+    }
+
+    pub async fn list_issue_types(
+        &self,
+        project: &str,
+    ) -> Result<Vec<crate::domain::issues::IssueType>> {
+        self.backend.list_issue_types(project).await
+    }
+
     pub async fn fetch_members(&self, scope: &crate::scope::Scope) -> Result<Vec<String>> {
         self.backend.fetch_members(scope).await
     }
@@ -482,7 +493,12 @@ impl GitlabClient {
             .update_issue_due_date(project, iid, due_date)
             .await
     }
-    pub async fn update_issue_weight(&self, project: &str, iid: u64, weight: &str) -> Result<()> {
+    pub async fn update_issue_weight(
+        &self,
+        project: &str,
+        iid: u64,
+        weight: Option<u64>,
+    ) -> Result<()> {
         self.backend.update_issue_weight(project, iid, weight).await
     }
     pub async fn update_issue_confidential(

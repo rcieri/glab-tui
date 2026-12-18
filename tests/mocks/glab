@@ -148,10 +148,13 @@ if [[ "$*" == *"api"* ]]; then
         cat "$FIXTURES_DIR/members.json"
     elif [[ "$*" == *"groups/"*"/labels"* ]]; then
         echo "[]"
+    elif [[ "$*" == *"groups/"*"/epics"* ]]; then
+        cat "$FIXTURES_DIR/glab_epics.json"
     elif [[ "$*" == *"groups/test-group/issues"* ]]; then
         # Pages are requested concurrently; only the first carries the fixture.
+        # TEST_GLAB_GROUP_ISSUES names another fixture.
         if [[ " $* " == *"&page=1 "* ]]; then
-            cat "$FIXTURES_DIR/group_issues.json"
+            cat "$FIXTURES_DIR/${TEST_GLAB_GROUP_ISSUES:-group_issues.json}"
         else
             echo "[]"
         fi
@@ -165,6 +168,9 @@ if [[ "$*" == *"api"* ]]; then
         cat "$FIXTURES_DIR/closed_by_mrs.json"
     elif [[ "$*" == *"/closes_issues"* ]]; then
         cat "$FIXTURES_DIR/closes_issues.json"
+    elif [[ "$*" == *"/issues/"* && " $* " == *" -X PUT "* ]]; then
+        # Updating the type, severity or epic of an issue; glab-tui reads no reply.
+        echo '{}'
     elif [[ "$*" == *"/issues"* ]]; then
         cat "$FIXTURES_DIR/issues.json"
     elif [[ "$*" == *"/pulls"* ]] || [[ "$*" == *"/merge_requests"* ]]; then

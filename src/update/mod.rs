@@ -66,6 +66,7 @@ mod tests {
     use crate::tab::Tab;
     use crate::tab_fetches::minutes;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use rstest::rstest;
 
     fn app_with_client() -> App {
         let mut app = App::default();
@@ -2064,87 +2065,92 @@ mod tests {
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
     }
 
-    #[test]
-    fn a_mutation_refetch_of_jobs_leaves_a_pipeline_opening_in_flight_alone() {
-        for refetch in [
-            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
-            Event::RefreshAfterMutation(Tab::Jobs),
-        ] {
-            let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
-            update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
-            let opening = app
-                .tab_fetches
-                .current_request(Tab::Jobs)
-                .expect("opening the pipeline is a request");
+    #[rstest]
+    #[case::command_completed(Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)))]
+    #[case::refresh_after_mutation(Event::RefreshAfterMutation(Tab::Jobs))]
+    fn a_mutation_refetch_of_jobs_leaves_a_pipeline_opening_in_flight_alone(
+        #[case] refetch: Event,
+    ) {
+        let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let opening = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("opening the pipeline is a request");
 
-            update(&mut app, refetch.clone());
-            update(
-                &mut app,
-                reply(
-                    Tab::Jobs,
-                    opening,
-                    Event::PipelineOpened {
-                        pipeline_id: 7,
-                        opening: crate::handlers::tabs::PipelineOpening::Descend,
-                        result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
-                    },
-                ),
-            );
+        update(&mut app, refetch.clone());
+        update(
+            &mut app,
+            reply(
+                Tab::Jobs,
+                opening,
+                Event::PipelineOpened {
+                    pipeline_id: 7,
+                    opening: crate::handlers::tabs::PipelineOpening::Descend,
+                    result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
+                },
+            ),
+        );
 
-            assert_eq!(opened_pipeline_id(&app), Some(7));
-            app.sync_list_views();
-            assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert_eq!(opened_pipeline_id(&app), Some(7));
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
 
-            update(&mut app, refetch);
-            assert_ne!(
-                app.tab_fetches.current_request(Tab::Jobs),
-                Some(opening),
-                "a mutation refetch after the opening landed begins a request"
-            );
-        }
+        update(&mut app, refetch);
+        assert_ne!(
+            app.tab_fetches.current_request(Tab::Jobs),
+            Some(opening),
+            "a mutation refetch after the opening landed begins a request"
+        );
     }
 
-    #[test]
-    fn a_mutation_refetch_of_jobs_skipped_for_an_opening_begins_once_its_reply_is_applied() {
-        let replies = || {
-            [
-                Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
-                Err("Failed to fetch jobs".to_string()),
-            ]
-        };
-        for refetch in [
-            Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
-            Event::RefreshAfterMutation(Tab::Jobs),
-        ] {
-            for result in replies() {
-                let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
-                update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
-                let opening = app
-                    .tab_fetches
-                    .current_request(Tab::Jobs)
-                    .expect("opening the pipeline is a request");
+    #[rstest]
+    #[case::command_completed_then_jobs(
+        Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+        Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70])))
+    )]
+    #[case::command_completed_then_failure(
+        Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
+        Err("Failed to fetch jobs".to_string())
+    )]
+    #[case::refresh_after_mutation_then_jobs(
+        Event::RefreshAfterMutation(Tab::Jobs),
+        Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70])))
+    )]
+    #[case::refresh_after_mutation_then_failure(
+        Event::RefreshAfterMutation(Tab::Jobs),
+        Err("Failed to fetch jobs".to_string())
+    )]
+    fn a_mutation_refetch_of_jobs_skipped_for_an_opening_begins_once_its_reply_is_applied(
+        #[case] refetch: Event,
+        #[case] result: Result<crate::handlers::tabs::PipelineContents, String>,
+    ) {
+        let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let opening = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("opening the pipeline is a request");
 
-                update(&mut app, refetch.clone());
-                assert_eq!(app.tab_fetches.current_request(Tab::Jobs), Some(opening));
-                update(
-                    &mut app,
-                    reply(
-                        Tab::Jobs,
-                        opening,
-                        Event::PipelineOpened {
-                            pipeline_id: 7,
-                            opening: crate::handlers::tabs::PipelineOpening::Descend,
-                            result,
-                        },
-                    ),
-                );
+        update(&mut app, refetch);
+        assert_eq!(app.tab_fetches.current_request(Tab::Jobs), Some(opening));
+        update(
+            &mut app,
+            reply(
+                Tab::Jobs,
+                opening,
+                Event::PipelineOpened {
+                    pipeline_id: 7,
+                    opening: crate::handlers::tabs::PipelineOpening::Descend,
+                    result,
+                },
+            ),
+        );
 
-                let after = app.tab_fetches.current_request(Tab::Jobs);
-                assert!(after.is_some(), "the skipped refetch begins a Jobs request");
-                assert_ne!(after, Some(opening));
-                assert!(app.opening_pipeline.is_none());
-            }
-        }
+        let after = app.tab_fetches.current_request(Tab::Jobs);
+        assert!(after.is_some(), "the skipped refetch begins a Jobs request");
+        assert_ne!(after, Some(opening));
+        assert!(app.opening_pipeline.is_none());
     }
 
     /// A Jobs refetch that a pipeline opening supersedes begins again once

@@ -1,0 +1,15 @@
+{
+  "fields": [
+    {"id": "PVTF3_title", "name": "Title", "type": "ProjectV2Field"},
+    {
+      "id": "PVTSSF3_status",
+      "name": "Status",
+      "type": "ProjectV2SingleSelectField",
+      "options": [
+        {"id": "opt3_new", "name": "New"},
+        {"id": "opt3_fixed", "name": "Fixed"}
+      ]
+    }
+  ],
+  "totalCount": 2
+}

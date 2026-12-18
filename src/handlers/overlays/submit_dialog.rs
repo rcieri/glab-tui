@@ -9,7 +9,7 @@ use crate::handlers::tabs::{
 use crate::keybinding::KeyPress;
 use tokio::sync::mpsc::UnboundedSender;
 
-/// Reached only if `merge_blocker` let Submit through without a picked
+/// Reached only if `submit_blocker` let Submit through without a picked
 /// method, which the dialog has already been popped for.
 const NO_MERGE_METHOD: &str = "No merge method is picked";
 
@@ -80,7 +80,7 @@ fn apply_form_action(
         }
         FormAction::Activate(button) => {
             if button == SubmitDialog::SUBMIT_BUTTON_INDEX
-                && let Some(blocker) = app.submit_dialog().and_then(SubmitDialog::merge_blocker)
+                && let Some(blocker) = app.submit_dialog().and_then(SubmitDialog::submit_blocker)
             {
                 app.show_error(blocker);
                 return;
@@ -90,11 +90,15 @@ fn apply_form_action(
             };
             if button == SubmitDialog::SUBMIT_BUTTON_INDEX {
                 let merge = dialog.merge_choices();
+                let project_edit = dialog.project_item_edit().and_then(Result::ok);
                 run_submit_action(
                     app,
                     dialog.action,
                     dialog.project_path,
-                    merge,
+                    SubmittedChoices {
+                        merge,
+                        project_edit,
+                    },
                     tx.clone(),
                     fx,
                 );
@@ -173,17 +177,27 @@ async fn stacked_prs(
     stacked
 }
 
+/// What the dialog's form held when Submit was pressed.
+struct SubmittedChoices {
+    merge: Option<MergeChoices>,
+    project_edit: Option<crate::domain::projects::ProjectItemEdit>,
+}
+
 /// Runs the dialog's action against its `project_path`, the project the
-/// dialog was opened for, never one re-resolved from the iid. `merge` is
-/// `None` for actions that do not merge.
+/// dialog was opened for, never one re-resolved from the iid. `choices.merge`
+/// is `None` for actions that do not merge.
 fn run_submit_action(
     app: &mut App,
     confirm_action: crate::app::ConfirmAction,
     project_path: String,
-    merge: Option<MergeChoices>,
+    choices: SubmittedChoices,
     tx: UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    let SubmittedChoices {
+        merge,
+        project_edit,
+    } = choices;
     match confirm_action {
         crate::app::ConfirmAction::DeleteMilestone(milestone) => {
             app.pending_delete_milestone = Some((project_path.clone(), milestone.iid));
@@ -729,6 +743,23 @@ fn run_submit_action(
                 ));
             });
         }
+        crate::app::ConfirmAction::EditProjectField(field_edit) => {
+            let (Some(edit), Some(client)) = (project_edit, app.gitlab_client.clone()) else {
+                return;
+            };
+            let tx = app.scoped_sender(tx);
+            fx.spawn(async move {
+                let result = crate::domain::projects::edit_item(&client, &edit)
+                    .await
+                    .map_err(|e| {
+                        format!(
+                            "Failed to set {} of {}: {e}",
+                            field_edit.field.name, field_edit.item_label
+                        )
+                    });
+                send_project_edit_outcome(&tx, result);
+            });
+        }
         crate::app::ConfirmAction::RollbackDeployment {
             environment,
             deployment,
@@ -779,5 +810,55 @@ fn run_submit_action(
                 }
             });
         }
+    }
+}
+
+/// A failed edit reaches the user whatever scope is open by then. A
+/// successful one refetches the Projects tab, so it only lands in the scope
+/// that made it.
+fn send_project_edit_outcome(tx: &crate::event::ScopedSender, result: Result<(), String>) {
+    let projects = crate::tab::Tab::Projects;
+    let _ = match result {
+        Ok(()) => tx.send(Event::CommandCompleted(
+            projects,
+            Ok(CommandOutcome::Mutated),
+        )),
+        Err(error) => tx.send_unscoped(Event::CommandCompleted(projects, Err(error))),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{ScopeGeneration, ScopedSender};
+    use crate::tab::Tab;
+
+    fn delivered_after_a_scope_switch(result: Result<(), String>) -> Vec<Event> {
+        let (raw_tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        send_project_edit_outcome(
+            &ScopedSender::new(raw_tx, ScopeGeneration::default()),
+            result,
+        );
+        let after_switch = ScopeGeneration::default().next();
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| event.for_scope(after_switch))
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_project_edit_still_reports_after_a_scope_switch() {
+        match delivered_after_a_scope_switch(Err("Failed to set Estimate of #1 A: offline".into()))
+            .as_slice()
+        {
+            [Event::CommandCompleted(Tab::Projects, Err(message))] => {
+                assert_eq!(message, "Failed to set Estimate of #1 A: offline");
+            }
+            other => panic!("unexpected events {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_successful_project_edit_does_not_refetch_the_scope_switched_to() {
+        assert!(delivered_after_a_scope_switch(Ok(())).is_empty());
     }
 }

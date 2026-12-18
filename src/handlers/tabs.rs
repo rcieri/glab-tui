@@ -2200,6 +2200,9 @@ pub fn handle_active_tab_key(
         crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::tab::Tab::Projects => {
+            handled = crate::handlers::projects::handle_tab_key(app, key_event, tx, fx);
+        }
         crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -3396,6 +3399,7 @@ pub(crate) mod tests {
             api_per_page: 100,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.active_tab = crate::tab::Tab::Pipelines;
         app.pipelines.set_items(vec![listed_pipeline(42)]);
@@ -3433,6 +3437,7 @@ pub(crate) mod tests {
             api_per_page: 100,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.scope = crate::scope::Scope::Group("acme".to_string());
         app.active_tab = tab;
@@ -3519,6 +3524,7 @@ pub(crate) mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.active_tab = crate::tab::Tab::Jobs;
         app.jobs.set_items(vec![Job {
@@ -4056,6 +4062,7 @@ pub(crate) mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         };
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut fx = Effects::default();
@@ -4089,6 +4096,7 @@ pub(crate) mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         };
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut fx = Effects::default();
@@ -4759,11 +4767,12 @@ pub(crate) mod tests {
 
     /// The registry rows every list tab offers alike: opening the
     /// highlighted row in the browser, copying one of its values, visual
-    /// select mode and select-all. The Terminal tab's log is no list.
+    /// select mode and select-all. The Terminal tab's log is no list, and
+    /// the Projects tab opens a board card through its own handler.
     pub(crate) fn shared_list_actions() -> Vec<Action> {
         Tab::ALL
             .into_iter()
-            .filter(|tab| *tab != Tab::Terminal)
+            .filter(|tab| !matches!(tab, Tab::Terminal | Tab::Projects))
             .flat_map(|tab| Action::in_context(KeyContext::Tab(tab)))
             .filter(|action| {
                 let field = action.spec().field;
@@ -4786,6 +4795,7 @@ pub(crate) mod tests {
             api_per_page: 100,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.scope = crate::scope::Scope::Repository("acme/a".to_string());
         app.active_tab = tab;

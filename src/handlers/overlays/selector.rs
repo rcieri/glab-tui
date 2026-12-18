@@ -409,6 +409,47 @@ pub fn handle_key(
                         }
                     }
 
+                    app::SelectorPurpose::ProjectPick => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = selector
+                            .selected_items
+                            .iter()
+                            .next()
+                            .cloned()
+                            .or_else(|| filtered_items.get(selector.cursor_idx).cloned());
+                        match picked
+                            .as_deref()
+                            .and_then(crate::domain::projects::number_of_label)
+                        {
+                            Some(number) => {
+                                crate::handlers::projects::pick_project(app, number, tx, fx);
+                            }
+                            None => {
+                                let notice =
+                                    crate::notice::Notice::error("Pick one of the listed projects");
+                                app.push_notice(match selector.request {
+                                    Some(request) => notice.from_request(request),
+                                    None => notice,
+                                });
+                                app.push_modal(crate::app::Modal::Selector(selector));
+                            }
+                        }
+                    }
+
+                    app::SelectorPurpose::ProjectField { item_id } => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = selector
+                            .selected_items
+                            .iter()
+                            .next()
+                            .cloned()
+                            .or_else(|| filtered_items.get(selector.cursor_idx).cloned());
+                        app.close_selector();
+                        if let Some(name) = picked {
+                            crate::handlers::projects::open_field_dialog(app, &item_id, &name);
+                        }
+                    }
+
                     app::SelectorPurpose::RelatedMrs => {
                         // Pick the iid from the formatted item
                         // ("!{iid} [{STATE}] {title}"). Falls
@@ -1342,5 +1383,30 @@ mod tests {
             })
             .map(|f| f.value.clone());
         assert_eq!(template_row, Some(String::new()));
+    }
+
+    #[test]
+    fn confirming_a_search_no_project_matches_keeps_the_picker_and_its_query() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+        let mut picker = Selector::loading_project_picker(request);
+        picker.fill_projects(vec!["#1 Foo (1 items)".to_string()], None);
+        picker.search_query = "zzz".to_string();
+        app.open_selector(picker);
+        let tx = app.tx.clone();
+        let enter = KeyPress::from(crossterm::event::KeyEvent::new(
+            KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+
+        handle_key(&mut app, &enter, &tx, &mut Effects::default());
+
+        let picker = app.selector().expect("picker stays open");
+        assert_eq!(picker.purpose, SelectorPurpose::ProjectPick);
+        assert_eq!(picker.search_query, "zzz");
+        assert_eq!(
+            app.modal_notice().map(crate::notice::Notice::text),
+            Some("Pick one of the listed projects")
+        );
     }
 }

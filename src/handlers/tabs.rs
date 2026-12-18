@@ -2137,7 +2137,7 @@ pub fn handle_active_tab_key(
                 .matches(Action::MilestonesEditMilestone, key_event) =>
             {
                 let is_github = app.is_github();
-                let milestone_opt = app.milestones.cursor_row().cloned();
+                let milestone_opt = app.current_milestone().cloned();
                 if let Some(m) = milestone_opt {
                     let issues_ref = app.milestone_issues(m.iid);
                     let progress = app.milestone_progress_cache.get(&m.iid).copied();
@@ -2577,7 +2577,7 @@ pub fn handle_active_tab_key(
                                     }
                                 }
                                 crate::tab::Tab::Milestones => {
-                                    if let Some(m) = app.milestones.cursor_row() {
+                                    if let Some(m) = app.current_milestone() {
                                         let is_github = app.is_github();
                                         let issues = app.milestone_issues(m.iid);
                                         let progress =
@@ -2794,7 +2794,7 @@ fn open_from_dashboard(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effe
 /// Fetches all issues belonging to milestone `iid` and reports them via
 /// `Event::MilestoneIssuesFetched`.
 pub(crate) fn spawn_milestone_issues_fetch(
-    app: &App,
+    app: &mut App,
     iid: u64,
     title: String,
     project_path: String,
@@ -2809,6 +2809,7 @@ pub(crate) fn spawn_milestone_issues_fetch(
     } else {
         app.scope.as_str().to_string()
     };
+    let req_gen = app.bump_milestone_issue_gen(iid);
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         match crate::domain::milestones::list_milestone_issues(
@@ -2820,7 +2821,7 @@ pub(crate) fn spawn_milestone_issues_fetch(
         .await
         {
             Ok(issues) => {
-                let _ = tx.send(Event::MilestoneIssuesFetched(iid, issues));
+                let _ = tx.send(Event::MilestoneIssuesFetched(iid, req_gen, issues));
             }
             Err(e) => {
                 let _ = tx.send(Event::CommandCompleted(
@@ -2842,9 +2843,18 @@ fn enter_milestone_drill(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
-    app.open_milestone_drill(iid, title.clone(), crate::app::MilestoneItemsKind::Issues);
+    app.open_milestone_drill(
+        iid,
+        project_path.clone(),
+        title.clone(),
+        crate::app::MilestoneItemsKind::Issues,
+    );
+    if !app.can_drill_milestone_items() {
+        return;
+    }
     load_tab_if_needed(app, crate::tab::Tab::Issues, tx, fx);
     load_tab_if_needed(app, crate::tab::Tab::MergeRequests, tx, fx);
+    crate::fetch::dispatch_state_query_refetch(app, tx, fx);
     if !app.milestone_issues_cache.contains_key(&iid) {
         spawn_milestone_issues_fetch(app, iid, title, project_path, tx, fx);
     }
@@ -5633,7 +5643,12 @@ pub(crate) mod tests {
     async fn tab_in_entered_milestone_drill_switches_kind_instead_of_opening_configure() {
         use crate::app::MilestoneItemsKind;
         let mut app = App::default();
-        app.open_milestone_drill(7, "v3.0".to_string(), MilestoneItemsKind::Issues);
+        app.open_milestone_drill(
+            7,
+            String::new(),
+            "v3.0".to_string(),
+            MilestoneItemsKind::Issues,
+        );
         app.set_milestone_drill_in_pane(true);
         assert_eq!(app.active_tab, Tab::Issues);
         assert_eq!(app.shown_tab(), Tab::Milestones);
@@ -5660,7 +5675,12 @@ pub(crate) mod tests {
     async fn switching_tabs_closes_milestone_drill_down() {
         use crate::app::MilestoneItemsKind;
         let mut app = App::default();
-        app.open_milestone_drill(7, "v3.0".to_string(), MilestoneItemsKind::Issues);
+        app.open_milestone_drill(
+            7,
+            String::new(),
+            "v3.0".to_string(),
+            MilestoneItemsKind::Issues,
+        );
         assert!(app.milestone_drill.is_some());
         assert_eq!(app.shown_tab(), Tab::Milestones);
 

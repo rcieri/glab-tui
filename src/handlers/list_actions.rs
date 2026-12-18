@@ -307,7 +307,7 @@ fn browser_target(app: &App, tab: Tab) -> Option<Result<BrowserTarget, String>> 
             }
         }
         Tab::Milestones => {
-            let milestone = app.milestones.cursor_row()?;
+            let milestone = app.current_milestone()?;
             BrowserTarget::Milestone {
                 project: scope.project_of(&milestone.project_path).to_string(),
                 milestone: milestone.clone(),

@@ -2,7 +2,7 @@ use crate::app::{App, FieldType};
 use crate::domain::mr::DiscussionNote;
 use crate::effect::{EditPurpose, Effects};
 use crate::event::Event;
-use crate::handlers::diff_view::add_diff_comment;
+use crate::handlers::diff_view::{add_diff_comment, typed_comment_body};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// Applies the text an editor saved for `purpose`. `None` (the editor failed
@@ -62,13 +62,20 @@ pub fn apply(
                 spawn_comment_edit(app, mr_iid, *comment, text, tx, fx);
             }
         }
-        EditPurpose::DiffComment { mut draft } => {
-            draft.body = text;
-            add_diff_comment(app, draft, "draft comment", tx, fx);
+        EditPurpose::DiffComment {
+            mut draft,
+            comment_type,
+        } => {
+            draft.body = typed_comment_body(comment_type.as_deref(), &text);
+            add_diff_comment(app, *draft, "draft comment", tx, fx);
         }
-        EditPurpose::DiffSuggestion { mut draft } => {
-            draft.body = format!("```suggestion\n{text}\n```");
-            add_diff_comment(app, draft, "suggestion draft", tx, fx);
+        EditPurpose::DiffSuggestion {
+            mut draft,
+            comment_type,
+        } => {
+            let suggestion = format!("```suggestion\n{text}\n```");
+            draft.body = typed_comment_body(comment_type.as_deref(), &suggestion);
+            add_diff_comment(app, *draft, "suggestion draft", tx, fx);
         }
     }
 }

@@ -5525,7 +5525,7 @@ impl App {
     pub fn project_path(&self) -> &str {
         match &self.scope {
             crate::scope::Scope::Repository(p) => p.as_str(),
-            crate::scope::Scope::Group(_) => "",
+            crate::scope::Scope::Group(_) | crate::scope::Scope::RepoGroup { .. } => "",
         }
     }
 

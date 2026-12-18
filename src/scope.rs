@@ -2,12 +2,34 @@
 pub enum Scope {
     Repository(String),
     Group(String),
+    RepoGroup { name: String, repos: Vec<String> },
 }
 
 impl Scope {
+    /// Resolves a group name against `config.groups`, returning a `RepoGroup`
+    /// when a matching `[groups.<name>]` table is configured, or a platform
+    /// `Group` otherwise.
+    pub fn resolve_group(name: &str, config: &crate::config::Config) -> Self {
+        if let Some(group) = config.groups.get(name) {
+            let repos = group
+                .repos
+                .iter()
+                .map(|r| r.trim().to_string())
+                .filter(|r| !r.is_empty())
+                .collect();
+            Scope::RepoGroup {
+                name: name.to_string(),
+                repos,
+            }
+        } else {
+            Scope::Group(name.to_string())
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Scope::Repository(s) | Scope::Group(s) => s,
+            Scope::RepoGroup { name, .. } => name,
         }
     }
 
@@ -22,7 +44,7 @@ impl Scope {
     }
 
     pub fn is_group(&self) -> bool {
-        matches!(self, Scope::Group(_))
+        matches!(self, Scope::Group(_) | Scope::RepoGroup { .. })
     }
 
     pub fn is_repository(&self) -> bool {
@@ -41,34 +63,36 @@ impl Scope {
                     .is_some_and(|prefix| prefix.eq_ignore_ascii_case(group))
                     && project[group.len()..].starts_with('/')
             }
+            Scope::RepoGroup { repos, .. } => repos.iter().any(|r| r.eq_ignore_ascii_case(project)),
         }
     }
 
     pub fn cli_repo_arg(&self) -> Option<(&str, &str)> {
         match self {
             Scope::Repository(s) => Some(("-R", s.as_str())),
-            Scope::Group(_) => None,
+            Scope::Group(_) | Scope::RepoGroup { .. } => None,
         }
     }
 
     pub fn cli_group_arg(&self) -> Option<(&str, &str)> {
         match self {
-            Scope::Repository(_) => None,
+            Scope::Repository(_) | Scope::RepoGroup { .. } => None,
             Scope::Group(s) => Some(("--group", s.as_str())),
         }
     }
 
-    pub fn api_path_prefix(&self) -> String {
+    pub fn api_path_prefix(&self) -> Option<String> {
         match self {
-            Scope::Repository(s) => format!("projects/{}", s.replace('/', "%2F")),
-            Scope::Group(s) => format!("groups/{}", s.replace('/', "%2F")),
+            Scope::Repository(s) => Some(format!("projects/{}", s.replace('/', "%2F"))),
+            Scope::Group(s) => Some(format!("groups/{}", s.replace('/', "%2F"))),
+            Scope::RepoGroup { .. } => None,
         }
     }
 
     pub fn display(&self) -> String {
         match self {
             Scope::Repository(s) => s.clone(),
-            Scope::Group(s) => format!("Group: {s}"),
+            Scope::Group(s) | Scope::RepoGroup { name: s, .. } => format!("Group: {s}"),
         }
     }
 }
@@ -105,5 +129,74 @@ mod tests {
         assert!(!scope.contains_project("acme"));
         assert!(!scope.contains_project("acme-labs/api"));
         assert!(!scope.contains_project("other/acme/api"));
+    }
+
+    #[test]
+    fn repo_group_scope_contains_only_configured_projects() {
+        let scope = Scope::RepoGroup {
+            name: "mine".to_string(),
+            repos: vec![
+                "my-org/repo-a".to_string(),
+                "my-org/repo-b".to_string(),
+                "me/dotfiles".to_string(),
+            ],
+        };
+        assert!(scope.is_group());
+        assert!(!scope.is_repository());
+        assert_eq!(scope.as_str(), "mine");
+        assert_eq!(scope.display(), "Group: mine");
+        assert!(scope.cli_repo_arg().is_none());
+        assert!(scope.cli_group_arg().is_none());
+        assert!(scope.api_path_prefix().is_none());
+        assert!(scope.contains_project("MY-ORG/repo-a"));
+        assert!(scope.contains_project("me/dotfiles"));
+        assert!(!scope.contains_project("my-org/repo-c"));
+    }
+
+    #[test]
+    fn api_path_prefix_returns_encoded_platform_prefix_or_none_for_repo_group() {
+        assert_eq!(
+            Scope::Repository("owner/repo".to_string()).api_path_prefix(),
+            Some("projects/owner%2Frepo".to_string())
+        );
+        assert_eq!(
+            Scope::Group("acme/sub".to_string()).api_path_prefix(),
+            Some("groups/acme%2Fsub".to_string())
+        );
+        assert_eq!(
+            Scope::RepoGroup {
+                name: "mine".to_string(),
+                repos: vec!["owner/repo".to_string()],
+            }
+            .api_path_prefix(),
+            None
+        );
+    }
+
+    #[test]
+    fn resolve_group_returns_repo_group_when_configured_and_group_otherwise() {
+        let mut config = crate::config::Config::default();
+        config.groups.insert(
+            "mine".to_string(),
+            crate::config::GroupConfig {
+                repos: vec![
+                    " my-org/repo-a ".to_string(),
+                    "".to_string(),
+                    "me/dotfiles".to_string(),
+                ],
+            },
+        );
+
+        assert_eq!(
+            Scope::resolve_group("mine", &config),
+            Scope::RepoGroup {
+                name: "mine".to_string(),
+                repos: vec!["my-org/repo-a".to_string(), "me/dotfiles".to_string()],
+            }
+        );
+        assert_eq!(
+            Scope::resolve_group("other-org", &config),
+            Scope::Group("other-org".to_string())
+        );
     }
 }

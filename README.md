@@ -408,6 +408,20 @@ Each tab remembers whether its preview was open, so switching away and back rest
 
 **Deprecated keys.** `disabled_tabs = [...]` and the `[ui]` keys `sidebar_visible`, `sidebar_width` and `terminal_pane_visible` are still read for this release and will be removed in the next minor release. They apply to the file they are written in, and only where that file's `[layout]` does not set the same thing: `disabled_tabs` becomes a `tabs` list of every other tab, and the `[ui]` keys map to `nav_visible`, `nav_width` and `terminal_pane_visible`. A repo-local `disabled_tabs` therefore still overrides a global `layout.tabs`. Saving from the Configure View writes `[layout]` and removes the deprecated keys from the file it saves to. Toggling the sidebar or terminal pane with their keys changes only the running session until you save.
 
+### Custom repository groups
+
+Define named lists of repositories in `config.toml` under `[groups.<name>]` to browse Issues, MRs/PRs, Pipelines/Actions, and (on GitLab) Milestones across repositories from any namespace or owner:
+
+```toml
+# Default group to open on launch (overridden by --group / --repo)
+# group = "mine"
+
+[groups.mine]
+repos = ["my-org/repo-a", "my-org/repo-b", "me/dotfiles"]
+```
+
+Open a custom group with `glab-tui --group mine` (or `-g mine`), set `group = "mine"` in `config.toml`, or pick it from the **Switch Repository / Group** (`Ctrl+S`) menu.
+
 ### Custom themes
 
 Drop any `<name>.toml` file into `~/.config/glab-tui/themes/` and set `theme_preset = "<name>"` in `config.toml`. The file must define the same 29 color tokens as the bundled themes: the 19 semantic tokens (backgrounds, borders, text, status colors) plus the 10-entry `label_palette_0`…`label_palette_9` used for label and fallback rendering. The theme's `bg` token paints the table backgrounds, popup overlays (edit menus, selectors, confirm dialogs), and the diff view, so custom themes render consistently even on terminals whose default background differs.
@@ -496,7 +510,7 @@ glab-tui --tab pipelines
 | Flag / Subcommand | Argument | Description |
 |---|---|---|
 | `-r`, `--repo` | `owner/repo` | Launch glab-tui for a custom remote repository |
-| `-g`, `--group` | `group` | Launch glab-tui for a GitLab group or GitHub organization context |
+| `-g`, `--group` | `group` | Launch glab-tui for a GitLab group, GitHub organization, or `[groups.<name>]` custom repo group |
 | `-d`, `--dir` | `/path/to/dir` | Launch glab-tui in a custom repository directory |
 | `-c`, `--config` | `/path/to/config.toml` | Use this config file instead of `~/.config/glab-tui/config.toml` (a repo-local `.glab-tui/config.toml` still applies on top); `Save View → Global` rewrites that file without its comments |
 | `-t`, `--tab` | `dashboard\|issues\|mrs\|pr\|pipelines\|jobs\|runners\|releases\|todos\|milestones\|branches\|environments\|terminal` | Tab to open on launch (overrides `active_tab` in `config.toml`) |

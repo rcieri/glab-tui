@@ -1559,10 +1559,20 @@ impl DashboardConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupConfig {
+    pub repos: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub backend: Option<crate::backend::BackendKind>,
+    /// Default group or custom repo group name to open on launch.
+    pub group: Option<String>,
+    /// Named lists of repositories opened via `--group <name>` or `group = "<name>"`.
+    pub groups: std::collections::BTreeMap<String, GroupConfig>,
     /// A preset name, or `auto` to pick `theme_dark` or `theme_light` from
     /// the terminal's appearance.
     pub theme_preset: Option<String>,
@@ -1633,6 +1643,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             backend: None,
+            group: None,
+            groups: std::collections::BTreeMap::new(),
             theme_preset: Some("default".to_string()),
             appearance: None,
             theme_dark: DEFAULT_DARK_THEME.to_string(),
@@ -1740,6 +1752,13 @@ page_size = 100
 
 # Backend override for repositories where automatic detection is ambiguous.
 # backend = "github" or "gitlab"
+
+# Default group or custom repo list to open on launch (overridden by --group / -g).
+# group = "mine"
+
+# Named repository groups, opened via `glab-tui --group <name>` or `group = "<name>"`:
+# [groups.mine]
+# repos = ["my-org/repo-a", "my-org/repo-b", "me/dotfiles"]
 
 # Maximum items per API request (1-100). Lower this if your GitLab instance
 # truncates large JSON response bodies. Only affects GitLab backends.
@@ -3042,6 +3061,31 @@ diff_addition_emph_bg = "#123456"
         assert_eq!(
             config.resolve_theme(Some(Appearance::Light)),
             Theme::preset("nord").unwrap()
+        );
+    }
+
+    #[test]
+    fn parses_default_group_and_custom_repo_groups() {
+        let config: Config = toml::from_str(
+            r#"
+group = "mine"
+
+[groups.mine]
+repos = ["my-org/repo-a", "my-org/repo-b", "me/dotfiles"]
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(config.group.as_deref(), Some("mine"));
+        assert_eq!(
+            config.groups.get("mine"),
+            Some(&GroupConfig {
+                repos: vec![
+                    "my-org/repo-a".to_string(),
+                    "my-org/repo-b".to_string(),
+                    "me/dotfiles".to_string(),
+                ],
+            })
         );
     }
 }

@@ -1,3 +1,4 @@
+use crate::git_helpers;
 use clap::{Parser, Subcommand};
 use std::process::Command;
 
@@ -255,7 +256,8 @@ pub async fn run_doctor() {
     match crate::domain::client::get_project_context() {
         Ok(context) => {
             println!("  Remote:  {}", styled(&context, C_BOLD));
-            let is_github = detect_github().await;
+            let origin = git_helpers::remote_url("origin");
+            let is_github = detect_github(origin.as_deref()).await;
             let backend = if is_github {
                 styled("GitHub", C_BLUE)
             } else {
@@ -456,7 +458,8 @@ pub fn run_cache_list() {
 }
 
 pub async fn run_open_in_browser(entity: &str, id: &str) {
-    let is_github = detect_github().await;
+    let origin = git_helpers::remote_url("origin");
+    let is_github = detect_github(origin.as_deref()).await;
     let web_url;
 
     let (program, subcommand) = match entity {
@@ -478,7 +481,9 @@ pub async fn run_open_in_browser(entity: &str, id: &str) {
             if is_github {
                 ("gh", vec!["run", "view", id, "--web"])
             } else {
-                ("glab", vec!["ci", "view", id, "-w"])
+                // Like the TUI, open the pipeline URL: glab ci view needs a TTY.
+                web_url = gitlab_web_url_or_exit(origin.as_deref(), "pipelines", id);
+                ("git", vec!["web--browse", web_url.as_str()])
             }
         }
         "job" => {
@@ -492,7 +497,7 @@ pub async fn run_open_in_browser(entity: &str, id: &str) {
                 );
                 return;
             } else {
-                web_url = gitlab_web_url_or_exit("jobs", id);
+                web_url = gitlab_web_url_or_exit(origin.as_deref(), "jobs", id);
                 ("git", vec!["web--browse", web_url.as_str()])
             }
         }
@@ -500,7 +505,7 @@ pub async fn run_open_in_browser(entity: &str, id: &str) {
             if is_github {
                 ("gh", vec!["issue", "list", "--milestone", id, "--web"])
             } else {
-                web_url = gitlab_web_url_or_exit("milestones", id);
+                web_url = gitlab_web_url_or_exit(origin.as_deref(), "milestones", id);
                 ("git", vec!["web--browse", web_url.as_str()])
             }
         }
@@ -588,32 +593,65 @@ pub async fn run_update() {
     }
 }
 
-/// `https://<host>/<project>/-/<page>/<id>` for the project of the `origin`
-/// remote. Exits with an error when `origin` yields no host or project.
-fn gitlab_web_url_or_exit(page: &str, id: &str) -> String {
-    let host_and_project = crate::git_helpers::remote_host("origin")
-        .zip(crate::git_helpers::remote_project_path("origin"));
-    let Some((host, project)) = host_and_project else {
-        eprintln!(
-            "{} no GitLab project found in the `origin` remote",
-            styled("error:", C_RED)
-        );
-        std::process::exit(1);
+/// Pipelines use the HTTP(S) origin's web endpoint, when present. Jobs and
+/// milestones retain their existing default HTTPS endpoint on the origin host.
+fn gitlab_web_url(origin: &str, page: &str, id: &str) -> Option<String> {
+    let project = git_helpers::parse_project_path(origin)?;
+    let use_origin_endpoint = page == "pipelines";
+    let base = match origin.split_once("://") {
+        Some((scheme, rest)) => {
+            let (authority, _) = rest.split_once('/')?;
+            let host_and_port = authority.rsplit('@').next()?;
+            if host_and_port.is_empty() {
+                return None;
+            }
+            if use_origin_endpoint
+                && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            {
+                format!(
+                    "{}://{}",
+                    scheme.to_ascii_lowercase(),
+                    git_helpers::normalize_host(host_and_port)
+                )
+            } else {
+                let host = git_helpers::parse_remote_host(origin)?;
+                if host_and_port.starts_with('[') {
+                    format!("https://[{host}]")
+                } else {
+                    format!("https://{host}")
+                }
+            }
+        }
+        None => {
+            let (authority, _) = git_helpers::split_scp_remote(origin)?;
+            let host = authority.rsplit('@').next()?;
+            if host.is_empty() || host == "[]" {
+                return None;
+            }
+            format!("https://{}", git_helpers::normalize_host(host))
+        }
     };
-    format!("https://{host}/{project}/-/{page}/{id}")
+    Some(format!("{base}/{project}/-/{page}/{id}"))
 }
 
-async fn detect_github() -> bool {
-    match Command::new("git")
-        .args(["remote", "get-url", "origin"])
-        .output()
-    {
-        Ok(o) if o.status.success() => crate::git_helpers::detect_backend(
-            &String::from_utf8_lossy(&o.stdout),
-            crate::config::Config::load().backend,
-        )
-        .await
-        .is_github(),
-        _ => false,
+/// Exits with an error when the origin has no usable host or project.
+fn gitlab_web_url_or_exit(origin: Option<&str>, page: &str, id: &str) -> String {
+    origin
+        .and_then(|origin| gitlab_web_url(origin, page, id))
+        .unwrap_or_else(|| {
+            eprintln!(
+                "{} no GitLab project found in the `origin` remote",
+                styled("error:", C_RED)
+            );
+            std::process::exit(1);
+        })
+}
+
+async fn detect_github(origin: Option<&str>) -> bool {
+    match origin {
+        Some(url) => git_helpers::detect_backend(url, crate::config::Config::load().backend)
+            .await
+            .is_github(),
+        None => false,
     }
 }

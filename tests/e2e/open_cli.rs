@@ -146,3 +146,19 @@ fn open_milestone_opens_the_milestone_page_of_the_origin_project() {
         "https://gitlab.com/test-owner/test-repo/-/milestones/2",
     );
 }
+
+#[test]
+fn jobs_and_milestones_keep_the_default_gitlab_web_endpoint() {
+    let sandbox = Sandbox::new(false).unwrap();
+    set_origin(
+        &sandbox,
+        "https://gitlab.example.test:8443/team/subgroup/project.git",
+    );
+    for (entity, page, id) in [("job", "jobs", "4242"), ("milestone", "milestones", "2")] {
+        run_open(&sandbox, entity, id);
+        wait_for_browser(
+            &sandbox,
+            &format!("https://gitlab.example.test/team/subgroup/project/-/{page}/{id}"),
+        );
+    }
+}

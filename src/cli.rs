@@ -593,10 +593,11 @@ pub async fn run_update() {
     }
 }
 
-/// Builds a browser URL using the origin's web scheme and authority for HTTP(S)
-/// remotes. For Git over SSH, the SSH port has no bearing on the web URL.
+/// Pipelines use the HTTP(S) origin's web endpoint, when present. Jobs and
+/// milestones retain their existing default HTTPS endpoint on the origin host.
 fn gitlab_web_url(origin: &str, page: &str, id: &str) -> Option<String> {
     let project = git_helpers::parse_project_path(origin)?;
+    let use_origin_endpoint = page == "pipelines";
     let base = match origin.split_once("://") {
         Some((scheme, rest)) => {
             let (authority, _) = rest.split_once('/')?;
@@ -604,7 +605,9 @@ fn gitlab_web_url(origin: &str, page: &str, id: &str) -> Option<String> {
             if host_and_port.is_empty() {
                 return None;
             }
-            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+            if use_origin_endpoint
+                && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+            {
                 format!(
                     "{}://{}",
                     scheme.to_ascii_lowercase(),

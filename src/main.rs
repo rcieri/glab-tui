@@ -164,7 +164,14 @@ async fn main() -> Result<()> {
         crate::utils::cache::add_recent_group(&group);
     } else if let Some(repo) = custom_repo {
         app.scope = crate::scope::Scope::Repository(repo);
-    } else if let Some(group) = app.config.group.clone() {
+    } else if let Some(group) = app
+        .config
+        .group
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+    {
         app.scope = crate::scope::Scope::resolve_group(&group, &app.config);
         crate::utils::cache::add_recent_group(&group);
     } else if let Ok(context) = domain::client::get_project_context() {

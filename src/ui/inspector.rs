@@ -1069,9 +1069,12 @@ fn build_wrapped_text_lines(
         let mut found = None;
         for (i, (start, chunk)) in chunks.iter().enumerate() {
             let end = start + chunk.len();
-            if cursor_pos >= *start
-                && (cursor_pos < end || (cursor_pos == end && i == num_chunks - 1))
-            {
+            // A cursor on a newline belongs to the row before it: the next
+            // chunk starts past the newline, so no chunk contains that
+            // position. At a plain wrap boundary the next chunk starts
+            // exactly at the cursor and keeps it.
+            let at_row_end = cursor_pos == end && (i == num_chunks - 1 || chunks[i + 1].0 > end);
+            if cursor_pos >= *start && (cursor_pos < end || at_row_end) {
                 found = Some(i);
                 break;
             }
@@ -1769,6 +1772,43 @@ mod tests {
                 expected_offset += chunk.len();
             }
         }
+    }
+
+    #[test]
+    fn cursor_on_a_newline_stays_on_the_row_before_it() {
+        let label = FieldLabel {
+            icon: "",
+            label: "Title",
+            width: 5,
+            icon_style: Style::default(),
+            label_style: Style::default(),
+        };
+        // Cursor at byte 1 sits on the newline after "a".
+        let lines = build_wrapped_text_lines(
+            "a\nb\nc",
+            true,
+            1,
+            10,
+            &label,
+            Style::default(),
+            Style::default(),
+        );
+        let rendered: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+        assert!(
+            rendered[0].ends_with("a█"),
+            "cursor should draw after \"a\", got {rendered:?}"
+        );
+        assert!(!rendered[2].contains('█'), "got {rendered:?}");
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::config::Theme;
 use crate::domain::issues::Issue;
 use crate::ui::helpers::{get_label_color, rendered_line_count};
 use crate::ui::render_ctx::RenderCtx;
-use crate::utils::format::sanitize_untrusted;
+use crate::utils::format::{sanitize_untrusted, wrap_ranges};
 use crate::utils::markdown::render_markdown;
 
 /// Map a `FieldTone` to the same `(fg, badge_bg, bold)` triple the table uses
@@ -1069,9 +1069,12 @@ fn build_wrapped_text_lines(
         let mut found = None;
         for (i, (start, chunk)) in chunks.iter().enumerate() {
             let end = start + chunk.len();
-            if cursor_pos >= *start
-                && (cursor_pos < end || (cursor_pos == end && i == num_chunks - 1))
-            {
+            // A cursor on a newline belongs to the row before it: the next
+            // chunk starts past the newline, so no chunk contains that
+            // position. At a plain wrap boundary the next chunk starts
+            // exactly at the cursor and keeps it.
+            let at_row_end = cursor_pos == end && (i == num_chunks - 1 || chunks[i + 1].0 > end);
+            if cursor_pos >= *start && (cursor_pos < end || at_row_end) {
                 found = Some(i);
                 break;
             }
@@ -1127,87 +1130,17 @@ fn build_wrapped_text_lines(
     lines
 }
 
-fn tokenize_words_and_spaces(text: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    let mut chars = text.char_indices().peekable();
-
-    while let Some(&(start, ch)) = chars.peek() {
-        let is_space = ch.is_whitespace();
-        let mut end = start + ch.len_utf8();
-        chars.next();
-        while let Some(&(next_idx, next_ch)) = chars.peek() {
-            if next_ch.is_whitespace() == is_space {
-                end = next_idx + next_ch.len_utf8();
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        tokens.push(&text[start..end]);
-    }
-    tokens
-}
-
 fn wrap_text_with_offsets(text: &str, max_width: usize) -> Vec<(usize, String)> {
-    if text.is_empty() {
-        return vec![(0, String::new())];
-    }
     if max_width == 0 {
         return vec![(0, text.to_string())];
     }
-
-    let tokens = tokenize_words_and_spaces(text);
-    if tokens.is_empty() {
-        return vec![(0, String::new())];
-    }
-
-    let mut lines: Vec<(usize, String)> = Vec::new();
-    let mut current_line = String::new();
-    let mut current_start = 0;
-
-    for token in tokens {
-        let token_len = token.len();
-        let is_space = token.chars().all(|c| c.is_whitespace());
-
-        if current_line.is_empty() {
-            current_start = lines.iter().map(|(_, l)| l.len()).sum();
-            if token_len > max_width && !is_space {
-                let mut t = token;
-                while t.len() > max_width {
-                    let (chunk, rest) = t.split_at(max_width);
-                    lines.push((current_start, chunk.to_string()));
-                    current_start += chunk.len();
-                    t = rest;
-                }
-                current_line = t.to_string();
-            } else {
-                current_line = token.to_string();
-            }
-        } else if current_line.len() + token_len <= max_width {
-            current_line.push_str(token);
-        } else {
-            lines.push((current_start, current_line));
-            current_start = lines.iter().map(|(_, l)| l.len()).sum();
-            if token_len > max_width && !is_space {
-                let mut t = token;
-                while t.len() > max_width {
-                    let (chunk, rest) = t.split_at(max_width);
-                    lines.push((current_start, chunk.to_string()));
-                    current_start += chunk.len();
-                    t = rest;
-                }
-                current_line = t.to_string();
-            } else {
-                current_line = token.to_string();
-            }
-        }
-    }
-
-    if !current_line.is_empty() || lines.is_empty() {
-        lines.push((current_start, current_line));
-    }
-
-    lines
+    // `wrap_ranges` measures display columns and splits long words between
+    // characters; cutting by byte length here panicked inside multi-byte
+    // characters (and mis-measured wide ones).
+    wrap_ranges(text, max_width)
+        .into_iter()
+        .map(|range| (range.start, text[range].to_string()))
+        .collect()
 }
 
 /// One styled line per related milestone issue: `[STATE] #iid Title`. Mirrors
@@ -1815,6 +1748,67 @@ mod tests {
         let wrapped = wrap_text_with_offsets(text, 20);
         assert!(wrapped.len() >= 4);
         assert!(wrapped.iter().all(|(_, l)| l.len() <= 20));
+    }
+
+    #[test]
+    fn wrap_text_with_offsets_splits_long_non_ascii_words_between_characters() {
+        for (text, width) in [
+            ("Sicherheitslückenschließung", 12),
+            ("新機能の追加とバグ修正", 10),
+        ] {
+            let wrapped = wrap_text_with_offsets(text, width);
+            assert!(wrapped.len() > 1, "{text} should wrap at {width} columns");
+            assert_eq!(
+                wrapped
+                    .iter()
+                    .map(|(_, chunk)| chunk.as_str())
+                    .collect::<String>(),
+                text
+            );
+            let mut expected_offset = 0;
+            for (offset, chunk) in &wrapped {
+                assert_eq!(*offset, expected_offset);
+                assert!(Span::raw(chunk).width() <= width, "{chunk:?} is too wide");
+                expected_offset += chunk.len();
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_on_a_newline_stays_on_the_row_before_it() {
+        let label = FieldLabel {
+            icon: "",
+            label: "Title",
+            width: 5,
+            icon_style: Style::default(),
+            label_style: Style::default(),
+        };
+        // Cursor at byte 1 sits on the newline after "a".
+        let lines = build_wrapped_text_lines(
+            "a\nb\nc",
+            true,
+            1,
+            10,
+            &label,
+            Style::default(),
+            Style::default(),
+        );
+        let rendered: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+        assert!(
+            rendered[0].ends_with("a█"),
+            "cursor should draw after \"a\", got {rendered:?}"
+        );
+        assert!(!rendered[2].contains('█'), "got {rendered:?}");
     }
 
     #[test]

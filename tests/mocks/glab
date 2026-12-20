@@ -262,6 +262,9 @@ EOF
         cat "$FIXTURES_DIR/todos_done.json"
     elif [[ "$*" == *"/todos"* ]]; then
         cat "$FIXTURES_DIR/todos.json"
+    elif [[ "$*" == *"-X PUT"*"/milestones/"* ]]; then
+        # A milestone edit through the API (clearing its description).
+        echo '{}'
     elif [[ "$*" == *"groups/test-group/milestones"* ]]; then
         cat "$FIXTURES_DIR/group_milestones.json"
     elif [[ "$*" == *"/milestones"* ]]; then

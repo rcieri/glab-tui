@@ -155,6 +155,14 @@
       }
     },
     {
+      "method": "put",
+      "path": "/api/v4/groups/{id}/milestones/{milestone_id}",
+      "code": [
+        "GlabBackend::update_milestone, milestone_description_clear (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
       "method": "get",
       "path": "/api/v4/groups/{id}/projects",
       "code": [
@@ -372,6 +380,14 @@
       "path": "/api/v4/projects/{id}/milestones",
       "code": [
         "GlabBackend::create_milestone (response not parsed)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "put",
+      "path": "/api/v4/projects/{id}/milestones/{milestone_id}",
+      "code": [
+        "GlabBackend::update_milestone, milestone_description_clear (response not parsed)"
       ],
       "read": {}
     },

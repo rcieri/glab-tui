@@ -3281,6 +3281,33 @@ fn milestone_update_args(
     args
 }
 
+/// The `PUT` endpoint that clears the description of `milestone`, when the edit
+/// form erased one it had. `glab milestone edit` cannot clear it: an empty
+/// `--description` is never passed, so the old text would stay.
+fn milestone_description_clear_endpoint(
+    path: &str,
+    milestone: &Milestone,
+    description: &str,
+) -> Option<String> {
+    let had_description = milestone
+        .description
+        .as_deref()
+        .is_some_and(|d| !d.is_empty());
+    if !description.is_empty() || !had_description {
+        return None;
+    }
+    let owner = if milestone.group_milestone {
+        "groups"
+    } else {
+        "projects"
+    };
+    Some(format!(
+        "{owner}/{}/milestones/{}",
+        GlabBackend::encode_path(path),
+        milestone.id
+    ))
+}
+
 /// Arguments that delete a milestone.
 fn milestone_delete_args(path: &str, milestone: &Milestone) -> Vec<String> {
     let mut args = vec![
@@ -3430,6 +3457,19 @@ impl MilestoneOps for GlabBackend {
             milestone_update_args(project, milestone, title, description, start_date, due_date);
         let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         self.cli.run(&args_refs, "Updating Milestone").await?;
+        if let Some(endpoint) =
+            milestone_description_clear_endpoint(project, milestone, description)
+        {
+            let body = serde_json::json!({ "description": "" }).to_string();
+            self.cli
+                .raw_api(
+                    &endpoint,
+                    "PUT",
+                    Some(&body),
+                    "CLEARING MILESTONE DESCRIPTION",
+                )
+                .await?;
+        }
         Ok(())
     }
 
@@ -5617,6 +5657,33 @@ mod tests {
         assert_eq!(
             strs(&milestone_delete_args("test-group", &milestone_with(true))),
             ["milestone", "delete", "301", "--group", "test-group"]
+        );
+    }
+
+    #[test]
+    fn erasing_a_milestone_description_clears_it_in_its_project_or_group() {
+        let described = |group_milestone| Milestone {
+            description: Some("Next release".into()),
+            ..milestone_with(group_milestone)
+        };
+        assert_eq!(
+            milestone_description_clear_endpoint("test-owner/test-repo", &described(false), "")
+                .as_deref(),
+            Some("projects/test-owner%2Ftest-repo/milestones/301")
+        );
+        assert_eq!(
+            milestone_description_clear_endpoint("test-group/sub", &described(true), "").as_deref(),
+            Some("groups/test-group%2Fsub/milestones/301")
+        );
+        // A new description goes to `--description`; nothing to clear.
+        assert_eq!(
+            milestone_description_clear_endpoint("test-group", &described(true), "New"),
+            None
+        );
+        // No description before, none after: nothing to clear.
+        assert_eq!(
+            milestone_description_clear_endpoint("test-group", &milestone_with(true), ""),
+            None
         );
     }
 

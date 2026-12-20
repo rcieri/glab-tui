@@ -254,6 +254,38 @@ fn deleting_a_group_milestone_targets_its_group() {
         .expect("confirming should delete the group milestone in its group");
 }
 
+/// `glab milestone edit` cannot clear a description, so erasing it in the
+/// edit form clears it through the group milestone's API endpoint.
+#[test]
+fn erasing_a_group_milestone_description_clears_it() {
+    let mut session = session_on_group_milestone();
+    session.press_keys(b"e");
+    session
+        .wait_for_screen_contains("Edit Milestone %3", 5000)
+        .expect("e should open the milestone edit form");
+    // j skips the read-only rows: Title, Start Date, Due Date, Description.
+    // Enter edits the description with the cursor at its end.
+    session.press_keys(b"jjjj\r");
+    session.press_keys(&[0x7f; "Group-wide release".len()]);
+    session
+        .wait_for_screen_without("Group-wide release", 5000)
+        .expect("backspace should erase the description");
+    session.press_keys(b"\x18"); // Ctrl+X submits the form
+    session
+        .wait_for_cli_call(
+            "glab milestone edit 301 --group test-group --title Group Roadmap \
+             --start-date 2026-09-01 --due-date 2026-09-30\n",
+            5000,
+        )
+        .expect("submitting should edit the group milestone in its group");
+    session
+        .wait_for_cli_call(
+            "glab api -X PUT --input - groups/test-group/milestones/301\n",
+            5000,
+        )
+        .expect("the erased description should be cleared through the API");
+}
+
 /// GitHub lists an org's issues and PRs through the search API, whose reply
 /// wraps them in `items`.
 #[test]

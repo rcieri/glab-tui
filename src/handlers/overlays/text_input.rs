@@ -1,5 +1,4 @@
 use crate::app::App;
-use crate::domain::review::DraftComment;
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::entity_editor::{apply_field_text_change, rebuild_edit_menu};
 use crate::event::{CommandOutcome, Event};
@@ -111,28 +110,15 @@ pub fn handle_key(
                     }
                 }
                 crate::app::TextInputAction::AddReviewComment {
-                    file_path,
-                    line_num,
-                    old_line_num,
-                    end_line_num,
-                    end_old_line_num,
+                    mut draft,
+                    comment_type,
                 } => {
                     if !value.trim().is_empty() {
-                        let comment = DraftComment {
-                            file_path,
-                            line_num,
-                            old_line_num,
-                            end_line_num,
-                            end_old_line_num,
-                            body: value,
-                        };
-                        handlers::diff_view::add_diff_comment(
-                            app,
-                            comment,
-                            "draft comment",
-                            tx,
-                            fx,
+                        draft.body = handlers::diff_view::typed_comment_body(
+                            comment_type.as_deref(),
+                            &value,
                         );
+                        handlers::diff_view::add_diff_comment(app, draft, "draft comment", tx, fx);
                     }
                 }
                 crate::app::TextInputAction::EnterPipelineId => {

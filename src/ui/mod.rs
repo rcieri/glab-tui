@@ -1,3 +1,4 @@
+pub mod cards;
 pub mod compaction;
 pub mod dashboard;
 mod diff;
@@ -249,6 +250,42 @@ impl RowHighlight {
     fn row_fg(self, theme: &Theme) -> Option<Color> {
         (self == RowHighlight::SearchMatch).then_some(theme.diff_search_fg)
     }
+}
+
+/// A hunk marked as reviewed draws its header muted, like a reviewed file in
+/// the tree.
+fn hunk_header_fg(ctx: &RenderCtx<'_>, is_reviewed: bool) -> Color {
+    if is_reviewed {
+        ctx.theme.text_muted
+    } else {
+        ctx.theme.purple
+    }
+}
+
+fn push_hunk_header_spans<'a>(
+    spans: &mut Vec<Span<'a>>,
+    ctx: &RenderCtx<'_>,
+    line: &'a crate::app::DiffLine,
+    is_reviewed: bool,
+    search_fg: Option<Color>,
+    sel_bg: Option<Color>,
+    is_cursor: bool,
+) {
+    let mut style = Style::default()
+        .fg(search_fg.unwrap_or(hunk_header_fg(ctx, is_reviewed)))
+        .add_modifier(Modifier::BOLD);
+    if let Some(bg) = sel_bg {
+        style = style.bg(bg);
+    }
+    if is_cursor {
+        style = style
+            .add_modifier(Modifier::UNDERLINED)
+            .add_modifier(Modifier::BOLD);
+    }
+    if is_reviewed {
+        spans.push(Span::styled(format!("{} ", ctx.icons.file_reviewed), style));
+    }
+    spans.push(Span::styled(&line.content, style));
 }
 
 /// Render a diff line's content: syntax colors (not on a search match), fuzzy
@@ -991,6 +1028,12 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         .is_some_and(|p| diff_view.changed_since_review.contains(p))
                     {
                         format!("{} ", ctx.icons.file_changed_since_review)
+                    } else if node
+                        .file_path
+                        .as_ref()
+                        .is_some_and(|p| diff_view.folded_files.contains(p))
+                    {
+                        format!("{} ", ctx.icons.file_folded)
                     } else {
                         "  ".to_string()
                     };
@@ -1143,10 +1186,14 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 "pinned"
             };
             let diff_block = Block::default()
-                .title(format!(
-                    " {} ({layout_name}, {layout_choice}) ",
-                    icons.label_diff
-                ))
+                .title(match &diff_view.since_review {
+                    Some(range) => format!(
+                        " {} since your last review {} ({layout_name}, {layout_choice}) ",
+                        icons.label_diff,
+                        range.label(),
+                    ),
+                    None => format!(" {} ({layout_name}, {layout_choice}) ", icons.label_diff),
+                })
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(if !diff_view.focus_on_files {
                     ctx.theme.border_focused
@@ -1316,19 +1363,16 @@ pub fn render(f: &mut Frame, app: &mut App) {
                                 left_spans.push(Span::styled(&line.content, final_style));
                             }
                             crate::app::DiffLineType::HunkHeader => {
-                                let mut s = Style::default()
-                                    .fg(search_fg.unwrap_or(ctx.theme.purple))
-                                    .add_modifier(Modifier::BOLD);
-                                if let Some(bg) = sel_bg {
-                                    s = s.bg(bg);
-                                }
-                                let final_style = if is_cursor {
-                                    s.add_modifier(Modifier::UNDERLINED)
-                                        .add_modifier(Modifier::BOLD)
-                                } else {
-                                    s
-                                };
-                                left_spans.push(Span::styled(&line.content, final_style));
+                                let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
+                                push_hunk_header_spans(
+                                    &mut left_spans,
+                                    ctx,
+                                    line,
+                                    is_reviewed,
+                                    search_fg,
+                                    sel_bg,
+                                    is_cursor,
+                                );
                             }
                             _ => {}
                         }
@@ -1455,19 +1499,16 @@ pub fn render(f: &mut Frame, app: &mut App) {
                                 right_spans.push(Span::styled(&line.content, final_style));
                             }
                             crate::app::DiffLineType::HunkHeader => {
-                                let mut s = Style::default()
-                                    .fg(search_fg.unwrap_or(ctx.theme.purple))
-                                    .add_modifier(Modifier::BOLD);
-                                if let Some(bg) = sel_bg {
-                                    s = s.bg(bg);
-                                }
-                                let final_style = if is_cursor {
-                                    s.add_modifier(Modifier::UNDERLINED)
-                                        .add_modifier(Modifier::BOLD)
-                                } else {
-                                    s
-                                };
-                                right_spans.push(Span::styled(&line.content, final_style));
+                                let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
+                                push_hunk_header_spans(
+                                    &mut right_spans,
+                                    ctx,
+                                    line,
+                                    is_reviewed,
+                                    search_fg,
+                                    sel_bg,
+                                    is_cursor,
+                                );
                             }
                             _ => {}
                         }
@@ -1581,7 +1622,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         .filter(|c| {
                             !c.system
                                 && c.position.as_ref().is_some_and(|pos| {
-                                    crate::app::note_position_anchors(
+                                    updated_diff_view.anchors_note(
                                         pos,
                                         sline.left.as_ref(),
                                         sline.right.as_ref(),
@@ -1815,19 +1856,16 @@ pub fn render(f: &mut Frame, app: &mut App) {
                             line_spans.push(Span::styled(&line.content, final_style));
                         }
                         crate::app::DiffLineType::HunkHeader => {
-                            let mut s = Style::default()
-                                .fg(search_fg.unwrap_or(ctx.theme.purple))
-                                .add_modifier(Modifier::BOLD);
-                            if let Some(bg) = sel_bg {
-                                s = s.bg(bg);
-                            }
-                            let final_style = if is_cursor {
-                                s.add_modifier(Modifier::UNDERLINED)
-                                    .add_modifier(Modifier::BOLD)
-                            } else {
-                                s
-                            };
-                            line_spans.push(Span::styled(&line.content, final_style));
+                            let is_reviewed = updated_diff_view.is_hunk_header_reviewed(line);
+                            push_hunk_header_spans(
+                                &mut line_spans,
+                                ctx,
+                                line,
+                                is_reviewed,
+                                search_fg,
+                                sel_bg,
+                                is_cursor,
+                            );
                         }
                     }
                     list_lines.push(Line::from(line_spans));
@@ -1897,7 +1935,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                         .filter(|c| {
                             !c.system
                                 && c.position.as_ref().is_some_and(|pos| {
-                                    crate::app::note_position_anchors(pos, Some(line), Some(line))
+                                    updated_diff_view.anchors_note(pos, Some(line), Some(line))
                                 })
                         })
                         .collect();

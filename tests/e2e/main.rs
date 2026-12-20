@@ -32,16 +32,15 @@ mod rest_mutations;
 mod review_cli;
 mod review_threads;
 mod runners;
-mod scenarios;
 mod secondary_tabs;
 mod snippets;
 mod stacked_prs;
 mod state_filter;
+mod switch_repo;
 mod tabs;
 mod todos;
 mod unhandled_calls;
 mod viewed_files;
-mod workspace;
 
 // Declarations of libc functions
 unsafe extern "C" {

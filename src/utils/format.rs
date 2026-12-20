@@ -110,7 +110,7 @@ pub fn wrap_ranges(text: &str, width: usize) -> Vec<std::ops::Range<usize>> {
         let mut follows_whitespace = true;
         for (offset, cluster) in line.grapheme_indices(true) {
             let at = line_start + offset;
-            let is_whitespace = cluster.chars().all(char::is_whitespace);
+            let is_whitespace = cluster.chars().next().is_some_and(char::is_whitespace);
             if !is_whitespace && follows_whitespace && row_columns > 0 {
                 let word_columns = line[offset..]
                     .split(char::is_whitespace)
@@ -949,6 +949,14 @@ mod tests {
         assert_eq!(rows.concat(), text);
         assert!(rows.iter().all(|row| Span::raw(*row).width() <= 15));
         assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn wrap_ranges_treats_a_space_with_a_combining_mark_as_whitespace() {
+        // The cluster " \u{301}" starts with whitespace, so the word after it
+        // is measured at the boundary and moves whole to the next row.
+        assert_eq!(wrapped("abcd \u{301}ef", 6), ["abcd \u{301}", "ef"]);
+        assert_eq!(wrapped("abc  \u{301}de", 6), ["abc  \u{301}", "de"]);
     }
 
     #[test]

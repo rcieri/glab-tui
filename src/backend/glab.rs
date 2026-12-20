@@ -3183,6 +3183,115 @@ impl ReleaseOps for GlabBackend {
     }
 }
 
+/// Milestones from a project's `glab milestone list --output json` or a
+/// group's `groups/:id/milestones` reply, each given `project_path`.
+fn parse_glab_milestones(raw: &str, project_path: &str) -> Result<Vec<Milestone>> {
+    #[derive(Deserialize, Default)]
+    struct GiMs {
+        #[serde(default)]
+        id: u64,
+        #[serde(default)]
+        iid: u64,
+        #[serde(default)]
+        title: String,
+        pub description: Option<String>,
+        #[serde(default)]
+        state: String,
+        start_date: Option<String>,
+        due_date: Option<String>,
+        #[serde(default)]
+        created_at: String,
+        web_url: Option<String>,
+        group_id: Option<u64>,
+    }
+    let milestones: Vec<GiMs> = serde_json::from_str(raw)?;
+    Ok(milestones
+        .into_iter()
+        .map(|m| Milestone {
+            id: m.id,
+            iid: m.iid,
+            title: m.title,
+            description: m.description,
+            state: m.state,
+            start_date: m.start_date,
+            due_date: m.due_date,
+            created_at: m.created_at,
+            project_path: project_path.to_string(),
+            web_url: m.web_url,
+            // glab's `milestone list --output json` writes `"group_id": 0`
+            // for a project milestone.
+            group_milestone: m.group_id.is_some_and(|id| id != 0),
+        })
+        .collect())
+}
+
+/// Where `glab milestone edit`/`delete` find `milestone`: `--group <path>` for
+/// a group milestone (glab rejects a group path given to `-R`), `-R <path>` for
+/// a project milestone.
+fn milestone_target_args(path: &str, milestone: &Milestone) -> [String; 2] {
+    let flag = if milestone.group_milestone {
+        "--group"
+    } else {
+        "-R"
+    };
+    [flag.to_string(), path.to_string()]
+}
+
+/// Arguments that close (`state = "close"`) or reopen (`"activate"`) a milestone.
+fn milestone_state_args(path: &str, milestone: &Milestone, state: &str) -> Vec<String> {
+    let mut args = vec![
+        "milestone".into(),
+        "edit".into(),
+        milestone.id.to_string(),
+        "--state".into(),
+        state.into(),
+    ];
+    args.extend(milestone_target_args(path, milestone));
+    args
+}
+
+/// Arguments that edit a milestone's title, description and dates.
+fn milestone_update_args(
+    path: &str,
+    milestone: &Milestone,
+    title: &str,
+    description: &str,
+    start_date: Option<&str>,
+    due_date: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["milestone".into(), "edit".into(), milestone.id.to_string()];
+    args.extend(milestone_target_args(path, milestone));
+    args.extend(["--title".into(), title.into()]);
+    if !description.is_empty() {
+        args.push("--description".into());
+        args.push(description.into());
+    }
+    if let Some(start) = start_date
+        && !start.is_empty()
+    {
+        args.push("--start-date".into());
+        args.push(start.into());
+    }
+    if let Some(due) = due_date
+        && !due.is_empty()
+    {
+        args.push("--due-date".into());
+        args.push(due.into());
+    }
+    args
+}
+
+/// Arguments that delete a milestone.
+fn milestone_delete_args(path: &str, milestone: &Milestone) -> Vec<String> {
+    let mut args = vec![
+        "milestone".into(),
+        "delete".into(),
+        milestone.id.to_string(),
+    ];
+    args.extend(milestone_target_args(path, milestone));
+    args
+}
+
 #[async_trait]
 impl MilestoneOps for GlabBackend {
     async fn list_milestones(&self, scope: &Scope, page_size: usize) -> Result<Vec<Milestone>> {
@@ -3217,43 +3326,11 @@ impl MilestoneOps for GlabBackend {
                     .await?
             }
         };
-        #[derive(Deserialize, Default)]
-        struct GiMs {
-            #[serde(default)]
-            id: u64,
-            #[serde(default)]
-            iid: u64,
-            #[serde(default)]
-            title: String,
-            pub description: Option<String>,
-            #[serde(default)]
-            state: String,
-            start_date: Option<String>,
-            due_date: Option<String>,
-            #[serde(default)]
-            created_at: String,
-            web_url: Option<String>,
-        }
-        let milestones: Vec<GiMs> = serde_json::from_str(&raw)?;
         let project_fallback = match scope {
-            Scope::Repository(r) => r.clone(),
-            Scope::Group(g) => g.clone(),
+            Scope::Repository(r) => r,
+            Scope::Group(g) => g,
         };
-        Ok(milestones
-            .into_iter()
-            .map(|m| Milestone {
-                id: m.id,
-                iid: m.iid,
-                title: m.title,
-                description: m.description,
-                state: m.state,
-                start_date: m.start_date,
-                due_date: m.due_date,
-                created_at: m.created_at,
-                project_path: project_fallback.clone(),
-                web_url: m.web_url,
-            })
-            .collect())
+        parse_glab_milestones(&raw, project_fallback)
     }
 
     async fn list_milestone_issues(
@@ -3334,20 +3411,9 @@ impl MilestoneOps for GlabBackend {
         } else {
             "REOPENING MILESTONE"
         };
-        self.cli
-            .run(
-                &[
-                    "milestone",
-                    "edit",
-                    &milestone.id.to_string(),
-                    "--state",
-                    state,
-                    "-R",
-                    project,
-                ],
-                desc,
-            )
-            .await?;
+        let args = milestone_state_args(project, milestone, state);
+        let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        self.cli.run(&args_refs, desc).await?;
         Ok(())
     }
 
@@ -3360,49 +3426,17 @@ impl MilestoneOps for GlabBackend {
         start_date: Option<&str>,
         due_date: Option<&str>,
     ) -> Result<()> {
-        let mut args: Vec<String> = vec![
-            "milestone".into(),
-            "edit".into(),
-            milestone.id.to_string(),
-            "-R".into(),
-            project.to_string(),
-            "--title".into(),
-            title.into(),
-        ];
-        if !description.is_empty() {
-            args.push("--description".into());
-            args.push(description.into());
-        }
-        if let Some(start) = start_date
-            && !start.is_empty()
-        {
-            args.push("--start-date".into());
-            args.push(start.into());
-        }
-        if let Some(due) = due_date
-            && !due.is_empty()
-        {
-            args.push("--due-date".into());
-            args.push(due.into());
-        }
+        let args =
+            milestone_update_args(project, milestone, title, description, start_date, due_date);
         let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         self.cli.run(&args_refs, "Updating Milestone").await?;
         Ok(())
     }
 
     async fn delete_milestone(&self, project: &str, milestone: &Milestone) -> Result<()> {
-        self.cli
-            .run(
-                &[
-                    "milestone",
-                    "delete",
-                    &milestone.id.to_string(),
-                    "-R",
-                    project,
-                ],
-                "Deleting Milestone",
-            )
-            .await?;
+        let args = milestone_delete_args(project, milestone);
+        let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        self.cli.run(&args_refs, "Deleting Milestone").await?;
         Ok(())
     }
 }
@@ -5468,5 +5502,146 @@ mod tests {
                 .to_string(),
             "could not read your GitLab username from `currentUser`"
         );
+    }
+
+    fn milestone_with(group_milestone: bool) -> Milestone {
+        Milestone {
+            id: 301,
+            iid: 3,
+            group_milestone,
+            ..Default::default()
+        }
+    }
+
+    fn strs(args: &[String]) -> Vec<&str> {
+        args.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn closing_a_project_milestone_targets_its_project() {
+        let args = milestone_state_args("test-group/alpha", &milestone_with(false), "close");
+        assert_eq!(
+            strs(&args),
+            [
+                "milestone",
+                "edit",
+                "301",
+                "--state",
+                "close",
+                "-R",
+                "test-group/alpha"
+            ]
+        );
+    }
+
+    #[test]
+    fn reopening_a_group_milestone_targets_its_group() {
+        let args = milestone_state_args("test-group/sub", &milestone_with(true), "activate");
+        assert_eq!(
+            strs(&args),
+            [
+                "milestone",
+                "edit",
+                "301",
+                "--state",
+                "activate",
+                "--group",
+                "test-group/sub"
+            ]
+        );
+    }
+
+    #[test]
+    fn editing_a_project_milestone_targets_its_project() {
+        let args = milestone_update_args(
+            "test-owner/test-repo",
+            &milestone_with(false),
+            "v2.0",
+            "",
+            None,
+            Some(""),
+        );
+        assert_eq!(
+            strs(&args),
+            [
+                "milestone",
+                "edit",
+                "301",
+                "-R",
+                "test-owner/test-repo",
+                "--title",
+                "v2.0"
+            ]
+        );
+    }
+
+    #[test]
+    fn editing_a_group_milestone_targets_its_group() {
+        let args = milestone_update_args(
+            "test-group",
+            &milestone_with(true),
+            "Group Roadmap",
+            "Group-wide release",
+            Some("2026-09-01"),
+            Some("2026-09-30"),
+        );
+        assert_eq!(
+            strs(&args),
+            [
+                "milestone",
+                "edit",
+                "301",
+                "--group",
+                "test-group",
+                "--title",
+                "Group Roadmap",
+                "--description",
+                "Group-wide release",
+                "--start-date",
+                "2026-09-01",
+                "--due-date",
+                "2026-09-30"
+            ]
+        );
+    }
+
+    #[test]
+    fn deleting_a_milestone_targets_its_project_or_group() {
+        assert_eq!(
+            strs(&milestone_delete_args(
+                "test-owner/test-repo",
+                &milestone_with(false)
+            )),
+            ["milestone", "delete", "301", "-R", "test-owner/test-repo"]
+        );
+        assert_eq!(
+            strs(&milestone_delete_args("test-group", &milestone_with(true))),
+            ["milestone", "delete", "301", "--group", "test-group"]
+        );
+    }
+
+    #[test]
+    fn parse_glab_milestones_marks_only_milestones_with_a_group_id() {
+        let raw = r#"[
+            {"id": 301, "iid": 3, "title": "Group", "group_id": 77},
+            {"id": 101, "iid": 1, "title": "Project", "project_id": 12},
+            {"id": 102, "iid": 2, "title": "Zero", "project_id": 12, "group_id": 0},
+            {"id": 103, "iid": 4, "title": "Null", "project_id": 12, "group_id": null}
+        ]"#;
+        let milestones = parse_glab_milestones(raw, "test-group").expect("valid milestones");
+        let marks: Vec<(&str, bool)> = milestones
+            .iter()
+            .map(|m| (m.title.as_str(), m.group_milestone))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("Group", true),
+                ("Project", false),
+                ("Zero", false),
+                ("Null", false)
+            ]
+        );
+        assert!(milestones.iter().all(|m| m.project_path == "test-group"));
     }
 }

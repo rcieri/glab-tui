@@ -204,6 +204,56 @@ fn opening_a_group_milestone_uses_its_web_url() {
         .expect("the group milestone page should open in the browser");
 }
 
+/// Opens the Milestones tab in group scope on the group's own milestone.
+fn session_on_group_milestone() -> TestSession {
+    let mut session = TestSession::launch_with_args(
+        Sandbox::new(false).unwrap(),
+        30,
+        140,
+        &["-g", "test-group"],
+        &[],
+    );
+    session
+        .wait_for_screen_contains("Issues", 5000)
+        .expect("app starts");
+    session.press_keys(&b"l".repeat(7));
+    session
+        .wait_for_screen_contains("Group Roadmap", 5000)
+        .expect("the group milestone is listed");
+    session
+}
+
+/// glab refuses a group path given to `-R`; a group milestone is named
+/// with `--group`.
+#[test]
+fn closing_a_group_milestone_targets_its_group() {
+    let mut session = session_on_group_milestone();
+    session.press_keys(b"c");
+    session
+        .wait_for_screen_contains("Close Milestone #3", 5000)
+        .expect("the confirm dialog opens");
+    session.press_keys(b"h\r");
+    session
+        .wait_for_cli_call(
+            "glab milestone edit 301 --state close --group test-group\n",
+            5000,
+        )
+        .expect("confirming should close the group milestone in its group");
+}
+
+#[test]
+fn deleting_a_group_milestone_targets_its_group() {
+    let mut session = session_on_group_milestone();
+    session.press_keys(b"d");
+    session
+        .wait_for_screen_contains("Delete Milestone #3", 5000)
+        .expect("the confirm dialog opens");
+    session.press_keys(b"h\r");
+    session
+        .wait_for_cli_call("glab milestone delete 301 --group test-group\n", 5000)
+        .expect("confirming should delete the group milestone in its group");
+}
+
 /// GitHub lists an org's issues and PRs through the search API, whose reply
 /// wraps them in `items`.
 #[test]

@@ -4049,6 +4049,7 @@ impl MilestoneOps for GhBackend {
                     created_at: m.created_at,
                     project_path: project.to_string(),
                     web_url: None,
+                    group_milestone: false,
                 }
             })
             .collect())

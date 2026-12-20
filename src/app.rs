@@ -9645,6 +9645,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         };
         let closed = Milestone {
             iid: 8,

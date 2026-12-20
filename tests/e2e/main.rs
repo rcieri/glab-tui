@@ -37,6 +37,7 @@ mod stacked_prs;
 mod state_filter;
 mod switch_repo;
 mod tabs;
+mod thread_lock;
 mod todos;
 mod unhandled_calls;
 mod viewed_files;

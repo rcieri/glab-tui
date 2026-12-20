@@ -191,6 +191,11 @@ pub fn milestone_fields(
     fields
 }
 
+/// The inspector row of a conversation that only collaborators may comment on.
+fn locked_field() -> crate::app::Field {
+    crate::app::Field::read_only_toned("Locked", "Yes".to_string(), crate::app::FieldTone::Yellow)
+}
+
 pub fn build_issue_document(
     issue: &crate::domain::issues::Issue,
     is_github: bool,
@@ -238,6 +243,9 @@ pub fn build_issue_document(
             },
         ),
     ];
+    if issue.is_locked == Some(true) {
+        fields.push(locked_field());
+    }
     if let Some(due) = &issue.due_date {
         fields.push(crate::app::Field::date("Due Date", due.clone()));
     }
@@ -398,6 +406,9 @@ pub fn build_mr_document(
         }
     }
 
+    if mr.is_locked == Some(true) {
+        fields.push(locked_field());
+    }
     fields.push(crate::app::Field::read_only(
         "Author",
         format!("@{}", mr.author.username),
@@ -1869,7 +1880,25 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         }
+    }
+
+    #[test]
+    fn build_issue_document_shows_a_locked_row_only_for_a_locked_issue() {
+        let locked_value = |is_locked: Option<bool>| {
+            let mut issue = mk_issue();
+            issue.is_locked = is_locked;
+            build_issue_document(&issue, true, false)
+                .fields
+                .into_iter()
+                .find(|f| f.label == "Locked")
+                .map(|f| f.value)
+        };
+
+        assert_eq!(locked_value(Some(true)), Some("Yes".to_string()));
+        assert_eq!(locked_value(Some(false)), None);
+        assert_eq!(locked_value(None), None);
     }
 
     #[test]
@@ -2048,6 +2077,7 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         app.issues.set_items(vec![issue]);
 
@@ -2078,6 +2108,7 @@ mod tests {
             workflow: None,
             project_path: String::new(),
             web_url: None,
+            is_locked: None,
             related_issues: None,
             stack: None,
             stack_entries: None,
@@ -2195,6 +2226,7 @@ mod tests {
             project_path: "group/my-project".into(),
             web_url: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         let doc = build_issue_document(&issue, false, false);
         assert!(
@@ -2261,6 +2293,7 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         let issue2 = crate::domain::issues::Issue {
             iid: 2,
@@ -2280,6 +2313,7 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         let doc_issues = build_milestone_document(&milestone, Some(&[issue1, issue2]), None, false);
         let progress_issues_field = doc_issues
@@ -2357,6 +2391,7 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
         let doc = build_milestone_document(&milestone, Some(&[issue]), None, false);
         // The build step hands the description and issues off to the
@@ -2406,6 +2441,7 @@ mod tests {
             workflow: None,
             project_path: "rcieri/glab-tui".to_string(),
             web_url: None,
+            is_locked: None,
             related_issues: None,
             stack: Some(crate::domain::mr::StackInfo {
                 number: 7,

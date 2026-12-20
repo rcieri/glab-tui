@@ -1373,6 +1373,7 @@ mod tests {
             web_url: String::new(),
             project_path: "group/project".to_string(),
             related_mrs: None,
+            is_locked: None,
         }
     }
 

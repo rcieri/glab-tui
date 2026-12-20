@@ -952,6 +952,16 @@ pub fn handle_active_tab_key(
             _ if app
                 .config
                 .keybindings
+                .matches(Action::IssuesToggleLock, key_event) =>
+            {
+                crate::handlers::thread_lock::open_dialog(
+                    app,
+                    crate::domain::thread_lock::ThreadKind::Issue,
+                );
+            }
+            _ if app
+                .config
+                .keybindings
                 .matches(Action::IssuesSelectIssue, key_event) =>
             {
                 if let Some(i) = app.issues.cursor_row() {
@@ -1277,6 +1287,16 @@ pub fn handle_active_tab_key(
                                 tx,
                             );
                         }
+                    }
+                    _ if app
+                        .config
+                        .keybindings
+                        .matches(Action::MrsToggleLock, key_event) =>
+                    {
+                        crate::handlers::thread_lock::open_dialog(
+                            app,
+                            crate::domain::thread_lock::ThreadKind::MergeRequest,
+                        );
                     }
                     _ if app
                         .config
@@ -3164,6 +3184,7 @@ pub(crate) mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            is_locked: None,
         };
 
         app.issues
@@ -3312,6 +3333,7 @@ pub(crate) mod tests {
                     web_url: String::new(),
                     project_path: String::new(),
                     related_mrs: None,
+                    is_locked: None,
                 })
                 .collect(),
         );
@@ -4709,6 +4731,7 @@ pub(crate) mod tests {
                     web_url: String::new(),
                     project_path: "acme/a".to_string(),
                     related_mrs: None,
+                    is_locked: None,
                 }]);
                 app.refresh_list_view(crate::tab::Tab::Issues);
                 app
@@ -4860,6 +4883,7 @@ pub(crate) mod tests {
                 web_url: "https://gitlab.com/acme/a/-/issues/1".to_string(),
                 project_path: "acme/a".to_string(),
                 related_mrs: None,
+                is_locked: None,
             }]),
             Tab::MergeRequests => app.mrs.set_items(vec![mr_in("acme/a", 1, "user")]),
             Tab::Pipelines => app.pipelines.set_items(vec![pipeline]),

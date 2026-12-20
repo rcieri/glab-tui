@@ -1131,12 +1131,6 @@ fn build_wrapped_text_lines(
 }
 
 fn wrap_text_with_offsets(text: &str, max_width: usize) -> Vec<(usize, String)> {
-    if max_width == 0 {
-        return vec![(0, text.to_string())];
-    }
-    // `wrap_ranges` measures display columns and splits long words between
-    // characters; cutting by byte length here panicked inside multi-byte
-    // characters (and mis-measured wide ones).
     wrap_ranges(text, max_width)
         .into_iter()
         .map(|range| (range.start, text[range].to_string()))
@@ -1783,11 +1777,11 @@ mod tests {
             icon_style: Style::default(),
             label_style: Style::default(),
         };
-        // Cursor at byte 1 sits on the newline after "a".
+        let cursor_on_first_newline = "a".len();
         let lines = build_wrapped_text_lines(
             "a\nb\nc",
             true,
-            1,
+            cursor_on_first_newline,
             10,
             &label,
             Style::default(),

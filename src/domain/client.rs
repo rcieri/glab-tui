@@ -5,14 +5,14 @@ use crate::backend::{
 use crate::config::Config;
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::DiscussionNote;
-use crate::domain::review::{DraftComment, ReviewEvent};
+use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
 use crate::scope::Scope;
 use anyhow::{Context, Result};
 
 pub struct GitlabClient {
     pub is_github: bool,
     pub backend: Box<dyn Backend>,
-    pub tx: Option<tokio::sync::mpsc::UnboundedSender<crate::event::Event>>,
+    pub tx: Option<crate::command_log::TerminalCommandSender>,
     pub page_size: usize,
     pub api_per_page: usize,
     /// Whether the Todos tab lists read (GitHub) or done (GitLab) items too.
@@ -180,6 +180,24 @@ impl GitlabClient {
         self.backend.get_mr_diff(project, iid).await
     }
 
+    pub async fn get_mr_diff_between(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        self.backend.get_mr_diff_between(project, iid, range).await
+    }
+
+    pub async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        self.backend.get_mr_diff_at(project, iid, range).await
+    }
+
     pub async fn check_out_mr_worktree(
         &self,
         project: &str,
@@ -234,6 +252,14 @@ impl GitlabClient {
         mr_iid: u64,
     ) -> Result<Vec<crate::domain::mr::DiscussionNote>> {
         self.backend.list_mr_notes(project, mr_iid).await
+    }
+
+    pub async fn find_reviewed_range(
+        &self,
+        project: &str,
+        iid: u64,
+    ) -> Result<Option<ReviewedRange>> {
+        self.backend.find_reviewed_range(project, iid).await
     }
 
     pub async fn list_viewed_files(
@@ -819,11 +845,14 @@ pub fn get_project_context() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::event::Event;
+    use crate::command_log::TerminalCommandSender;
 
     #[tokio::test]
     async fn muted_clone_does_not_log_cli_calls() {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (entries, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tx = TerminalCommandSender::new(move |entry| {
+            let _ = entries.send(entry);
+        });
         let mut backend = crate::backend::create_backend(false);
         backend.set_tx(tx.clone());
         let client = GitlabClient {
@@ -838,9 +867,6 @@ mod tests {
 
         let _ = client.clone().muted().list_local_tags().await;
 
-        assert!(!matches!(
-            rx.try_recv(),
-            Ok(Event::TerminalCommandLogged(_))
-        ));
+        assert!(rx.try_recv().is_err());
     }
 }

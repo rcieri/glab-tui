@@ -378,6 +378,7 @@ fn open_diff(
         tx,
         panel.target.iid,
         panel.target.project.clone(),
+        crate::fetch::DiffScope::Whole,
         fx,
     );
 }

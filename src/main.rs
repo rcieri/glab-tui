@@ -183,7 +183,7 @@ async fn main() -> Result<()> {
     if let Ok(mut client) = domain::client::GitlabClient::new(&app.config).await {
         client.page_size = app.config.page_size;
         client.api_per_page = app.config.api_per_page_clamped();
-        client.tx = Some(events.sender());
+        client.tx = Some(crate::event::terminal_command_sender(events.sender()));
         app.gitlab_client = Some(client.clone());
         // Only now is the host known, and with it which tabs it has.
         app.land_on_available_tab();

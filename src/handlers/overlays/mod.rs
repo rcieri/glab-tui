@@ -451,6 +451,31 @@ diff --git a/src/lib.rs b/src/lib.rs
     }
 
     #[test]
+    fn review_threads_enter_keeps_the_jumped_to_file_unfolded_after_a_refetch() {
+        let mut app = app_with_review_threads(vec![review_note(
+            1,
+            "anchored",
+            Some(line_position("src/lib.rs", 2)),
+        )]);
+        app.config.review.collapsed_files = vec!["src/lib.rs".to_string()];
+        let mut folded = DiffView::new(7, "acme/widget".to_string(), REVIEW_DIFF.to_string());
+        app.apply_diff_folds(&mut folded);
+        assert!(folded.folded_files.contains("src/lib.rs"));
+        if let Some(diff_view) = app.diff_view_mut() {
+            *diff_view = folded;
+        }
+
+        assert!(press(&mut app, KeyCode::Enter));
+
+        let mut refetched = DiffView::new(7, "acme/widget".to_string(), REVIEW_DIFF.to_string());
+        app.apply_diff_folds(&mut refetched);
+        assert!(
+            refetched.folded_files.is_empty(),
+            "the refetch after a reply folded the file the jump had opened"
+        );
+    }
+
+    #[test]
     fn review_threads_enter_on_a_general_comment_keeps_the_overlay_open() {
         let mut app = app_with_review_threads(vec![review_note(1, "general", None)]);
 

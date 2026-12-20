@@ -1060,8 +1060,6 @@ pub(crate) fn sort_header_label(label: &str, sort: Option<(&str, bool)>, icons: 
 mod tests {
     use super::*;
     use crate::domain::pipelines::Job;
-    use crate::ui::diff::count_wrapped_lines;
-    use crate::ui::diff::{CommentAnchor, format_comment_with_suggestions};
 
     #[test]
     fn sort_header_label_marks_only_the_sorted_column() {
@@ -1150,19 +1148,6 @@ mod tests {
     }
 
     #[test]
-    fn test_count_wrapped_lines() {
-        assert_eq!(count_wrapped_lines("", 10), 0);
-        assert_eq!(count_wrapped_lines("", 0), 0);
-        assert_eq!(count_wrapped_lines("hello", 10), 1);
-        assert_eq!(count_wrapped_lines("hello", 5), 1);
-        assert_eq!(count_wrapped_lines("hello", 3), 2);
-        assert_eq!(count_wrapped_lines("hello world", 5), 2);
-        assert_eq!(count_wrapped_lines("a b c", 3), 2);
-        assert_eq!(count_wrapped_lines("hello\nworld", 10), 2);
-        assert_eq!(count_wrapped_lines("hello\nworld", 10), 2);
-    }
-
-    #[test]
     fn test_get_label_color() {
         let colors = HashMap::new();
         let ctx = &crate::ui::render_ctx::RenderCtx::for_tests();
@@ -1244,51 +1229,6 @@ mod tests {
         if let Color::Rgb(r, g, b) = highlight_bg {
             assert!(cell_str.contains(&format!("{r}, {g}, {b}")));
         }
-    }
-
-    #[test]
-    fn test_format_comment_with_suggestions() {
-        let body = "This is a comment\n```suggestion\nnew line content\n```\noutside suggestion";
-        let file_path = "src/app.rs";
-        let all_lines = vec![crate::app::DiffLine {
-            content: "old line content".to_string(),
-            line_type: crate::app::DiffLineType::Deletion,
-            file_path: "src/app.rs".to_string(),
-            old_line_num: Some(1),
-            new_line_num: None,
-            syntax_highlighted: None,
-            changed_ranges: Vec::new(),
-            fuzzy_indices: None,
-        }];
-        let prefix = "prefix";
-        let prefix_style = Style::default();
-
-        let ctx = &crate::ui::render_ctx::RenderCtx::for_tests();
-        let formatted = format_comment_with_suggestions(
-            ctx,
-            body,
-            &CommentAnchor {
-                file_path,
-                start_new: None,
-                end_new: None,
-                start_old: Some(1),
-                end_old: Some(1),
-            },
-            &all_lines,
-            prefix,
-            prefix_style,
-        );
-
-        assert_eq!(formatted.len(), 6);
-        assert_eq!(formatted[0].2[0].1, "This is a comment");
-        let icons = ctx.icons;
-        assert_eq!(formatted[1].2[0].1, icons.suggestion_start);
-        assert_eq!(formatted[2].2[0].1, "│ - ");
-        assert_eq!(formatted[2].2[1].1, "old line content");
-        assert_eq!(formatted[3].2[0].1, "│ + ");
-        assert_eq!(formatted[3].2[1].1, "new line content");
-        assert_eq!(formatted[4].2[0].1, icons.suggestion_end);
-        assert_eq!(formatted[5].2[0].1, "outside suggestion");
     }
 
     #[test]

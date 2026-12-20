@@ -107,8 +107,11 @@ fn jump_to_review_thread(app: &mut App, overview: &crate::app::ReviewThreadsOver
         return false;
     };
     let was_hiding_reviewed = diff_view.hide_reviewed;
-    if diff_view.jump_to_anchor(position) {
+    if let Some(opened_file) = diff_view.jump_to_anchor(position) {
         let is_hiding_reviewed = diff_view.hide_reviewed;
+        let project_path = diff_view.project_path.clone();
+        let mr_iid = diff_view.mr_iid;
+        app.remember_fold_choice(&project_path, mr_iid, &[opened_file], false);
         crate::handlers::diff_view::keep_reviewed_files_shown(
             app,
             was_hiding_reviewed,

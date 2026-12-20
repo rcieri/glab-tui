@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(
             render(&thread(true), false),
             [format!(
-                "   {glyph} @sam · just now · resolved · 2 notes · X reopen  t expand"
+                "   {glyph} @sam · just now · resolved · 2 notes · u reopen  t expand"
             )]
         );
     }
@@ -350,7 +350,7 @@ mod tests {
 
         assert_eq!(
             rows.last().map(String::as_str),
-            Some("    └ X reopen  R reply  t collapse")
+            Some("    └ u reopen  R reply  t collapse")
         );
     }
 

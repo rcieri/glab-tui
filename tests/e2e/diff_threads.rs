@@ -1,5 +1,5 @@
 //! End-to-end coverage for the thread keys of the diff view: `}` / `{` step
-//! between threads, `x` resolves, `X` reopens and `R` replies, on the thread
+//! between threads, `x` resolves, `u` reopens and `R` replies, on the thread
 //! under the cursor.
 //!
 //! On GitLab the anchored thread of `mr_notes.json` (`disc-anchored`, two
@@ -89,7 +89,7 @@ fn step_to_gitlab_thread(session: &mut TestSession) {
 }
 
 #[test]
-fn test_x_resolves_the_thread_and_x_reopens_it_on_gitlab() {
+fn test_x_resolves_the_thread_and_u_reopens_it_on_gitlab() {
     const DIFF_CALL: &str = "glab mr diff 2 -R test-owner/test-repo";
     let mut session = gitlab_diff(&[]);
     step_to_gitlab_thread(&mut session);
@@ -103,7 +103,7 @@ fn test_x_resolves_the_thread_and_x_reopens_it_on_gitlab() {
         )
         .expect("x should resolve the discussion through glab");
     session
-        .wait_for_screen_contains("· resolved · 2 notes · X reopen  t expand", 5000)
+        .wait_for_screen_contains("· resolved · 2 notes · u reopen  t expand", 5000)
         .expect("a resolved thread collapses to one line that names its reopen key");
     session
         .wait_for_screen_without("Anchored question on this call.", 5000)
@@ -112,13 +112,13 @@ fn test_x_resolves_the_thread_and_x_reopens_it_on_gitlab() {
         .wait_for_cli_call_count(DIFF_CALL, diff_fetches + 1, 5000)
         .expect("the accepted resolve refetches the diff, so it is no longer in flight");
 
-    session.press_keys(b"X");
+    session.press_keys(b"u");
     session
         .wait_for_cli_call(
             "glab mr note reopen 2 disc-anchored -R test-owner/test-repo",
             5000,
         )
-        .expect("X should reopen the discussion through glab");
+        .expect("u should reopen the discussion through glab");
     session
         .wait_for_screen_contains("x resolve  R reply  t collapse", 5000)
         .expect("a reopened thread is open again, still on the cursor's row");
@@ -136,7 +136,7 @@ fn test_a_resolved_thread_shows_its_notes_again_with_t() {
     session.press_keys(b"t");
 
     session
-        .wait_for_screen_contains("X reopen  R reply  t collapse", 5000)
+        .wait_for_screen_contains("u reopen  R reply  t collapse", 5000)
         .expect("t expands a resolved thread");
     session
         .wait_for_screen_contains("Anchored question on this call.", 5000)
@@ -151,7 +151,7 @@ fn test_the_thread_resolves_at_once_while_glab_is_still_answering() {
     session.press_keys(b"x");
 
     session
-        .wait_for_screen_contains("· resolved · 2 notes · X reopen", 5000)
+        .wait_for_screen_contains("· resolved · 2 notes · u reopen", 5000)
         .expect("the thread flips before glab answered");
 }
 
@@ -161,10 +161,10 @@ fn test_a_reopen_while_the_resolve_is_in_flight_is_refused() {
     step_to_gitlab_thread(&mut session);
     session.press_keys(b"x");
     session
-        .wait_for_screen_contains("· resolved · 2 notes · X reopen", 5000)
+        .wait_for_screen_contains("· resolved · 2 notes · u reopen", 5000)
         .expect("the thread flips before glab answered");
 
-    session.press_keys(b"X");
+    session.press_keys(b"u");
 
     session
         .wait_for_screen_contains("Thread is still being updated.", 5000)
@@ -238,15 +238,15 @@ fn test_thread_keys_resolve_and_reopen_threads_through_graphql_on_github() {
     // The first thread is the resolved one on the removed line.
     session.press_keys(b"}");
     session
-        .wait_for_screen_contains("· resolved · 2 notes · X reopen  t expand", 5000)
+        .wait_for_screen_contains("· resolved · 2 notes · u reopen  t expand", 5000)
         .expect("a resolved thread is collapsed");
-    session.press_keys(b"X");
+    session.press_keys(b"u");
     session
         .wait_for_cli_call(
             "gh api graphql -f query=mutation($thread:ID!){unresolveReviewThread(input:{threadId:$thread}){thread{id isResolved}}} -f thread=PRRT_thread_203",
             5000,
         )
-        .expect("X should reopen the review thread through GraphQL");
+        .expect("u should reopen the review thread through GraphQL");
 
     // Then the two open threads on the added line, one after the other.
     session.press_keys(b"}");
@@ -270,15 +270,15 @@ fn test_a_failed_reopen_puts_the_github_thread_back_in_its_resolved_state() {
     let mut session = github_diff(&[("TEST_GH_FAIL_MATCH", "resolveReviewThread")]);
     session.press_keys(b"}");
     session
-        .wait_for_screen_contains("· resolved · 2 notes · X reopen  t expand", 5000)
+        .wait_for_screen_contains("· resolved · 2 notes · u reopen  t expand", 5000)
         .expect("a resolved thread is collapsed");
 
-    session.press_keys(b"X");
+    session.press_keys(b"u");
 
     session
         .wait_for_screen_contains("404: Not Found", 5000)
         .expect("the failure is reported");
     session
-        .wait_for_screen_contains("· resolved · 2 notes · X reopen  t expand", 5000)
+        .wait_for_screen_contains("· resolved · 2 notes · u reopen  t expand", 5000)
         .expect("the thread is collapsed again");
 }

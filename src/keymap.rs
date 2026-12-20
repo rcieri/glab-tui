@@ -243,6 +243,7 @@ registry! {
     MrsMergeMr => ActionSpec::new(MRS, "merge_mr", &["m"], "Merge selected {mr} (configure squash/delete)").on_github("Merge selected {mr} (a stacked PR merges with the open PRs below it)");
     MrsToggleDraft => ActionSpec::new(MRS, "toggle_draft", &["s"], "Toggle Draft / Ready status");
     MrsViewDiff => ActionSpec::new(MRS, "view_diff", &["D"], "View {merge_request} diff changes");
+    MrsViewDiffSinceReview => ActionSpec::new(MRS, "view_diff_since_review", &["Alt+d"], "View the changes since your last review of the selected {mr}");
     MrsViewRelatedPipelines => ActionSpec::new(MRS, "view_related_pipelines", &["P"], "View related {pipelines} for selected {mr}");
     MrsEditEntity => ActionSpec::new(MRS, "edit_entity", &["e"], "Open parameter edit menu (bulk edit with a selection)");
     MrsCloseEntity => ActionSpec::new(MRS, "close_entity", &["c"], "Close selected {mr}").destructive();
@@ -373,6 +374,8 @@ registry! {
     DiffCollapseAll => ActionSpec::new(DiffView, "collapse_all", &["z"], "Collapse all files");
     DiffExpandAll => ActionSpec::new(DiffView, "expand_all", &["Z"], "Expand all files");
     DiffToggleReviewed => ActionSpec::new(DiffView, "toggle_reviewed", &["m"], "Mark / unmark file (or directory) as reviewed");
+    DiffToggleHunkReviewed => ActionSpec::new(DiffView, "toggle_hunk_reviewed", &["H"], "Mark / unmark the hunk under the cursor as reviewed");
+    DiffToggleFold => ActionSpec::new(DiffView, "toggle_fold", &["F"], "Fold / unfold the selected file's diff for the session");
     DiffToggleHideReviewed => ActionSpec::new(DiffView, "toggle_hide_reviewed", &["M"], "Hide / show reviewed files in the tree");
     DiffToggleSideBySide => ActionSpec::new(DiffView, "toggle_side_by_side", &["d"], "Toggle unified / side-by-side layout (pinned for the session)");
     DiffLayoutSideBySide => ActionSpec::new(DiffView, "layout_side_by_side", &["1"], "Pin the side-by-side layout for the session");
@@ -391,11 +394,12 @@ registry! {
     DiffReviewThreads => ActionSpec::new(DiffView, "review_threads", &["T"], "Review threads overview (general, outdated, unresolved)");
     DiffSubmitReview => ActionSpec::new(DiffView, "submit_review", &["r"], "Submit review (comment / approve / request changes / keep as draft)");
     DiffResolveThread => ActionSpec::new(DiffView, "resolve_thread", &["x"], "Resolve the thread on the current line");
-    DiffReopenThread => ActionSpec::new(DiffView, "reopen_thread", &["X"], "Reopen the resolved thread on the current line");
+    DiffReopenThread => ActionSpec::new(DiffView, "reopen_thread", &["u"], "Reopen the resolved thread on the current line");
     DiffReplyThread => ActionSpec::new(DiffView, "reply_thread", &["R"], "Reply to the thread on the current line");
     DiffToggleThread => ActionSpec::new(DiffView, "toggle_thread", &["t"], "Collapse / expand the thread on the current line");
     DiffNextThread => ActionSpec::new(DiffView, "next_thread", &["}"], "Jump to the next thread, across files");
     DiffPreviousThread => ActionSpec::new(DiffView, "previous_thread", &["{"], "Jump to the previous thread, across files");
+    DiffExportReview => ActionSpec::new(DiffView, "export_review", &["X"], "Copy the draft comments and open threads as Markdown");
 
     SelectorNext => ActionSpec::new(Selector, "next", &["j", "Down"], "Next option");
     SelectorPrevious => ActionSpec::new(Selector, "previous", &["k", "Up"], "Previous option");

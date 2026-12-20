@@ -170,7 +170,13 @@ pub(crate) fn step(app: &mut App, diff_view: &mut DiffView, direction: Direction
         return;
     };
     let was_hiding_reviewed = diff_view.hide_reviewed;
-    if diff_view.jump_to_thread(&thread) {
+    if let Some(opened_file) = diff_view.jump_to_thread(&thread) {
+        app.remember_fold_choice(
+            &diff_view.project_path,
+            diff_view.mr_iid,
+            &[opened_file],
+            false,
+        );
         keep_reviewed_files_shown(app, was_hiding_reviewed, diff_view.hide_reviewed);
     }
 }

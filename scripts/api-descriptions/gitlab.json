@@ -314,6 +314,18 @@
       }
     },
     {
+      "method": "get",
+      "path": "/api/v4/projects/{id}/merge_requests/{merge_request_iid}/versions",
+      "code": [
+        "GlabBackend::find_reviewed_range, GiMrVersion"
+      ],
+      "read": {
+        "head_commit_sha": {},
+        "base_commit_sha": {},
+        "created_at": {}
+      }
+    },
+    {
       "method": "post",
       "path": "/api/v4/projects/{id}/merge_requests/{merge_request_iid}/draft_notes",
       "code": [

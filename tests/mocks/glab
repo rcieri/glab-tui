@@ -130,6 +130,15 @@ if [[ "$*" == *"api"* ]]; then
         fi
         exit 0
     fi
+    if [[ "$2" == "graphql" && "$*" == *"query { currentUser { username } }"* ]]; then
+        echo '{"data": {"currentUser": {"username": "test-user"}}}'
+        exit 0
+    fi
+    if [[ "$*" == *"/merge_requests/"*"/versions?"* ]]; then
+        # Must precede the /merge_requests list case.
+        cat "$FIXTURES_DIR/mr_versions.json"
+        exit 0
+    fi
     if [[ "$*" == "api user" ]]; then
         echo '{"username": "test-user", "web_url": "https://gitlab.com/test-user"}'
     elif [[ "$*" == "api user/keys?per_page=100&page=1" ]]; then

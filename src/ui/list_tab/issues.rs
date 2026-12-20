@@ -6,8 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey, col_w};
-use crate::backend::BackendKind;
-use crate::domain::issues::{Issue, RelatedMrsState};
+use crate::backend::{BackendKind, Capabilities};
+use crate::domain::issues::{Issue, IssueCategory, RelatedMrsState, Severity};
 use crate::domain::mr::MergeRequest;
 use crate::ui::helpers::{render_fuzzy_cell, render_labels_cell};
 use crate::utils::format::truncate;
@@ -16,6 +16,17 @@ use crate::utils::format::truncate;
 const NONE: &str = "—";
 /// What the MRs/PRs cell shows for an issue without related MRs/PRs.
 const NO_RELATED_MRS: &str = "--";
+/// What the column filters offer for an issue without a type, a severity
+/// or an epic.
+const NO_TYPE: &str = "No Type";
+const NO_SEVERITY: &str = "None";
+const NO_EPIC: &str = "No Epic";
+/// Sorts an issue without a severity after S1 to S4.
+const WITHOUT_SEVERITY_RANK: u64 = 9;
+/// Widths of the Type, Severity and Weight columns, which hold short values.
+const TYPE_COLUMN_WIDTH: u16 = 11;
+const SEVERITY_COLUMN_WIDTH: u16 = 9;
+const WEIGHT_COLUMN_WIDTH: u16 = 7;
 
 impl Row for Issue {
     type Key = (String, u64);
@@ -44,10 +55,14 @@ pub enum IssueColumn {
     Project,
     Id,
     State,
+    Type,
+    Severity,
     Title,
     Assignees,
     Labels,
     Milestone,
+    Epic,
+    Weight,
     /// The related merge requests, on GitLab.
     Mrs,
     /// The related pull requests, on GitHub.
@@ -76,6 +91,18 @@ fn assignees_text(issue: &Issue) -> String {
         .join(", ")
 }
 
+/// Whether `kind` lists an epic for each issue in a repository or, with
+/// `is_group`, in a group or organization.
+fn offers_epics(kind: BackendKind, is_group: bool) -> bool {
+    let scope = if is_group {
+        crate::scope::Scope::Group(String::new())
+    } else {
+        crate::scope::Scope::Repository(String::new())
+    };
+    kind.capabilities(&scope)
+        .contains(Capabilities::ISSUE_EPICS)
+}
+
 fn related_mrs(issue: &Issue) -> &[crate::domain::issues::RelatedMrRef] {
     match &issue.related_mrs {
         Some(RelatedMrsState::Items(items)) => items,
@@ -84,6 +111,45 @@ fn related_mrs(issue: &Issue) -> &[crate::domain::issues::RelatedMrRef] {
 }
 
 impl IssueColumn {
+    /// The Type cell: the type's glyph and name, coloured by what it counts
+    /// as.
+    fn type_cell(issue: &Issue, ctx: &CellContext<'_, IssueCells<'_>>) -> (String, Color) {
+        let Some(issue_type) = &issue.issue_type else {
+            return (NONE.to_string(), ctx.theme.text_muted);
+        };
+        let (glyph, color) = match issue_type.category() {
+            IssueCategory::Incident => (&ctx.icons.issue_type_incident, ctx.theme.red),
+            IssueCategory::Issue => (&ctx.icons.issue_type_issue, ctx.theme.purple),
+            IssueCategory::Task => (&ctx.icons.issue_type_task, ctx.theme.green),
+            IssueCategory::Test => (&ctx.icons.issue_type_test, ctx.theme.blue),
+        };
+        (
+            truncate(
+                &format!("{glyph} {}", issue_type.name()),
+                usize::from(TYPE_COLUMN_WIDTH),
+            ),
+            color,
+        )
+    }
+
+    /// The Severity cell: `S1` to `S4` when set, `S?` for an incident
+    /// without one, a dash for an issue that has none to show.
+    fn severity_cell(issue: &Issue, ctx: &CellContext<'_, IssueCells<'_>>) -> (String, Color) {
+        let theme = ctx.theme;
+        match issue.severity {
+            Some(severity) => {
+                let color = match severity {
+                    Severity::S1 | Severity::S2 => theme.red,
+                    Severity::S3 => theme.yellow,
+                    Severity::S4 => theme.blue,
+                };
+                (severity.label().to_string(), color)
+            }
+            None if issue.shows_severity() => ("S?".to_string(), theme.text_muted),
+            None => (NONE.to_string(), theme.text_muted),
+        }
+    }
+
     /// The MRs/PRs cell: the first two related MRs/PRs with their state,
     /// and how many more there are.
     fn related_mrs_text(issue: &Issue, ctx: &CellContext<'_, IssueCells<'_>>) -> String {
@@ -158,10 +224,14 @@ impl ColumnDef for IssueColumn {
         Self::Project,
         Self::Id,
         Self::State,
+        Self::Type,
+        Self::Severity,
         Self::Title,
         Self::Assignees,
         Self::Labels,
         Self::Milestone,
+        Self::Epic,
+        Self::Weight,
         Self::Mrs,
         Self::Prs,
         Self::DueDate,
@@ -173,10 +243,14 @@ impl ColumnDef for IssueColumn {
             Self::Project => "Project",
             Self::Id => "ID",
             Self::State => "State",
+            Self::Type => "Type",
+            Self::Severity => "Severity",
             Self::Title => "Title",
             Self::Assignees => "Assignees",
             Self::Labels => "Labels",
             Self::Milestone => "Milestone",
+            Self::Epic => "Epic",
+            Self::Weight => "Weight",
             Self::Mrs => "MRs",
             Self::Prs => "PRs",
             Self::DueDate => "Due Date",
@@ -191,9 +265,18 @@ impl ColumnDef for IssueColumn {
         )
     }
 
+    /// GitHub issues seldom carry a type or a severity, so those columns
+    /// are shown by default on GitLab only.
+    fn is_default_on(self, kind: BackendKind) -> bool {
+        match self {
+            Self::Type | Self::Severity => !kind.is_github(),
+            _ => self.is_default(),
+        }
+    }
+
     fn only_on(self) -> Option<BackendKind> {
         match self {
-            Self::Mrs | Self::DueDate => Some(BackendKind::GitLab),
+            Self::Mrs | Self::DueDate | Self::Weight => Some(BackendKind::GitLab),
             Self::Prs => Some(BackendKind::GitHub),
             _ => None,
         }
@@ -203,11 +286,21 @@ impl ColumnDef for IssueColumn {
         self == Self::Project
     }
 
+    fn is_available(self, kind: BackendKind, is_group: bool) -> bool {
+        self.is_available_on(kind)
+            && (is_group || !self.only_in_group())
+            && (self != Self::Epic || offers_epics(kind, is_group))
+    }
+
     fn width(self, table_width: u16) -> Constraint {
         match self {
             Self::Project => col_w(table_width, 30),
             Self::Id => Constraint::Length(8),
             Self::State => Constraint::Length(10),
+            Self::Type => Constraint::Length(TYPE_COLUMN_WIDTH),
+            Self::Severity => Constraint::Length(SEVERITY_COLUMN_WIDTH),
+            Self::Weight => Constraint::Length(WEIGHT_COLUMN_WIDTH),
+            Self::Epic => col_w(table_width, 24),
             Self::Title => Constraint::Fill(1),
             Self::Assignees => col_w(table_width, 22),
             Self::Labels => col_w(table_width, 26),
@@ -218,10 +311,10 @@ impl ColumnDef for IssueColumn {
     }
 
     fn header_alignment(self) -> Alignment {
-        if self == Self::State {
-            Alignment::Center
-        } else {
-            Alignment::Left
+        match self {
+            Self::State => Alignment::Center,
+            Self::Weight => Alignment::Right,
+            _ => Alignment::Left,
         }
     }
 
@@ -230,6 +323,17 @@ impl ColumnDef for IssueColumn {
             Self::Project => Cow::Borrowed(&row.project_path),
             Self::Id => Cow::Owned(format!("#{}", row.iid)),
             Self::State => Cow::Borrowed(state_word(row)),
+            Self::Type => row
+                .issue_type
+                .as_ref()
+                .map_or(Cow::Borrowed(""), |t| Cow::Borrowed(t.name())),
+            Self::Severity => Cow::Borrowed(row.severity.map_or("", Severity::label)),
+            Self::Epic => row.epic.as_ref().map_or(Cow::Borrowed(""), |epic| {
+                Cow::Owned(epic.label(kind.epic_reference_prefix()))
+            }),
+            Self::Weight => row
+                .weight
+                .map_or(Cow::Borrowed(""), |w| Cow::Owned(w.to_string())),
             Self::Title => Cow::Borrowed(&row.title),
             Self::Assignees => Cow::Owned(assignees_text(row)),
             Self::Labels => Cow::Owned(row.labels.join(", ")),
@@ -249,7 +353,8 @@ impl ColumnDef for IssueColumn {
     }
 
     /// State is found by the shown word and the raw state, ID by the number
-    /// with and without `#`, Labels by each label.
+    /// with and without `#`, Labels by each label, Severity by its label and
+    /// its API name, Epic by its title and its shown reference.
     fn search_text(self, row: &Issue, kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::State if is_open(row) => Cow::Borrowed("OPEN opened open"),
@@ -258,6 +363,16 @@ impl ColumnDef for IssueColumn {
             }
             Self::State => Cow::Borrowed(&row.state),
             Self::Labels => Cow::Owned(row.labels.join(" ")),
+            Self::Severity => row.severity.map_or(Cow::Borrowed(""), |severity| {
+                Cow::Owned(format!("{} {}", severity.label(), severity.api_value()))
+            }),
+            Self::Epic => row.epic.as_ref().map_or(Cow::Borrowed(""), |epic| {
+                Cow::Owned(format!(
+                    "{} {}",
+                    epic.title,
+                    epic.label(kind.epic_reference_prefix())
+                ))
+            }),
             _ => self.text(row, kind),
         }
     }
@@ -275,6 +390,24 @@ impl ColumnDef for IssueColumn {
             Self::Labels => first(row.labels.first()),
             Self::Author => SortKey::Text(row.author.username.clone()),
             Self::Mrs | Self::Prs => SortKey::Number(related_mrs(row).first().map_or(0, |r| r.iid)),
+            Self::Type => SortKey::Text(
+                row.issue_type
+                    .as_ref()
+                    .map(|t| t.name().to_lowercase())
+                    .unwrap_or_default(),
+            ),
+            Self::Severity => SortKey::Number(
+                row.severity
+                    .map_or(WITHOUT_SEVERITY_RANK, |severity| severity as u64 + 1),
+            ),
+            // Shifted by one so an issue without a weight sorts before weight 0.
+            Self::Weight => SortKey::Number(row.weight.map_or(0, |w| w.saturating_add(1))),
+            Self::Epic => SortKey::Text(
+                row.epic
+                    .as_ref()
+                    .map(|epic| epic.title.to_lowercase())
+                    .unwrap_or_default(),
+            ),
             Self::Project | Self::Title | Self::Milestone | Self::DueDate => {
                 SortKey::Text(self.text(row, kind).into_owned())
             }
@@ -288,6 +421,25 @@ impl ColumnDef for IssueColumn {
             Self::Labels => row.labels.clone(),
             Self::Author => vec![row.author.username.clone()],
             Self::Mrs | Self::Prs => Self::related_filter_values(row, kind),
+            Self::Type => vec![
+                row.issue_type
+                    .as_ref()
+                    .map_or_else(|| NO_TYPE.to_string(), |t| t.name().to_string()),
+            ],
+            Self::Severity => vec![
+                row.severity
+                    .map_or_else(|| NO_SEVERITY.to_string(), |s| s.label().to_string()),
+            ],
+            Self::Epic => vec![row.epic.as_ref().map_or_else(
+                || NO_EPIC.to_string(),
+                |epic| {
+                    if epic.title.is_empty() {
+                        epic.label(kind.epic_reference_prefix())
+                    } else {
+                        epic.title.clone()
+                    }
+                },
+            )],
             _ => super::cell_filter_values(self.text(row, kind)),
         }
     }
@@ -360,6 +512,31 @@ impl ColumnDef for IssueColumn {
                     theme,
                 )
             }
+            Self::Type => {
+                let (text, fg) = Self::type_cell(row, ctx);
+                fuzzy(&text, fg)
+            }
+            Self::Severity => {
+                let (text, fg) = Self::severity_cell(row, ctx);
+                fuzzy(&text, fg)
+            }
+            Self::Epic => fuzzy(
+                &truncate(&or_none(self.text(row, ctx.kind).into_owned()), 24),
+                if row.epic.is_some() {
+                    theme.purple
+                } else {
+                    theme.text_muted
+                },
+            ),
+            Self::Weight => render_fuzzy_cell(
+                &or_none(self.text(row, ctx.kind).into_owned()),
+                ctx.query,
+                ctx.is_highlighted,
+                false,
+                Style::default().fg(theme.yellow),
+                Alignment::Right,
+                theme,
+            ),
             Self::Title => fuzzy(&truncate(&row.title, 100), theme.text_normal),
             Self::Assignees => fuzzy(&truncate(&or_none(assignees_text(row)), 20), theme.blue),
             Self::Labels => render_labels_cell(
@@ -392,6 +569,7 @@ impl ColumnDef for IssueColumn {
 mod tests {
     use super::*;
     use crate::domain::issues::RelatedMrRef;
+    use crate::ui::list_tab::{ListTab, ViewInputs};
 
     fn issue(state: &str, related: &[u64]) -> Issue {
         let mut issue: Issue = serde_json::from_value(serde_json::json!({
@@ -485,5 +663,48 @@ mod tests {
             IssueColumn::State.filter_values(&row, BackendKind::GitHub),
             ["OPEN"]
         );
+    }
+
+    fn issues(rows: serde_json::Value) -> ListTab<IssueColumn> {
+        let mut list = ListTab::default();
+        list.set_items(serde_json::from_value(rows).expect("issue fixture"));
+        list
+    }
+
+    fn listed_iids(list: &mut ListTab<IssueColumn>, kind: BackendKind, query: &str) -> Vec<u64> {
+        list.refresh(ViewInputs {
+            kind,
+            is_group: false,
+            query,
+            enabled_columns: None,
+            column_order: None,
+            column_filters: None,
+            sort: None,
+        });
+        list.view_rows().map(|issue| issue.iid).collect()
+    }
+
+    #[test]
+    fn a_github_parent_is_found_by_the_reference_its_cell_shows() {
+        let mut list = issues(serde_json::json!([
+            { "iid": 7, "title": "t", "state": "open", "updated_at": "",
+              "author": { "username": "u" },
+              "epic": { "iid": 3, "title": "Reliability" } },
+            { "iid": 8, "title": "t", "state": "open", "updated_at": "",
+              "author": { "username": "u" } }
+        ]));
+        assert_eq!(listed_iids(&mut list, BackendKind::GitHub, "#3"), [7]);
+        assert_eq!(listed_iids(&mut list, BackendKind::GitLab, "&3"), [7]);
+    }
+
+    #[test]
+    fn an_issue_is_found_by_its_weight() {
+        let mut list = issues(serde_json::json!([
+            { "iid": 1, "title": "t", "state": "opened", "updated_at": "",
+              "author": { "username": "u" }, "weight": 5 },
+            { "iid": 2, "title": "t", "state": "opened", "updated_at": "",
+              "author": { "username": "u" }, "weight": 2 }
+        ]));
+        assert_eq!(listed_iids(&mut list, BackendKind::GitLab, "5"), [1]);
     }
 }

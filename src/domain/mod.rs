@@ -3,6 +3,7 @@ pub mod client;
 pub mod contributions;
 pub mod dashboard;
 pub mod deployments;
+pub mod issue_query;
 pub mod issues;
 pub mod job_trace;
 pub mod labels;

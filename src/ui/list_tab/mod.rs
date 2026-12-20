@@ -15,6 +15,11 @@
 //! The Dashboard queue preview draws the Issues or MRs view while that tab
 //! is hidden: `TableContext::show_cursor` draws it without its cursor, and
 //! `RowFilter::keeping_cursor` leaves the cursor's key alone.
+//!
+//! The Issues epic tree reorders the view with `RowFilter::regrouped` and
+//! draws an epic line above each run with `ListTab::render_sectioned`. A
+//! click on a drawn line goes through the sections of the last draw, so a
+//! section line selects nothing.
 
 pub mod branches;
 pub mod environments;
@@ -144,6 +149,12 @@ pub trait ColumnDef: Copy + Eq + 'static {
 
     fn is_default(self) -> bool;
 
+    /// Whether the column is shown on `kind`'s host before the user
+    /// configures any.
+    fn is_default_on(self, _kind: BackendKind) -> bool {
+        self.is_default()
+    }
+
     /// The one host whose data this column shows; `None` for both hosts.
     /// On the other host the column is left out of the table, the column
     /// picker, the search and the column filters.
@@ -266,7 +277,12 @@ pub struct RowFilter<'a, R> {
     key: u64,
     keeps: &'a dyn Fn(&R) -> bool,
     keeps_cursor: bool,
+    regroup: Option<&'a ViewRegroup<R>>,
 }
+
+/// Reorders a sorted view, given as indices into the rows, such as moving
+/// the issues of each epic together.
+pub type ViewRegroup<R> = dyn Fn(Vec<usize>, &[R]) -> Vec<usize>;
 
 impl<'a, R> RowFilter<'a, R> {
     /// `key` holds every input besides the row that `keeps` reads. The view
@@ -280,6 +296,16 @@ impl<'a, R> RowFilter<'a, R> {
             key: hasher.finish(),
             keeps,
             keeps_cursor: false,
+            regroup: None,
+        }
+    }
+
+    /// Reorders the filtered and sorted view with `regroup`. The `key`
+    /// passed to `new` must also hold every input `regroup` reads.
+    pub fn regrouped(self, regroup: &'a ViewRegroup<R>) -> Self {
+        Self {
+            regroup: Some(regroup),
+            ..self
         }
     }
 
@@ -375,6 +401,17 @@ pub struct ListTab<C: ColumnDef> {
     /// is reset.
     spec: Option<ViewSpec>,
     table_state: TableState,
+    /// The view positions the last draw put a section line above, in order,
+    /// so a click on a drawn line finds its row.
+    drawn_sections: Vec<usize>,
+}
+
+/// A line drawn above a run of view rows, such as the epic they belong to.
+pub struct Section {
+    /// The view position of the first row below the line.
+    pub before: usize,
+    pub text: String,
+    pub style: Style,
 }
 
 impl<C: ColumnDef> Default for ListTab<C> {
@@ -388,6 +425,7 @@ impl<C: ColumnDef> Default for ListTab<C> {
             cursor_cleared: false,
             spec: None,
             table_state: TableState::default(),
+            drawn_sections: Vec::new(),
         }
     }
 }
@@ -663,13 +701,33 @@ impl<C: ColumnDef> ListTab<C> {
         values.into_iter().collect()
     }
 
+    /// The view position of the row drawn on `line`, counted from the first
+    /// drawn row; `None` for a section line or past the last row.
+    fn view_pos_at_line(&self, line: usize) -> Option<usize> {
+        let mut sections = self.drawn_sections.iter().peekable();
+        let mut drawn = 0;
+        for pos in 0..self.view.len() {
+            while sections.next_if(|&&before| before == pos).is_some() {
+                if drawn == line {
+                    return None;
+                }
+                drawn += 1;
+            }
+            if drawn == line {
+                return Some(pos);
+            }
+            drawn += 1;
+        }
+        None
+    }
+
     pub fn render(
         &mut self,
         f: &mut Frame,
         area: Rect,
         table: TableContext<'_, C::Row, C::Extra<'_>>,
     ) {
-        self.render_with_trailing_rows(f, area, table, &[]);
+        self.draw(f, area, table, &[], None, &[]);
     }
 
     /// `render`, with `trailing` drawn under the view: rows that the
@@ -681,11 +739,59 @@ impl<C: ColumnDef> ListTab<C> {
         table: TableContext<'_, C::Row, C::Extra<'_>>,
         trailing: &[C::Row],
     ) {
+        self.draw(f, area, table, &[], None, trailing);
+    }
+
+    /// `render` with each section line above its row, its text in the
+    /// `column` cell when that column is shown, else in the first one.
+    /// `sections` are ordered by `before`.
+    pub fn render_sectioned(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        table: TableContext<'_, C::Row, C::Extra<'_>>,
+        sections: &[Section],
+        column: C,
+    ) {
+        self.draw(f, area, table, sections, Some(column), &[]);
+    }
+
+    fn draw(
+        &mut self,
+        f: &mut Frame,
+        area: Rect,
+        table: TableContext<'_, C::Row, C::Extra<'_>>,
+        sections: &[Section],
+        section_column: Option<C>,
+        trailing: &[C::Row],
+    ) {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
         let cursor_pos = self.cursor_pos.filter(|_| table.show_cursor);
+        let leading_cells = usize::from(show_checked_column);
+        let section_slot = leading_cells
+            + section_column
+                .and_then(|column| columns.iter().position(|&shown| shown == column))
+                .unwrap_or(0);
+        let cell_count = leading_cells + columns.len().max(1);
+        let section_row = |section: &Section| {
+            let mut cells = vec![Cell::from(""); cell_count];
+            cells[section_slot] = crate::ui::helpers::sanitized_cell(&section.text, section.style);
+            TableRow::new(cells).height(1)
+        };
+        let mut pending_sections = sections.iter().peekable();
+        let mut drawn_lines = 0;
+        let mut cursor_line = None;
+        let mut rows = Vec::with_capacity(self.view.len() + trailing.len() + sections.len());
         let view_rows = self.view.iter().map(|&idx| &self.items[idx]);
-        let rows = view_rows.chain(trailing).enumerate().map(|(pos, row)| {
+        for (pos, row) in view_rows.chain(trailing).enumerate() {
+            while let Some(section) = pending_sections.next_if(|section| section.before <= pos) {
+                rows.push(section_row(section));
+                drawn_lines += 1;
+            }
+            if cursor_pos == Some(pos) {
+                cursor_line = Some(drawn_lines);
+            }
             let is_highlighted = cursor_pos == Some(pos);
             let row_style = if is_highlighted {
                 table.highlight_style
@@ -714,8 +820,10 @@ impl<C: ColumnDef> ListTab<C> {
                 ));
                 cells.insert(0, bar_cell);
             }
-            TableRow::new(cells).style(row_style).height(1)
-        });
+            rows.push(TableRow::new(cells).style(row_style).height(1));
+            drawn_lines += 1;
+        }
+        self.drawn_sections = sections.iter().map(|section| section.before).collect();
         let sort = self
             .spec
             .as_ref()
@@ -745,7 +853,7 @@ impl<C: ColumnDef> ListTab<C> {
             .row_highlight_style(Style::default())
             .highlight_symbol(format!(" {} ", table.icons.highlight_arrow));
         if table.show_cursor {
-            self.table_state.select(self.cursor_pos);
+            self.table_state.select(cursor_line);
             f.render_stateful_widget(widget, area, &mut self.table_state);
         } else {
             f.render_stateful_widget(widget, area, &mut TableState::default());
@@ -880,7 +988,10 @@ fn build_view<C: ColumnDef>(
         });
         view = keyed.into_iter().map(|(_, idx)| idx).collect();
     }
-    view
+    match row_filter.and_then(|filter| filter.regroup) {
+        Some(regroup) => regroup(view, items),
+        None => view,
+    }
 }
 
 /// Navigation and column-filter lookups shared by every list tab, so the
@@ -937,7 +1048,9 @@ impl<C: ColumnDef> ListNavigation for ListTab<C> {
     }
 
     fn select_visible_row(&mut self, row: usize) {
-        self.move_cursor_to(self.table_state.offset() + row);
+        if let Some(pos) = self.view_pos_at_line(self.table_state.offset() + row) {
+            self.move_cursor_to(pos);
+        }
     }
 
     fn step(&mut self, down: bool) {
@@ -990,7 +1103,7 @@ pub fn column_labels<C: ColumnDef>(kind: BackendKind, is_group: bool) -> Vec<&'s
 pub fn default_column_labels<C: ColumnDef>(kind: BackendKind, is_group: bool) -> Vec<&'static str> {
     C::ALL
         .iter()
-        .filter(|col| col.is_default() && col.is_available(kind, is_group))
+        .filter(|col| col.is_default_on(kind) && col.is_available(kind, is_group))
         .map(|col| col.label())
         .collect()
 }

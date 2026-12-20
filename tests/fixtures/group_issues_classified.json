@@ -1,0 +1,11 @@
+[
+  {"iid": 5, "title": "Alpha crash", "state": "opened", "updated_at": "2026-07-06T12:00:00Z",
+   "author": {"username": "test-user"}, "labels": [], "assignees": [],
+   "web_url": "https://gitlab.com/test-group/alpha/-/issues/5",
+   "issue_type": "incident", "severity": "HIGH", "weight": 3,
+   "epic": {"id": "33", "iid": "12", "title": "Auth hardening", "url": "/groups/test-group/-/epics/12"}},
+  {"iid": 6, "title": "Beta crash", "state": "opened", "updated_at": "2026-07-05T12:00:00Z",
+   "author": {"username": "test-user"}, "labels": [], "assignees": [],
+   "web_url": "https://gitlab.com/test-group/beta/-/issues/6",
+   "issue_type": "issue", "severity": "UNKNOWN", "weight": null, "epic": null}
+]

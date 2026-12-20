@@ -1595,6 +1595,10 @@ mod tests {
             assignees: vec![],
             due_date: None,
             related_mrs: Some(crate::domain::issues::RelatedMrsState::Empty),
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         });
 
         assert!(!dispatch_pending_related_mrs_fetch(
@@ -1919,6 +1923,10 @@ mod tests {
                     state: "".into(),
                     project_path: None,
                 }])),
+                issue_type: None,
+                severity: None,
+                weight: None,
+                epic: None,
             },
             Issue {
                 iid: 2,
@@ -1938,6 +1946,10 @@ mod tests {
                 assignees: vec![],
                 due_date: None,
                 related_mrs: None,
+                issue_type: None,
+                severity: None,
+                weight: None,
+                epic: None,
             },
         ];
 

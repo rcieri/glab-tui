@@ -2,12 +2,12 @@ use crate::app::{App, EntityDocument, InspectorContent};
 use crate::command_log::StatusFilter;
 use crate::tab::Tab;
 use crate::ui::list_tab::TableContext;
-use crate::ui::list_tab::issues::IssueCells;
+use crate::ui::list_tab::issues::{IssueCells, IssueColumn};
 use crate::ui::list_tab::milestones::MilestoneCells;
 use crate::ui::list_tab::mrs::MrCells;
 use crate::ui::list_tab::pipelines::PipelineCells;
 use crate::ui::render_ctx::RenderCtx;
-use crate::utils::format::{sanitize_untrusted, time_ago};
+use crate::utils::format::{sanitize_untrusted, time_ago, truncate};
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Rect},
@@ -107,6 +107,50 @@ fn group_scope_unavailable<'a>(
     [list, preview]
 }
 
+/// The epic lines of the epic tree over the listed `issues`: one above
+/// each run of an epic's issues, naming it and counting them.
+fn epic_sections(
+    issues: &[&crate::domain::issues::Issue],
+    ctx: &RenderCtx<'_>,
+) -> Vec<crate::ui::list_tab::Section> {
+    use crate::domain::issues::TreeRow;
+    let rows = crate::domain::issues::tree_rows(issues);
+    rows.iter()
+        .enumerate()
+        .filter_map(|(line, row)| {
+            let TreeRow::Epic { epic, count } = row else {
+                return None;
+            };
+            let Some(TreeRow::Issue(before)) = rows.get(line + 1) else {
+                return None;
+            };
+            let (name, style) = match epic {
+                Some(epic) => (
+                    epic.label(ctx.kind.epic_reference_prefix()),
+                    Style::default()
+                        .fg(ctx.theme.purple)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                None => (
+                    "No epic".to_string(),
+                    Style::default().fg(ctx.theme.text_muted),
+                ),
+            };
+            Some(crate::ui::list_tab::Section {
+                before: *before,
+                text: truncate(
+                    &format!("{} {name} ({count})", ctx.icons.folder_expanded),
+                    EPIC_LINE_MAX_CHARS,
+                ),
+                style,
+            })
+        })
+        .collect()
+}
+
+/// Longest epic line of the epic tree, as long as a Title cell.
+const EPIC_LINE_MAX_CHARS: usize = 100;
+
 pub(crate) fn render_tab_issues(
     f: &mut Frame,
     ctx: &RenderCtx<'_>,
@@ -144,29 +188,38 @@ pub(crate) fn render_tab_issues(
         // On the Dashboard the table previews the selected queue row, with no
         // issue highlighted until `Enter` opens the queue.
         let show_cursor = app.active_tab != Tab::Dashboard;
-        app.issues.render(
-            f,
-            content_area,
-            TableContext {
-                kind: ctx.kind,
-                block: main_block,
-                header_style,
-                highlight_style: ctx.highlight_style(),
-                theme,
-                icons,
-                query: &app.search_query,
-                is_checked: Some(&|issue| {
-                    app.selected_issues
-                        .contains(&(issue.project_path.clone(), issue.iid))
-                }),
-                show_cursor,
-                extra: IssueCells {
-                    label_colors: &app.label_colors,
-                    fetching_related_mrs: &app.fetching_related_mrs,
-                    mrs: app.mrs.items(),
-                },
+        let sections = app.is_epic_tree_shown().then(|| {
+            let listed: Vec<_> = app.issues.view_rows().collect();
+            epic_sections(&listed, ctx)
+        });
+        let search_text = crate::domain::issue_query::IssueQuery::parse(&app.search_query).text;
+        let is_checked = |issue: &crate::domain::issues::Issue| {
+            app.selected_issues
+                .contains(&(issue.project_path.clone(), issue.iid))
+        };
+        let table = TableContext {
+            kind: ctx.kind,
+            block: main_block,
+            header_style,
+            highlight_style: ctx.highlight_style(),
+            theme,
+            icons,
+            query: &search_text,
+            is_checked: Some(&is_checked),
+            show_cursor,
+            extra: IssueCells {
+                label_colors: &app.label_colors,
+                fetching_related_mrs: &app.fetching_related_mrs,
+                mrs: app.mrs.items(),
             },
-        );
+        };
+        match &sections {
+            Some(sections) => {
+                app.issues
+                    .render_sectioned(f, content_area, table, sections, IssueColumn::Title)
+            }
+            None => app.issues.render(f, content_area, table),
+        }
         let doc = app
             .issues
             .cursor_row()
@@ -1348,6 +1401,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         }]);
         app.refresh_list_view(crate::tab::Tab::Issues);
         app.detail_scroll = 999;
@@ -1888,6 +1945,10 @@ mod tests {
             web_url: "".to_string(),
             project_path: "owner/repo".to_string(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         }]);
         app.refresh_list_view(crate::tab::Tab::Issues);
         app.selected_issues.insert(("owner/repo".to_string(), 1));
@@ -2254,6 +2315,10 @@ mod tests {
             web_url: String::new(),
             project_path: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         }]);
         app.group_by_column
             .insert(Tab::Issues, Some("Title".to_string()));

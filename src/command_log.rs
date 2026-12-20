@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
@@ -124,6 +125,27 @@ pub fn captured_text(bytes: &[u8]) -> String {
         ));
     }
     text
+}
+
+/// Where the CLI runners report each call they finish. `event::terminal_command_sender`
+/// builds the app's, which puts each entry on the event channel.
+#[derive(Clone)]
+pub struct TerminalCommandSender(Arc<dyn Fn(TerminalCommand) + Send + Sync>);
+
+impl TerminalCommandSender {
+    pub fn new(send: impl Fn(TerminalCommand) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(send))
+    }
+
+    pub fn send(&self, entry: TerminalCommand) {
+        (self.0)(entry);
+    }
+}
+
+impl std::fmt::Debug for TerminalCommandSender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TerminalCommandSender")
+    }
 }
 
 #[derive(Debug, Clone, Default)]

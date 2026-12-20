@@ -5,12 +5,11 @@ use std::time::Instant;
 
 use chrono::{DateTime, Local};
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
 
 use crate::command_log::{
-    Execution, Invocation, MAX_CAPTURED_OUTPUT_BYTES, Program, TerminalCommand, captured_text,
+    Execution, Invocation, MAX_CAPTURED_OUTPUT_BYTES, Program, TerminalCommand,
+    TerminalCommandSender, captured_text,
 };
-use crate::event::Event;
 
 /// What a finished child left behind.
 pub(crate) struct ChildOutput<'a> {
@@ -120,7 +119,7 @@ impl LoggedCommand {
 
     pub(crate) fn finish(
         self,
-        tx: Option<&UnboundedSender<Event>>,
+        tx: Option<&TerminalCommandSender>,
         status: String,
         output: ChildOutput<'_>,
     ) {
@@ -134,7 +133,7 @@ impl LoggedCommand {
             status,
             execution: self.into_execution(output),
         };
-        let _ = tx.send(Event::TerminalCommandLogged(Box::new(entry)));
+        tx.send(entry);
     }
 
     fn into_execution(self, output: ChildOutput<'_>) -> Execution {
@@ -224,9 +223,12 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_call_without_replay_is_logged_by_its_command_line_alone() {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    #[test]
+    fn a_call_without_replay_is_logged_by_its_command_line_alone() {
+        let (sender, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tx = TerminalCommandSender::new(move |entry| {
+            let _ = sender.send(entry);
+        });
         let logged = LoggedCommand::start(
             "Saving Variable K",
             Invocation::new(Program::Glab, &["variable", "set", "K"]),
@@ -235,7 +237,7 @@ mod tests {
 
         logged.finish(Some(&tx), "Success".to_string(), ChildOutput::NOT_STARTED);
 
-        let Some(Event::TerminalCommandLogged(entry)) = rx.recv().await else {
+        let Ok(entry) = rx.try_recv() else {
             panic!("the call was not logged");
         };
         assert_eq!(entry.command, "SAVING VARIABLE K: glab variable set K");

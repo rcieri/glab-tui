@@ -13,6 +13,7 @@ pub mod notifications;
 pub mod pipelines;
 pub mod releases;
 pub mod review;
+pub mod review_export;
 pub mod review_threads;
 pub mod runners;
 pub mod state_query;

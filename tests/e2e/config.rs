@@ -1,74 +1,39 @@
-use crate::{Pty, Sandbox, TestSession, find_glab_tui_binary};
+use crate::pagination::{assert_all_use_per_page, pages_requested, wait_for_issue_list_calls};
+use crate::{Sandbox, TestSession};
 use std::fs;
 
-// --- Tier 1: Feature Coverage (5 cases) ---
-
-#[test]
-fn test_load_only_global_config() {
+/// Launches glab-tui with `global` as the global config and `repo_local` as
+/// the repository's `.glab-tui/config.toml`, each written only when given.
+fn session_with_configs(global: Option<&str>, repo_local: Option<&str>) -> TestSession {
     let sandbox = Sandbox::new(false).unwrap();
-    let config_toml = r#"
-theme_preset = "dracula"
-"#;
-    let conf_dir = sandbox.config_dir.join("glab-tui");
-    fs::create_dir_all(&conf_dir).unwrap();
-    fs::write(conf_dir.join("config.toml"), config_toml).unwrap();
-
-    let bin_path = find_glab_tui_binary();
-    let envs = sandbox.envs();
-    let envs_ref: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let _pty = Pty::spawn(
-        bin_path.to_str().unwrap(),
-        &[],
-        &envs_ref,
-        24,
-        80,
-        Some(&sandbox.repo_dir),
-    )
-    .unwrap();
-
-    // App should start up fine and show default screen
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    if let Some(toml) = global {
+        let dir = sandbox.config_dir.join("glab-tui");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.toml"), toml).unwrap();
+    }
+    if let Some(toml) = repo_local {
+        let dir = sandbox.repo_dir.join(".glab-tui");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.toml"), toml).unwrap();
+    }
+    TestSession::launch(sandbox, 24, 80, &[])
 }
 
+/// A global config alone sets the page size of the issue fetch.
+#[test]
+fn test_load_only_global_config() {
+    let mut session = session_with_configs(Some("api_per_page = 50\n"), None);
+    let calls = wait_for_issue_list_calls(&mut session, 2);
+    assert_all_use_per_page(&calls, 50);
+}
+
+/// A repo-local value replaces the global one.
 #[test]
 fn test_cascading_repo_override() {
-    let sandbox = Sandbox::new(false).unwrap();
-    // Global config
-    let global_toml = r#"
-theme_preset = "dracula"
-page_size = 50
-"#;
-    let conf_dir = sandbox.config_dir.join("glab-tui");
-    fs::create_dir_all(&conf_dir).unwrap();
-    fs::write(conf_dir.join("config.toml"), global_toml).unwrap();
-
-    // Local repo config
-    let repo_toml = r#"
-theme_preset = "gruvbox"
-page_size = 20
-"#;
-    let local_conf_dir = sandbox.repo_dir.join(".glab-tui");
-    fs::create_dir_all(&local_conf_dir).unwrap();
-    fs::write(local_conf_dir.join("config.toml"), repo_toml).unwrap();
-
-    let bin_path = find_glab_tui_binary();
-    let envs = sandbox.envs();
-    // We need to set the current dir to the repo_dir
-    let envs_ref: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-
-    // We launch it inside repo_dir so find_git_root() resolves to repo_dir
-    let _pty = Pty::spawn(
-        bin_path.to_str().unwrap(),
-        &[],
-        &envs_ref,
-        24,
-        80,
-        Some(&sandbox.repo_dir),
-    )
-    .unwrap();
-
-    // App should load successfully
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut session =
+        session_with_configs(Some("api_per_page = 50\n"), Some("api_per_page = 25\n"));
+    let calls = wait_for_issue_list_calls(&mut session, 4);
+    assert_all_use_per_page(&calls, 25);
 }
 
 #[test]
@@ -104,39 +69,31 @@ fn ascii_icons_render_without_private_use_glyphs() {
     assert_eq!(glyphs, Vec::<char>::new(), "screen:\n{screen}");
 }
 
+/// A repo-local file that is not valid TOML is skipped, so the global value
+/// applies.
 #[test]
 fn test_invalid_toml_repo_config() {
-    let _session = TestSession::new(false, 24, 80);
+    let mut session =
+        session_with_configs(Some("api_per_page = 50\n"), Some("api_per_page = [25\n"));
+    let calls = wait_for_issue_list_calls(&mut session, 2);
+    assert_all_use_per_page(&calls, 50);
 }
 
+/// Keys the repo-local file leaves out keep their global value.
 #[test]
 fn test_cascading_partial_override() {
-    let _session = TestSession::new(false, 24, 80);
+    let mut session = session_with_configs(Some("page_size = 40\n"), Some("api_per_page = 20\n"));
+    let calls = wait_for_issue_list_calls(&mut session, 2);
+    assert_eq!(pages_requested(&calls), vec![1, 2]);
+    assert_all_use_per_page(&calls, 20);
 }
 
-// --- Tier 2: Boundary & Corner Cases (5 cases) ---
-
-#[test]
-fn test_cascading_empty_files() {
-    let _session = TestSession::new(false, 24, 80);
-}
-
-#[test]
-fn test_cascading_read_permission_error() {
-    let _session = TestSession::new(false, 24, 80);
-}
-
-#[test]
-fn test_cascading_nested_repositories() {
-    let _session = TestSession::new(false, 24, 80);
-}
-
+/// A global file that is not valid TOML is skipped, so the repo-local value
+/// applies.
 #[test]
 fn test_cascading_corrupt_global_valid_local() {
-    let _session = TestSession::new(false, 24, 80);
-}
-
-#[test]
-fn test_cascading_rapid_reloads() {
-    let _session = TestSession::new(false, 24, 80);
+    let mut session =
+        session_with_configs(Some("api_per_page = [50\n"), Some("api_per_page = 25\n"));
+    let calls = wait_for_issue_list_calls(&mut session, 4);
+    assert_all_use_per_page(&calls, 25);
 }

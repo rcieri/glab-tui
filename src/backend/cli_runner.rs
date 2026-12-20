@@ -15,18 +15,16 @@
 
 use anyhow::Result;
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinSet;
 
 use super::bounded_output::{CapturedStdout, output_bounded};
 use super::logged_command::{ChildOutput, CommandFailed, LoggedCommand};
-use crate::command_log::{Invocation, Program};
-use crate::event::Event;
+use crate::command_log::{Invocation, Program, TerminalCommandSender};
 
 #[derive(Clone, Debug)]
 pub struct CliRunner {
     program: Program,
-    tx: Option<UnboundedSender<Event>>,
+    tx: Option<TerminalCommandSender>,
 }
 
 impl CliRunner {
@@ -34,11 +32,11 @@ impl CliRunner {
         Self { program, tx: None }
     }
 
-    pub(crate) fn set_tx(&mut self, tx: UnboundedSender<Event>) {
+    pub(crate) fn set_tx(&mut self, tx: TerminalCommandSender) {
         self.tx = Some(tx);
     }
 
-    pub(crate) fn tx(&self) -> Option<&UnboundedSender<Event>> {
+    pub(crate) fn tx(&self) -> Option<&TerminalCommandSender> {
         self.tx.as_ref()
     }
 

@@ -7,6 +7,7 @@ mod api_graphql;
 mod api_lists;
 mod api_requests;
 mod branch_selector;
+mod ci_cache;
 mod cli_contract;
 mod config;
 mod custom_keybindings;

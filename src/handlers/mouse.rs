@@ -3,6 +3,10 @@ use crate::effect::Effects;
 use crate::event::Event;
 use tokio::sync::mpsc::UnboundedSender;
 
+/// Rows a table draws above its first data row: its block's top border and
+/// its header row.
+const ROWS_ABOVE_FIRST_TABLE_ROW: u16 = 2;
+
 fn rect_contains(rect: ratatui::layout::Rect, row: u16, col: u16) -> bool {
     col >= rect.x && col < rect.x + rect.width && row >= rect.y && row < rect.y + rect.height
 }
@@ -272,9 +276,9 @@ pub fn handle_mouse_event(
             let table_rect = app.table_area();
             if let Some(table_rect) = table_rect
                 && rect_contains(table_rect, row, col)
-                && row >= table_rect.y + 2
+                && row >= table_rect.y + ROWS_ABOVE_FIRST_TABLE_ROW
             {
-                let row_idx = (row - table_rect.y - 2) as usize;
+                let row_idx = usize::from(row - table_rect.y - ROWS_ABOVE_FIRST_TABLE_ROW);
                 app.click_active_table_row(row_idx);
             }
         }
@@ -536,6 +540,73 @@ mod tests {
 
         assert!(app.detail_visible);
     }
+
+    fn github_cache_tab() -> App {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.scope = crate::scope::Scope::Repository("acme/app".to_string());
+        app.active_tab = Tab::Cache;
+        app.apply_ci_caches(crate::domain::ci_caches::CacheListing {
+            caches: serde_json::from_str(
+                r#"[
+                    {"id": 1, "key": "cargo-linux", "ref": "refs/heads/main", "sizeInBytes": 2040109465,
+                     "createdAt": "2020-03-01T00:00:00Z", "lastAccessedAt": "2020-03-05T00:00:00Z"},
+                    {"id": 2, "key": "node-modules", "ref": "refs/heads/main", "sizeInBytes": 641728512,
+                     "createdAt": "2020-01-01T00:00:00Z", "lastAccessedAt": "2020-01-05T00:00:00Z"}
+                ]"#,
+            )
+            .unwrap(),
+            quota: None,
+        });
+        app
+    }
+
+    fn click_the_row_showing(app: &mut App, text: &str) {
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| crate::ui::render(f, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let width = buffer.area.width as usize;
+        let row = buffer
+            .content()
+            .chunks(width)
+            .position(|cells| {
+                cells
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>()
+                    .contains(text)
+            })
+            .expect("row drawn");
+        let content = app.content_rect.expect("content area drawn");
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: content.x + 2,
+            row: row as u16,
+            modifiers: KeyModifiers::NONE,
+        };
+        handle_mouse_event(app, &click, &tx, &mut Effects::default());
+    }
+
+    #[test]
+    fn clicking_a_cache_row_highlights_that_cache() {
+        let mut app = github_cache_tab();
+
+        click_the_row_showing(&mut app, "node-modules");
+        assert_eq!(app.ci_caches.cursor_row().map(|cache| cache.id), Some(2));
+
+        click_the_row_showing(&mut app, "cargo-linux");
+        assert_eq!(app.ci_caches.cursor_row().map(|cache| cache.id), Some(1));
+    }
+
     fn issue(iid: u64, title: &str) -> crate::domain::issues::Issue {
         serde_json::from_value(serde_json::json!({
             "iid": iid,

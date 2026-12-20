@@ -1,0 +1,8 @@
+[
+{"id":101,"key":"cargo-linux-x86_64-7f3a9c0d1e2f","ref":"refs/heads/main","sizeInBytes":2040109465,"createdAt":"HOURS_AGO_30","lastAccessedAt":"HOURS_AGO_2","version":"v1"},
+{"id":102,"key":"cargo-linux-x86_64-2b1e8d4c5a6b","ref":"refs/pull/42/merge","sizeInBytes":1932735283,"createdAt":"HOURS_AGO_200","lastAccessedAt":"HOURS_AGO_144","version":"v1"},
+{"id":103,"key":"cargo-darwin-aarch64-7f3a9c0d1e2f","ref":"refs/heads/main","sizeInBytes":1825361101,"createdAt":"HOURS_AGO_30","lastAccessedAt":"HOURS_AGO_3","version":"v1"},
+{"id":104,"key":"node-modules-9e8d7c6b5a4f","ref":"refs/heads/main","sizeInBytes":641728512,"createdAt":"HOURS_AGO_60","lastAccessedAt":"HOURS_AGO_24","version":"v1"},
+{"id":105,"key":"pip-old","ref":"refs/heads/old-branch","sizeInBytes":104857600,"createdAt":"HOURS_AGO_400","lastAccessedAt":"HOURS_AGO_240","version":"v1"},
+{"id":106,"key":"gradle-old","ref":"refs/heads/old-branch","sizeInBytes":52428800,"createdAt":"HOURS_AGO_300","lastAccessedAt":"HOURS_AGO_200","version":"v1"}
+]

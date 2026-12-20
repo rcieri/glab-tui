@@ -179,6 +179,17 @@
       },
       "kind": "object"
     },
+    "Mutation": {
+      "fields": {
+        "runnerCacheClear": {
+          "args": [
+            "input"
+          ],
+          "type": "RunnerCacheClearPayload"
+        }
+      },
+      "kind": "object"
+    },
     "Pipeline": {
       "fields": {
         "duration": {
@@ -215,6 +226,9 @@
     },
     "Project": {
       "fields": {
+        "id": {
+          "type": "ID!"
+        },
         "mergeRequests": {
           "args": [
             "search",
@@ -328,6 +342,14 @@
             "fullPath"
           ],
           "type": "Project"
+        }
+      },
+      "kind": "object"
+    },
+    "RunnerCacheClearPayload": {
+      "fields": {
+        "errors": {
+          "type": "[String!]!"
         }
       },
       "kind": "object"

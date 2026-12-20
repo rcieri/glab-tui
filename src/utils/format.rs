@@ -47,6 +47,9 @@ pub fn expand_tabs(text: &str, tab_width: usize) -> String {
     out
 }
 
+/// What `truncate` appends to a text it cut.
+pub const ELLIPSIS: &str = "...";
+
 /// `s` through `sanitize_untrusted`, cut to `max_chars` characters plus `...`.
 /// Sanitizing first keeps escape sequences out of the count, and keeps a
 /// sequence cut in half from swallowing the `...` or the rest of the text.
@@ -56,7 +59,7 @@ pub fn truncate(s: &str, max_chars: usize) -> String {
         None => s.into_owned(),
         Some((idx, _)) => {
             let mut truncated = String::from(&s[..idx]);
-            truncated.push_str("...");
+            truncated.push_str(ELLIPSIS);
             truncated
         }
     }

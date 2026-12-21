@@ -804,20 +804,21 @@ mod tests {
         let _env = crate::config::EnvGuard::isolate_home(home.path());
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![
+        app.pipeline_descent.on_screen_mut().set_items(vec![
             serde_json::from_str(
                 r#"{"id": 7, "status": "failed", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
         ]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
 
         let effects = update(&mut app, Event::Tick(std::time::Instant::now()));
 
         assert_eq!(spawned(&effects), 0);
         assert!(app.fetching_pipelines.is_empty());
 
-        let pipelines = app.pipelines.items().to_vec();
+        let pipelines = app.pipeline_descent.on_screen().items().to_vec();
         update(&mut app, Event::PipelinesFetched(pipelines));
 
         assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
@@ -834,8 +835,11 @@ mod tests {
         };
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![pipeline(1002, "running")]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(1002, "running")]);
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
         app.descend_into(
             1002,
             level(vec![pipeline(2001, "running"), pipeline(2002, "success")]),
@@ -843,18 +847,25 @@ mod tests {
         for id in [2001, 2002] {
             app.pipeline_jobs.insert(id, Vec::new());
         }
+        let request = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
 
         update(
             &mut app,
             Event::ChildLevelFetched(
-                1002,
-                level(vec![pipeline(2001, "failed"), pipeline(2002, "success")]),
+                request,
+                Some(level(vec![
+                    pipeline(2001, "failed"),
+                    pipeline(2002, "success"),
+                ])),
             ),
         );
 
         let cached: Vec<u64> = app.pipeline_jobs.keys().copied().collect();
         assert_eq!(cached, vec![2002]);
-        assert_eq!(app.pipelines.cursor_pos(), Some(0));
+        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(0));
         assert_eq!(
             app.fetching_pipelines,
             std::collections::HashSet::from([2001])
@@ -867,10 +878,12 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let _env = crate::config::EnvGuard::isolate_home(home.path());
         let mut app = app_with_client();
+        app.scope = crate::scope::Scope::Repository("descent/cache-test".to_string());
         app.active_tab = Tab::Pipelines;
-        app.pipelines
+        app.pipeline_descent
+            .on_screen_mut()
             .set_items(vec![pipeline(1001, "success"), pipeline(1002, "running")]);
-        app.pipelines.select(&1002);
+        app.pipeline_descent.on_screen_mut().select(&1002);
         app.descend_into(
             1002,
             crate::domain::pipelines::ChildLevel {
@@ -900,6 +913,420 @@ mod tests {
         assert_eq!(saved, vec![1001, 1002]);
     }
 
+    fn descended_app() -> App {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.refresh_timer_tab = Tab::Pipelines;
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(1002, "running")]);
+        app.pipeline_descent.on_screen_mut().select(&1002);
+        app.descend_into(
+            1002,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(2001, "running")],
+                pending: Vec::new(),
+            },
+        );
+        app
+    }
+
+    fn child_level(status: &str) -> crate::domain::pipelines::ChildLevel {
+        crate::domain::pipelines::ChildLevel {
+            children: vec![pipeline(2001, status)],
+            pending: Vec::new(),
+        }
+    }
+
+    fn shown_status(app: &App) -> &str {
+        &app.pipeline_descent.on_screen().items()[0].status
+    }
+
+    #[test]
+    fn a_periodic_refresh_inside_a_descent_refetches_only_the_level_on_screen() {
+        let mut app = descended_app();
+        app.config.refresh_interval_seconds = 1;
+        let now = std::time::Instant::now();
+        app.last_list_refresh = now - std::time::Duration::from_secs(2);
+
+        update(&mut app, Event::Tick(now));
+
+        assert!(app.pipeline_descent.is_refetching());
+        assert!(!app.tab_fetches.is_loading(Tab::Pipelines));
+    }
+
+    #[test]
+    fn a_periodic_refresh_waits_for_the_refetch_of_the_level_on_screen() {
+        let mut app = descended_app();
+        app.config.refresh_interval_seconds = 1;
+        let now = std::time::Instant::now();
+        app.last_list_refresh = now - std::time::Duration::from_secs(2);
+        let before = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+
+        update(&mut app, Event::Tick(now));
+        update(
+            &mut app,
+            Event::ChildLevelFetched(before, Some(child_level("failed"))),
+        );
+
+        assert_eq!(
+            shown_status(&app),
+            "failed",
+            "the tick began no later refetch"
+        );
+    }
+
+    #[test]
+    fn a_failed_refetch_of_the_level_on_screen_lets_the_next_tick_refetch_it() {
+        let mut app = descended_app();
+        app.config.refresh_interval_seconds = 1;
+        let now = std::time::Instant::now();
+        app.last_list_refresh = now - std::time::Duration::from_secs(2);
+        let before = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+
+        update(&mut app, Event::ChildLevelFetched(before, None));
+        update(&mut app, Event::Tick(now));
+
+        assert_eq!(
+            shown_status(&app),
+            "running",
+            "a failed refetch keeps the rows"
+        );
+        assert!(
+            !app.pipeline_descent.accepts(before),
+            "the tick began a later refetch"
+        );
+    }
+
+    #[test]
+    fn a_failed_mutation_inside_a_descent_reverts_the_saved_top_level_row() {
+        let mut app = descended_app();
+
+        update(
+            &mut app,
+            Event::PipelineStatusRevert {
+                pipeline_id: 1002,
+                status: "failed".to_string(),
+            },
+        );
+
+        assert_eq!(app.root_pipelines()[0].status, "failed");
+    }
+
+    #[test]
+    fn a_page_size_change_inside_a_descent_refetches_only_the_level_on_screen() {
+        let mut app = descended_app();
+        let before = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        let tx = app.tx.clone();
+
+        crate::handlers::refresh::change_page_size(&mut app, 50, &tx, &mut Effects::default());
+
+        assert!(
+            !app.pipeline_descent.accepts(before),
+            "a refetch with the old page size is superseded"
+        );
+        assert!(!app.tab_fetches.is_loading(Tab::Pipelines));
+    }
+
+    #[test]
+    fn a_failed_top_level_fetch_does_not_refetch_the_level_on_screen_every_tick() {
+        let mut app = descended_app();
+        app.config.refresh_interval_seconds = 60;
+        let failed_at = std::time::Instant::now();
+        let now = failed_at + std::time::Duration::from_secs(3600);
+        app.last_list_refresh = now;
+        app.last_attr_refresh = now;
+        app.tab_fetches
+            .fail(Tab::Pipelines, crate::tab_fetches::Kept::Rows, failed_at);
+
+        let effects = update(&mut app, Event::Tick(now));
+
+        assert_eq!(spawned(&effects), 0);
+    }
+
+    #[test]
+    fn refresh_inside_a_descent_refetches_only_the_level_on_screen() {
+        let mut app = descended_app();
+        let before = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+
+        update(&mut app, press(KeyCode::F(5), KeyModifiers::NONE));
+        update(
+            &mut app,
+            Event::ChildLevelFetched(before, Some(child_level("failed"))),
+        );
+
+        assert!(!app.tab_fetches.is_loading(Tab::Pipelines));
+        assert_eq!(
+            shown_status(&app),
+            "running",
+            "the refresh began a later refetch"
+        );
+    }
+
+    #[test]
+    fn a_refetched_level_shows_the_status_of_its_latest_refetch() {
+        let mut app = descended_app();
+        let earlier = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        let latest = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+
+        update(
+            &mut app,
+            Event::ChildLevelFetched(latest, Some(child_level("failed"))),
+        );
+        update(
+            &mut app,
+            Event::ChildLevelFetched(earlier, Some(child_level("running"))),
+        );
+
+        assert_eq!(shown_status(&app), "failed");
+    }
+
+    #[test]
+    fn a_level_reply_is_dropped_once_the_user_left_the_level() {
+        let mut app = descended_app();
+        let request = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        app.ascend();
+        app.descend_into(1002, child_level("running"));
+
+        update(
+            &mut app,
+            Event::ChildLevelFetched(request, Some(child_level("failed"))),
+        );
+
+        assert_eq!(shown_status(&app), "running");
+    }
+
+    #[test]
+    fn esc_shows_the_level_above_at_once_and_refetches_it_with_the_cursor_kept() {
+        let _home = crate::config::isolate_home();
+        let mut app = descended_app();
+        app.detail_visible = false;
+
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.nav_depth(), 0);
+        assert_eq!(
+            app.pipeline_descent
+                .on_screen()
+                .cursor_row()
+                .map(|p| p.id()),
+            Some(1002)
+        );
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
+
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(1001, "success"), pipeline(1002, "failed")]),
+        );
+
+        let cursor = app
+            .pipeline_descent
+            .on_screen()
+            .cursor_row()
+            .expect("a highlighted pipeline");
+        assert_eq!((cursor.id(), cursor.status.as_str()), (1002, "failed"));
+    }
+
+    #[test]
+    fn a_top_level_reply_inside_a_descent_waits_for_esc_and_leaves_the_child_level_on_screen() {
+        let _home = crate::config::isolate_home();
+        let mut app = descended_app();
+        app.detail_visible = false;
+
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(1002, "failed")]),
+        );
+
+        assert_eq!(app.pipeline_descent.on_screen().items()[0].id(), 2001);
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(shown_status(&app), "failed");
+    }
+
+    #[test]
+    fn the_jobs_of_a_child_pipeline_refresh_on_the_list_interval() {
+        let mut app = descended_app();
+        app.pipeline_descent.on_screen_mut().select(&2001);
+        app.open_pipeline_in_jobs_tab(2001);
+        app.active_tab = Tab::Jobs;
+        app.refresh_timer_tab = Tab::Jobs;
+        app.config.refresh_interval_seconds = 1;
+        let now = std::time::Instant::now();
+        app.last_list_refresh = now - std::time::Duration::from_secs(2);
+
+        update(&mut app, Event::Tick(now));
+
+        assert!(app.tab_fetches.is_loading(Tab::Jobs));
+        let opened = app
+            .gitlab_client
+            .as_ref()
+            .and_then(|client| client.opened_pipeline.as_ref())
+            .expect("an opened pipeline");
+        assert_eq!((opened.id, opened.parents.clone()), (2001, vec![1002]));
+    }
+
+    #[test]
+    fn a_child_from_another_project_is_acted_on_and_refetched_in_that_project() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(1002, "running")]);
+        app.pipeline_descent.on_screen_mut().select(&1002);
+        let bridges: Vec<crate::domain::pipelines::Bridge> =
+            serde_json::from_value(serde_json::json!([{
+                "id": 91, "status": "success", "name": "trigger:deploy",
+                "downstream_pipeline": {
+                    "id": 2001, "status": "running", "ref": "main", "sha": "f62a4b2",
+                    "created_at": null, "updated_at": "2026-09-05T10:05:00.000Z",
+                    "web_url": "https://gitlab.example.com/ops/deploy/-/pipelines/2001"
+                }
+            }]))
+            .expect("bridges fixture");
+        let opened = |pipeline_id, level| Event::PipelineOpened {
+            pipeline_id,
+            opening: crate::handlers::tabs::PipelineOpening::Descend,
+            result: Ok(crate::handlers::tabs::PipelineContents::Downstream(level)),
+        };
+
+        update(
+            &mut app,
+            opened(1002, crate::domain::pipelines::bridges_to_level(bridges)),
+        );
+        app.pipeline_descent.on_screen_mut().select(&2001);
+        assert_eq!(app.project_path_for_pipeline(2001), "ops/deploy");
+        update(
+            &mut app,
+            opened(2001, crate::domain::pipelines::ChildLevel::default()),
+        );
+
+        assert_eq!(app.pipeline_descent.project(), Some("ops/deploy"));
+    }
+
+    #[test]
+    fn a_mutation_inside_a_descent_refetches_the_level_on_screen_and_the_top_level() {
+        let mut app = descended_app();
+        let before = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+
+        update(
+            &mut app,
+            Event::CommandCompleted(Tab::Pipelines, Ok(CommandOutcome::Mutated)),
+        );
+        update(
+            &mut app,
+            Event::ChildLevelFetched(before, Some(child_level("failed"))),
+        );
+
+        assert!(
+            app.tab_fetches.is_loading(Tab::Pipelines),
+            "a pipeline the mutation started is in the top-level list"
+        );
+        assert_eq!(
+            shown_status(&app),
+            "running",
+            "the mutation began a later refetch"
+        );
+    }
+
+    #[test]
+    fn a_top_level_reply_read_before_a_mutation_inside_a_descent_is_dropped() {
+        let _guard = crate::config::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(home.path());
+        let mut app = descended_app();
+        app.scope = crate::scope::Scope::Repository("descent/stale-reply".to_string());
+        let stale = app
+            .start_tab_fetch(Tab::Pipelines, app.tx.clone())
+            .request();
+
+        update(
+            &mut app,
+            Event::CommandCompleted(Tab::Pipelines, Ok(CommandOutcome::Mutated)),
+        );
+        update(
+            &mut app,
+            reply(
+                Tab::Pipelines,
+                stale,
+                Event::PipelinesFetched(vec![pipeline(1002, "failed")]),
+            ),
+        );
+
+        let saved: Vec<&str> = app
+            .pipeline_descent
+            .top()
+            .iter()
+            .map(|p| p.status.as_str())
+            .collect();
+        assert_eq!(saved, vec!["running"], "the mutation began a later request");
+        assert!(
+            crate::utils::cache::load_cache(app.scope.as_str())
+                .data
+                .pipelines
+                .is_empty()
+        );
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
+    }
+
+    #[test]
+    fn esc_to_a_child_level_refetches_that_level() {
+        let mut app = descended_app();
+        app.detail_visible = false;
+        let before_descending = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        app.pipeline_descent.on_screen_mut().select(&2001);
+        app.descend_into(
+            2001,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(3001, "running")],
+                pending: Vec::new(),
+            },
+        );
+
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.nav_depth(), 1);
+        assert_eq!(
+            app.pipeline_descent
+                .on_screen()
+                .cursor_row()
+                .map(|p| p.id()),
+            Some(2001)
+        );
+        assert!(!app.tab_fetches.is_loading(Tab::Pipelines));
+        update(
+            &mut app,
+            Event::ChildLevelFetched(before_descending, Some(child_level("failed"))),
+        );
+        assert_eq!(shown_status(&app), "running", "Esc began a later refetch");
+    }
+
     fn finish_highlighted_watch(app: &mut App) {
         crate::handlers::pipeline_watch::toggle(app, 7);
         let interval = app.config.watch_interval();
@@ -924,7 +1351,9 @@ mod tests {
     fn app_highlighting_running_pipeline_7() -> App {
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![pipeline(7, "running")]);
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(7, "running")]);
         app.refresh_list_view(Tab::Pipelines);
         app
     }
@@ -983,8 +1412,11 @@ mod tests {
         };
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![pipeline(1002, "running")]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(1002, "running")]);
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
         update(&mut app, opened("running"));
         let request = app.begin_jobs_request();
         update(
@@ -1369,7 +1801,7 @@ mod tests {
     fn opening_a_pipeline_without_jobs_of_its_own_leaves_the_jobs_tab_alone() {
         let mut app = jobs_tab_showing_pipeline_7();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![
+        app.pipeline_descent.on_screen_mut().set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
@@ -1523,7 +1955,9 @@ mod tests {
     #[test]
     fn the_jobs_tab_title_names_the_opened_pipeline_and_its_descent() {
         let mut app = app_with_client();
-        app.pipelines.set_items(vec![pipeline(1002, "running")]);
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(1002, "running")]);
         assert_eq!(
             app.jobs_breadcrumb(),
             "",
@@ -1548,13 +1982,14 @@ mod tests {
         let mut app = jobs_tab_showing_pipeline_7();
         app.open_pipeline_in_jobs_tab(7);
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![
+        app.pipeline_descent.on_screen_mut().set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
         ]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
 
         let request = app.begin_jobs_request();
         update(
@@ -1699,13 +2134,14 @@ mod tests {
     fn opening_a_pipeline_ends_follow_mode_of_the_replaced_log() {
         let mut app = jobs_tab_following_job_71();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![
+        app.pipeline_descent.on_screen_mut().set_items(vec![
             serde_json::from_str(
                 r#"{"id": 9, "status": "running", "ref": "main", "updated_at": "2026-01-01T00:00:00Z"}"#,
             )
             .expect("pipeline fixture"),
         ]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
 
         update(
             &mut app,
@@ -2141,8 +2577,11 @@ mod tests {
     fn pipelines_tab_while_a_branch_jobs_fetch_runs() -> (App, crate::tab_fetches::RequestId) {
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![pipeline(7, "running")]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(7, "running")]);
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
         app.start_loading_tab(Tab::Jobs);
         let branch = app.tab_sender(Tab::Jobs, app.tx.clone()).request();
         (app, branch)
@@ -2286,8 +2725,11 @@ mod tests {
             .current_request(Tab::Jobs)
             .expect("the mutation refetches Jobs");
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(vec![pipeline(9, "running")]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(9, "running")]);
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         assert!(
             app.opening_pipeline

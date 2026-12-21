@@ -459,29 +459,48 @@ pub fn dispatch_pending_mr_related_issues_fetch(
     true
 }
 
-/// Re-fetch the child level currently on screen, so refresh inside a descent
-/// updates what the user is looking at and not only the top-level list. A
+/// Refetches the child level on screen, in the project of its parent. A
 /// failed fetch leaves the level as it was: stale data is honest here, where an
-/// emptied list would not be.
+/// emptied list would not be. Does nothing at the top level.
 pub fn spawn_refresh_child_level(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
-    project_context: &str,
-    parent_id: u64,
-    tx: ScopedSender,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
+    let Some(project) = app.pipeline_descent.project().map(str::to_owned) else {
+        return;
+    };
+    let Some(request) = app.pipeline_descent.begin_refetch() else {
+        return;
+    };
     let client = client.clone().muted();
-    let project_context = project_context.to_string();
+    let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        if let Ok(bridges) =
-            domain::pipelines::list_pipeline_bridges(&client, &project_context, parent_id).await
-        {
-            let _ = tx.send(Event::ChildLevelFetched(
-                parent_id,
-                domain::pipelines::bridges_to_level(bridges),
-            ));
-        }
+        let level =
+            domain::pipelines::list_pipeline_bridges(&client, &project, request.parent_id())
+                .await
+                .ok()
+                .map(domain::pipelines::bridges_to_level);
+        let _ = tx.send(Event::ChildLevelFetched(request, level));
     });
+}
+
+/// Refetches the Pipelines level on screen: the child level inside a descent,
+/// the top-level list at the top level.
+pub fn spawn_refresh_pipelines_level(
+    fx: &mut Effects,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    if app.nav_depth() > 0 {
+        spawn_refresh_child_level(fx, &client, app, tx);
+    } else if !app.tab_fetches.is_loading(Tab::Pipelines) {
+        spawn_tab_refresh(fx, &client.muted(), app, Tab::Pipelines, tx);
+    }
 }
 
 /// Jobs of the pipeline opened from the Pipelines tab, else of the newest
@@ -1259,7 +1278,11 @@ fn prefetch_pipeline_jobs(
         if !Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)) {
             return;
         }
-        let pipe_id = app.pipelines.cursor_row().map(|p| p.id());
+        let pipe_id = app
+            .pipeline_descent
+            .on_screen()
+            .cursor_row()
+            .map(|p| p.id());
         if let Some(pipe_id) = pipe_id
             && !app.pipeline_jobs.contains_key(&pipe_id)
             && !app.fetching_pipelines.contains(&pipe_id)
@@ -1304,7 +1327,8 @@ fn prefetch_mr_head_jobs(
             let is_github = client.is_github;
             let resolved_pipe = head_pipeline_id.or_else(|| {
                 if is_github {
-                    app.pipelines
+                    app.pipeline_descent
+                        .on_screen()
                         .items()
                         .iter()
                         .find(|p| p.ref_branch() == source_branch)

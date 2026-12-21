@@ -26,13 +26,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::ClientReady { scope, result } => {
             handlers::scope::apply_client_ready(app, scope, result, tx, fx);
         }
-        Event::ChildLevelFetched(parent_id, level) => {
-            // Drop a reply that arrives after the user has already
-            // moved to another level.
-            if app.current_parent_id() == Some(parent_id) {
+        Event::ChildLevelFetched(request, level) => {
+            // Drop a reply for a level the user left, or one a later refetch
+            // of the level superseded. A failed refetch leaves the level as it
+            // was.
+            if app.pipeline_descent.settle(request)
+                && let Some(level) = level
+            {
                 app.drop_jobs_of_changed_children(&level.children);
-                app.pipelines.set_items(level.children);
-                app.pending_triggers = level.pending;
+                app.pipeline_descent.set_on_screen(level);
             }
         }
         Event::PipelineJobs {
@@ -290,15 +292,13 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.tab_fetches.succeed(Tab::Pipelines);
             app.drop_jobs_of_changed_pipelines(&pipelines);
             if app.nav_depth() > 0 {
-                // Inside a descent the visible list belongs to a child
-                // level. A freshly fetched top-level list belongs to
-                // the outermost frame, so it lands there and shows up
-                // when the user ascends back out.
-                app.replace_root_level(pipelines);
+                // Inside a descent the list on screen is a child level;
+                // the top-level list goes into the saved top level.
+                app.pipeline_descent.set_top(pipelines);
             } else {
-                app.pipelines.set_items(pipelines);
+                app.pipeline_descent.on_screen_mut().set_items(pipelines);
                 if let Some(pipe_id) = app.pending_pipeline_select.take() {
-                    app.pipelines.select(&pipe_id);
+                    app.pipeline_descent.on_screen_mut().select(&pipe_id);
                 }
             }
             app.update_filter_selection();
@@ -306,8 +306,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 app.root_pipelines().iter().map(|p| p.id()).collect();
             let listed_ids = app.descent_pipeline_ids();
             app.pipeline_jobs.retain(|id, _| listed_ids.contains(id));
-            // The top level's jobs are fetched again for the new list. A
-            // child level was not refetched, so its fetches still count.
+            // Fetches of the top level's jobs are dropped, so the highlight
+            // prefetch reads them for the new list. Fetches for the child
+            // levels are kept.
             app.fetching_pipelines
                 .retain(|id| listed_ids.contains(id) && !top_ids.contains(id));
             app.project_cache.data.pipelines = app.root_pipelines().to_vec();
@@ -949,7 +950,14 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             pipeline_id,
             status,
         } => {
-            app.pipelines
+            // The row may sit in a list saved above the child pipelines on
+            // screen.
+            app.pipeline_descent
+                .saved_rows_mut()
+                .filter(|pipeline| pipeline.id() == pipeline_id)
+                .for_each(|pipeline| pipeline.status.clone_from(&status));
+            app.pipeline_descent
+                .on_screen_mut()
                 .update(&pipeline_id, |pipeline| pipeline.status = status);
         }
         Event::JobStatusRevert { job_id, status } => {
@@ -979,6 +987,16 @@ fn refetch_tab(
         if let Some(opening) = app.opening_pipeline.as_mut() {
             opening.refetch_jobs = true;
         }
+        return;
+    }
+    if tab == Tab::Pipelines && app.nav_depth() > 0 {
+        // A mutation may change the child list on screen (a retry) or the
+        // top-level list (a new pipeline), so both are refetched. The
+        // top-level reply goes into the saved list. A top-level request
+        // already in flight may have read the list before the mutation, so
+        // the new request supersedes it and its reply is dropped.
+        crate::fetch::spawn_refresh_pipelines_level(fx, app, tx);
+        crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);
         return;
     }
     crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);

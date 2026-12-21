@@ -77,6 +77,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app
     }
@@ -2465,6 +2466,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.scope = crate::scope::Scope::Repository("org/repo".to_string());
         app.active_tab = Tab::Issues;
@@ -2534,6 +2536,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.scope = crate::scope::Scope::Repository("org/repo".to_string());
         app.active_tab = Tab::MergeRequests;

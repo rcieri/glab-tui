@@ -25,6 +25,7 @@ pub mod local_checkout;
 pub mod notice;
 pub mod path_glob;
 pub mod pipeline_watch;
+pub mod project_board;
 pub mod review_submit;
 pub mod scope;
 pub mod syntax;

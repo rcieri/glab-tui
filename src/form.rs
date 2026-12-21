@@ -595,6 +595,13 @@ impl Form {
         }
     }
 
+    /// Puts the focus on the group `id`.
+    pub fn focus_group(&mut self, id: GroupId) {
+        if let Some(path) = self.path_of(id) {
+            self.focus = Focus::Group(path);
+        }
+    }
+
     /// Hands values that arrived after the form opened to the group `id`,
     /// unless the user already changed it. A toggle the user flipped keeps
     /// its value while the others take the loaded ones. Either way the group

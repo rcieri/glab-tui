@@ -1,0 +1,78 @@
+{
+  "items": [
+    {
+      "id": "PVTI_402",
+      "content": {"type": "Issue", "number": 402, "title": "Rate limiter", "body": "Pace the API calls.", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/402"},
+      "title": "Rate limiter",
+      "status": "Todo",
+      "priority": "P1",
+      "assignees": ["ana"],
+      "notes": "needs a design",
+      "due": "2026-12-24"
+    },
+    {
+      "id": "PVTI_410",
+      "content": {"type": "Issue", "number": 410, "title": "ANSI sanitize", "body": "", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/410"},
+      "title": "ANSI sanitize",
+      "status": "Todo",
+      "priority": "P2"
+    },
+    {
+      "id": "PVTI_415",
+      "content": {"type": "Issue", "number": 415, "title": "Gists viewer", "body": "", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/415"},
+      "title": "Gists viewer",
+      "status": "Todo",
+      "priority": "P2",
+      "assignees": ["li"]
+    },
+    {
+      "id": "PVTI_381",
+      "content": {"type": "Issue", "number": 381, "title": "v0.10.0 features", "body": "Tracking issue.", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/381"},
+      "title": "v0.10.0 features",
+      "status": "In progress",
+      "priority": "P0",
+      "assignees": ["rc"],
+      "estimate": 3,
+      "due": "2026-12-31"
+    },
+    {
+      "id": "PVTI_377",
+      "content": {"type": "Issue", "number": 377, "title": "Secure files", "body": "", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/377"},
+      "title": "Secure files",
+      "status": "In progress",
+      "priority": "P1",
+      "assignees": ["li"]
+    },
+    {
+      "id": "PVTI_366",
+      "content": {"type": "PullRequest", "number": 366, "title": "Comments panel", "body": "", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/pull/366"},
+      "title": "Comments panel",
+      "status": "In progress",
+      "priority": "P1",
+      "assignees": ["ana"],
+      "estimate": 5
+    },
+    {
+      "id": "PVTI_350",
+      "content": {"type": "Issue", "number": 350, "title": "Theme loader", "body": "", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/350"},
+      "title": "Theme loader",
+      "status": "Done",
+      "assignees": ["sam"]
+    },
+    {
+      "id": "PVTI_341",
+      "content": {"type": "Issue", "number": 341, "title": "Pipeline poll", "body": "", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/341"},
+      "title": "Pipeline poll",
+      "status": "Done",
+      "assignees": ["ana"]
+    },
+    {
+      "id": "PVTI_339",
+      "content": {"type": "Issue", "number": 339, "title": "Bulk merge", "body": "", "repository": "test-owner/test-repo", "url": "https://github.com/test-owner/test-repo/issues/339"},
+      "title": "Bulk merge",
+      "status": "Done",
+      "assignees": ["rc"]
+    }
+  ],
+  "totalCount": 9
+}

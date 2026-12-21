@@ -1,0 +1,31 @@
+{
+  "projects": [
+    {
+      "number": 7,
+      "url": "https://github.com/orgs/test-owner/projects/7",
+      "shortDescription": "",
+      "public": false,
+      "closed": false,
+      "title": "Roadmap Q4",
+      "id": "PVT_roadmap",
+      "readme": "",
+      "items": {"totalCount": 9},
+      "fields": {"totalCount": 8},
+      "owner": {"type": "Organization", "login": "test-owner"}
+    },
+    {
+      "number": 3,
+      "url": "https://github.com/orgs/test-owner/projects/3",
+      "shortDescription": "",
+      "public": true,
+      "closed": false,
+      "title": "Bug triage",
+      "id": "PVT_triage",
+      "readme": "",
+      "items": {"totalCount": 2},
+      "fields": {"totalCount": 3},
+      "owner": {"type": "Organization", "login": "test-owner"}
+    }
+  ],
+  "totalCount": 2
+}

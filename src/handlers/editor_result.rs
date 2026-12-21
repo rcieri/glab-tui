@@ -69,6 +69,9 @@ pub fn apply(
             draft.body = typed_comment_body(comment_type.as_deref(), &text);
             add_diff_comment(app, *draft, "draft comment", tx, fx);
         }
+        EditPurpose::PanelComment { posting } => {
+            crate::handlers::comments::post_from_editor(app, posting, text, tx, fx);
+        }
         EditPurpose::DiffSuggestion {
             mut draft,
             comment_type,

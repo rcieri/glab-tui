@@ -53,7 +53,7 @@ fn test_failed_review_comments_fetch_is_reported_beside_the_diff() {
 
 /// Feeds pending output to the emulator until a screen row satisfies
 /// `matches`, returning that row.
-fn wait_for_row(
+pub(crate) fn wait_for_row(
     session: &mut TestSession,
     matches: impl Fn(&str) -> bool,
     timeout_ms: u64,

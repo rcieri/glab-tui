@@ -404,6 +404,30 @@
     },
     {
       "method": "get",
+      "path": "/repos/{owner}/{repo}/issues/{issue_number}/comments",
+      "code": [
+        "GhBackend::list_issue_notes, --paginate, GhIssueComment"
+      ],
+      "read": {
+        "id": {},
+        "node_id": {},
+        "user": {
+          "login": {}
+        },
+        "body": {},
+        "created_at": {}
+      }
+    },
+    {
+      "method": "post",
+      "path": "/repos/{owner}/{repo}/issues/{issue_number}/comments",
+      "code": [
+        "GhBackend::post_issue_comment, for add_issue_comment and add_mr_comment (response unread)"
+      ],
+      "read": {}
+    },
+    {
+      "method": "get",
       "path": "/repos/{owner}/{repo}/milestones",
       "code": [
         "GhBackend::list_milestones, GhMs"

@@ -46,7 +46,7 @@ command = "lazyworktree create --from-pr {{.PrNumber}} --update-on-existing --ex
 
 # Review the whole change in Neovim's diffview, in a new tmux window.
 [[custom_keybindings.mrs]]
-key = "C"
+key = "E"
 name = "review in editor (tmux)"
 command = "tmux new-window -c {{.RepoPath}} 'nvim -c \":DiffviewOpen {{.BaseRefName}}...{{.HeadRefName}}\"'"
 

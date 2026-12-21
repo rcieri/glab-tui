@@ -19,6 +19,7 @@ use std::str::Chars;
 use chrono::{DateTime, Utc};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Replaces tab characters with spaces, advancing to the next `tab_width`
 /// column each time.
@@ -881,6 +882,36 @@ fn classify_line(line: &str, lower: &str, theme: &crate::config::Theme) -> Style
     Style::default().fg(theme.text_normal)
 }
 
+/// The longest end of `text` that fits in `columns` display columns, cut
+/// between grapheme clusters.
+pub(crate) fn suffix_within(text: &str, columns: usize) -> &str {
+    let mut used = 0;
+    let mut start = text.len();
+    for (offset, grapheme) in text.grapheme_indices(true).rev() {
+        used += Span::raw(grapheme).width();
+        if used > columns {
+            break;
+        }
+        start = offset;
+    }
+    &text[start..]
+}
+
+/// The longest start of `text` that fits in `columns` display columns, cut
+/// between grapheme clusters.
+pub(crate) fn prefix_within(text: &str, columns: usize) -> &str {
+    let mut used = 0;
+    let mut end = 0;
+    for (offset, grapheme) in text.grapheme_indices(true) {
+        used += Span::raw(grapheme).width();
+        if used > columns {
+            break;
+        }
+        end = offset + grapheme.len();
+    }
+    &text[..end]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1290,5 +1321,21 @@ mod tests {
             trace_line_content(&format!("2024-05-14T11:19:20.000000Z 00O {go}")),
             go
         );
+    }
+
+    #[test]
+    fn within_helpers_never_split_a_grapheme_cluster() {
+        let accented = "ae\u{301}";
+        assert_eq!(suffix_within(accented, 1), "e\u{301}");
+        assert_eq!(prefix_within("e\u{301}a", 1), "e\u{301}");
+        let family = "a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(suffix_within(family, 1), "");
+        assert_eq!(prefix_within(family, 2), "a");
+    }
+
+    #[test]
+    fn within_helpers_count_wide_characters_as_two_columns() {
+        assert_eq!(suffix_within("日日日", 5), "日日");
+        assert_eq!(prefix_within("日日日", 5), "日日");
     }
 }

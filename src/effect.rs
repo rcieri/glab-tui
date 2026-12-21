@@ -149,6 +149,10 @@ pub enum EditPurpose {
     },
     /// The line input at `path` in the open confirmation dialog's form.
     DialogField { path: crate::form::GroupPath },
+    /// An answer written for the open comments panel, posted as `posting`.
+    PanelComment {
+        posting: crate::domain::comments::Posting,
+    },
 }
 
 impl ForegroundJob {

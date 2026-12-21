@@ -22,6 +22,7 @@ pub fn handle_refresh(
         None => true,
         Some(crate::app::Modal::Diff(d)) => !d.search_active,
         Some(crate::app::Modal::ReviewThreads(_)) => true,
+        Some(crate::app::Modal::Comments(panel)) => panel.compose.is_none(),
         Some(crate::app::Modal::Configure(c)) => !c.editing_page_size,
         _ => false,
     };
@@ -53,6 +54,7 @@ pub fn handle_refresh(
                     scoped.clone(),
                 );
             }
+            crate::handlers::comments::refetch_open_panel(app, fx, tx);
             spawn_fetch_repo_attributes(fx, &client.muted(), &app.scope, scoped);
         }
         return true;

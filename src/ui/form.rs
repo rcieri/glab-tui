@@ -17,7 +17,9 @@ use crate::form::{
 };
 use crate::notice::{Notice, NoticeLevel};
 use crate::ui::render_ctx::RenderCtx;
-use crate::utils::format::{displayable, sanitize_untrusted, wrap_ranges};
+use crate::utils::format::{
+    displayable, prefix_within, sanitize_untrusted, suffix_within, wrap_ranges,
+};
 use ratatui::{
     Frame,
     buffer::Buffer,
@@ -1054,34 +1056,6 @@ fn wrapped_input_rows(
             }
         })
         .collect()
-}
-
-/// The longest end of `text` that fits in `columns` display columns.
-fn suffix_within(text: &str, columns: usize) -> &str {
-    let mut used = 0;
-    let mut start = text.len();
-    for (offset, c) in text.char_indices().rev() {
-        used += Span::raw(&text[offset..offset + c.len_utf8()]).width();
-        if used > columns {
-            break;
-        }
-        start = offset;
-    }
-    &text[start..]
-}
-
-/// The longest start of `text` that fits in `columns` display columns.
-fn prefix_within(text: &str, columns: usize) -> &str {
-    let mut used = 0;
-    let mut end = 0;
-    for (offset, c) in text.char_indices() {
-        used += Span::raw(&text[offset..offset + c.len_utf8()]).width();
-        if used > columns {
-            break;
-        }
-        end = offset + c.len_utf8();
-    }
-    &text[..end]
 }
 
 fn preview_rows(preview: &Preview, is_short_of_room: bool, styles: &Styles) -> Vec<BodyRow> {

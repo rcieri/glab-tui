@@ -12,7 +12,7 @@ use tokio::sync::mpsc::UnboundedSender;
 /// Fetches the MR/PR diff and opens the diff view when it is built. A second
 /// request while one is in flight is dropped: it would repeat every CLI call
 /// and build the view twice.
-fn spawn_open_diff(
+pub(crate) fn spawn_open_diff(
     app: &mut App,
     tx: &UnboundedSender<Event>,
     mr_iid: u64,
@@ -952,6 +952,13 @@ pub fn handle_active_tab_key(
             _ if app
                 .config
                 .keybindings
+                .matches(Action::IssuesViewComments, key_event) =>
+            {
+                crate::handlers::comments::open_for_selected_issue(app, tx, fx);
+            }
+            _ if app
+                .config
+                .keybindings
                 .matches(Action::IssuesSelectIssue, key_event) =>
             {
                 if let Some(i) = app.issues.cursor_row() {
@@ -1322,6 +1329,13 @@ pub fn handle_active_tab_key(
                     _ if app
                         .config
                         .keybindings
+                        .matches(Action::MrsViewComments, key_event) =>
+                    {
+                        crate::handlers::comments::open_for_selected_mr(app, tx, fx);
+                    }
+                    _ if app
+                        .config
+                        .keybindings
                         .matches(Action::MrsJumpLinkedIssues, key_event) =>
                     {
                         use crate::domain::mr::RelatedIssuesState;
@@ -1337,9 +1351,9 @@ pub fn handle_active_tab_key(
                             }
                             None => {
                                 app.show_error(
-                                        "No linked Issues cached yet — open the Merge Request once and retry."
-                                            .to_string(),
-                                    );
+                                    "No linked Issues cached yet — open the Merge Request once and retry."
+                                        .to_string(),
+                                );
                             }
                             Some(RelatedIssuesState::Empty) => {
                                 app.show_error(

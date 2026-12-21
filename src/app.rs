@@ -3741,6 +3741,7 @@ pub enum OverlayKind {
     SaveMenu,
     ConfirmPopup,
     ReviewThreads,
+    Comments,
     ReviewSubmit,
     TerminalInspector,
     TextInput,
@@ -3754,6 +3755,7 @@ pub enum ModalKind {
     Date,
     Submit,
     ReviewThreads,
+    Comments,
     Diff,
     ReviewSubmit,
     Configure,
@@ -3785,6 +3787,7 @@ pub enum Modal {
     Date(Box<DatePicker>),
     Submit(Box<SubmitDialog>),
     ReviewThreads(Box<ReviewThreadsOverview>),
+    Comments(Box<crate::comments_panel::CommentsPanel>),
     Diff(Box<DiffView>),
     ReviewSubmit(Box<crate::review_submit::ReviewSubmit>),
     Configure(Box<ConfigureOverlay>),
@@ -3800,6 +3803,7 @@ impl Modal {
             Modal::Date(_) => ModalKind::Date,
             Modal::Submit(_) => ModalKind::Submit,
             Modal::ReviewThreads(_) => ModalKind::ReviewThreads,
+            Modal::Comments(_) => ModalKind::Comments,
             Modal::Diff(_) => ModalKind::Diff,
             Modal::ReviewSubmit(_) => ModalKind::ReviewSubmit,
             Modal::Configure(_) => ModalKind::Configure,
@@ -3819,6 +3823,7 @@ impl Modal {
             Modal::Help => true,
             Modal::Submit(s) => s.form.is_editing(),
             Modal::ReviewThreads(_) => false,
+            Modal::Comments(panel) => panel.compose.is_some(),
         }
     }
 }
@@ -5394,6 +5399,16 @@ impl App {
         ReviewThreads,
         ReviewThreads,
         ReviewThreadsOverview
+    );
+    define_modal_accessors!(
+        comments_panel,
+        comments_panel_mut,
+        open_comments_panel,
+        close_comments_panel,
+        pop_comments_panel,
+        Comments,
+        Comments,
+        crate::comments_panel::CommentsPanel
     );
     define_modal_accessors!(
         diff_view,

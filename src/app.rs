@@ -7594,6 +7594,17 @@ impl App {
             .map_or(self.pipelines.items(), |root| &root.items)
     }
 
+    /// The ids of the pipelines on every level of the descent: the top level,
+    /// the levels above the one on screen, and the one on screen.
+    pub fn descent_pipeline_ids(&self) -> std::collections::HashSet<u64> {
+        self.pipeline_nav
+            .iter()
+            .flat_map(|frame| &frame.items)
+            .chain(self.pipelines.items())
+            .map(|p| p.id())
+            .collect()
+    }
+
     /// Numbers a new fetch of a pipeline's jobs. Its `Event::PipelineJobs`
     /// carries the number back.
     pub fn begin_jobs_request(&mut self) -> JobsRequest {

@@ -861,6 +861,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_top_level_refresh_inside_a_descent_keeps_the_jobs_above_and_caches_the_top_level() {
+        let _guard = crate::config::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(home.path());
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipelines
+            .set_items(vec![pipeline(1001, "success"), pipeline(1002, "running")]);
+        app.pipelines.select(&1002);
+        app.descend_into(
+            1002,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(2001, "running")],
+                pending: Vec::new(),
+            },
+        );
+        for id in [1001, 1002, 2001] {
+            app.pipeline_jobs.insert(id, jobs(&[id * 10]));
+        }
+        app.fetching_pipelines.insert(2001);
+
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(1001, "success"), pipeline(1002, "running")]),
+        );
+
+        let cached: std::collections::BTreeSet<u64> = app.pipeline_jobs.keys().copied().collect();
+        assert_eq!(cached, std::collections::BTreeSet::from([1001, 1002, 2001]));
+        assert!(app.fetching_pipelines.contains(&2001));
+        let saved: Vec<u64> = crate::utils::cache::load_cache(app.scope.as_str())
+            .data
+            .pipelines
+            .iter()
+            .map(|p| p.id())
+            .collect();
+        assert_eq!(saved, vec![1001, 1002]);
+    }
+
     fn finish_highlighted_watch(app: &mut App) {
         crate::handlers::pipeline_watch::toggle(app, 7);
         let interval = app.config.watch_interval();

@@ -302,11 +302,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
             app.update_filter_selection();
-            let new_ids: std::collections::HashSet<u64> =
-                app.pipelines.items().iter().map(|p| p.id()).collect();
-            app.pipeline_jobs.retain(|id, _| new_ids.contains(id));
-            app.fetching_pipelines.clear();
-            app.project_cache.data.pipelines = app.pipelines.items().to_vec();
+            let top_ids: std::collections::HashSet<u64> =
+                app.root_pipelines().iter().map(|p| p.id()).collect();
+            let listed_ids = app.descent_pipeline_ids();
+            app.pipeline_jobs.retain(|id, _| listed_ids.contains(id));
+            // The top level's jobs are fetched again for the new list. A
+            // child level was not refetched, so its fetches still count.
+            app.fetching_pipelines
+                .retain(|id| listed_ids.contains(id) && !top_ids.contains(id));
+            app.project_cache.data.pipelines = app.root_pipelines().to_vec();
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }

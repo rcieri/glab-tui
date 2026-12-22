@@ -86,7 +86,7 @@ pub struct Cli {
         value_name = "TAB",
         help = "Tab to open on launch. Overrides any default_tab in config.toml. \
                 Valid: dashboard, issues, mrs, pr, pipelines, jobs, runners, releases, \
-                todos, milestones, branches, environments, terminal."
+                todos, milestones, branches, environments, files, terminal."
     )]
     pub tab: Option<String>,
 

@@ -156,6 +156,26 @@
     },
     {
       "method": "get",
+      "path": "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts",
+      "code": [
+        "GhBackend::list_pipeline_artifacts, GhArtifacts/GhArtifact"
+      ],
+      "read": {
+        "artifacts": {
+          "id": {},
+          "name": {},
+          "size_in_bytes": {},
+          "expired": {},
+          "expires_at": {},
+          "created_at": {},
+          "workflow_run": {
+            "head_branch": {}
+          }
+        }
+      }
+    },
+    {
+      "method": "get",
       "path": "/repos/{owner}/{repo}/assignees",
       "code": [
         "GhBackend::fetch_members, GhAsn"

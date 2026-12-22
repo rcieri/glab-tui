@@ -448,6 +448,7 @@ mod tests {
                 query: "",
                 is_highlighted: false,
                 row_style: Style::default(),
+                is_expanded: None,
                 extra: &extra,
             };
             IssueColumn::related_mrs_text(&row, &ctx)

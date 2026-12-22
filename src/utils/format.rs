@@ -176,6 +176,23 @@ pub fn time_ago(date_str: &str) -> String {
     }
 }
 
+/// A byte count the way file managers show it: `512 B`, `4.1 MB`, `48 MB`.
+pub fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    const STEP: f64 = 1024.0;
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= STEP && unit < UNITS.len() - 1 {
+        value /= STEP;
+        unit += 1;
+    }
+    if unit == 0 || value >= 10.0 {
+        return format!("{value:.0} {}", UNITS[unit]);
+    }
+    let tenths = format!("{value:.1}");
+    format!("{} {}", tenths.trim_end_matches(".0"), UNITS[unit])
+}
+
 /// How long a command ran: `850ms`, `2.4s`, `3m 05s`.
 pub fn format_elapsed(duration: std::time::Duration) -> String {
     let millis = duration.as_millis();
@@ -884,6 +901,20 @@ fn classify_line(line: &str, lower: &str, theme: &crate::config::Theme) -> Style
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_is_shown_in_the_largest_unit_with_one_decimal_below_ten() {
+        let shown: Vec<String> = [0, 512, 1024, 1536, 4_300_000, 50_331_648, 1_932_735_283]
+            .into_iter()
+            .map(format_size)
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                "0 B", "512 B", "1 KB", "1.5 KB", "4.1 MB", "48 MB", "1.8 GB"
+            ]
+        );
+    }
 
     #[test]
     fn truncate_does_not_count_escape_sequences_toward_the_width() {

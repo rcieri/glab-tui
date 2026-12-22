@@ -10,6 +10,7 @@ pub mod milestones;
 pub mod mr;
 pub mod mr_state;
 pub mod notifications;
+pub mod packages;
 pub mod pipelines;
 pub mod releases;
 pub mod review;

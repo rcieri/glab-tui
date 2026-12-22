@@ -398,6 +398,7 @@ impl KeyBuffer {
 mod tests {
     use super::{KeyBuffer, KeyPress, KeySequences, binding_key_event, keybinding_matches};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use rstest::rstest;
     use std::time::{Duration, Instant};
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyPress {
@@ -512,15 +513,12 @@ mod tests {
         assert!(!keybinding_matches("F1", &sequence("F1")));
     }
 
-    #[test]
-    fn empty_binding_never_matches() {
-        for event in [
-            press(KeyCode::Char('s'), KeyModifiers::NONE),
-            press(KeyCode::Char('S'), KeyModifiers::SHIFT),
-            press(KeyCode::Enter, KeyModifiers::NONE),
-        ] {
-            assert!(!keybinding_matches("", &event));
-        }
+    #[rstest]
+    #[case::plain_character(press(KeyCode::Char('s'), KeyModifiers::NONE))]
+    #[case::shifted_character(press(KeyCode::Char('S'), KeyModifiers::SHIFT))]
+    #[case::named_key(press(KeyCode::Enter, KeyModifiers::NONE))]
+    fn empty_binding_never_matches(#[case] event: KeyPress) {
+        assert!(!keybinding_matches("", &event));
     }
 
     #[test]

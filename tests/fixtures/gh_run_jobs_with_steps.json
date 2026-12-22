@@ -1,0 +1,29 @@
+[
+  {
+    "databaseId": 201,
+    "name": "lint",
+    "status": "completed",
+    "conclusion": "success",
+    "url": "https://github.com/test-owner/test-repo/actions/runs/12345/job/201",
+    "steps": [
+      {"name": "Checkout code", "status": "completed", "conclusion": "success",
+       "startedAt": "2026-07-06T11:58:00Z", "completedAt": "2026-07-06T11:58:03Z"},
+      {"name": "Run linter", "status": "completed", "conclusion": "success",
+       "startedAt": "2026-07-06T11:58:03Z", "completedAt": "2026-07-06T11:58:30Z"}
+    ]
+  },
+  {
+    "databaseId": 202,
+    "name": "build",
+    "status": "completed",
+    "conclusion": "failure",
+    "url": "https://github.com/test-owner/test-repo/actions/runs/12345/job/202",
+    "steps": [
+      {"name": "Set up job", "status": "completed", "conclusion": "success",
+       "startedAt": "2026-07-06T11:58:00Z", "completedAt": "2026-07-06T11:58:02Z"},
+      {"name": "Compile sources", "status": "completed", "conclusion": "failure",
+       "startedAt": "2026-07-06T11:58:02Z", "completedAt": "2026-07-06T11:58:50Z"},
+      {"name": "Post cleanup", "status": "completed", "conclusion": "skipped"}
+    ]
+  }
+]

@@ -25,6 +25,15 @@
 //!
 //! [`TraceUpdate::has_new_text`] tells whether an update brought text.
 //!
+//! # Tail
+//!
+//! [`JobTrace::tail`] keeps the last lines of a log as a [`LogTail`], which the
+//! Jobs tab shows beside the highlighted job without opening the whole log.
+//! The tail keeps the whole log's cursor, so a running job's tail reads on
+//! from it and [`LogTail::apply`] appends what the log gained, then drops the
+//! lines past the tail's length. Like follow mode, a tail cut at
+//! [`JOB_TRACE_MAX_BYTES`] is not read on: its cursor has nothing left to read.
+//!
 //! # Failure lines
 //!
 //! [`JobTrace::next_failure_line`] serves the Jobs tab's `jump_to_failure`
@@ -138,6 +147,37 @@ impl TraceUpdate {
     }
 }
 
+/// The last lines of a job log, and how long the whole log is. `trace` holds
+/// only those lines but the whole log's cursor and truncation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogTail {
+    pub trace: JobTrace,
+    pub total_lines: usize,
+}
+
+impl LogTail {
+    /// Applies an update read from the cursor of the log this tail was cut
+    /// from and keeps its last `max_lines` lines. Returns `false`, and
+    /// changes nothing, when the update was read from another position.
+    pub fn apply(&mut self, update: TraceUpdate, max_lines: usize) -> bool {
+        let lines_before = match update {
+            TraceUpdate::Append { .. } => self
+                .total_lines
+                .saturating_sub(self.trace.text.lines().count()),
+            TraceUpdate::Restart { .. } => 0,
+        };
+        if !self.trace.apply(update) {
+            return false;
+        }
+        let (start, held_lines) = last_lines_start(&self.trace.text, max_lines);
+        if start > 0 {
+            self.trace.text = self.trace.text[start..].to_owned();
+        }
+        self.total_lines = lines_before + held_lines;
+        true
+    }
+}
+
 /// A job log as text, read up to `JOB_TRACE_MAX_BYTES`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JobTrace {
@@ -168,6 +208,20 @@ impl JobTrace {
 
     pub fn is_truncated(&self) -> bool {
         self.is_truncated
+    }
+
+    /// The last `max_lines` lines.
+    pub fn tail(&self, max_lines: usize) -> LogTail {
+        let (start, total_lines) = last_lines_start(&self.text, max_lines);
+        LogTail {
+            trace: JobTrace {
+                text: self.text[start..].to_owned(),
+                cursor: self.cursor.clone(),
+                split_char: self.split_char.clone(),
+                is_truncated: self.is_truncated,
+            },
+            total_lines,
+        }
     }
 
     /// Index of the first line after `current` (from the top when `None`)
@@ -217,6 +271,15 @@ impl JobTrace {
             self.split_char = push_utf8_lossy(&mut self.text, &joined).to_vec();
         }
     }
+}
+
+/// Byte offset of the first of the last `max_lines` lines of `text`, and how
+/// many lines `text` has.
+fn last_lines_start(text: &str, max_lines: usize) -> (usize, usize) {
+    let total_lines = text.lines().count();
+    let skipped = total_lines.saturating_sub(max_lines);
+    let start = text.split_inclusive('\n').take(skipped).map(str::len).sum();
+    (start, total_lines)
 }
 
 /// Words a CI log line reports a failure with: runner verdicts (`ERROR: Job
@@ -308,6 +371,87 @@ fn push_utf8_lossy<'a>(text: &mut String, mut bytes: &'a [u8]) -> &'a [u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tail_holds_the_last_lines_and_counts_the_whole_log() {
+        let trace = JobTrace::from_read(b"one\ntwo\nthree\nfour\n", false);
+
+        let tail = trace.tail(2);
+
+        assert_eq!(tail.trace.text(), "three\nfour\n");
+        assert_eq!(tail.total_lines, 4);
+        assert!(!tail.trace.is_truncated());
+    }
+
+    #[test]
+    fn a_log_shorter_than_the_tail_is_kept_whole_and_keeps_its_truncation() {
+        let trace = JobTrace::from_read(b"one\ntwo", true);
+
+        let tail = trace.tail(10);
+
+        assert_eq!(tail.trace.text(), "one\ntwo");
+        assert_eq!(tail.total_lines, 2);
+        assert!(tail.trace.is_truncated());
+    }
+
+    #[test]
+    fn a_tail_reads_on_from_the_whole_logs_cursor_and_keeps_its_last_lines() {
+        let trace = JobTrace::from_read(b"one\ntwo\nthree\nfour\n", false);
+        let mut tail = trace.tail(2);
+        assert_eq!(tail.trace.cursor(), trace.cursor());
+
+        let update = trace
+            .cursor()
+            .append_update(b"five\nsix\nseven\n".to_vec(), false);
+        assert!(tail.apply(update, 2));
+
+        assert_eq!(tail.trace.text(), "six\nseven\n");
+        assert_eq!(tail.total_lines, 7);
+        assert_eq!(tail.trace.cursor().read_bytes(), 34);
+    }
+
+    #[test]
+    fn a_tail_completes_a_character_split_across_reads() {
+        let bytes = "one\ntwo\nt\u{e9}".as_bytes();
+        let cut = JobTrace::from_read(&bytes[..bytes.len() - 1], false);
+        let mut tail = cut.tail(2);
+        assert_eq!(tail.trace.text(), "two\nt");
+
+        let rest = cut
+            .cursor()
+            .append_update(vec![0xA9, b's', b't', b'\n'], false);
+        assert!(tail.apply(rest, 2));
+
+        assert_eq!(tail.trace.text(), "two\nt\u{e9}st\n");
+        assert_eq!(tail.total_lines, 3);
+    }
+
+    #[test]
+    fn a_tail_refuses_an_update_read_from_another_position() {
+        let trace = JobTrace::from_read(b"one\ntwo\n", false);
+        let mut tail = trace.tail(1);
+        let stale = TraceCursor::default().append_update(b"x\n".to_vec(), false);
+
+        assert!(!tail.apply(stale, 1));
+
+        assert_eq!(tail.trace.text(), "two\n");
+        assert_eq!(tail.total_lines, 2);
+    }
+
+    #[test]
+    fn a_restarted_log_is_cut_to_the_tail_again() {
+        let trace = JobTrace::from_read(b"one\ntwo\nthree\n", false);
+        let mut tail = trace.tail(2);
+        let restart = trace
+            .cursor()
+            .restart_update(JobTrace::from_read(b"a\nb\nc\nd\ne\n", false));
+
+        assert!(tail.apply(restart, 2));
+
+        assert_eq!(tail.trace.text(), "d\ne\n");
+        assert_eq!(tail.total_lines, 5);
+        assert_eq!(tail.trace.cursor().read_bytes(), 10);
+    }
 
     /// `len` bytes of numbered lines, so no two stretches of it are equal.
     fn log_of(len: usize) -> Vec<u8> {

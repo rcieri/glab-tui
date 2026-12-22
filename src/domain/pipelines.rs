@@ -81,6 +81,30 @@ impl Pipeline {
     pub fn source(&self) -> Option<&str> {
         self.source.as_deref()
     }
+    /// Whether `self` was read after `other`, comparing `updated_at`. A
+    /// timestamp that does not parse is never the later one.
+    pub fn is_updated_after(&self, other: &Pipeline) -> bool {
+        use crate::utils::format::parse_rfc3339;
+        match (
+            parse_rfc3339(&self.updated_at),
+            parse_rfc3339(&other.updated_at),
+        ) {
+            (Some(this), Some(other)) => this > other,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+    /// Fills what a lookup by branch leaves out from `listed`, the same
+    /// pipeline as the Pipelines listing read it: the actor, and the
+    /// duration while the status is still the one listed.
+    pub fn fill_from_listing(&mut self, listed: &Pipeline) {
+        if self.actor_login.is_empty() {
+            self.actor_login = listed.actor_login.clone();
+        }
+        if self.duration_seconds.is_none() && self.status == listed.status {
+            self.duration_seconds = listed.duration_seconds;
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, Clone)]
@@ -113,6 +137,19 @@ pub struct Job {
     pub artifact_file_types: Vec<String>,
     #[serde(default)]
     pub commit: Option<CommitSummary>,
+    /// The steps of a GitHub job, in run order. GitLab jobs have none.
+    #[serde(default)]
+    pub steps: Vec<JobStep>,
+}
+
+/// One step of a GitHub Actions job.
+#[derive(Debug, Default, Deserialize, Serialize, Clone, PartialEq, Eq)]
+pub struct JobStep {
+    pub name: String,
+    /// Normalised like `Job::status` (`success`, `failed`, `running`, ...).
+    pub status: String,
+    #[serde(default)]
+    pub duration_seconds: Option<u64>,
 }
 
 impl Job {
@@ -143,11 +180,79 @@ impl Job {
     pub fn is_failed(&self) -> bool {
         self.status == "failed"
     }
+    /// Whether the job has started, so it has a log to read. A manual,
+    /// skipped or still queued job has none, and neither has a GitHub job
+    /// still running. On GitHub a finished job's log is also withheld until
+    /// its whole run completes, which `App::selected_job_has_log` checks.
+    pub fn has_log(&self, is_github: bool) -> bool {
+        match self.status.as_str() {
+            "success" | "failed" | "canceled" | "cancelled" => true,
+            "running" => !is_github,
+            _ => false,
+        }
+    }
+    /// Whether the job is still queued or running.
+    pub fn is_in_progress(&self) -> bool {
+        matches!(self.status.as_str(), "running" | "pending")
+    }
     pub fn set_name(&mut self, name: String) {
         self.name = name;
     }
     pub fn set_matrix(&mut self, matrix: Option<String>) {
         self.matrix = matrix;
+    }
+}
+
+/// The job a pipeline opens on: the first failed one in the order the Jobs
+/// tab lists them, or `None` when nothing failed.
+pub fn first_failed_job<'a>(jobs: impl IntoIterator<Item = &'a Job>) -> Option<&'a Job> {
+    jobs.into_iter().find(|job| job.is_failed())
+}
+
+/// What started a pipeline or run, in words. `source` is GitLab's pipeline
+/// `source` or GitHub's run `event`. A merge request pipeline names its
+/// merge request when `git_ref` is GitLab's `refs/merge-requests/<iid>/head`.
+/// A source with no wording of its own is shown with its underscores spaced.
+pub fn trigger_label(source: &str, git_ref: &str) -> String {
+    let label = match source {
+        "push" => "push",
+        "web" | "workflow_dispatch" => "manual run",
+        "trigger" => "trigger token",
+        "schedule" => "schedule",
+        "api" => "api",
+        "pipeline" => "pipeline",
+        "parent_pipeline" => "parent pipeline",
+        "merge_request_event" => {
+            return match merge_request_iid(git_ref) {
+                Some(iid) => format!("merge request !{iid}"),
+                None => "merge request".to_string(),
+            };
+        }
+        "pull_request" | "pull_request_target" => "pull request",
+        "merge_group" => "merge queue",
+        "workflow_call" => "reusable workflow",
+        "workflow_run" => "another workflow",
+        other => return other.replace('_', " "),
+    };
+    label.to_string()
+}
+
+fn merge_request_iid(git_ref: &str) -> Option<u64> {
+    git_ref
+        .strip_prefix("refs/merge-requests/")?
+        .split('/')
+        .next()?
+        .parse()
+        .ok()
+}
+
+impl Pipeline {
+    /// What started this pipeline, `None` when the host did not say.
+    pub fn trigger(&self) -> Option<String> {
+        self.source
+            .as_deref()
+            .filter(|source| !source.is_empty())
+            .map(|source| trigger_label(source, &self.r#ref))
     }
 }
 
@@ -333,15 +438,23 @@ pub async fn list_pipelines(
         .await
 }
 
-pub async fn find_branch_pipeline_id(
+pub async fn find_branch_pipeline(
     client: &GitlabClient,
     project_path: &str,
     branch: &str,
-) -> Result<Option<u64>> {
+) -> Result<Option<Pipeline>> {
     client
         .backend
-        .find_branch_pipeline_id(project_path, branch)
+        .find_branch_pipeline(project_path, branch)
         .await
+}
+
+pub async fn get_pipeline(
+    client: &GitlabClient,
+    project_path: &str,
+    pipeline_id: u64,
+) -> Result<Pipeline> {
+    client.backend.get_pipeline(project_path, pipeline_id).await
 }
 
 pub async fn get_pipeline_status(
@@ -440,6 +553,83 @@ mod tests {
         assert_eq!(normalize_github_status("in_progress", None), "running");
         assert_eq!(normalize_github_status("queued", None), "pending");
         assert_eq!(normalize_github_status("waiting", None), "pending");
+    }
+
+    fn jobs(json: serde_json::Value) -> Vec<Job> {
+        serde_json::from_value(json).expect("jobs fixture")
+    }
+
+    #[test]
+    fn the_first_failed_job_is_the_first_one_listed_not_the_lowest_id() {
+        let listed = jobs(serde_json::json!([
+            {"id": 9, "status": "success", "stage": "build", "name": "compile"},
+            {"id": 7, "status": "failed", "stage": "test", "name": "unit"},
+            {"id": 3, "status": "failed", "stage": "test", "name": "lint"}
+        ]));
+        assert_eq!(first_failed_job(&listed).map(|job| job.id), Some(7));
+    }
+
+    #[test]
+    fn no_job_is_the_first_failed_one_when_nothing_failed() {
+        let listed = jobs(serde_json::json!([
+            {"id": 1, "status": "success", "stage": "build", "name": "compile"},
+            {"id": 2, "status": "manual", "stage": "deploy", "name": "prod"}
+        ]));
+        assert!(first_failed_job(&listed).is_none());
+    }
+
+    #[test]
+    fn only_a_started_job_has_a_log_and_a_running_github_job_has_none_yet() {
+        let has_log = |status: &str, is_github: bool| {
+            Job {
+                status: status.to_string(),
+                ..Default::default()
+            }
+            .has_log(is_github)
+        };
+        for status in ["success", "failed", "canceled"] {
+            assert!(has_log(status, false), "{status}");
+            assert!(has_log(status, true), "{status}");
+        }
+        assert!(has_log("running", false));
+        assert!(!has_log("running", true));
+        for status in ["manual", "skipped", "pending", "created"] {
+            assert!(!has_log(status, false), "{status}");
+        }
+    }
+
+    #[test]
+    fn a_trigger_reads_in_words_and_a_merge_request_names_its_number() {
+        let label = |source, git_ref| trigger_label(source, git_ref);
+        assert_eq!(label("push", "main"), "push");
+        assert_eq!(label("schedule", "main"), "schedule");
+        assert_eq!(label("workflow_dispatch", "main"), "manual run");
+        assert_eq!(label("web", "main"), "manual run");
+        assert_eq!(label("parent_pipeline", "main"), "parent pipeline");
+        assert_eq!(
+            label("merge_request_event", "refs/merge-requests/12/head"),
+            "merge request !12"
+        );
+        assert_eq!(label("merge_request_event", "feature"), "merge request");
+        assert_eq!(label("pull_request", "feature"), "pull request");
+        assert_eq!(label("repository_dispatch", "main"), "repository dispatch");
+    }
+
+    #[test]
+    fn a_pipeline_without_a_reported_source_has_no_trigger() {
+        let pipeline = |source: Option<&str>| -> Pipeline {
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "status": "success", "ref": "main", "updated_at": "",
+                "source": source
+            }))
+            .expect("pipeline fixture")
+        };
+        assert_eq!(
+            pipeline(Some("schedule")).trigger().as_deref(),
+            Some("schedule")
+        );
+        assert_eq!(pipeline(Some("")).trigger(), None);
+        assert_eq!(pipeline(None).trigger(), None);
     }
 
     #[test]

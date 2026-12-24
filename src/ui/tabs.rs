@@ -1460,6 +1460,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         // 3 closed of 5 total — the case that triggered the panic.
         app.milestone_progress_cache.insert(7, (3, 5));
@@ -1504,6 +1505,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.milestone_progress_cache.insert(9, (4, 4));
         app.refresh_list_view(Tab::Milestones);
@@ -1545,6 +1547,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(5);
@@ -1592,6 +1595,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(6);

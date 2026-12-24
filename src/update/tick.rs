@@ -96,12 +96,23 @@ fn refresh_periodically(
         && app.config.list_refresh_interval().is_some_and(|interval| {
             now.saturating_duration_since(app.last_list_refresh) >= interval
         });
-    let is_list_refresh_due = app.tab_fetches.is_due(
+    // The tab's own fetch state is the top level's, so its failure backoff
+    // does not apply to a child level.
+    if app.shows_child_pipelines() {
+        if elapsed {
+            if !is_form_open
+                && !app.pipeline_descent.is_refetching()
+                && let Some(client) = app.gitlab_client.clone()
+            {
+                fetch::spawn_refresh_child_level(fx, &client, app, tx);
+            }
+            app.last_list_refresh = now;
+        }
+    } else if app.tab_fetches.is_due(
         shown_tab,
         now,
         crate::tab_fetches::Trigger::Timer { elapsed },
-    );
-    if is_list_refresh_due {
+    ) {
         if !is_form_open
             && !app.tab_fetches.is_loading(shown_tab)
             && let Some(client) = app.gitlab_client.clone()

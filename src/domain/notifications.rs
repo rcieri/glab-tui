@@ -171,6 +171,7 @@ pub async fn get_notification_detail(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     fn notification(target_type: &str) -> Notification {
         Notification {
@@ -193,11 +194,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_target_without_a_view_has_no_reference() {
-        for target in ["Commit", "Release", "CheckSuite"] {
-            assert_eq!(notification(target).reference(BackendKind::GitHub), None);
-        }
+    #[rstest]
+    #[case::commit("Commit")]
+    #[case::release("Release")]
+    #[case::check_suite("CheckSuite")]
+    fn a_target_without_a_view_has_no_reference(#[case] target: &str) {
+        assert_eq!(notification(target).reference(BackendKind::GitHub), None);
     }
 
     #[test]

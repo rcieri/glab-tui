@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Prints a fixture with every HOURS_AGO_<n> replaced by the UTC time n hours
 # before now, for fixtures whose readers only keep recent entries.

@@ -363,10 +363,11 @@ fn milestones_tab_deleting_open_milestone_closes_drill_down() {
     session
         .wait_for_cli_call("glab milestone delete 101 -R test-owner/test-repo\n", 5000)
         .expect("confirming should delete the open milestone");
-    session
-        .wait_for_screen_contains("v2.0 Roadmap", 5000)
-        .expect("deleting the open milestone should close drill-down and return to the list");
-    assert_hides(&session, "Description");
+    wait_for_list_pane(
+        &mut session,
+        "deleting the open milestone should close drill-down and return to the list",
+        |pane| pane.contains("v2.0 Roadmap") && !pane.contains("Description"),
+    );
 }
 
 #[test]

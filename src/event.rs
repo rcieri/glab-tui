@@ -117,6 +117,13 @@ pub enum Event {
         result: Result<crate::domain::notifications::NotificationDetail, String>,
     },
     JobsTabFetched(u64, Vec<crate::domain::pipelines::Job>),
+    /// The people picker's calls ran for the rows `sent`. `failed` holds the
+    /// ones whose call failed.
+    AssigneesSent {
+        target: crate::people_picker::Assignable,
+        sent: Vec<(String, u64)>,
+        failed: Vec<crate::handlers::assign::FailedRow>,
+    },
     CommandStarted(String),
     CommandCompleted(crate::tab::Tab, Result<CommandOutcome, String>),
     /// Non-error feedback from a background task, shown in the header bar.

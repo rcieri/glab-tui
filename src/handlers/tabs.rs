@@ -5,6 +5,7 @@ use crate::git_helpers::{get_default_branch, slugify};
 use crate::handlers::list_actions::{self, CursorMove};
 use crate::keybinding::KeyPress;
 use crate::keymap::{Action, KeyContext};
+use crate::people_picker::Assignable;
 use crate::tab::Tab;
 use ratatui::widgets::ListState;
 use tokio::sync::mpsc::UnboundedSender;
@@ -802,6 +803,13 @@ pub fn handle_active_tab_key(
             _ if app
                 .config
                 .keybindings
+                .matches(Action::IssuesAssign, key_event) =>
+            {
+                crate::handlers::assign::open(app, Assignable::Issue, tx, fx);
+            }
+            _ if app
+                .config
+                .keybindings
                 .matches(Action::IssuesEditEntity, key_event) =>
             {
                 if app.selected_issues.len() > 1 {
@@ -1083,6 +1091,8 @@ pub fn handle_active_tab_key(
                 {
                     app.drill_into(mr.project_path.clone());
                 }
+            } else if app.config.keybindings.matches(Action::MrsAssign, key_event) {
+                crate::handlers::assign::open(app, Assignable::Mr, tx, fx);
             } else if app
                 .config
                 .keybindings

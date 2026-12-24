@@ -270,7 +270,7 @@ fn browser_target(app: &App, tab: Tab) -> Option<Result<BrowserTarget, String>> 
             }
         }
         Tab::Pipelines => {
-            let pipeline = app.pipelines.cursor_row()?;
+            let pipeline = app.pipeline_descent.on_screen().cursor_row()?;
             BrowserTarget::Pipeline {
                 project: scope.project_of(&pipeline.project_path).to_string(),
                 id: pipeline.id().to_string(),

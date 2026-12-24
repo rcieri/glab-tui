@@ -591,7 +591,7 @@ diff --git a/src/lib.rs b/src/lib.rs
     }
 
     fn saved_drafts(app: &App, project_path: &str, mr_iid: u64) -> Vec<String> {
-        crate::utils::cache::load_cache(app.scope.as_str())
+        crate::utils::cache::load_cache(&app.scope.cache_key())
             .prefs
             .draft_comments
             .get(project_path)

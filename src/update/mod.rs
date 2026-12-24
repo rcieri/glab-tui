@@ -378,11 +378,11 @@ mod tests {
         let mut app = app_with_a_readme_mark_on_its_way_and_the_diff_closed();
         let saved_in = app.scope.clone();
         app.drill_into("org/other".to_string());
-        app.project_cache = crate::utils::cache::load_cache(app.scope.as_str());
+        app.project_cache = crate::utils::cache::load_cache(&app.scope.cache_key());
 
         update(&mut app, readme_mark_failed());
 
-        let saved = crate::utils::cache::load_cache(saved_in.as_str());
+        let saved = crate::utils::cache::load_cache(&saved_in.cache_key());
         assert_eq!(saved.prefs.review_marks, std::collections::HashMap::new());
     }
 
@@ -395,7 +395,7 @@ mod tests {
         update(&mut app, github_diff_fetched("PR_1"));
         app.close_diff_view();
         app.drill_into("org/project".to_string());
-        app.project_cache = crate::utils::cache::load_cache(app.scope.as_str());
+        app.project_cache = crate::utils::cache::load_cache(&app.scope.cache_key());
         let reopened_in = app.scope.clone();
         update(&mut app, github_diff_fetched("PR_1"));
         let marks = readme_diff().marks_on_this_diff(&["README.md"]);
@@ -404,11 +404,11 @@ mod tests {
         assert_eq!(flush(&mut app, "PR_1"), 1);
         app.close_diff_view();
         app.drill_into("org/other".to_string());
-        app.project_cache = crate::utils::cache::load_cache(app.scope.as_str());
+        app.project_cache = crate::utils::cache::load_cache(&app.scope.cache_key());
 
         update(&mut app, readme_mark_failed());
 
-        let saved = crate::utils::cache::load_cache(reopened_in.as_str());
+        let saved = crate::utils::cache::load_cache(&reopened_in.cache_key());
         assert_eq!(saved.prefs.review_marks, std::collections::HashMap::new());
     }
 
@@ -904,7 +904,7 @@ mod tests {
         let cached: std::collections::BTreeSet<u64> = app.pipeline_jobs.keys().copied().collect();
         assert_eq!(cached, std::collections::BTreeSet::from([1001, 1002, 2001]));
         assert!(app.fetching_pipelines.contains(&2001));
-        let saved: Vec<u64> = crate::utils::cache::load_cache(app.scope.as_str())
+        let saved: Vec<u64> = crate::utils::cache::load_cache(&app.scope.cache_key())
             .data
             .pipelines
             .iter()
@@ -1284,7 +1284,7 @@ mod tests {
             .collect();
         assert_eq!(saved, vec!["running"], "the mutation began a later request");
         assert!(
-            crate::utils::cache::load_cache(app.scope.as_str())
+            crate::utils::cache::load_cache(&app.scope.cache_key())
                 .data
                 .pipelines
                 .is_empty()

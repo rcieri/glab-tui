@@ -335,8 +335,12 @@ pub fn handle_key(
                                     && !crate::utils::cache::is_git_repo(&target_path_str));
 
                             if is_group {
-                                let group_name = path.trim().to_string();
-                                if group_name.is_empty() {
+                                let group_name = if app.config.groups.contains_key(&path) {
+                                    path
+                                } else {
+                                    path.trim().to_string()
+                                };
+                                if group_name.trim().is_empty() {
                                     return;
                                 }
                                 app.scope =
@@ -344,7 +348,7 @@ pub fn handle_key(
                                 app.reset_on_scope_change();
                                 crate::utils::cache::add_recent_group(&group_name);
                                 app.restore_cache(crate::utils::cache::load_cache(
-                                    app.scope.as_str(),
+                                    &app.scope.cache_key(),
                                 ));
                                 app.start_loading_tab(app.active_tab);
                                 handlers::scope::spawn_client_for_scope(app, tx, fx);
@@ -382,7 +386,7 @@ pub fn handle_key(
                                     app.selected_milestone_iid = None;
 
                                     app.restore_cache(crate::utils::cache::load_cache(
-                                        app.scope.as_str(),
+                                        &app.scope.cache_key(),
                                     ));
 
                                     app.issues.reset_cursor();

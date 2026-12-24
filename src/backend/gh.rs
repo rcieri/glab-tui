@@ -2091,6 +2091,10 @@ impl GhBackend {
             name: String,
         }
         #[derive(Deserialize)]
+        struct GhSearchPrInfo {
+            merged_at: Option<String>,
+        }
+        #[derive(Deserialize)]
         struct GhSearchPrItem {
             number: u64,
             title: String,
@@ -2107,6 +2111,8 @@ impl GhBackend {
             draft: bool,
             html_url: Option<String>,
             repository_url: Option<String>,
+            #[serde(default)]
+            pull_request: Option<GhSearchPrInfo>,
         }
         #[derive(Deserialize)]
         struct GhSearchResponse {
@@ -2135,11 +2141,15 @@ impl GhBackend {
                     })
                     .unwrap_or_default();
 
-                let state_str = item.state.to_lowercase();
-                let norm_state = if state_str == "open" {
-                    "opened".to_string()
+                let norm_state = if item
+                    .pull_request
+                    .as_ref()
+                    .and_then(|pr| pr.merged_at.as_ref())
+                    .is_some()
+                {
+                    "merged".to_string()
                 } else {
-                    state_str
+                    normalize_gh_search_state(&item.state)
                 };
 
                 MergeRequest {
@@ -2183,26 +2193,69 @@ impl GhBackend {
         Ok(mrs)
     }
 
+    async fn fetch_repo_actions_runs(&self, project: &str, limit: usize) -> Result<Vec<Pipeline>> {
+        let mut runs = Vec::new();
+        let limit = limit.max(1);
+        let per_page = limit.min(100);
+        let mut page = 1;
+        while runs.len() < limit {
+            let endpoint = format!("repos/{project}/actions/runs?per_page={per_page}&page={page}");
+            let raw = match self.cli.run(&["api", &endpoint], "Fetching Actions").await {
+                Ok(raw) => raw,
+                Err(err) if page == 1 => return Err(err),
+                Err(_) => break,
+            };
+            let fetched = parse_github_actions_runs(&raw)?;
+            if fetched.is_empty() {
+                break;
+            }
+            let count = fetched.len();
+            for mut run in fetched {
+                if run.project_path.is_empty() {
+                    run.project_path = project.to_string();
+                }
+                runs.push(run);
+            }
+            if count < per_page {
+                break;
+            }
+            page += 1;
+        }
+        runs.truncate(limit);
+        Ok(runs)
+    }
+
     async fn fetch_actions_runs_for_repos(
         &self,
         repos: &[String],
         page_size: usize,
-    ) -> Vec<Pipeline> {
+    ) -> Result<Vec<Pipeline>> {
+        if repos.is_empty() {
+            return Ok(vec![]);
+        }
+        let limit = page_size.max(1);
         let mut all_pipelines: Vec<Pipeline> = Vec::new();
+        let mut any_ok = false;
+        let mut last_err: Option<anyhow::Error> = None;
         for repo in repos {
-            let endpoint = format!("repos/{repo}/actions/runs?per_page=10");
-            if let Ok(raw) = self.cli.run(&["api", &endpoint], "Fetching Actions").await
-                && let Ok(mut runs) = parse_github_actions_runs(&raw)
-            {
-                for run in runs.iter_mut() {
-                    run.project_path = repo.clone();
+            match self.fetch_repo_actions_runs(repo, limit).await {
+                Ok(runs) => {
+                    any_ok = true;
+                    all_pipelines.extend(runs);
                 }
-                all_pipelines.extend(runs);
+                Err(err) => {
+                    last_err = Some(err);
+                }
             }
         }
+        if !any_ok {
+            return Err(
+                last_err.unwrap_or_else(|| anyhow::anyhow!("All repository requests failed"))
+            );
+        }
         all_pipelines.sort_by(|a, b| b.created_at().cmp(&a.created_at()));
-        all_pipelines.truncate(page_size * 10);
-        all_pipelines
+        all_pipelines.truncate(limit);
+        Ok(all_pipelines)
     }
 }
 
@@ -3516,37 +3569,7 @@ impl CiOps for GhBackend {
         _per_request: usize,
     ) -> Result<Vec<Pipeline>> {
         match scope {
-            Scope::Repository(project) => {
-                let mut runs = Vec::new();
-                let limit = page_size.max(1);
-                let per_page = limit.min(100);
-                let mut page = 1;
-                while runs.len() < limit {
-                    let endpoint =
-                        format!("repos/{project}/actions/runs?per_page={per_page}&page={page}");
-                    let Ok(raw) = self.cli.run(&["api", &endpoint], "Fetching Actions").await
-                    else {
-                        break;
-                    };
-                    let fetched = parse_github_actions_runs(&raw)?;
-                    if fetched.is_empty() {
-                        break;
-                    }
-                    let count = fetched.len();
-                    for mut run in fetched {
-                        if run.project_path.is_empty() {
-                            run.project_path = project.to_string();
-                        }
-                        runs.push(run);
-                    }
-                    if count < per_page {
-                        break;
-                    }
-                    page += 1;
-                }
-                runs.truncate(limit);
-                Ok(runs)
-            }
+            Scope::Repository(project) => self.fetch_repo_actions_runs(project, page_size).await,
             Scope::Group(org) => {
                 let repos_raw = match self
                     .cli
@@ -3582,13 +3605,10 @@ impl CiOps for GhBackend {
                     .filter(|l| !l.is_empty())
                     .collect();
 
-                Ok(self.fetch_actions_runs_for_repos(&repos, page_size).await)
+                self.fetch_actions_runs_for_repos(&repos, page_size).await
             }
             Scope::RepoGroup { repos, .. } => {
-                if repos.is_empty() {
-                    return Ok(vec![]);
-                }
-                Ok(self.fetch_actions_runs_for_repos(repos, page_size).await)
+                self.fetch_actions_runs_for_repos(repos, page_size).await
             }
         }
     }

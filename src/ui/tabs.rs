@@ -892,12 +892,13 @@ pub(crate) fn render_tab_milestones(
                     progress: &app.milestone_progress_cache,
                     issues: &app.milestone_issues_cache,
                     selected: app.selected_milestone_iid,
+                    default_project: app.scope.as_str(),
                 },
             },
         );
         let doc = app.milestones.cursor_row().map(|m| {
             let issues = app.milestone_issues(m.iid);
-            let progress = app.milestone_progress_cache.get(&m.iid).copied();
+            let progress = app.milestone_progress(m);
             crate::entity_editor::build_milestone_document(
                 m,
                 issues,
@@ -1463,7 +1464,8 @@ mod tests {
             group_milestone: false,
         }]);
         // 3 closed of 5 total — the case that triggered the panic.
-        app.milestone_progress_cache.insert(7, (3, 5));
+        app.milestone_progress_cache
+            .insert((String::new(), 7), (3, 5));
         app.refresh_list_view(Tab::Milestones);
         app.active_tab = Tab::Milestones;
 
@@ -1507,7 +1509,8 @@ mod tests {
             web_url: None,
             group_milestone: false,
         }]);
-        app.milestone_progress_cache.insert(9, (4, 4));
+        app.milestone_progress_cache
+            .insert((String::new(), 9), (4, 4));
         app.refresh_list_view(Tab::Milestones);
         app.active_tab = Tab::Milestones;
 
@@ -1552,7 +1555,8 @@ mod tests {
         app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(5);
         app.milestone_issues_cache.insert(5, vec![]);
-        app.milestone_progress_cache.insert(5, (0, 0));
+        app.milestone_progress_cache
+            .insert((String::new(), 5), (0, 0));
         app.active_tab = Tab::Milestones;
 
         let icons = std::sync::Arc::clone(&app.icons);

@@ -1382,10 +1382,12 @@ impl IssueOps for GlabBackend {
                 if repos.is_empty() {
                     return Ok(vec![]);
                 }
-                let per_page = per_request.min(page_size).clamp(1, GITLAB_MAX_PER_PAGE);
-                let requests: Vec<Vec<String>> = repos
-                    .iter()
-                    .map(|repo| {
+                let pages = page_count(page_size, per_request);
+                let per_page = per_request.clamp(1, GITLAB_MAX_PER_PAGE);
+                let mut repo_pages = Vec::with_capacity(repos.len() * pages);
+                let mut requests = Vec::with_capacity(repos.len() * pages);
+                for repo in repos {
+                    for page in 1..=pages {
                         let mut args = vec![
                             "issue".to_string(),
                             "list".to_string(),
@@ -1398,12 +1400,13 @@ impl IssueOps for GlabBackend {
                             args.push("--all".to_string());
                         }
                         args.push("--page".to_string());
-                        args.push("1".to_string());
+                        args.push(page.to_string());
                         args.push("--per-page".to_string());
                         args.push(per_page.to_string());
-                        args
-                    })
-                    .collect();
+                        repo_pages.push(repo.clone());
+                        requests.push(args);
+                    }
+                }
                 let responses = ordered_or_first_error(
                     self.cli
                         .run_concurrent(requests, "FETCHING GROUP ISSUES")
@@ -1411,8 +1414,8 @@ impl IssueOps for GlabBackend {
                 )?;
 
                 let mut all: Vec<Issue> = Vec::new();
-                for (repo, raw) in repos.iter().zip(responses) {
-                    let mut issues = parse_glab_issues(&raw).unwrap_or_default();
+                for (repo, raw) in repo_pages.into_iter().zip(responses) {
+                    let mut issues = parse_glab_issues(&raw)?;
                     for issue in &mut issues {
                         if issue.project_path.is_empty() {
                             issue.project_path = repo.clone();
@@ -1421,6 +1424,7 @@ impl IssueOps for GlabBackend {
                     all.extend(issues);
                 }
                 all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                all.truncate(page_size);
                 Ok(all)
             }
         }
@@ -1817,10 +1821,12 @@ impl MrOps for GlabBackend {
                 if repos.is_empty() {
                     return Ok(vec![]);
                 }
-                let per_page = per_request.min(page_size).clamp(1, GITLAB_MAX_PER_PAGE);
-                let requests: Vec<Vec<String>> = repos
-                    .iter()
-                    .map(|repo| {
+                let pages = page_count(page_size, per_request);
+                let per_page = per_request.clamp(1, GITLAB_MAX_PER_PAGE);
+                let mut repo_pages = Vec::with_capacity(repos.len() * pages);
+                let mut requests = Vec::with_capacity(repos.len() * pages);
+                for repo in repos {
+                    for page in 1..=pages {
                         let mut args = vec![
                             "mr".to_string(),
                             "list".to_string(),
@@ -1833,12 +1839,13 @@ impl MrOps for GlabBackend {
                             args.push("--all".to_string());
                         }
                         args.push("--page".to_string());
-                        args.push("1".to_string());
+                        args.push(page.to_string());
                         args.push("--per-page".to_string());
                         args.push(per_page.to_string());
-                        args
-                    })
-                    .collect();
+                        repo_pages.push(repo.clone());
+                        requests.push(args);
+                    }
+                }
                 let responses = ordered_or_first_error(
                     self.cli
                         .run_concurrent(requests, "FETCHING GROUP MERGE REQUESTS")
@@ -1846,8 +1853,8 @@ impl MrOps for GlabBackend {
                 )?;
 
                 let mut all: Vec<MergeRequest> = Vec::new();
-                for (repo, raw) in repos.iter().zip(responses) {
-                    let mut mrs: Vec<MergeRequest> = serde_json::from_str(&raw).unwrap_or_default();
+                for (repo, raw) in repo_pages.into_iter().zip(responses) {
+                    let mut mrs: Vec<MergeRequest> = serde_json::from_str(&raw)?;
                     for mr in &mut mrs {
                         if mr.project_path.is_empty() {
                             mr.project_path = mr
@@ -1860,6 +1867,7 @@ impl MrOps for GlabBackend {
                     all.extend(mrs);
                 }
                 all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                all.truncate(page_size);
                 Ok(all)
             }
         }
@@ -2757,19 +2765,22 @@ impl CiOps for GlabBackend {
                 if repos.is_empty() {
                     return Ok(vec![]);
                 }
-                let per_page = per_request.min(20).clamp(1, GITLAB_MAX_PER_PAGE);
-                let requests: Vec<Vec<String>> = repos
-                    .iter()
-                    .map(|repo| {
-                        vec![
+                let pages = page_count(page_size, per_request);
+                let per_page = per_request.clamp(1, GITLAB_MAX_PER_PAGE);
+                let mut repo_pages = Vec::with_capacity(repos.len() * pages);
+                let mut requests = Vec::with_capacity(repos.len() * pages);
+                for repo in repos {
+                    let encoded = Self::encode_path(repo);
+                    for page in 1..=pages {
+                        repo_pages.push(repo.clone());
+                        requests.push(vec![
                             "api".to_string(),
                             format!(
-                                "/projects/{}/pipelines?per_page={per_page}",
-                                Self::encode_path(repo)
+                                "/projects/{encoded}/pipelines?per_page={per_page}&page={page}"
                             ),
-                        ]
-                    })
-                    .collect();
+                        ]);
+                    }
+                }
                 let responses = ordered_or_first_error(
                     self.cli
                         .run_concurrent(requests, "Fetching Group Pipelines")
@@ -2791,7 +2802,7 @@ impl CiOps for GlabBackend {
                 }
 
                 let mut all: Vec<Pipeline> = Vec::new();
-                for (repo, raw) in repos.iter().zip(responses) {
+                for (repo, raw) in repo_pages.into_iter().zip(responses) {
                     let pipes: Vec<GiPipe> = serde_json::from_str(&raw)?;
                     all.extend(pipes.into_iter().map(|p| Pipeline {
                         id: p.id,
@@ -2812,6 +2823,27 @@ impl CiOps for GlabBackend {
                     }));
                 }
                 all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                all.truncate(page_size);
+                for repo in repos {
+                    let mut subset: Vec<Pipeline> = all
+                        .iter()
+                        .filter(|p| p.project_path == *repo)
+                        .cloned()
+                        .collect();
+                    if !subset.is_empty() {
+                        self.fill_pipeline_details(repo, &mut subset).await;
+                        let by_id: HashMap<u64, Pipeline> =
+                            subset.into_iter().map(|p| (p.id, p)).collect();
+                        for p in &mut all {
+                            if p.project_path == *repo
+                                && let Some(enriched) = by_id.get(&p.id)
+                            {
+                                p.duration_seconds = enriched.duration_seconds;
+                                p.actor_login = enriched.actor_login.clone();
+                            }
+                        }
+                    }
+                }
                 Ok(all)
             }
         }
@@ -3486,30 +3518,36 @@ impl MilestoneOps for GlabBackend {
                 return Ok(vec![]);
             }
             let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
-            let requests: Vec<Vec<String>> = repos
-                .iter()
-                .map(|repo| {
-                    vec![
+            let pages = page_size.max(1).div_ceil(GITLAB_MAX_PER_PAGE);
+            let mut repo_pages = Vec::with_capacity(repos.len() * pages);
+            let mut requests = Vec::with_capacity(repos.len() * pages);
+            for repo in repos {
+                for page in 1..=pages {
+                    repo_pages.push(repo.clone());
+                    requests.push(vec![
                         "milestone".to_string(),
                         "list".to_string(),
                         "--output".to_string(),
                         "json".to_string(),
                         "--project".to_string(),
                         repo.clone(),
+                        "--page".to_string(),
+                        page.to_string(),
                         "--per-page".to_string(),
                         per_page.to_string(),
-                    ]
-                })
-                .collect();
+                    ]);
+                }
+            }
             let responses = ordered_or_first_error(
                 self.cli
                     .run_concurrent(requests, "Fetching Group Milestones")
                     .await,
             )?;
             let mut all = Vec::new();
-            for (repo, raw) in repos.iter().zip(responses) {
-                all.extend(parse_glab_milestones(&raw, repo)?);
+            for (repo, raw) in repo_pages.into_iter().zip(responses) {
+                all.extend(parse_glab_milestones(&raw, &repo)?);
             }
+            all.truncate(page_size);
             return Ok(all);
         }
 

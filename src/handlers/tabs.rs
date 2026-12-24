@@ -2108,7 +2108,7 @@ pub fn handle_active_tab_key(
                 let milestone_opt = app.milestones.cursor_row().cloned();
                 if let Some(m) = milestone_opt {
                     let issues_ref = app.milestone_issues(m.iid);
-                    let progress = app.milestone_progress_cache.get(&m.iid).copied();
+                    let progress = app.milestone_progress(&m);
                     let mut doc = crate::entity_editor::build_milestone_document(
                         &m, issues_ref, progress, is_github,
                     );
@@ -2504,8 +2504,7 @@ pub fn handle_active_tab_key(
                                     if let Some(m) = app.milestones.cursor_row() {
                                         let is_github = app.is_github();
                                         let issues = app.milestone_issues(m.iid);
-                                        let progress =
-                                            app.milestone_progress_cache.get(&m.iid).copied();
+                                        let progress = app.milestone_progress(m);
                                         let mut doc =
                                             crate::entity_editor::build_milestone_document(
                                                 m, issues, progress, is_github,

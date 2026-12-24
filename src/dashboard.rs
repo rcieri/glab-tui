@@ -887,7 +887,7 @@ impl App {
                 .collect(),
             Some(DashboardRow::Card(DashboardCard::Milestones)) => dashboard::upcoming_milestones(
                 self.milestones.items(),
-                |iid| self.milestone_progress(iid),
+                |m| self.milestone_progress(m),
                 now.today,
                 usize::MAX,
             )

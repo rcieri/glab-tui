@@ -28,25 +28,31 @@ impl Row for Milestone {
 
 /// App state the Milestones cells read beyond the milestone.
 pub struct MilestoneCells<'a> {
-    /// `(closed, total)` issues by milestone iid, counted from the listed
+    /// `(closed, total)` issues by `(project_path, milestone iid)`, counted from the listed
     /// issues or from the milestone's own issue list.
-    pub progress: &'a HashMap<u64, (usize, usize)>,
+    pub progress: &'a HashMap<(String, u64), (usize, usize)>,
     /// Each milestone's own issue list, by iid, where it was fetched.
     pub issues: &'a HashMap<u64, Vec<Issue>>,
     /// The milestone whose issues are fetched for the preview.
     pub selected: Option<u64>,
+    /// Fallback project path when a milestone's own `project_path` is empty.
+    pub default_project: &'a str,
 }
 
 impl MilestoneCells<'_> {
-    /// `(closed, total)` issues of milestone `iid`, `None` until any are
-    /// known.
-    pub fn progress(&self, iid: u64) -> Option<(usize, usize)> {
+    /// `(closed, total)` issues of `milestone`, `None` until any are known.
+    pub fn progress(&self, milestone: &Milestone) -> Option<(usize, usize)> {
+        let project = if milestone.project_path.is_empty() {
+            self.default_project
+        } else {
+            &milestone.project_path
+        };
         self.progress
-            .get(&iid)
+            .get(&(project.to_string(), milestone.iid))
             .copied()
             .filter(|&(_, total)| total > 0)
             .or_else(|| {
-                let issues = self.issues.get(&iid)?;
+                let issues = self.issues.get(&milestone.iid)?;
                 let closed = issues.iter().filter(|i| i.state == "closed").count();
                 Some((closed, issues.len())).filter(|&(_, total)| total > 0)
             })
@@ -57,13 +63,13 @@ impl MilestoneCells<'_> {
     pub fn sort_key(&self, milestones: &[Milestone]) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for milestone in milestones {
-            self.progress(milestone.iid).hash(&mut hasher);
+            self.progress(milestone).hash(&mut hasher);
         }
         hasher.finish()
     }
 
-    fn percent_done(&self, iid: u64) -> u64 {
-        self.progress(iid)
+    fn percent_done(&self, milestone: &Milestone) -> u64 {
+        self.progress(milestone)
             .map_or(0, |(closed, total)| (closed * 100 / total) as u64)
     }
 }
@@ -149,7 +155,7 @@ impl ColumnDef for MilestoneColumn {
     }
 
     fn extra_sort_key(self, row: &Milestone, extra: &MilestoneCells<'_>) -> Option<SortKey> {
-        (self == Self::Progress).then(|| SortKey::Number(extra.percent_done(row.iid)))
+        (self == Self::Progress).then(|| SortKey::Number(extra.percent_done(row)))
     }
 
     fn cell(self, row: &Milestone, ctx: &CellContext<'_, MilestoneCells<'_>>) -> Cell<'static> {
@@ -191,7 +197,7 @@ impl ColumnDef for MilestoneColumn {
                     .add_modifier(Modifier::BOLD),
             ),
             Self::Progress => {
-                let (text, color) = if let Some((closed, total)) = ctx.extra.progress(row.iid) {
+                let (text, color) = if let Some((closed, total)) = ctx.extra.progress(row) {
                     progress_bar(closed, total, theme, ctx.icons)
                 } else if ctx.extra.selected == Some(row.iid)
                     && !ctx.extra.issues.contains_key(&row.iid)
@@ -255,7 +261,7 @@ mod tests {
     #[test]
     fn progress_sorts_by_the_share_of_closed_issues() {
         let mut list = milestones();
-        let progress = HashMap::from([(1, (1, 4)), (3, (3, 4))]);
+        let progress = HashMap::from([((String::new(), 1), (1, 4)), ((String::new(), 3), (3, 4))]);
         let issues = HashMap::from([(
             2,
             serde_json::from_value::<Vec<Issue>>(serde_json::json!([
@@ -270,6 +276,7 @@ mod tests {
             progress: &progress,
             issues: &issues,
             selected: None,
+            default_project: "",
         };
         let key = cells.sort_key(list.items());
 

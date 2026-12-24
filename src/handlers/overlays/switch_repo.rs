@@ -60,7 +60,6 @@ pub fn handle_switch_repo(app: &mut App, key_event: &KeyPress) -> bool {
         }
         crate::utils::cache::add_recent_groups(&new_groups);
 
-        // Include custom repository groups configured in [groups.<name>].
         for g in app.config.groups.keys() {
             if !g.trim().is_empty() && seen.insert(g.clone()) {
                 switch_repo_groups.insert(g.clone());

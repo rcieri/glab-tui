@@ -1212,9 +1212,12 @@ mod tests {
             let content = trace_line_content(line);
             assert!(
                 !content.contains("section_start") && !content.contains('\r'),
-                "{content:?}"
+                "{line:?} -> {content:?}"
             );
-            assert!(content.ends_with("$ cargo build\u{1b}[0m"), "{content:?}");
+            assert!(
+                content.ends_with("$ cargo build\u{1b}[0m"),
+                "{line:?} -> {content:?}"
+            );
         }
         for line in [
             "section_end:1715685562:build_script\r\u{1b}[0K",
@@ -1223,7 +1226,7 @@ mod tests {
             let content = trace_line_content(line);
             assert!(
                 !content.contains("section_end") && !content.contains('\r'),
-                "{content:?}"
+                "{line:?} -> {content:?}"
             );
         }
     }

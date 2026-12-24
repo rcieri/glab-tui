@@ -49,6 +49,7 @@ libc = "0.2.186"
 [dev-dependencies]
 libc = "0.2.186"
 graphql-parser = "0.4"
+rstest = { version = "0.29.1", default-features = false }
 
 [[test]]
 name = "e2e"

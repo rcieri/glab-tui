@@ -813,7 +813,7 @@ fn milestones_body(ctx: &Context) -> Vec<Line<'static>> {
     let app = ctx.app;
     let upcoming = dashboard::upcoming_milestones(
         app.milestones.items(),
-        |iid| app.milestone_progress(iid),
+        |m| app.milestone_progress(m),
         ctx.now.today,
         MILESTONES_SHOWN,
     );

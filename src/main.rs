@@ -177,6 +177,7 @@ async fn main() -> Result<()> {
     } else if let Ok(context) = domain::client::get_project_context() {
         app.scope = crate::scope::Scope::Repository(context);
     }
+    app.enable_group_columns();
 
     // Add current directory to recent repositories list
     if let Ok(cwd) = std::env::current_dir()
@@ -186,7 +187,7 @@ async fn main() -> Result<()> {
     }
 
     // Load offline cache
-    app.restore_cache(crate::utils::cache::load_cache(app.scope.as_str()));
+    app.restore_cache(crate::utils::cache::load_cache(&app.scope.cache_key()));
     app.update_filter_selection();
 
     let mut fx = effect::Effects::default();

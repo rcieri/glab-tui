@@ -33,6 +33,33 @@ impl Scope {
         }
     }
 
+    /// Key used to store and restore offline caches in `utils::cache`.
+    /// Custom repository groups include a digest of their normalized repository
+    /// list so membership edits never serve stale rows from a prior definition.
+    pub fn cache_key(&self) -> String {
+        match self {
+            Scope::Repository(s) | Scope::Group(s) => s.clone(),
+            Scope::RepoGroup { name, repos } => {
+                use sha2::{Digest, Sha256};
+                let mut normalized: Vec<String> = repos
+                    .iter()
+                    .map(|r| r.trim().to_ascii_lowercase())
+                    .filter(|r| !r.is_empty())
+                    .collect();
+                normalized.sort();
+                normalized.dedup();
+                let mut hasher = Sha256::new();
+                for repo in &normalized {
+                    hasher.update(repo.as_bytes());
+                    hasher.update(b"\n");
+                }
+                let digest = hasher.finalize();
+                let hex: String = digest[..6].iter().map(|b| format!("{b:02x}")).collect();
+                format!("repo-group:{name}:{hex}")
+            }
+        }
+    }
+
     /// The project a listed issue, MR, milestone or pipeline belongs to. Rows fetched
     /// without a project of their own stand for the scope itself.
     pub fn project_of<'a>(&'a self, row_project_path: &'a str) -> &'a str {

@@ -17,7 +17,7 @@ pub fn toggle(app: &mut App, pipeline_id: u64) {
         app.show_notice(format!("Stopped watching {label}"));
         return;
     }
-    let Some(pipeline) = app.pipelines.get(&pipeline_id) else {
+    let Some(pipeline) = app.pipeline_descent.on_screen().get(&pipeline_id) else {
         return;
     };
     let label = watch_label(
@@ -123,19 +123,22 @@ pub fn apply_poll(app: &mut App, reply: PollReply, tx: &UnboundedSender<Event>, 
                     is_listed = true;
                 }
             };
-            app.pipelines.update_all(|rows| {
+            app.pipeline_descent.on_screen_mut().update_all(|rows| {
                 rows.iter_mut()
                     .filter(|p| p.id() == pipeline_id)
                     .for_each(&mut finish);
             });
-            app.pipeline_nav
-                .iter_mut()
-                .flat_map(|frame| frame.items.iter_mut())
+            app.pipeline_descent
+                .saved_rows_mut()
                 .filter(|p| p.id() == pipeline_id)
                 .for_each(&mut finish);
-            // A list request in flight may have read the pipeline before it
-            // stopped running. A new request supersedes it, so its reply is
-            // dropped instead of putting the old status back.
+            // A list request in flight, of the child level on screen or of
+            // the top level, may have read the pipeline before it stopped
+            // running. A new request supersedes it, so its reply is dropped
+            // instead of putting the old status back.
+            if is_listed && app.nav_depth() > 0 {
+                crate::fetch::spawn_refresh_pipelines_level(fx, app, tx);
+            }
             if is_listed
                 && app.tab_fetches.is_loading(Tab::Pipelines)
                 && let Some(client) = app.gitlab_client.clone()
@@ -196,7 +199,7 @@ mod tests {
         let mut app = App::default();
         app.gitlab_client = Some(client(false));
         app.active_tab = Tab::Pipelines;
-        app.pipelines.set_items(pipelines);
+        app.pipeline_descent.on_screen_mut().set_items(pipelines);
         app
     }
 
@@ -298,7 +301,7 @@ mod tests {
             assert!(matches!(effects.as_slice(), [Effect::RingBell]));
         }
         assert_eq!(notice(&app), Some("Pipeline #7 on main failed"));
-        assert_eq!(app.pipelines.items()[0].status, "failed");
+        assert_eq!(app.pipeline_descent.on_screen().items()[0].status, "failed");
         assert!(!app.pipeline_jobs.contains_key(&7));
         assert!(!app.pipeline_watches.is_watched(7));
     }
@@ -328,7 +331,7 @@ mod tests {
             },
         );
 
-        assert_eq!(app.pipelines.items()[0].status, "failed");
+        assert_eq!(app.pipeline_descent.on_screen().items()[0].status, "failed");
         assert!(app.tab_fetches.is_loading(Tab::Pipelines));
     }
 
@@ -337,13 +340,13 @@ mod tests {
         let mut app = app_listing(vec![pipeline(8, "running"), pipeline(7, "running")]);
         assert_eq!(app.cycle_pipeline_status_filter(), Some("RUNNING"));
         app.refresh_list_view(Tab::Pipelines);
-        app.pipelines.select(&7);
+        app.pipeline_descent.on_screen_mut().select(&7);
 
         finish(&mut app, WatchNotification::Bell);
 
         app.refresh_list_view(Tab::Pipelines);
-        assert_eq!(app.pipelines.view_rows().count(), 1);
-        assert_eq!(app.pipelines.cursor_pos(), Some(0));
+        assert_eq!(app.pipeline_descent.on_screen().view_rows().count(), 1);
+        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(0));
     }
 
     #[test]
@@ -368,10 +371,77 @@ mod tests {
             &mut Effects::default(),
         );
 
-        assert_eq!(app.pipelines.items()[0].status, "running");
+        assert_eq!(
+            app.pipeline_descent.on_screen().items()[0].status,
+            "running"
+        );
         assert!(!app.pipeline_jobs.contains_key(&7));
         assert!(app.ascend());
-        assert_eq!(app.pipelines.items()[0].status, "failed");
+        assert_eq!(app.pipeline_descent.on_screen().items()[0].status, "failed");
+    }
+
+    #[test]
+    fn a_watched_child_that_finished_refetches_the_level_on_screen() {
+        let mut app = app_listing(vec![pipeline(9, "running")]);
+        app.pipeline_descent.on_screen_mut().select(&9);
+        app.descend_into(
+            9,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(7, "running")],
+                pending: Vec::new(),
+            },
+        );
+        toggle(&mut app, 7);
+        let before = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        let poll = start_poll(&mut app, Instant::now());
+
+        let tx = app.tx.clone();
+        apply_poll(
+            &mut app,
+            reply(poll, Ok("failed")),
+            &tx,
+            &mut Effects::default(),
+        );
+
+        assert_eq!(app.pipeline_descent.on_screen().items()[0].status, "failed");
+        assert!(
+            !app.pipeline_descent.accepts(before),
+            "a refetch that may have read the child running is superseded"
+        );
+    }
+
+    #[test]
+    fn a_watched_parent_that_finished_inside_its_descent_supersedes_a_top_level_fetch() {
+        let mut app = app_listing(vec![pipeline(7, "running")]);
+        app.pipeline_descent.on_screen_mut().select(&7);
+        toggle(&mut app, 7);
+        let before = app.tab_fetches.begin(Tab::Pipelines);
+        app.tab_fetches.start(Tab::Pipelines);
+        app.descend_into(
+            7,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(9, "running")],
+                pending: Vec::new(),
+            },
+        );
+        let poll = start_poll(&mut app, Instant::now());
+
+        let tx = app.tx.clone();
+        apply_poll(
+            &mut app,
+            reply(poll, Ok("failed")),
+            &tx,
+            &mut Effects::default(),
+        );
+
+        assert_eq!(app.root_pipelines()[0].status, "failed");
+        assert!(
+            !app.tab_fetches.is_current(Tab::Pipelines, before),
+            "a top-level fetch that may have read the parent running is superseded"
+        );
     }
 
     #[test]
@@ -380,7 +450,7 @@ mod tests {
         app.detail_visible = false;
         assert_eq!(app.cycle_pipeline_status_filter(), Some("RUNNING"));
         app.refresh_list_view(Tab::Pipelines);
-        app.pipelines.select(&7);
+        app.pipeline_descent.on_screen_mut().select(&7);
         toggle(&mut app, 7);
         app.descend_into(
             7,
@@ -405,8 +475,8 @@ mod tests {
 
         assert_eq!(app.nav_depth(), 0);
         app.refresh_list_view(Tab::Pipelines);
-        assert_eq!(app.pipelines.view_rows().count(), 1);
-        assert_eq!(app.pipelines.cursor_pos(), Some(0));
+        assert_eq!(app.pipeline_descent.on_screen().view_rows().count(), 1);
+        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(0));
     }
 
     #[test]

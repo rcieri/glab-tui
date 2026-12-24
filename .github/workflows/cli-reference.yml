@@ -1,0 +1,46 @@
+name: CLI Reference
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "scripts/gen-cli-reference.sh"
+      - "docs/cli-reference.md"
+      - ".github/workflows/cli-reference.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "scripts/gen-cli-reference.sh"
+      - "docs/cli-reference.md"
+      - ".github/workflows/cli-reference.yml"
+
+jobs:
+  generated:
+    name: Reference matches the pinned CLIs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned glab and gh
+        run: |
+          glab=$(sed -n 's/^GLAB_VERSION=//p' scripts/gen-cli-reference.sh)
+          gh=$(sed -n 's/^GH_VERSION=//p' scripts/gen-cli-reference.sh)
+          mkdir -p "$RUNNER_TEMP/cli" "$RUNNER_TEMP/bin"
+          cd "$RUNNER_TEMP/cli"
+          glab_url="https://gitlab.com/gitlab-org/cli/-/releases/v$glab/downloads"
+          curl -sSfLO "$glab_url/glab_${glab}_linux_amd64.tar.gz"
+          curl -sSfL -o glab_checksums.txt "$glab_url/checksums.txt"
+          gh_url="https://github.com/cli/cli/releases/download/v$gh"
+          curl -sSfLO "$gh_url/gh_${gh}_linux_amd64.tar.gz"
+          curl -sSfLO "$gh_url/gh_${gh}_checksums.txt"
+          sha256sum -c --ignore-missing glab_checksums.txt "gh_${gh}_checksums.txt"
+          tar -xzf "glab_${glab}_linux_amd64.tar.gz" bin/glab
+          tar -xzf "gh_${gh}_linux_amd64.tar.gz" "gh_${gh}_linux_amd64/bin/gh"
+          mv bin/glab "gh_${gh}_linux_amd64/bin/gh" "$RUNNER_TEMP/bin/"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check docs/cli-reference.md against the pins
+        run: scripts/gen-cli-reference.sh --check

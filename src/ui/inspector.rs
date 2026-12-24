@@ -1131,6 +1131,9 @@ fn build_wrapped_text_lines(
 }
 
 fn wrap_text_with_offsets(text: &str, max_width: usize) -> Vec<(usize, String)> {
+    if max_width == 0 {
+        return vec![(0, text.to_string())];
+    }
     wrap_ranges(text, max_width)
         .into_iter()
         .map(|range| (range.start, text[range].to_string()))
@@ -1742,6 +1745,14 @@ mod tests {
         let wrapped = wrap_text_with_offsets(text, 20);
         assert!(wrapped.len() >= 4);
         assert!(wrapped.iter().all(|(_, l)| l.len() <= 20));
+    }
+
+    #[test]
+    fn wrap_text_with_offsets_returns_text_unwrapped_at_width_zero() {
+        assert_eq!(
+            wrap_text_with_offsets("one two", 0),
+            vec![(0, "one two".to_string())]
+        );
     }
 
     #[test]

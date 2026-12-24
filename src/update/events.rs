@@ -915,6 +915,13 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         } => {
             app.finish_rerun(row, status, *execution);
         }
+        Event::AssigneesSent {
+            target,
+            sent,
+            failed,
+        } => {
+            crate::handlers::assign::finish(app, target, sent, failed);
+        }
         Event::CommandStarted(msg) => {
             app.show_notice(msg.clone());
             app.start_command(msg);

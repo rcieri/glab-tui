@@ -32,7 +32,9 @@ pub fn handle_refresh(
         if let Some(client) = app.gitlab_client.clone() {
             let scoped = app.scoped_sender(tx.clone());
             let shown_tab = app.shown_tab();
-            if !app.tab_fetches.is_loading(shown_tab) {
+            if app.shows_child_pipelines() {
+                crate::fetch::spawn_refresh_child_level(fx, &client, app, tx);
+            } else if !app.tab_fetches.is_loading(shown_tab) {
                 if shown_tab == crate::tab::Tab::Milestones {
                     app.milestone_prefetch = None;
                 }
@@ -42,15 +44,6 @@ pub fn handle_refresh(
                     app,
                     crate::dashboard::DashboardRefresh::Full,
                     tx,
-                );
-            }
-            if let Some(parent_id) = app.current_parent_id() {
-                crate::fetch::spawn_refresh_child_level(
-                    fx,
-                    &client,
-                    app.scope.as_str(),
-                    parent_id,
-                    scoped.clone(),
                 );
             }
             spawn_fetch_repo_attributes(fx, &client.muted(), &app.scope, scoped);
@@ -66,7 +59,11 @@ pub fn handle_refresh(
 pub fn change_page_size(app: &mut App, size: usize, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     let opening = app.change_page_size(size);
     let shown_tab = app.shown_tab();
-    if let Some(client) = app.gitlab_client.clone()
+    if app.shows_child_pipelines() {
+        if let Some(client) = app.gitlab_client.clone() {
+            crate::fetch::spawn_refresh_child_level(fx, &client, app, tx);
+        }
+    } else if let Some(client) = app.gitlab_client.clone()
         && !(opening.is_some() && shown_tab == crate::tab::Tab::Jobs)
     {
         spawn_refresh_shown_tab(

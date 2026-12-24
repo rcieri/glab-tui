@@ -27,8 +27,12 @@ pub enum Event {
         request: crate::app::JobsRequest,
         jobs: Vec<crate::domain::pipelines::Job>,
     },
-    /// The children of the pipeline currently descended into, re-fetched.
-    ChildLevelFetched(u64, crate::domain::pipelines::ChildLevel),
+    /// The children of the pipeline currently descended into, re-fetched:
+    /// `None` when the fetch failed.
+    ChildLevelFetched(
+        crate::pipeline_descent::LevelRequest,
+        Option<crate::domain::pipelines::ChildLevel>,
+    ),
     /// What lies below a pipeline opened from the Pipelines tab.
     PipelineOpened {
         pipeline_id: u64,

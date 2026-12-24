@@ -817,7 +817,8 @@ fn configure_row_item(
         }
         ConfigureRow::DashboardTile(card) => {
             let shown = app.config.dashboard.card_order().contains(&(card, true));
-            let style = match (is_active, shown) {
+            let drawn = app.dashboard_cards().contains(&card);
+            let style = match (is_active, drawn) {
                 (true, _) => active_style,
                 (false, true) => Style::default().fg(t.text_normal),
                 (false, false) => Style::default().fg(t.text_muted),

@@ -415,17 +415,28 @@ fn configure_view_toggles_and_reorders_dashboard_tiles_and_persists() {
         .wait_for_screen_contains("DASHBOARD TILES (all tabs)", 5000)
         .expect("Configure View shows the DASHBOARD TILES section");
 
-    // Jump to DASHBOARD TILES section (5 Tab presses: Columns? No, Dashboard has no Columns/GroupBy/Order -> View, Tabs, DashboardTiles).
-    // Let's step down until `Save View` or use `Tab` to reach `DASHBOARD TILES` and toggle/save.
-    for _ in 0..30 {
-        let text = session.emulator.get_text();
-        if text.lines().any(|l| l.contains("DASHBOARD TILES")) {
-            break;
-        }
-        session.press_keys(b"\t");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // Step to DASHBOARD TILES (3 Tab presses from the top of Configure View),
+    // move Issues past Contributors, toggle MRs off, then step to Save View and save locally.
+    session.press_keys(b"\t\t\t");
+    session.press_keys(b"jJkk ");
     session
-        .wait_for_screen_contains("[x] ! MRs", 5000)
-        .expect("Dashboard tiles list is visible");
+        .wait_for_screen_contains("[ ] ! MRs", 5000)
+        .expect("Space toggles the MRs tile off");
+
+    session.press_keys(b"\t\t\r");
+    session
+        .wait_for_screen_contains("Local", 5000)
+        .expect("Enter on Save View opens the save target menu");
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("╭ @ Contributors", 5000)
+        .expect("Save View closes Configure View and renders the reordered tiles");
+
+    let saved = std::fs::read_to_string(session.sandbox.repo_dir.join(".glab-tui/config.toml"))
+        .expect("local config.toml was written");
+    assert!(
+        saved.contains("cards = [\n    \"contributors\",\n    \"issues\",\n    \"pipelines\",\n    \"milestones\",\n    \"releases\",\n]")
+            || saved.contains("cards = [\"contributors\", \"issues\", \"pipelines\", \"milestones\", \"releases\"]"),
+        "expected persisted dashboard.cards order, got:\n{saved}"
+    );
 }

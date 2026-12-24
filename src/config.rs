@@ -1072,11 +1072,12 @@ pub const PANE_KEYS: [&str; 10] = [
 ];
 
 /// The top-level keys `save_layout` writes.
-const SAVED_KEYS: [&str; 14] = [
+const SAVED_KEYS: [&str; 15] = [
     "theme_preset",
     "page_size",
     "prefetch_tabs",
     "layout",
+    "dashboard",
     PANE_KEYS[0],
     PANE_KEYS[1],
     PANE_KEYS[2],
@@ -1663,9 +1664,19 @@ fn drop_invalid_dashboard_values(file: &mut toml::Value) -> Vec<ConfigProblem> {
             problem: "not a table, kept the defaults".to_string(),
         }];
     };
+    const DASHBOARD_KEYS: &[&str] = &[
+        "enabled",
+        "person",
+        "mr_idle_days",
+        "issue_idle_days",
+        "cards",
+    ];
     let invalid: Vec<(String, String)> = dash
         .iter()
         .filter_map(|(key, value)| {
+            if !DASHBOARD_KEYS.contains(&key.as_str()) {
+                return Some((key.clone(), "unknown key".to_string()));
+            }
             let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
             toml::Value::Table(alone)
                 .try_into::<DashboardConfig>()
@@ -1975,7 +1986,7 @@ enabled = false
 person = "me"
 mr_idle_days = 7
 issue_idle_days = 14
-# Tiles to show, in order (unset = all tiles in default order).
+# Tiles to show, in order (unset = all tiles in default order, [] = no tiles).
 # Valid values: merge_requests, issues, contributors, pipelines, milestones, releases
 # cards = ["merge_requests", "issues", "contributors", "pipelines", "milestones", "releases"]
 
@@ -3250,6 +3261,14 @@ diff_addition_emph_bg = "#123456"
         let table_problems = drop_invalid_dashboard_values(&mut not_table);
         assert_eq!(table_problems.len(), 1);
         assert_eq!(table_problems[0].binding, "dashboard");
+
+        let mut unknown_key: toml::Value =
+            toml::from_str("[dashboard]\ncrads = [\"issues\"]\n").unwrap();
+        let unknown_problems = drop_invalid_dashboard_values(&mut unknown_key);
+        assert_eq!(unknown_problems.len(), 1);
+        assert_eq!(unknown_problems[0].binding, "crads");
+        let cfg_unknown: Config = unknown_key.try_into().unwrap();
+        assert_eq!(cfg_unknown.dashboard.cards, None);
     }
 
     #[test]
@@ -3284,5 +3303,32 @@ diff_addition_emph_bg = "#123456"
         config.save_layout(SaveMenu::Global).unwrap();
         let saved_default = std::fs::read_to_string(Config::config_path()).unwrap();
         assert!(!saved_default.contains("cards"), "{saved_default}");
+    }
+
+    #[test]
+    fn global_save_does_not_copy_repo_local_dashboard_cards() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join(".glab-tui")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &repo.join(".glab-tui").join("config.toml"),
+            "[dashboard]\ncards = [\"issues\"]\n",
+        )
+        .unwrap();
+
+        let config = Config::load();
+        assert_eq!(
+            config.dashboard.cards,
+            Some(vec![crate::dashboard::DashboardCard::Issues])
+        );
+
+        config.save_layout(SaveMenu::Global).unwrap();
+        let global_saved = std::fs::read_to_string(Config::config_path()).unwrap_or_default();
+        assert!(
+            !global_saved.contains("cards"),
+            "repo-local cards leaked into global config:\n{global_saved}"
+        );
     }
 }

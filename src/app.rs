@@ -6931,10 +6931,11 @@ impl App {
             .collect()
     }
 
-    /// Logs `problems`, what `Config::load` left out of `[layout]` (bad
-    /// values, unknown tab names) and the filter presets that cannot be
-    /// picked as failed Terminal-tab entries, with one toast for all of
-    /// them: a second toast would replace the first before it is drawn.
+    /// Logs `problems`, what `Config::load` left out of `[layout]` and
+    /// `[dashboard]` (bad values, unknown keys, unknown tab and tile names)
+    /// and the filter presets that cannot be picked as failed Terminal-tab
+    /// entries, with one toast for all of them: a second toast would replace
+    /// the first before it is drawn.
     pub fn report_config_problems(&mut self, mut problems: Vec<(&'static str, ConfigProblem)>) {
         problems.extend(
             std::mem::take(&mut self.config.layout.problems)

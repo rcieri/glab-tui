@@ -236,7 +236,7 @@ pub(crate) fn activate_row(
         ConfigureRow::Layout(setting) => setting.step(&mut app.config.layout, true),
         ConfigureRow::DashboardTile(card) => {
             toggle_dashboard_card(&mut app.config.dashboard, card);
-            if app.active_tab == crate::tab::Tab::Dashboard {
+            if app.shown_tab() == crate::tab::Tab::Dashboard {
                 if let Some(table) = app.dashboard.queue_table
                     && table.tab() == card.tab().unwrap_or(crate::tab::Tab::Dashboard)
                     && !app.dashboard_cards().contains(&card)

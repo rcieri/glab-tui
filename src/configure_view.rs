@@ -552,10 +552,9 @@ mod tests {
     }
 
     #[test]
-    fn toggling_and_moving_dashboard_tiles_mirrors_tabs_and_allows_zero_tiles() {
+    fn hiding_and_showing_a_tile_of_the_default_order_stores_no_card_list() {
         let mut dash = DashboardConfig::default();
 
-        // Hide and re-show restores built-in order with `None`.
         toggle_dashboard_card(&mut dash, DashboardCard::Issues);
         assert_eq!(
             dash.cards,
@@ -569,8 +568,12 @@ mod tests {
         );
         toggle_dashboard_card(&mut dash, DashboardCard::Issues);
         assert_eq!(dash.cards, None);
+    }
 
-        // Move among shown tiles.
+    #[test]
+    fn moving_a_tile_swaps_it_with_the_next_shown_one() {
+        let mut dash = DashboardConfig::default();
+
         assert!(move_dashboard_card(
             &mut dash,
             DashboardCard::MergeRequests,
@@ -585,8 +588,12 @@ mod tests {
             DashboardCard::Issues,
             false
         ));
+    }
 
-        // All tiles can be toggled off (0 tiles).
+    #[test]
+    fn every_tile_can_be_hidden() {
+        let mut dash = DashboardConfig::default();
+
         for card in DashboardCard::ALL {
             toggle_dashboard_card(&mut dash, card);
         }

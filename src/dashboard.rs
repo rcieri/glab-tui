@@ -3,23 +3,30 @@
 //!
 //! * **Opt-in tab:** `App::available_tabs` lists `Tab::Dashboard` only with
 //!   `[dashboard] enabled = true` (`config::DashboardConfig`: `person`,
-//!   `mr_idle_days`, `issue_idle_days`). It is first in `Tab::ALL`, has no
-//!   list/pane/columns of its own, and exposes `Action::DashboardCycleWindow`
-//!   (`[keybindings.dashboard] cycle_window`). `Tab::dashboard_sources(scope,
-//!   kind)` names the tabs it summarizes; `App::dashboard_cards()` drops tabs
-//!   `layout.tabs` hides and adds the Contributors card after MR/PR and Issues.
+//!   `mr_idle_days`, `issue_idle_days`, `cards`). It is first in `Tab::ALL`,
+//!   has no list/pane/columns of its own, and exposes
+//!   `Action::DashboardCycleWindow` (`[keybindings.dashboard] cycle_window`).
+//!   `Tab::dashboard_sources(scope, kind)` names the tabs it can summarize;
+//!   `App::dashboard_cards()` takes the configured `[dashboard] cards` subset
+//!   and order (dropping cards whose tab `layout.tabs` hides, and Contributors
+//!   when neither MR/PR nor Issues is available) or, when `cards` is unset,
+//!   every shown source in built-in order with Contributors after MR/PR and
+//!   Issues.
 //! * **Refreshing:** `fetch::spawn_refresh_dashboard` (via
 //!   `spawn_refresh_shown_tab`) drives refreshes, never
 //!   `spawn_refresh_active_tab` (`refresh_tab(Tab::Dashboard)` only sends
 //!   `Event::DashboardRefreshed`). `App::dashboard_fetch_plan(DashboardRefresh)`
-//!   picks sources and whether the activity feed is read: `Full` reads every
-//!   shown source; `Missing` only sources not yet refreshed
-//!   (`TabFetches::is_refreshed`) and a `NotLoaded` feed; `Periodic` nothing until `SLOW_REFRESH_INTERVAL` (5 min) passes
-//!   since `slow_refreshed_at`, then every shown source and the feed (except
-//!   org pipelines, which only `Full`/`Missing` read). Every plan skips hidden
-//!   or already-loading tabs and marks fetched tabs loading, and `Missing`
-//!   and `Periodic` skip a source whose failure backoff has not passed
-//!   (`TabFetches::is_due`).
+//!   picks sources from `App::needed_dashboard_sources()` (only the lists the
+//!   shown tiles need, including MR/PR and Issues for Contributors and MR/PR
+//!   while `person = "me"` still needs the signed-in login) and whether the
+//!   activity feed is read (when Contributors is shown in repo scope): `Full`
+//!   reads every needed source; `Missing` only sources not yet refreshed
+//!   (`TabFetches::is_refreshed`) and a `NotLoaded` feed; `Periodic` nothing
+//!   until `SLOW_REFRESH_INTERVAL` (5 min) passes since `slow_refreshed_at`,
+//!   then every needed source and the feed (except org pipelines, which only
+//!   `Full`/`Missing` read). Every plan skips hidden or already-loading tabs
+//!   and marks fetched tabs loading, and `Missing` and `Periodic` skip a
+//!   source whose failure backoff has not passed (`TabFetches::is_due`).
 //! * **Activity feed:** Repository scope reads `HISTORY_DAYS` (30) via
 //!   `domain::contributions::list_contributions` into
 //!   `DashboardState::contributions` (`ContributionFeed`, reset on scope
@@ -290,16 +297,10 @@ impl DashboardCard {
     }
 
     pub fn from_config_name(name: &str) -> Option<Self> {
-        let normalized = name.trim().to_ascii_lowercase().replace('-', "_");
-        match normalized.as_str() {
-            "merge_requests" | "mergerequests" | "mr" | "mrs" | "pull_requests"
-            | "pullrequests" | "pr" | "prs" => Some(Self::MergeRequests),
-            "issues" | "issue" => Some(Self::Issues),
-            "contributors" | "contributor" => Some(Self::Contributors),
-            "pipelines" | "pipeline" => Some(Self::Pipelines),
-            "milestones" | "milestone" => Some(Self::Milestones),
-            "releases" | "release" => Some(Self::Releases),
-            _ => None,
+        match name.to_lowercase().as_str() {
+            "merge_requests" => Some(Self::MergeRequests),
+            "contributors" => Some(Self::Contributors),
+            _ => Tab::from_str(name).and_then(Self::for_tab),
         }
     }
 
@@ -307,7 +308,7 @@ impl DashboardCard {
         match self {
             Self::MergeRequests => Tab::MergeRequests.title(kind, icons),
             Self::Issues => Tab::Issues.title(kind, icons),
-            Self::Contributors => "Contributors".to_string(),
+            Self::Contributors => format!("{} Contributors", icons.user),
             Self::Pipelines => Tab::Pipelines.title(kind, icons),
             Self::Milestones => Tab::Milestones.title(kind, icons),
             Self::Releases => Tab::Releases.title(kind, icons),
@@ -771,7 +772,9 @@ impl App {
                 }
                 let is_allowed = match card.tab() {
                     Some(tab) => sources.contains(&tab) && available.contains(&tab),
-                    None => true,
+                    None => [Tab::MergeRequests, Tab::Issues]
+                        .iter()
+                        .any(|tab| sources.contains(tab) && available.contains(tab)),
                 };
                 if is_allowed {
                     cards.push(card);
@@ -803,16 +806,21 @@ impl App {
     }
 
     /// The tabs whose lists the shown Dashboard cards summarize (including
-    /// MR/PR and Issues when Contributors is shown).
-    fn needed_dashboard_sources(&self) -> Vec<Tab> {
+    /// MR/PR and Issues when Contributors is shown, and MR/PR while `person` is
+    /// `Me` and the signed-in login is still unknown).
+    pub(crate) fn needed_dashboard_sources(&self) -> Vec<Tab> {
         let cards = self.dashboard_cards();
         let has_contributors = cards.contains(&DashboardCard::Contributors);
+        let needs_signed_in_for_issues = cards.contains(&DashboardCard::Issues)
+            && self.dashboard.person == DashboardPerson::Me
+            && self.dashboard_signed_in_user().is_none();
         self.shown_dashboard_sources()
             .filter(|tab| {
                 let card_shown = DashboardCard::for_tab(*tab).is_some_and(|c| cards.contains(&c));
                 let needed_by_contributors =
                     has_contributors && matches!(tab, Tab::MergeRequests | Tab::Issues);
-                card_shown || needed_by_contributors
+                let needed_for_login = needs_signed_in_for_issues && *tab == Tab::MergeRequests;
+                card_shown || needed_by_contributors || needed_for_login
             })
             .collect()
     }
@@ -2569,8 +2577,12 @@ mod tests {
             ]
         );
 
-        // Disabling the Pipelines tab still hides the Pipelines card.
+        // Disabling the Pipelines tab hides the Pipelines card, and hiding both
+        // MRs and Issues also hides Contributors.
         app.config.layout.tabs = Some(vec![Tab::Dashboard, Tab::Releases]);
+        assert_eq!(app.dashboard_cards(), vec![DashboardCard::Releases]);
+
+        app.config.layout.tabs = Some(vec![Tab::Dashboard, Tab::Releases, Tab::Issues]);
         assert_eq!(
             app.dashboard_cards(),
             vec![DashboardCard::Releases, DashboardCard::Contributors]
@@ -2597,6 +2609,15 @@ mod tests {
         let contrib_plan = app.dashboard_fetch_plan(DashboardRefresh::Full);
         assert_eq!(contrib_plan.sources, vec![Tab::MergeRequests, Tab::Issues]);
         assert!(contrib_plan.reads_activity);
+
+        // Issues-only with person = "me" still fetches MRs until login is known.
+        app.config.dashboard.cards = Some(vec![DashboardCard::Issues]);
+        app.dashboard.person = DashboardPerson::Me;
+        let issues_me_plan = app.dashboard_fetch_plan(DashboardRefresh::Full);
+        assert_eq!(
+            issues_me_plan.sources,
+            vec![Tab::MergeRequests, Tab::Issues]
+        );
     }
 
     #[test]
@@ -2636,6 +2657,9 @@ mod tests {
         app.step_dashboard_sideways(CardStep::Left);
         app.select_first_on_dashboard();
         app.select_last_on_dashboard();
-        let _ = app.enter_dashboard();
+        let empty_rows = app.dashboard_rows(app.dashboard_now());
+        assert_eq!(app.dashboard.selected_card(&empty_rows), None);
+        assert_eq!(app.enter_dashboard(), DashboardAction::Stay);
+        assert_eq!(app.dashboard.focus, DashboardFocus::Cards);
     }
 }

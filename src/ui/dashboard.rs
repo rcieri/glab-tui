@@ -184,9 +184,18 @@ pub(crate) fn render_tab_dashboard(
     let cards = app.dashboard_cards();
     if cards.is_empty() {
         app.dashboard.grid_columns.set(1);
+        let key = app
+            .config
+            .keybindings
+            .display(crate::keymap::Action::GlobalConfigure);
+        let message = if key.is_empty() {
+            "No Dashboard tiles enabled. Configure [dashboard] cards in config.toml.".to_string()
+        } else {
+            format!("No Dashboard tiles enabled. Press {key} to configure tiles.")
+        };
         f.render_widget(
             Paragraph::new(Line::styled(
-                "No Dashboard tiles enabled. Press , to configure tiles.",
+                message,
                 Style::default().fg(ctx.theme.text_muted),
             )),
             inner,
@@ -320,10 +329,9 @@ fn contributors_availability(app: &App) -> ListAvailability<'_> {
 /// source is ready, since one loaded list already has counts to show.
 fn open_work_availability(app: &App) -> ListAvailability<'_> {
     let sources: Vec<ListAvailability> = app
-        .dashboard_cards()
+        .needed_dashboard_sources()
         .into_iter()
-        .filter(|card| matches!(card, DashboardCard::MergeRequests | DashboardCard::Issues))
-        .filter_map(DashboardCard::tab)
+        .filter(|tab| matches!(tab, Tab::MergeRequests | Tab::Issues))
         .map(|tab| list_availability(app, tab))
         .collect();
     if sources.contains(&ListAvailability::Loading) {

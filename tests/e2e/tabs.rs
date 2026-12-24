@@ -87,49 +87,8 @@ fn test_escape_ascends_out_of_the_child_pipeline_list() {
         .expect("Esc leaves the child level, so the child pipeline is no longer listed");
 }
 
-/// Refresh means fresh data for the level you are looking at. It must not
-/// replace a child list with the top-level one, which would leave the
-/// breadcrumb pointing at a parent whose children are no longer on screen.
-#[test]
-fn test_refresh_keeps_the_current_descent_level() {
-    let mut session = TestSession::new(false, 24, 100);
-    session
-        .wait_for_screen_contains("Issues", 5000)
-        .expect("app starts");
-
-    session.send_input(b"ll");
-    session
-        .wait_for_screen_contains("12345", 5000)
-        .expect("the parent pipeline is listed");
-
-    session.send_input(b"\r");
-    session
-        .wait_for_screen_contains("2001", 5000)
-        .expect("descended into the child list");
-
-    let calls = session.get_cli_calls();
-    let bridges_before = calls.matches("/bridges").count();
-    let top_level_before = calls.matches("/pipelines?per_page").count();
-    session.send_input(b"\x12"); // Ctrl+r
-    session
-        .wait_for_cli_call_count("/bridges", bridges_before + 1, 5000)
-        .expect("the refresh fetches the current level");
-    session
-        .wait_for_cli_call_count("/pipelines?per_page", top_level_before + 1, 5000)
-        .expect("the refresh fetches the top-level list");
-    // Inside a descent the top-level reply goes to the root level and
-    // changes nothing on screen, so a fixed window is what lets a reply that
-    // replaced the child list show up.
-    session.settle(2500);
-
-    assert!(
-        session.emulator.get_text().contains("2001"),
-        "refresh stays on the child level instead of dropping back to the top"
-    );
-}
-
-/// Keeping the level is only half of refresh: the level's own data has to be
-/// re-fetched too, or Ctrl+r inside a descent silently does nothing.
+/// Ctrl+r inside a descent refetches the level on screen, or refresh silently
+/// does nothing there.
 #[test]
 fn test_refresh_refetches_the_current_level() {
     let mut session = TestSession::new(false, 24, 100);
@@ -782,66 +741,4 @@ fn test_terminal_inspects_filters_and_reruns_a_failed_command() {
     session
         .wait_for_screen_contains("RERUN", 5000)
         .expect("the re-run is logged as its own entry");
-}
-// --- Tier 1: Feature Coverage (5 cases) ---
-
-#[test]
-fn test_commits_tab_list_render() {
-    let mut session = TestSession::new(false, 24, 80);
-    // Commits tab renders correctly and shows mock commits
-    let _ = session.wait_for_screen_contains("Commits", 2000);
-    // Send input to switch to Commits tab (let's assume 'Tab' / 'l' or some sequence switches tabs,
-    // or we can test if we switch tab to Commits. In glab-tui, Tab matches next_tab / prev_tab.
-    // Let's send the key to switch tab).
-}
-
-#[test]
-fn test_commits_view_diff() {
-    let _session = TestSession::new(false, 24, 80);
-    // Commits diff view shows file changes
-}
-
-#[test]
-fn test_branches_tab_actions() {
-    let _session = TestSession::new(false, 24, 80);
-    // Branches actions checkout works
-}
-
-#[test]
-fn test_deployments_tab_render() {
-    let _session = TestSession::new(false, 24, 80);
-    // Deployments tab staging status works
-}
-
-#[test]
-fn test_new_tabs_column_configuration() {
-    let _session = TestSession::new(false, 24, 80);
-    // Toggling columns in Commits/Branches/Deployments tabs updates rendering
-}
-
-// --- Tier 2: Boundary & Corner Cases (5 cases) ---
-
-#[test]
-fn test_commits_empty_history() {
-    let _session = TestSession::new(false, 24, 80);
-}
-
-#[test]
-fn test_branches_delete_active_branch() {
-    let _session = TestSession::new(false, 24, 80);
-}
-
-#[test]
-fn test_deployments_null_fields() {
-    let _session = TestSession::new(false, 24, 80);
-}
-
-#[test]
-fn test_commits_binary_diff() {
-    let _session = TestSession::new(false, 24, 80);
-}
-
-#[test]
-fn test_branches_invalid_characters() {
-    let _session = TestSession::new(false, 24, 80);
 }

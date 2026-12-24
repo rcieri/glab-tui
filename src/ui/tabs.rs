@@ -240,7 +240,7 @@ pub(crate) fn render_tab_merge_requests(
                 show_cursor,
                 extra: MrCells {
                     label_colors: &app.label_colors,
-                    pipelines: app.pipelines.items(),
+                    pipelines: app.pipeline_descent.on_screen().items(),
                     pipeline_jobs: &app.pipeline_jobs,
                     fetching_pipelines: &app.fetching_pipelines,
                     fetching_related_issues: &app.fetching_mr_related_issues,
@@ -294,7 +294,9 @@ pub(crate) fn render_tab_pipelines(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.pipelines.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+    if app.pipeline_descent.on_screen().items().is_empty()
+        && app.tab_fetches.is_loading(app.active_tab)
+    {
         f.render_widget(
             Paragraph::new(if is_github {
                 format!("\n\n {} Loading actions...", icons.label_loading)
@@ -326,7 +328,8 @@ pub(crate) fn render_tab_pipelines(
         // view. They never enter the list, so nothing keyed by pipeline id
         // can see them and the cursor cannot land on them.
         let pending_rows: Vec<crate::domain::pipelines::Pipeline> = app
-            .pending_triggers
+            .pipeline_descent
+            .pending()
             .iter()
             .map(|trigger| crate::domain::pipelines::Pipeline {
                 id: 0,
@@ -346,27 +349,29 @@ pub(crate) fn render_tab_pipelines(
                 commit: None,
             })
             .collect();
-        app.pipelines.render_with_trailing_rows(
-            f,
-            content_area,
-            TableContext {
-                kind: ctx.kind,
-                block: main_block,
-                header_style,
-                highlight_style: ctx.highlight_style(),
-                theme,
-                icons,
-                query: &app.search_query,
-                is_checked: Some(&|p| app.selected_pipelines.contains(&p.id())),
-                show_cursor: true,
-                extra: PipelineCells {
-                    pipeline_jobs: &app.pipeline_jobs,
-                    watches: &app.pipeline_watches,
+        app.pipeline_descent
+            .on_screen_mut()
+            .render_with_trailing_rows(
+                f,
+                content_area,
+                TableContext {
+                    kind: ctx.kind,
+                    block: main_block,
+                    header_style,
+                    highlight_style: ctx.highlight_style(),
+                    theme,
+                    icons,
+                    query: &app.search_query,
+                    is_checked: Some(&|p| app.selected_pipelines.contains(&p.id())),
+                    show_cursor: true,
+                    extra: PipelineCells {
+                        pipeline_jobs: &app.pipeline_jobs,
+                        watches: &app.pipeline_watches,
+                    },
                 },
-            },
-            &pending_rows,
-        );
-        let doc = app.pipelines.cursor_row().map(|p| {
+                &pending_rows,
+            );
+        let doc = app.pipeline_descent.on_screen().cursor_row().map(|p| {
             let jobs = app.pipeline_jobs.get(&p.id()).cloned().unwrap_or_default();
             crate::entity_editor::build_pipeline_document(p, &jobs, is_github)
         });
@@ -1747,7 +1752,7 @@ mod tests {
                 }]))
                 .unwrap(),
             );
-            app.pipelines.set_items(
+            app.pipeline_descent.on_screen_mut().set_items(
                 serde_json::from_value(serde_json::json!([
                     { "id": 10, "status": status, "ref": title, "updated_at": "" }
                 ]))
@@ -2386,7 +2391,7 @@ mod tests {
                         );
                     }
                     Tab::Pipelines => {
-                        app.pipelines.set_items(
+                        app.pipeline_descent.on_screen_mut().set_items(
                             serde_json::from_value(serde_json::json!([
                                 { "id": 1, "status": "success", "ref": CELL, "updated_at": "" }
                             ]))

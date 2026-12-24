@@ -28,19 +28,19 @@ mod pagination;
 mod pipelines;
 mod pr_diff_fallback;
 mod pr_review_state;
+mod pty;
 mod rest_mutations;
 mod review_cli;
 mod review_threads;
 mod runners;
-mod scenarios;
 mod secondary_tabs;
 mod stacked_prs;
 mod state_filter;
+mod switch_repo;
 mod tabs;
 mod todos;
 mod unhandled_calls;
 mod viewed_files;
-mod workspace;
 
 // Declarations of libc functions
 unsafe extern "C" {
@@ -217,6 +217,9 @@ impl Drop for Pty {
             // never return.
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
+                // Unread terminal output can keep a killed child from exiting
+                // on macOS.
+                self.read_output();
                 let mut status = 0;
                 let res = libc::waitpid(self.child_pid, &mut status, libc::WNOHANG);
                 if res != 0 || Instant::now() >= deadline {

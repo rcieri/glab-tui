@@ -26,13 +26,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::ClientReady { scope, result } => {
             handlers::scope::apply_client_ready(app, scope, result, tx, fx);
         }
-        Event::ChildLevelFetched(parent_id, level) => {
-            // Drop a reply that arrives after the user has already
-            // moved to another level.
-            if app.current_parent_id() == Some(parent_id) {
+        Event::ChildLevelFetched(request, level) => {
+            // Drop a reply for a level the user left, or one a later refetch
+            // of the level superseded. A failed refetch leaves the level as it
+            // was.
+            if app.pipeline_descent.settle(request)
+                && let Some(level) = level
+            {
                 app.drop_jobs_of_changed_children(&level.children);
-                app.pipelines.set_items(level.children);
-                app.pending_triggers = level.pending;
+                app.pipeline_descent.set_on_screen(level);
             }
         }
         Event::PipelineJobs {
@@ -290,23 +292,26 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.tab_fetches.succeed(Tab::Pipelines);
             app.drop_jobs_of_changed_pipelines(&pipelines);
             if app.nav_depth() > 0 {
-                // Inside a descent the visible list belongs to a child
-                // level. A freshly fetched top-level list belongs to
-                // the outermost frame, so it lands there and shows up
-                // when the user ascends back out.
-                app.replace_root_level(pipelines);
+                // Inside a descent the list on screen is a child level;
+                // the top-level list goes into the saved top level.
+                app.pipeline_descent.set_top(pipelines);
             } else {
-                app.pipelines.set_items(pipelines);
+                app.pipeline_descent.on_screen_mut().set_items(pipelines);
                 if let Some(pipe_id) = app.pending_pipeline_select.take() {
-                    app.pipelines.select(&pipe_id);
+                    app.pipeline_descent.on_screen_mut().select(&pipe_id);
                 }
             }
             app.update_filter_selection();
-            let new_ids: std::collections::HashSet<u64> =
-                app.pipelines.items().iter().map(|p| p.id()).collect();
-            app.pipeline_jobs.retain(|id, _| new_ids.contains(id));
-            app.fetching_pipelines.clear();
-            app.project_cache.data.pipelines = app.pipelines.items().to_vec();
+            let top_ids: std::collections::HashSet<u64> =
+                app.root_pipelines().iter().map(|p| p.id()).collect();
+            let listed_ids = app.descent_pipeline_ids();
+            app.pipeline_jobs.retain(|id, _| listed_ids.contains(id));
+            // Fetches of the top level's jobs are dropped, so the highlight
+            // prefetch reads them for the new list. Fetches for the child
+            // levels are kept.
+            app.fetching_pipelines
+                .retain(|id| listed_ids.contains(id) && !top_ids.contains(id));
+            app.project_cache.data.pipelines = app.root_pipelines().to_vec();
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
@@ -720,25 +725,51 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let mut diff_view = *diff_view;
             let mr_iid = diff_view.mr_iid;
             let held_back = app.restore_draft_comments(&diff_view);
-            let reopened = app.diff_view().is_none_or(|v| v.mr_iid != mr_iid);
+            let reopened = app
+                .diff_view()
+                .is_none_or(|v| v.mr_iid != mr_iid || v.project_path != diff_view.project_path);
             let (server_state, viewed_error) = match viewed_files {
                 Some(Ok(server_state)) => (Some(*server_state), None),
                 Some(Err(err)) => (None, Some(err)),
                 None => (None, None),
             };
-            diff_view.restore_review_state(
-                &app.review_marks_for_mr(&diff_view.project_path, mr_iid),
-                server_state,
-                app.hide_reviewed_files,
-            );
-            app.reload_viewed_sync(&mut diff_view, fetched_at);
-            app.store_review_marks(&diff_view.project_path, mr_iid, diff_view.review_marks());
-            let changed = diff_view.changed_since_review.len();
-            if reopened && changed > 0 {
-                app.show_notice(format!(
-                    "{changed} reviewed file(s) changed since you reviewed them"
-                ));
+            if diff_view.persists_review_marks() {
+                let project_path = diff_view.project_path.clone();
+                diff_view.restore_review_state(
+                    &app.review_marks_for_mr(&project_path, mr_iid),
+                    server_state,
+                    app.hide_reviewed_files,
+                );
+                app.reload_viewed_sync(&mut diff_view, fetched_at);
+                app.store_review_marks(&project_path, mr_iid, diff_view.review_marks());
+                diff_view.restore_hunk_marks(&app.hunk_marks_for_mr(&project_path, mr_iid));
+                app.store_hunk_marks(&project_path, mr_iid, diff_view.hunk_marks());
+                let changed = diff_view.changed_since_review.len();
+                if reopened && changed > 0 {
+                    app.show_notice(format!(
+                        "{changed} reviewed file(s) changed since you reviewed them"
+                    ));
+                }
+            } else {
+                let marks = match app.diff_view() {
+                    Some(open) if !reopened => crate::app::SinceReviewMarks {
+                        files: open.review_marks(),
+                        hunks: open.hunk_marks(),
+                    },
+                    _ => app.since_review_marks_for(&diff_view),
+                };
+                diff_view.restore_review_state(&marks.files, None, app.hide_reviewed_files);
+                diff_view.restore_hunk_marks(&marks.hunks);
+                app.store_since_review_marks(&diff_view);
+                if reopened && let Some(range) = &diff_view.since_review {
+                    app.show_notice(format!(
+                        "Showing the changes since your last review ({}). Review marks made \
+                         here last for this session only",
+                        range.label()
+                    ));
+                }
             }
+            app.apply_diff_folds(&mut diff_view);
             app.open_diff_view(diff_view);
             let set_aside = match held_back {
                 0 => None,
@@ -919,7 +950,14 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             pipeline_id,
             status,
         } => {
-            app.pipelines
+            // The row may sit in a list saved above the child pipelines on
+            // screen.
+            app.pipeline_descent
+                .saved_rows_mut()
+                .filter(|pipeline| pipeline.id() == pipeline_id)
+                .for_each(|pipeline| pipeline.status.clone_from(&status));
+            app.pipeline_descent
+                .on_screen_mut()
                 .update(&pipeline_id, |pipeline| pipeline.status = status);
         }
         Event::JobStatusRevert { job_id, status } => {
@@ -951,6 +989,16 @@ fn refetch_tab(
         }
         return;
     }
+    if tab == Tab::Pipelines && app.nav_depth() > 0 {
+        // A mutation may change the child list on screen (a retry) or the
+        // top-level list (a new pipeline), so both are refetched. The
+        // top-level reply goes into the saved list. A top-level request
+        // already in flight may have read the list before the mutation, so
+        // the new request supersedes it and its reply is dropped.
+        crate::fetch::spawn_refresh_pipelines_level(fx, app, tx);
+        crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);
+        return;
+    }
     crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);
 }
 
@@ -960,8 +1008,14 @@ fn refetch_after_mutation(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, 
     if let Some(client) = app.gitlab_client.clone() {
         refetch_tab(app, &client.muted(), tab, tx, fx);
     }
-    let (Some((project_context, mr_iid)), Some(client)) = (
-        app.diff_view().map(|d| (d.project_path.clone(), d.mr_iid)),
+    let (Some((project_context, mr_iid, scope)), Some(client)) = (
+        app.diff_view().map(|d| {
+            let scope = d.since_review.clone().map_or(
+                crate::fetch::DiffScope::Whole,
+                crate::fetch::DiffScope::Range,
+            );
+            (d.project_path.clone(), d.mr_iid, scope)
+        }),
         app.gitlab_client.clone(),
     ) else {
         return;
@@ -971,7 +1025,8 @@ fn refetch_after_mutation(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, 
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         if let Ok((diff_view, comments, viewed_files)) =
-            crate::fetch::fetch_diff_view(&client, &project_context, mr_iid, sync_viewed).await
+            crate::fetch::fetch_diff_view(&client, &project_context, mr_iid, scope, sync_viewed)
+                .await
         {
             let _ = tx.send(Event::DiffFetched {
                 diff_view,

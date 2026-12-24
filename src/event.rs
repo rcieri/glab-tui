@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
+use crate::command_log::TerminalCommandSender;
+
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug)]
@@ -25,8 +27,12 @@ pub enum Event {
         request: crate::app::JobsRequest,
         jobs: Vec<crate::domain::pipelines::Job>,
     },
-    /// The children of the pipeline currently descended into, re-fetched.
-    ChildLevelFetched(u64, crate::domain::pipelines::ChildLevel),
+    /// The children of the pipeline currently descended into, re-fetched:
+    /// `None` when the fetch failed.
+    ChildLevelFetched(
+        crate::pipeline_descent::LevelRequest,
+        Option<crate::domain::pipelines::ChildLevel>,
+    ),
     /// What lies below a pipeline opened from the Pipelines tab.
     PipelineOpened {
         pipeline_id: u64,
@@ -366,6 +372,18 @@ impl TabSender {
     }
 }
 
+/// The sender the backend reports its CLI calls through: each entry goes onto
+/// `tx` as `Event::TerminalCommandLogged`, in order with the events sent
+/// there. Order matters: `App::log_cli_command` settles a finished entry onto
+/// a running row of the same command, else stamps the latest running row, so
+/// an entry that overtook or fell behind a `CommandStarted` stamps the wrong
+/// row.
+pub fn terminal_command_sender(tx: mpsc::UnboundedSender<Event>) -> TerminalCommandSender {
+    TerminalCommandSender::new(move |entry| {
+        let _ = tx.send(Event::TerminalCommandLogged(Box::new(entry)));
+    })
+}
+
 #[derive(Debug)]
 pub struct EventHandler {
     sender: mpsc::UnboundedSender<Event>,
@@ -443,6 +461,23 @@ impl EventHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_command_sender_sends_each_entry_after_the_events_before_it() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let commands = terminal_command_sender(tx.clone());
+        tx.send(Event::Resize(80, 24)).unwrap();
+        commands.send(crate::command_log::TerminalCommand {
+            command: "LIST: glab mr list".to_string(),
+            ..Default::default()
+        });
+
+        assert!(matches!(rx.try_recv(), Ok(Event::Resize(80, 24))));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Event::TerminalCommandLogged(entry)) if entry.command == "LIST: glab mr list"
+        ));
+    }
 
     fn received(
         rx: &mut mpsc::UnboundedReceiver<Event>,

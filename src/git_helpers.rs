@@ -20,6 +20,17 @@ pub fn get_current_branch() -> Option<String> {
     None
 }
 
+/// Split `[user@]host:path` at the path separator, not inside an IPv6 literal.
+pub(crate) fn split_scp_remote(remote: &str) -> Option<(&str, &str)> {
+    let (prefix, path) = remote.split_once(':')?;
+    if prefix.rsplit('@').next()?.starts_with('[') {
+        let (authority, rest) = remote.split_at(remote.find(']')? + 1);
+        Some((authority, rest.strip_prefix(':')?))
+    } else {
+        Some((prefix, path))
+    }
+}
+
 /// Extracts the `namespace/project` path from a git remote URL.
 ///
 /// Accepts `scheme://[user[:pass]@]host[:port]/namespace/project[.git]` and
@@ -34,7 +45,7 @@ pub fn parse_project_path(url: &str) -> Option<String> {
     // Splitting on "://" must be tried first, since those URLs also contain ':'.
     let path = if let Some((_scheme, rest)) = url.split_once("://") {
         rest.split_once('/')?.1
-    } else if let Some((_host, rest)) = url.split_once(':') {
+    } else if let Some((_host, rest)) = split_scp_remote(url) {
         rest
     } else {
         return None;
@@ -74,7 +85,7 @@ pub fn parse_group(url: &str) -> Option<String> {
     let url = url.trim();
     let path = if let Some((_scheme, rest)) = url.split_once("://") {
         rest.split_once('/')?.1
-    } else if let Some((_host, rest)) = url.split_once(':') {
+    } else if let Some((_host, rest)) = split_scp_remote(url) {
         rest
     } else {
         return None;
@@ -83,19 +94,30 @@ pub fn parse_group(url: &str) -> Option<String> {
     (!path.is_empty() && !path.contains('/')).then(|| path.to_string())
 }
 
+/// DNS labels and IPv6 hex digits are case-insensitive; a zone ID is not.
+pub(crate) fn normalize_host(host: &str) -> String {
+    let mut normalized = host.to_owned();
+    let end = normalized.find('%').unwrap_or(normalized.len());
+    normalized[..end].make_ascii_lowercase();
+    normalized
+}
+
 pub fn parse_remote_host(url: &str) -> Option<String> {
     let url = url.trim();
     let authority = if let Some((_, rest)) = url.split_once("://") {
         rest.split('/').next()?
     } else {
-        url.split_once(':')?.0
+        split_scp_remote(url)?.0
     };
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
-    let host = host.trim_matches(['[', ']']);
-    let host = host.split(':').next().unwrap_or(host);
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+    let host = if let Some(literal) = host.strip_prefix('[') {
+        literal.split_once(']')?.0
+    } else {
+        host.split(':').next()?
+    };
+    (!host.is_empty()).then(|| normalize_host(host))
 }
 
 pub async fn detect_backend(remote_url: &str, override_kind: Option<BackendKind>) -> BackendKind {
@@ -233,28 +255,26 @@ fn gh_resolved() -> Option<GhDefaultRepo> {
     parse_gh_resolved(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Extracts `namespace/project` from the URL of the named remote.
-pub fn remote_project_path(remote: &str) -> Option<String> {
+/// Reads the fetch URL of the named remote from local Git configuration.
+pub fn remote_url(remote: &str) -> Option<String> {
     let output = std::process::Command::new("git")
         .args(["remote", "get-url", remote])
         .output()
         .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_project_path(&String::from_utf8_lossy(&output.stdout))
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Extracts `namespace/project` from the URL of the named remote.
+pub fn remote_project_path(remote: &str) -> Option<String> {
+    parse_project_path(&remote_url(remote)?)
 }
 
 /// Extracts the host from the URL of the named remote.
 pub fn remote_host(remote: &str) -> Option<String> {
-    let output = std::process::Command::new("git")
-        .args(["remote", "get-url", remote])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_remote_host(&String::from_utf8_lossy(&output.stdout))
+    parse_remote_host(&remote_url(remote)?)
 }
 
 /// The project the user pointed `gh` at, or `None` when they never did.
@@ -621,6 +641,30 @@ mod tests {
             parse_remote_host("ssh://git@gitlab.example.com:2222/org/repo.git").as_deref(),
             Some("gitlab.example.com")
         );
+    }
+
+    #[test]
+    fn ipv6_remote_host_keeps_the_entire_address() {
+        for remote in [
+            "git@[2001:DB8::1]:Team/Project.git",
+            "[2001:DB8::1]:Team/Project.git",
+            "ssh://git@[2001:DB8::1]:2222/Team/Project.git",
+        ] {
+            assert_eq!(parse_remote_host(remote).as_deref(), Some("2001:db8::1"));
+        }
+        assert_eq!(
+            parse_remote_host("ssh://git@[FE80::1%25EtherNet]:22/team/repo.git").as_deref(),
+            Some("fe80::1%25EtherNet")
+        );
+    }
+
+    #[test]
+    fn ipv6_scp_group_starts_after_the_address() {
+        assert_eq!(
+            super::parse_group("git@[::1]:Team.git").as_deref(),
+            Some("Team")
+        );
+        assert_eq!(super::parse_group("git@[::1]:Team/Project.git"), None);
     }
 
     #[tokio::test]

@@ -7,6 +7,7 @@ use crate::effect::Effects;
 use crate::event::Event;
 use crate::pipeline_watch::{PollReply, PollVerdict, WatchTarget, is_running, watch_label};
 use crate::tab::Tab;
+use std::net::Ipv6Addr;
 use std::time::Instant;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -44,6 +45,15 @@ pub fn toggle(app: &mut App, pipeline_id: u64) {
     );
 }
 
+// Keep the interface identifier as written; only the IPv6 address has
+// interchangeable compressed and expanded spellings.
+fn scoped_ipv6(host: &str) -> Option<(Ipv6Addr, Option<&str>)> {
+    let (address, zone) = host
+        .split_once('%')
+        .map_or((host, None), |(address, zone)| (address, Some(zone)));
+    Some((address.parse().ok()?, zone))
+}
+
 /// Stops the GitLab watches when a repository switch moved the working
 /// directory's remote from `previous_host` to `host`, since their polls
 /// would reach `host` from then on.
@@ -52,7 +62,12 @@ pub fn stop_watches_after_host_change(
     previous_host: Option<&str>,
     host: Option<&str>,
 ) {
-    if previous_host == host {
+    if previous_host == host
+        || previous_host
+            .and_then(scoped_ipv6)
+            .zip(host.and_then(scoped_ipv6))
+            .is_some_and(|(previous, current)| previous == current)
+    {
         return;
     }
     let labels = app.pipeline_watches.stop_gitlab_watches();
@@ -526,6 +541,30 @@ mod tests {
             app.toast_notice().map(crate::notice::Notice::text),
             Some("Stopped watching Pipeline #7 on main: this repository is on another host")
         );
+    }
+
+    #[test]
+    fn ipv6_repository_switches_compare_addresses_and_respect_scope_ids() {
+        let cases = [
+            ("2001:0DB8:0:0:0:0:0:1", "2001:db8::1", true),
+            ("2001:0DB8:0:0:0:0:0:1", "2001:db8::2", false),
+            ("fe80:0:0:0:0:0:0:1%eth0", "fe80::1%eth0", true),
+            ("fe80::1%eth0", "fe80::1%ETH0", false),
+        ];
+        for (from, to, same_host) in cases {
+            let from = crate::git_helpers::parse_remote_host(&format!("git@[{from}]:a/b.git"));
+            let to = crate::git_helpers::parse_remote_host(&format!("git@[{to}]:other/repo.git"));
+            let mut app = app_listing(vec![pipeline(7, "running"), pipeline(8, "running")]);
+            watch_on_each_host(&mut app);
+
+            stop_watches_after_host_change(&mut app, from.as_deref(), to.as_deref());
+            assert_eq!(
+                app.pipeline_watches.is_watched(7),
+                same_host,
+                "{from:?} -> {to:?}"
+            );
+            assert!(app.pipeline_watches.is_watched(8));
+        }
     }
 
     #[test]

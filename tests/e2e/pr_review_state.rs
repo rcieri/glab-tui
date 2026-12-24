@@ -96,7 +96,7 @@ fn prs_still_list_when_their_review_state_cannot_be_fetched() {
     for notice in ["Failed", "Offline", "offline cache"] {
         assert!(
             !screen.contains(notice),
-            "a failed state query raises no toast and no stale badge:\n{screen}"
+            "a failed state query raises no toast and no stale badge, but {notice:?} is shown:\n{screen}"
         );
     }
 }

@@ -360,7 +360,7 @@ pub fn handle_key(
                                     app.issues.set_items(Vec::new());
                                     app.milestone_progress_cache.clear();
                                     app.mrs.set_items(Vec::new());
-                                    app.pipelines.set_items(Vec::new());
+                                    app.pipeline_descent.on_screen_mut().set_items(Vec::new());
                                     app.runners.set_items(Vec::new());
                                     app.releases.set_items(Vec::new());
                                     app.todos.set_items(Vec::new());
@@ -377,7 +377,7 @@ pub fn handle_key(
 
                                     app.issues.reset_cursor();
                                     app.mrs.reset_cursor();
-                                    app.pipelines.reset_cursor();
+                                    app.pipeline_descent.on_screen_mut().reset_cursor();
                                     app.update_filter_selection();
 
                                     if !app.has_rows(app.active_tab) {

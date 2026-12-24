@@ -459,29 +459,48 @@ pub fn dispatch_pending_mr_related_issues_fetch(
     true
 }
 
-/// Re-fetch the child level currently on screen, so refresh inside a descent
-/// updates what the user is looking at and not only the top-level list. A
+/// Refetches the child level on screen, in the project of its parent. A
 /// failed fetch leaves the level as it was: stale data is honest here, where an
-/// emptied list would not be.
+/// emptied list would not be. Does nothing at the top level.
 pub fn spawn_refresh_child_level(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
-    project_context: &str,
-    parent_id: u64,
-    tx: ScopedSender,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
+    let Some(project) = app.pipeline_descent.project().map(str::to_owned) else {
+        return;
+    };
+    let Some(request) = app.pipeline_descent.begin_refetch() else {
+        return;
+    };
     let client = client.clone().muted();
-    let project_context = project_context.to_string();
+    let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        if let Ok(bridges) =
-            domain::pipelines::list_pipeline_bridges(&client, &project_context, parent_id).await
-        {
-            let _ = tx.send(Event::ChildLevelFetched(
-                parent_id,
-                domain::pipelines::bridges_to_level(bridges),
-            ));
-        }
+        let level =
+            domain::pipelines::list_pipeline_bridges(&client, &project, request.parent_id())
+                .await
+                .ok()
+                .map(domain::pipelines::bridges_to_level);
+        let _ = tx.send(Event::ChildLevelFetched(request, level));
     });
+}
+
+/// Refetches the Pipelines level on screen: the child level inside a descent,
+/// the top-level list at the top level.
+pub fn spawn_refresh_pipelines_level(
+    fx: &mut Effects,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    if app.nav_depth() > 0 {
+        spawn_refresh_child_level(fx, &client, app, tx);
+    } else if !app.tab_fetches.is_loading(Tab::Pipelines) {
+        spawn_tab_refresh(fx, &client.muted(), app, Tab::Pipelines, tx);
+    }
 }
 
 /// Jobs of the pipeline opened from the Pipelines tab, else of the newest
@@ -1259,7 +1278,11 @@ fn prefetch_pipeline_jobs(
         if !Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)) {
             return;
         }
-        let pipe_id = app.pipelines.cursor_row().map(|p| p.id());
+        let pipe_id = app
+            .pipeline_descent
+            .on_screen()
+            .cursor_row()
+            .map(|p| p.id());
         if let Some(pipe_id) = pipe_id
             && !app.pipeline_jobs.contains_key(&pipe_id)
             && !app.fetching_pipelines.contains(&pipe_id)
@@ -1304,7 +1327,8 @@ fn prefetch_mr_head_jobs(
             let is_github = client.is_github;
             let resolved_pipe = head_pipeline_id.or_else(|| {
                 if is_github {
-                    app.pipelines
+                    app.pipeline_descent
+                        .on_screen()
                         .items()
                         .iter()
                         .find(|p| p.ref_branch() == source_branch)
@@ -1423,6 +1447,7 @@ mod tests {
     use super::*;
     use crate::domain::mr::{Author, MergeRequest};
     use crate::domain::mr_state::{ApprovalState, WorkflowStatus};
+    use rstest::rstest;
 
     fn mr_fixture(iid: u64, author: &str, approval: Option<ApprovalState>) -> MergeRequest {
         MergeRequest {
@@ -1726,24 +1751,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_fetches_no_stack_the_session_already_settled() {
-        for known in [None, Some(pr_stack_of_11())] {
-            let mut app = app_inspecting_pr_11();
-            let client = app.gitlab_client.clone().unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-            app.record_pr_stack("owner/repo", 11, known);
-            app.pr_stack_candidate =
-                Some((pr_11(), std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
+    #[rstest]
+    #[case::no_stack(None)]
+    #[case::a_stack(Some(pr_stack_of_11()))]
+    fn inspector_fetches_no_stack_the_session_already_settled(
+        #[case] known: Option<crate::domain::mr::PrStack>,
+    ) {
+        let mut app = app_inspecting_pr_11();
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.record_pr_stack("owner/repo", 11, known);
+        app.pr_stack_candidate = Some((pr_11(), std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
 
-            assert!(!dispatch_inspected_pr_stack_fetch(
-                &mut crate::effect::Effects::default(),
-                &client,
-                &mut app,
-                &tx
-            ));
-            assert_eq!(app.pr_stack_candidate, None);
-        }
+        assert!(!dispatch_inspected_pr_stack_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx
+        ));
+        assert_eq!(app.pr_stack_candidate, None);
     }
 
     #[test]
@@ -1819,36 +1845,37 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_fetches_no_notification_body_already_known_or_failed() {
-        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
-        let mut known = app_inspecting_notification_1();
-        known
-            .todos
+    #[rstest]
+    #[case::known(|app: &mut app::App| {
+        app.todos
             .update(&"1".to_string(), |t| t.body = Some("Hello".to_string()));
-        let mut failed = app_inspecting_notification_1();
-        failed
-            .failed_todo_details
+    })]
+    #[case::failed(|app: &mut app::App| {
+        app.failed_todo_details
             .insert("1".to_string(), "HTTP 404".to_string());
-        let mut gitlab = app_inspecting_notification_1();
-        gitlab
-            .todos
+    })]
+    #[case::gitlab(|app: &mut app::App| {
+        app.todos
             .update(&"1".to_string(), |t| t.detail_api_path = None);
+    })]
+    fn inspector_fetches_no_notification_body_already_known_or_failed(
+        #[case] prepare: fn(&mut app::App),
+    ) {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_inspecting_notification_1();
+        prepare(&mut app);
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.todo_detail_candidate = Some(("1".to_string(), rested));
 
-        for mut app in [known, failed, gitlab] {
-            let client = app.gitlab_client.clone().unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-            app.todo_detail_candidate = Some(("1".to_string(), rested));
-
-            assert!(!dispatch_inspected_todo_detail_fetch(
-                &mut crate::effect::Effects::default(),
-                &client,
-                &mut app,
-                &tx
-            ));
-            assert!(app.fetching_todo_details.is_empty());
-            assert_eq!(app.todo_detail_candidate, None);
-        }
+        assert!(!dispatch_inspected_todo_detail_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx
+        ));
+        assert!(app.fetching_todo_details.is_empty());
+        assert_eq!(app.todo_detail_candidate, None);
     }
 
     #[tokio::test]

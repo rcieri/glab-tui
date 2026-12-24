@@ -171,6 +171,7 @@ impl ReviewSubmit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn verdicts_stop_at_the_first_and_last_rows() {
@@ -242,18 +243,19 @@ mod tests {
         assert_eq!(overlay.event_to_post(0), Ok(None));
     }
 
-    #[test]
-    fn clearing_the_outcome_drops_a_refusal_or_failure_but_keeps_a_running_submission() {
+    #[rstest]
+    #[case::refusal(SubmissionState::Refused("needs a summary".into()))]
+    #[case::failure(SubmissionState::Failed("HTTP 422".into()))]
+    fn clearing_the_outcome_drops_a_refusal_or_failure(#[case] outcome: SubmissionState) {
         let mut overlay = ReviewSubmit::new(7, "acme/widget".to_string());
-        for outcome in [
-            SubmissionState::Refused("needs a summary".into()),
-            SubmissionState::Failed("HTTP 422".into()),
-        ] {
-            overlay.state = outcome;
-            overlay.clear_outcome();
-            assert_eq!(overlay.state, SubmissionState::Editing);
-        }
+        overlay.state = outcome;
+        overlay.clear_outcome();
+        assert_eq!(overlay.state, SubmissionState::Editing);
+    }
 
+    #[test]
+    fn clearing_the_outcome_keeps_a_running_submission() {
+        let mut overlay = ReviewSubmit::new(7, "acme/widget".to_string());
         let log_row = crate::app::App::default().start_command("Submit review: MR #7".into());
         let running = SubmissionState::Submitting {
             log_row,

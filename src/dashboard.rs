@@ -1620,7 +1620,7 @@ mod tests {
         use crate::domain::pipelines::Pipeline;
         let mut app = App::default();
         app.config.dashboard.enabled = true;
-        app.pipelines.set_items(vec![
+        app.pipeline_descent.on_screen_mut().set_items(vec![
             serde_json::from_value::<Pipeline>(serde_json::json!({
                 "id": 41, "status": "failed", "ref": "main", "updated_at": "2026-10-28T00:00:00Z"
             }))
@@ -2126,7 +2126,9 @@ mod tests {
             }))
             .expect("a valid pipeline")
         };
-        app.pipelines.set_items(vec![pipeline(41)]);
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(41)]);
         app.descend_into(
             41,
             crate::domain::pipelines::ChildLevel {

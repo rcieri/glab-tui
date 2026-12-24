@@ -31,9 +31,9 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Create release | `glab release create <tag> -R <repo> -n <name> -N <notes>` |
 | Update release | `glab release create <tag> -R <repo> -n <name> -N <desc>` (updates the existing release, since `glab release` has no `update` subcommand) |
 | Delete release | `glab release delete <tag> -R <repo> -y` |
-| Close/reopen milestone | `glab milestone edit <id> -R <repo> --state close\|activate` (`edit` and `delete` take the milestone's `id`, not its `iid`) |
-| Update milestone | `glab milestone edit <id> -R <repo> --title ... --description ...` |
-| Delete milestone | `glab milestone delete <id> -R <repo>` |
+| Close/reopen milestone | `glab milestone edit <id> -R <repo> --state close\|activate` (`edit` and `delete` take the milestone's `id`, not its `iid`). A group milestone (`group_id` set, listed in group scope) takes `--group <group>` instead of `-R <repo>` here, in update and in delete: glab rejects a group path given to `-R` |
+| Update milestone | `glab milestone edit <id> -R <repo>\|--group <group> --title ... --description ...`, then, when the description was erased, `glab api -X PUT projects\|groups/<path>/milestones/<id>` with `{"description": ""}` (glab never gets an empty `--description`) |
+| Delete milestone | `glab milestone delete <id> -R <repo>\|--group <group>` |
 | Cancel pipeline | `glab ci cancel pipeline <id> -R <repo>` |
 | Retry job | `glab ci retry <job_id> -R <repo>` |
 | Retry failed jobs (`R`) | `glab ci retry <job_id> -R <repo>` for each job the failed-jobs listing below returns, paced with `pace_bulk_operation()` |
@@ -186,4 +186,4 @@ Key handlers in [src/handlers/](../src/handlers/) (`tabs.rs`, `overlays/`, `diff
 
 ## CLI Command & Flag Reference
 
-The `glab` and `gh` subcommands and flags (`glab v1.122.0` / `gh v2.102.0`) are listed in [cli-reference.md](cli-reference.md). It shows which subcommands and flags exist and what they take. `scripts/gen-cli-reference.sh` regenerates it from the `--help` of the versions pinned at its top. The e2e harness checks every call the CLI mocks record against it (`tests/e2e/cli_contract.rs`, on `Sandbox` drop), so a call to a subcommand or flag the pinned CLI lacks fails the test that made it. After upgrading a CLI, bump the pin and rerun the script.
+The `glab` and `gh` subcommands and flags (`glab v1.122.0` / `gh v2.102.0`) are listed in [cli-reference.md](cli-reference.md). It shows which subcommands and flags exist and what they take. `scripts/gen-cli-reference.sh` regenerates it from the `--help` of the versions pinned at its top. The e2e harness checks every call the CLI mocks record against it (`tests/e2e/cli_contract.rs`, on `Sandbox` drop), so a call to a subcommand or flag the pinned CLI lacks fails the test that made it. So does a call to a glab command the script's probe marks `needs a terminal`, or marks `unknown` and `TERMINAL_UNKNOWN` in `cli_contract.rs` does not list. After upgrading a CLI, bump the pin and rerun the script. `.github/workflows/cli-reference.yml` runs it with `--check`, which fails when the committed file is not what the pinned CLIs generate.

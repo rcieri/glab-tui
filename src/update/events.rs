@@ -568,6 +568,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                         created_at: String::new(),
                         project_path: project.clone(),
                         web_url: None,
+                        group_milestone: false,
                     })
                     .collect();
                 cache_updated = true;

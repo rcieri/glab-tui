@@ -84,6 +84,10 @@ pub struct MergeRequest {
     /// Populated after the list fetch. `None` means unknown, never "clean".
     #[serde(default)]
     pub mergeability: Option<crate::domain::mr_state::MergeabilityState>,
+    /// Populated after the list fetch, on GitHub only. `None` means no checks
+    /// or unknown.
+    #[serde(default)]
+    pub check_status: Option<crate::domain::mr_state::CheckStatus>,
     /// Derived after the state fetch, never deserialized. `None` means the
     /// status could not be determined — distinct from `Some(NotYours)`.
     #[serde(skip)]

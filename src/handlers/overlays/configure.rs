@@ -295,10 +295,7 @@ fn refresh_active_tab(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effec
 
 fn open_column_filter(app: &mut App, column: &str) {
     let mut all_values = app.collect_unique_column_values(app.active_tab, column);
-    let excluded = app
-        .get_column_exclusion(app.active_tab, column)
-        .cloned()
-        .unwrap_or_default();
+    let excluded = app.get_column_exclusion(app.active_tab, column);
     // An excluded value no listed row has must stay offered, to lift it.
     let mut unlisted: Vec<String> = excluded
         .iter()
@@ -410,10 +407,7 @@ mod tests {
         selector_press(&mut app, KeyCode::Char('x'));
         selector_press(&mut app, KeyCode::Enter);
 
-        assert_eq!(
-            app.get_column_exclusion(Tab::Issues, "Labels"),
-            Some(&only("bug"))
-        );
+        assert_eq!(app.get_column_exclusion(Tab::Issues, "Labels"), only("bug"));
         assert!(!app.has_column_filter(Tab::Issues, "Labels"));
     }
 
@@ -429,17 +423,14 @@ mod tests {
             app.get_column_filter(Tab::Issues, "Labels"),
             Some(&only("bug"))
         );
-        assert!(app.get_column_exclusion(Tab::Issues, "Labels").is_none());
+        assert!(app.get_column_exclusion(Tab::Issues, "Labels").is_empty());
 
         press(&mut app, KeyCode::Enter);
         selector_press(&mut app, KeyCode::Char('x'));
         selector_press(&mut app, KeyCode::Enter);
 
         assert!(!app.has_column_filter(Tab::Issues, "Labels"));
-        assert_eq!(
-            app.get_column_exclusion(Tab::Issues, "Labels"),
-            Some(&only("bug"))
-        );
+        assert_eq!(app.get_column_exclusion(Tab::Issues, "Labels"), only("bug"));
     }
 
     #[test]

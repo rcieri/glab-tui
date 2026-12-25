@@ -1125,6 +1125,35 @@ fn mask_repo_local_values(
     }
 }
 
+/// Lists each column exclusion of `repo_local` under the names `other` has
+/// for its column too, since editing an exclusion can store it under the
+/// other host's name (`MRs` / `PRs`).
+fn add_exclusion_names(repo_local: &mut toml::Table, other: &toml::Table) {
+    for (pane_key, pane) in repo_local.iter_mut() {
+        let Some(exclusions) = pane
+            .get_mut("column_exclusions")
+            .and_then(toml::Value::as_table_mut)
+        else {
+            continue;
+        };
+        let other_names = other
+            .get(pane_key)
+            .and_then(|pane| pane.get("column_exclusions"))
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(toml::Table::keys);
+        for name in other_names {
+            let same = exclusions
+                .iter()
+                .find(|(column, _)| crate::column_order::same_column(column, name));
+            if let Some((_, values)) = same {
+                let values = values.clone();
+                exclusions.insert(name.clone(), values);
+            }
+        }
+    }
+}
+
 /// Rewrites one parsed config file into the shape `Config` reads, before it
 /// is merged with the others.
 fn normalize_config_file(file: &mut toml::Value) {
@@ -2252,13 +2281,17 @@ impl Config {
                     continue;
                 };
                 layout::migrate_legacy_keys(&mut repo_local);
-                let saved: toml::Table = repo_local
+                let mut saved: toml::Table = repo_local
                     .as_table()
                     .into_iter()
                     .flatten()
                     .filter(|(key, _)| SAVED_KEYS.contains(&key.as_str()))
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect();
+                add_exclusion_names(&mut saved, table);
+                if let Some(global) = global_before.as_table() {
+                    add_exclusion_names(&mut saved, global);
+                }
                 mask_repo_local_values(table, global_before.as_table(), &saved);
             }
         }
@@ -2714,6 +2747,53 @@ page_size = 250
             ("Author".to_string(), vec!["renovate-bot".to_string()]),
         ];
         assert_eq!(Config::load().issues.column_exclusions, expected.into());
+    }
+
+    /// A repository inside the isolated home, entered, whose repo-local
+    /// config is `repo_local` over the global config `global`.
+    fn enter_repo_with_configs(global: &str, repo_local: &str) -> CurrentDirGuard {
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir(repo.join(".glab-tui")).unwrap();
+        private_fs::write(&Config::config_path(), global).unwrap();
+        private_fs::write(&repo.join(".glab-tui").join("config.toml"), repo_local).unwrap();
+        CurrentDirGuard::enter(&repo)
+    }
+
+    #[test]
+    fn a_global_exclusion_lifted_under_the_other_hosts_name_stays_lifted_locally() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs("[issues.column_exclusions]\nMRs = [\"#1\"]\n", "");
+
+        let mut app = App::new();
+        app.set_column_exclusion(Tab::Issues, "PRs", Default::default());
+        app.save_layout(SaveMenu::Local);
+
+        let expected = [("MRs".to_string(), vec![])];
+        assert_eq!(Config::load().issues.column_exclusions, expected.into());
+        assert!(App::new().column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn saving_globally_leaves_out_a_repo_local_exclusion_edited_under_the_other_name() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[issues.column_exclusions]\n\"Related MRs\" = [\"#1\"]\n",
+            "[issues.column_exclusions]\nMRs = [\"#2\"]\n",
+        );
+
+        let mut app = App::new();
+        let edited = ["#1", "#2", "#3"].map(String::from);
+        app.set_column_exclusion(Tab::Issues, "PRs", edited.into());
+        app.save_layout(SaveMenu::Global);
+
+        let expected = [("Related MRs".to_string(), vec!["#1".to_string()])];
+        assert_eq!(
+            Config::load_global_only().issues.column_exclusions,
+            expected.into()
+        );
     }
 
     #[test]

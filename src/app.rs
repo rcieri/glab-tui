@@ -7597,31 +7597,33 @@ impl App {
             .insert(col.to_string(), values);
     }
 
-    pub fn get_column_exclusion(
-        &self,
-        tab: Tab,
-        col: &str,
-    ) -> Option<&std::collections::HashSet<String>> {
-        self.column_exclusions.get(&tab)?.get(col)
+    /// The values `col` hides, including those saved under the other host's
+    /// name for it, which the list tabs apply too.
+    pub fn get_column_exclusion(&self, tab: Tab, col: &str) -> std::collections::HashSet<String> {
+        self.column_exclusions
+            .get(&tab)
+            .into_iter()
+            .flatten()
+            .filter(|(name, _)| crate::column_order::same_column(name, col))
+            .flat_map(|(_, values)| values.iter().cloned())
+            .collect()
     }
 
-    /// Replaces the values `col` hides. An empty set removes the exclusion.
+    /// Replaces the values `col` hides, under either host's name for it. An
+    /// empty set removes the exclusion.
     pub fn set_column_exclusion(
         &mut self,
         tab: Tab,
         col: &str,
         values: std::collections::HashSet<String>,
     ) {
+        let exclusions = self.column_exclusions.entry(tab).or_default();
+        exclusions.retain(|name, _| !crate::column_order::same_column(name, col));
         if !values.is_empty() {
-            self.column_exclusions
-                .entry(tab)
-                .or_default()
-                .insert(col.to_string(), values);
-        } else if let Some(exclusions) = self.column_exclusions.get_mut(&tab) {
-            exclusions.remove(col);
-            if exclusions.is_empty() {
-                self.column_exclusions.remove(&tab);
-            }
+            exclusions.insert(col.to_string(), values);
+        }
+        if exclusions.is_empty() {
+            self.column_exclusions.remove(&tab);
         }
     }
 
@@ -10184,7 +10186,7 @@ mod tests {
 
         assert!(app.focus_issue(None, 1));
 
-        assert!(app.get_column_exclusion(Tab::Issues, "Labels").is_none());
+        assert!(app.get_column_exclusion(Tab::Issues, "Labels").is_empty());
     }
 
     #[test]
@@ -10205,6 +10207,40 @@ mod tests {
         app.remove_column_filter(Tab::Issues, "Labels");
 
         assert!(app.column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn an_exclusion_answers_to_the_other_hosts_name_for_its_column() {
+        let mut app = App::default();
+        app.column_exclusions.insert(
+            Tab::Issues,
+            [
+                ("MRs".to_string(), value_set(&["#1"])),
+                ("PRs".to_string(), value_set(&["#2"])),
+                ("Labels".to_string(), value_set(&["wontfix"])),
+            ]
+            .into(),
+        );
+        assert_eq!(
+            app.get_column_exclusion(Tab::Issues, "PRs"),
+            value_set(&["#1", "#2"])
+        );
+
+        app.set_column_exclusion(Tab::Issues, "PRs", value_set(&["#1"]));
+        assert_eq!(
+            app.column_exclusions[&Tab::Issues],
+            [
+                ("PRs".to_string(), value_set(&["#1"])),
+                ("Labels".to_string(), value_set(&["wontfix"])),
+            ]
+            .into()
+        );
+
+        app.set_column_exclusion(Tab::Issues, "MRs", value_set(&[]));
+        assert_eq!(
+            app.column_exclusions[&Tab::Issues],
+            [("Labels".to_string(), value_set(&["wontfix"]))].into()
+        );
     }
 
     #[test]
@@ -10229,7 +10265,7 @@ mod tests {
         let mut reloaded = App::new();
         assert_eq!(
             reloaded.get_column_exclusion(Tab::MergeRequests, "Author"),
-            Some(&value_set(&["renovate-bot"]))
+            value_set(&["renovate-bot"])
         );
 
         reloaded.set_column_exclusion(Tab::MergeRequests, "Author", value_set(&[]));

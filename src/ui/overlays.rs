@@ -741,7 +741,7 @@ fn configure_row_item(
         ConfigureRow::Column(col) => {
             let checked = app.is_column_visible(tab, col);
             let included = app.get_column_filter(tab, col).map_or(0, |s| s.len());
-            let excluded = app.get_column_exclusion(tab, col).map_or(0, |s| s.len());
+            let excluded = app.get_column_exclusion(tab, col).len();
             let counts = match (included, excluded) {
                 (0, 0) => String::new(),
                 (included, 0) => format!(" ({included})"),

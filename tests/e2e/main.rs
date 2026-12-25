@@ -855,6 +855,36 @@ impl TestSession {
     }
 }
 
+/// The screen above the Terminal pane, whose command log echoes arguments such
+/// as milestone titles back onto the screen.
+pub(crate) fn list_pane(session: &TestSession) -> String {
+    session
+        .emulator
+        .get_text()
+        .lines()
+        .take_while(|row| !row.contains(" Terminal "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Polls the list pane until `ready` holds: one row reaching the screen does
+/// not mean the rest of the frame has, since a redraw can span several reads.
+pub(crate) fn wait_for_list_pane(
+    session: &mut TestSession,
+    what: &str,
+    ready: impl Fn(&str) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let pane = list_pane(session);
+        if ready(&pane) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}:\n{pane}");
+        session.settle(100);
+    }
+}
+
 fn find_glab_tui_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_glab-tui"))
 }

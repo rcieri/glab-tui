@@ -3,35 +3,10 @@
 //! The mock `glab` serves `tests/fixtures/custom_command_issues.json`: #7
 //! "Worktree for seven" and #8 "Worktree for eight".
 
-use crate::TestSession;
-use std::time::{Duration, Instant};
+use crate::{TestSession, list_pane, wait_for_list_pane};
 
 const SEVEN: &str = "Worktree for seven";
 const EIGHT: &str = "Worktree for eight";
-
-/// The screen above the Terminal pane, whose command log can echo arguments
-/// back onto the screen.
-fn list_pane(session: &TestSession) -> String {
-    session
-        .emulator
-        .get_text()
-        .lines()
-        .take_while(|row| !row.contains(" Terminal "))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn wait_for_list_pane(session: &mut TestSession, what: &str, ready: impl Fn(&str) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let pane = list_pane(session);
-        if ready(&pane) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "{what}:\n{pane}");
-        session.settle(100);
-    }
-}
 
 #[test]
 fn a_saved_exclusion_hides_its_row_until_x_lifts_it() {

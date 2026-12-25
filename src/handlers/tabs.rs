@@ -1280,7 +1280,10 @@ pub fn handle_active_tab_key(
                             while app.ascend() {}
                             app.clear_tab_filters(crate::tab::Tab::Pipelines);
                         }
-                        app.pending_pipeline_select = pipe_id;
+                        // A refresh keeps the cursor on its row, so only a
+                        // target the list lacks has to wait for one.
+                        app.pending_pipeline_select =
+                            pipe_id.filter(|id| !app.pipeline_descent.on_screen_mut().select(id));
                         if let Some(client) = app.gitlab_client.clone() {
                             crate::fetch::spawn_tab_refresh(
                                 fx,

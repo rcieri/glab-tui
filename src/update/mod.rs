@@ -1620,6 +1620,86 @@ mod tests {
         assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
     }
 
+    /// `P` on an MR whose head pipeline is 7, with `listed` in the root list
+    /// and the cursor on pipeline 8.
+    fn jump_to_pipeline_7(listed: &[u64]) -> App {
+        let mut app = app_with_client();
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(listed.iter().map(|id| pipeline(*id, "failed")).collect());
+        app.pipeline_descent.on_screen_mut().select(&8);
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            head_pipeline: Some(pipeline(7, "failed")),
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        app
+    }
+
+    fn highlighted_pipeline(app: &App) -> Option<u64> {
+        app.pipeline_descent
+            .on_screen()
+            .cursor_row()
+            .map(|p| p.id())
+    }
+
+    #[test]
+    fn jumping_to_a_listed_pipeline_highlights_it_before_the_refresh() {
+        let _home = crate::config::isolate_home();
+        let app = jump_to_pipeline_7(&[8, 7]);
+
+        assert_eq!(highlighted_pipeline(&app), Some(7));
+        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(1));
+        assert!(app.fetching_pipelines.contains(&7), "its jobs are fetched");
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_a_listed_jump_target_highlighted() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8, 7]);
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(7));
+    }
+
+    #[test]
+    fn a_refresh_leaves_the_cursor_where_the_user_moved_it_after_a_listed_jump() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8, 7]);
+
+        update(&mut app, press(KeyCode::Char('k'), KeyModifiers::NONE));
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "failed")]),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(8));
+    }
+
+    #[test]
+    fn a_failed_refresh_drops_the_jump_to_an_unlisted_pipeline() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8]);
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "failed")]),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(8));
+    }
+
     fn pipeline_on(id: u64, branch: &str) -> crate::domain::pipelines::Pipeline {
         serde_json::from_value(serde_json::json!({
             "id": id, "status": "failed", "ref": branch, "updated_at": "2026-01-01T00:00:00Z"

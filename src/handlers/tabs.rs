@@ -1278,6 +1278,9 @@ pub fn handle_active_tab_key(
                                 .map(|p| p.id())
                         });
                         app.set_active_tab_keeping_preview(crate::tab::Tab::Pipelines);
+                        if pipe_id.is_some() {
+                            app.clear_tab_filters(crate::tab::Tab::Pipelines);
+                        }
                         app.pending_pipeline_select = pipe_id;
                         if let Some(client) = app.gitlab_client.clone() {
                             crate::fetch::spawn_tab_refresh(

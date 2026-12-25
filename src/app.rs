@@ -5795,7 +5795,7 @@ impl App {
 
     /// Clear the fuzzy-search query and the given tab's column filters so a
     /// target row stays visible regardless of active filtering.
-    fn clear_tab_filters(&mut self, tab: Tab) {
+    pub(crate) fn clear_tab_filters(&mut self, tab: Tab) {
         self.search_query.clear();
         self.column_filters.remove(&tab);
         self.column_exclusions.remove(&tab);

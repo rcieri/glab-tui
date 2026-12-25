@@ -1559,6 +1559,32 @@ mod tests {
         assert_eq!(spawned(&effects), 1, "the group's client is built again");
     }
 
+    #[test]
+    fn jumping_to_an_mrs_pipeline_drops_the_restored_filters_that_would_hide_it() {
+        let _home = crate::config::isolate_home();
+        let mut app = App::default();
+        app.config.pipelines.column_filters =
+            [("Status".to_string(), vec!["FAILED".to_string()])].into();
+        app.reset_on_scope_change();
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            head_pipeline: Some(pipeline(7, "success")),
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "success")]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
     fn app_with_searched_job_trace() -> App {
         let mut app = App::default();
         app.active_tab = Tab::Jobs;

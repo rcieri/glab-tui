@@ -1270,9 +1270,7 @@ pub fn handle_active_tab_key(
                         .matches(Action::MrsViewRelatedPipelines, key_event) =>
                     {
                         let pipe_id = mr.head_pipeline.as_ref().map(|p| p.id()).or_else(|| {
-                            app.pipeline_descent
-                                .on_screen()
-                                .items()
+                            app.root_pipelines()
                                 .iter()
                                 .find(|p| p.ref_branch() == mr.source_branch)
                                 .map(|p| p.id())

@@ -1620,6 +1620,63 @@ mod tests {
         assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
     }
 
+    fn pipeline_on(id: u64, branch: &str) -> crate::domain::pipelines::Pipeline {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "status": "failed", "ref": branch, "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .expect("pipeline fixture")
+    }
+
+    /// Jumps from an MR on branch `feature` that lists no head pipeline, with
+    /// pipeline 7 of that branch in the root list and the child 9 of pipeline
+    /// 8, on `child_branch`, on screen.
+    fn jump_by_branch_from_a_child_level(child_branch: &str) -> App {
+        let root = || vec![pipeline_on(8, "main"), pipeline_on(7, "feature")];
+        let mut app = App::default();
+        app.pipeline_descent.on_screen_mut().set_items(root());
+        app.pipeline_descent.on_screen_mut().select(&8);
+        app.descend_into(
+            8,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline_on(9, child_branch)],
+                pending: Vec::new(),
+            },
+        );
+        assert_eq!(app.nav_depth(), 1);
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            source_branch: "feature".to_string(),
+            head_pipeline: None,
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(&mut app, Event::PipelinesFetched(root()));
+        app.sync_list_views();
+        app
+    }
+
+    #[test]
+    fn jumping_by_branch_finds_a_root_pipeline_from_a_child_level() {
+        let _home = crate::config::isolate_home();
+        let app = jump_by_branch_from_a_child_level("main");
+
+        assert_eq!(app.nav_depth(), 0);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
+    #[test]
+    fn jumping_by_branch_ignores_a_child_pipeline_on_that_branch() {
+        let _home = crate::config::isolate_home();
+        let app = jump_by_branch_from_a_child_level("feature");
+
+        assert_eq!(app.nav_depth(), 0);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
     fn app_with_searched_job_trace() -> App {
         let mut app = App::default();
         app.active_tab = Tab::Jobs;

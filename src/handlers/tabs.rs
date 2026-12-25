@@ -1279,6 +1279,7 @@ pub fn handle_active_tab_key(
                         });
                         app.set_active_tab_keeping_preview(crate::tab::Tab::Pipelines);
                         if pipe_id.is_some() {
+                            while app.ascend() {}
                             app.clear_tab_filters(crate::tab::Tab::Pipelines);
                         }
                         app.pending_pipeline_select = pipe_id;

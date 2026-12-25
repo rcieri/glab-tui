@@ -602,9 +602,10 @@ impl Selector {
     }
 
     /// The value the row `item` stands for: the typed text for the
-    /// `+ Create` row, `None` when that text is blank.
+    /// `+ Create` row, `None` when that text is blank. A listed value that
+    /// reads like that row stands for itself.
     pub fn value_of(&self, item: &str) -> Option<String> {
-        if !item.starts_with("+ Create \"") {
+        if !item.starts_with("+ Create \"") || self.all_items.iter().any(|listed| listed == item) {
             return Some(item.to_string());
         }
         let typed = self.search_query.trim();
@@ -620,8 +621,11 @@ impl Selector {
         if !self.multi_select {
             self.selected_items.clear();
         }
-        if let SelectorPurpose::ColumnFilter { excluded, .. } = &mut self.purpose {
-            excluded.remove(&value);
+        if let SelectorPurpose::ColumnFilter {
+            column, excluded, ..
+        } = &mut self.purpose
+        {
+            excluded.retain(|other| !excludes_alike(column, other, &value));
         }
         self.selected_items.insert(value);
     }
@@ -629,11 +633,17 @@ impl Selector {
     /// Excludes `value` from a column filter, or lifts its exclusion. Other
     /// selectors have nothing to exclude.
     pub fn toggle_exclusion(&mut self, value: String) {
-        let SelectorPurpose::ColumnFilter { excluded, .. } = &mut self.purpose else {
+        let SelectorPurpose::ColumnFilter {
+            column, excluded, ..
+        } = &mut self.purpose
+        else {
             return;
         };
-        if !excluded.remove(&value) {
-            self.selected_items.remove(&value);
+        let before = excluded.len();
+        excluded.retain(|other| !excludes_alike(column, other, &value));
+        if excluded.len() == before {
+            self.selected_items
+                .retain(|other| !excludes_alike(column, other, &value));
             excluded.insert(value);
         }
     }
@@ -641,7 +651,8 @@ impl Selector {
     pub fn is_excluded(&self, value: &str) -> bool {
         matches!(
             &self.purpose,
-            SelectorPurpose::ColumnFilter { excluded, .. } if excluded.contains(value)
+            SelectorPurpose::ColumnFilter { column, excluded, .. }
+                if excluded.iter().any(|other| excludes_alike(column, other, value))
         )
     }
 
@@ -5076,8 +5087,6 @@ pub struct App {
         std::collections::HashMap<String, std::collections::HashSet<String>>,
     >,
     /// The values each column hides, beside the ones `column_filters` keeps.
-    /// The column filter picker's `x` fills it, `PaneConfig::column_exclusions`
-    /// saves it, and a path that applies or clears filters handles both.
     pub column_exclusions: std::collections::HashMap<
         Tab,
         std::collections::HashMap<String, std::collections::HashSet<String>>,
@@ -5313,6 +5322,17 @@ pub(crate) fn is_text_column(col: &str) -> bool {
     )
 }
 
+/// Whether `a` and `b` are the same value to an exclusion of `col`: text
+/// columns ignore case, the rest accept the raw API values older configs
+/// saved.
+fn excludes_alike(col: &str, a: &str, b: &str) -> bool {
+    if is_text_column(col) {
+        a.to_lowercase() == b.to_lowercase()
+    } else {
+        column_filter_matches(col, &[a.to_string()], &HashSet::from([b.to_string()]))
+    }
+}
+
 /// Whether a row whose `col` cell has `values` is hidden by the column
 /// exclusion `excluded`. Text columns compare whole values ignoring case,
 /// since the substring match of `column_filter_matches` would hide rows the
@@ -5323,10 +5343,9 @@ pub(crate) fn column_filter_excludes(
     excluded: &HashSet<String>,
 ) -> bool {
     if is_text_column(col) {
-        values.iter().any(|v| {
-            let v = v.to_lowercase();
-            excluded.iter().any(|s| s.to_lowercase() == v)
-        })
+        values
+            .iter()
+            .any(|v| excluded.iter().any(|s| excludes_alike(col, s, v)))
     } else {
         column_filter_matches(col, values, excluded)
     }
@@ -7955,6 +7974,10 @@ impl App {
                 entry.insert(col.clone(), vals.iter().cloned().collect());
             }
             for (col, vals) in &pane.column_exclusions {
+                // Empty where a local config clears a global exclusion.
+                if vals.is_empty() {
+                    continue;
+                }
                 let entry = self.column_exclusions.entry(tab).or_default();
                 entry.insert(col.clone(), vals.iter().cloned().collect());
             }
@@ -8027,6 +8050,7 @@ impl App {
         let job = self.selected_job().map(|job| job.id);
         self.search_query = preset.search;
         self.column_filters.remove(&tab);
+        self.column_exclusions.remove(&tab);
         for (column, values) in preset.column_filters {
             if !values.is_empty() {
                 self.set_column_filter(tab, &column, values.into_iter().collect());
@@ -10211,6 +10235,103 @@ mod tests {
 
         let written = std::fs::read_to_string(crate::config::Config::config_path()).unwrap();
         assert!(!written.contains("renovate-bot"), "{written}");
+    }
+
+    fn column_filter_picker(column: &str, items: &[&str], excluded: &[&str]) -> Selector {
+        Selector {
+            title: String::new(),
+            all_items: values(items),
+            selected_items: Default::default(),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: SelectorPurpose::ColumnFilter {
+                tab: Tab::Issues,
+                column: column.to_string(),
+                excluded: value_set(excluded),
+            },
+            multi_select: true,
+            state: ratatui::widgets::ListState::default(),
+            request: None,
+        }
+    }
+
+    #[test]
+    fn selecting_a_text_value_lifts_an_exclusion_that_differs_in_case() {
+        let mut picker = column_filter_picker("Title", &["Fix bug", "fix bug"], &["Fix bug"]);
+        assert!(picker.is_excluded("fix bug"));
+
+        picker.toggle_item("fix bug".to_string());
+
+        assert!(!picker.is_excluded("Fix bug"));
+        assert_eq!(picker.selected_items, value_set(&["fix bug"]));
+    }
+
+    #[test]
+    fn excluding_a_text_value_drops_a_selection_that_differs_in_case() {
+        let mut picker = column_filter_picker("Title", &["Fix bug", "fix bug"], &[]);
+        picker.toggle_item("Fix bug".to_string());
+
+        picker.toggle_exclusion("fix bug".to_string());
+        assert!(picker.selected_items.is_empty());
+        assert!(picker.is_excluded("Fix bug"));
+
+        picker.toggle_exclusion("Fix bug".to_string());
+        assert!(!picker.is_excluded("fix bug"));
+    }
+
+    #[test]
+    fn values_of_other_columns_are_excluded_with_their_case() {
+        let mut picker = column_filter_picker("Labels", &["Bug", "bug"], &["Bug"]);
+
+        assert!(!picker.is_excluded("bug"));
+        picker.toggle_item("bug".to_string());
+
+        assert!(picker.is_excluded("Bug"));
+    }
+
+    #[test]
+    fn a_listed_value_that_reads_like_the_create_row_stands_for_itself() {
+        let title = "+ Create \"docs\"";
+        let picker = column_filter_picker("Title", &[title], &[]);
+
+        assert_eq!(picker.value_of(title), Some(title.to_string()));
+    }
+
+    #[test]
+    fn a_value_replaces_an_exclusion_saved_under_its_raw_name() {
+        let mut picker = column_filter_picker("State", &["OPEN", "CLOSED"], &["opened"]);
+        assert!(picker.is_excluded("OPEN"));
+        assert!(!picker.is_excluded("CLOSED"));
+
+        picker.toggle_item("OPEN".to_string());
+
+        assert!(!picker.is_excluded("opened"));
+    }
+
+    #[test]
+    fn an_empty_saved_exclusion_excludes_nothing() {
+        let mut app = App::default();
+        app.config.issues.column_exclusions = [("Labels".to_string(), vec![])].into();
+
+        app.apply_config();
+
+        assert!(app.column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn switching_to_a_filter_preset_drops_the_exclusions() {
+        let mut app = App::default();
+        let preset = app.current_filter_preset(Tab::Issues, "all".to_string());
+        app.config.filter_presets.upsert(Tab::Issues, preset);
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&["wontfix"]));
+
+        app.switch_to_filter_preset(Tab::Issues, "all");
+
+        assert!(app.column_exclusions.is_empty());
     }
 
     #[test]

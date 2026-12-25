@@ -4,7 +4,7 @@
 //! `ListTab` owns the rows, the filtered and sorted view over them, and a
 //! cursor holding the selected row's natural key. The view is rebuilt only
 //! when the rows or the view inputs (search query, visible columns, column
-//! filters, sort, scope, the key of a `RowFilter` passed to
+//! filters and exclusions, sort, scope, the key of a `RowFilter` passed to
 //! `refresh_filtered` or of the tab state `refresh_with_extra` searches and
 //! sorts by, the ages a search, filter or sort reads) change, so renderers
 //! and handlers read it instead of re-running the pipeline.
@@ -828,6 +828,20 @@ fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> 
         .collect()
 }
 
+/// The non-empty value sets of `by_label` with the columns they are for,
+/// leaving out columns the host or scope lacks.
+fn values_by_column<'a, C: ColumnDef>(
+    by_label: &'a HashMap<String, HashSet<String>>,
+    spec: &ViewSpec,
+) -> Vec<(C, &'a HashSet<String>)> {
+    by_label
+        .iter()
+        .filter(|(_, values)| !values.is_empty())
+        .filter_map(|(label, values)| C::named_on(label, spec.kind).map(|col| (col, values)))
+        .filter(|(col, _)| col.is_available(spec.kind, spec.is_group))
+        .collect()
+}
+
 fn build_view<C: ColumnDef>(
     items: &[C::Row],
     spec: &ViewSpec,
@@ -840,19 +854,8 @@ fn build_view<C: ColumnDef>(
         .copied()
         .filter(|&col| col.searchable() && spec.is_column_visible(col))
         .collect();
-    let filters: Vec<(C, &HashSet<String>)> = spec
-        .column_filters
-        .iter()
-        .filter(|(_, selected)| !selected.is_empty())
-        .filter_map(|(label, selected)| C::named_on(label, spec.kind).map(|col| (col, selected)))
-        .filter(|(col, _)| col.is_available(spec.kind, spec.is_group))
-        .collect();
-    let exclusions: Vec<(C, &HashSet<String>)> = spec
-        .column_exclusions
-        .iter()
-        .filter_map(|(label, excluded)| C::from_label(label).map(|col| (col, excluded)))
-        .filter(|(col, _)| col.is_available_on(spec.kind))
-        .collect();
+    let filters = values_by_column::<C>(&spec.column_filters, spec);
+    let exclusions = values_by_column::<C>(&spec.column_exclusions, spec);
     let matcher = &*crate::app::FUZZY_MATCHER;
     let mut scored: Vec<(usize, Option<i64>)> = items
         .iter()
@@ -1843,6 +1846,17 @@ mod tests {
         );
         let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
         assert_eq!(shown, [1], "the Project filter did not apply in a group");
+
+        let excluding = |is_group| ViewInputs {
+            is_group,
+            column_exclusions: Some(&filters),
+            ..inputs("", None, None)
+        };
+        list.refresh(excluding(false));
+        assert_eq!(list.view_rows().count(), 2, "a Project exclusion applied");
+        list.refresh(excluding(true));
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [2], "the Project exclusion did not apply in a group");
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1912,5 +1926,12 @@ mod tests {
         list.refresh(on_github(Some(&filters), None));
         let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
         assert_eq!(shown, [2], "the MRs filter did not apply to PRs");
+
+        list.refresh(ViewInputs {
+            column_exclusions: Some(&filters),
+            ..on_github(None, None)
+        });
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [1], "the MRs exclusion did not apply to PRs");
     }
 }

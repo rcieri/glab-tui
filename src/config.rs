@@ -2226,7 +2226,13 @@ impl Config {
             (PANE_KEYS[9], &self.environments, &base_config.environments),
         ] {
             if pane != base_pane {
-                let val = pane_to_value(pane);
+                let mut pane = pane.clone();
+                // The loader merges tables key by key, so an exclusion
+                // cleared here needs an empty list to override the base one.
+                for column in base_pane.column_exclusions.keys() {
+                    pane.column_exclusions.entry(column.clone()).or_default();
+                }
+                let val = pane_to_value(&pane);
                 if val.as_table().is_some_and(|t| !t.is_empty()) {
                     table.insert(tab_name.to_string(), val);
                 } else {
@@ -2685,6 +2691,29 @@ page_size = 250
         )
         .unwrap();
         assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn a_local_save_keeps_a_global_exclusion_cleared() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &Config::config_path(),
+            "[issues.column_exclusions]\nLabels = [\"wontfix\"]\nAuthor = [\"renovate-bot\"]\n",
+        )
+        .unwrap();
+
+        let mut config = Config::load();
+        config.issues.column_exclusions.remove("Labels");
+        config.save_layout(SaveMenu::Local).unwrap();
+
+        let expected = [
+            ("Labels".to_string(), vec![]),
+            ("Author".to_string(), vec!["renovate-bot".to_string()]),
+        ];
+        assert_eq!(Config::load().issues.column_exclusions, expected.into());
     }
 
     #[test]

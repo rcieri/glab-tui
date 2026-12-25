@@ -38,6 +38,13 @@
 //!   `handlers::diff_view::typed_comment_body` adds the `[type]` tag. `X`
 //!   copies `domain::review_export::review_markdown` through
 //!   `App::copy_review_markdown`.
+//!
+//! # Column filters across a scope change
+//!
+//! `App::reset_on_scope_change` drops the session's column filters and
+//! exclusions and applies the ones in `App::config`. `App::save_layout` reads
+//! those back after a save, so they match the config files. A jump to one row
+//! clears its tab's filters (`App::clear_tab_filters`), saved ones included.
 
 use crate::backend::{BackendKind, Capabilities};
 use crate::command_log::{CommandLog, Invocation, LogRow, StatusFilter, TerminalCommand};
@@ -9292,8 +9299,9 @@ impl App {
         self.rebuild_group_map();
     }
 
-    /// Writes the current view to the `target` config file. The next scope
-    /// change applies the column filters and exclusions saved here.
+    /// Writes the current view to the `target` config file and updates the
+    /// column filters and exclusions in `App::config` to what the config
+    /// files then hold.
     pub fn save_layout(&mut self, target: SaveMenu) {
         let mut cfg = self.config.clone();
         for tab in Tab::ALL {

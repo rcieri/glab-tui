@@ -379,6 +379,8 @@ search_previous = "Ctrl+p"
 # group_ascending = true
 # [filter_presets.mrs.column_filters]
 # State = ["opened"]
+# [filter_presets.mrs.column_exclusions]
+# Author = ["renovate-bot"]
 ```
 
 ### Layout
@@ -599,7 +601,7 @@ These two sections apply to every tab.
 
 In a column's value picker, `Space` keeps a value and `x` excludes it, and the two combine (Labels: keep `bug`, but not `wontfix`). A row is shown when it matches one of the kept values, or none is kept, and none of the excluded ones. One excluded value is enough to hide a row that has several (labels, assignees), and an empty cell is never excluded. On text columns such as `Title` or `Ref`, an exclusion matches the whole value, ignoring case. The column's row in the Configure View counts excluded values with a minus: `(2, -1)`.
 
-Exclusions are saved with **Save View**, or written by hand:
+Exclusions are saved with **Save View** or in a filter preset, or written by hand:
 
 ```toml
 [mrs.column_exclusions]
@@ -627,7 +629,7 @@ Author = ["renovate-bot"]
 | `Tab` / `,` | Open the Configure View (`Space` toggle, `Enter` filter by column values, `J`/`K` reorder columns and tabs) | `configure` |
 | `Alt+n` | Show / hide the navigation bar | `toggle_nav` |
 | `Alt+t` | Show / hide the terminal pane | `toggle_terminal_pane` |
-| `F` | Filter presets: switch the tab to a saved search, column filters and grouping, or save the current ones under a name (`+ Save current view as…`, or type a new name into the filter). `r` renames and `d` deletes the highlighted preset | `filter_presets` |
+| `F` | Filter presets: switch the tab to a saved search, column filters, exclusions and grouping, or save the current ones under a name (`+ Save current view as…`, or type a new name into the filter). `r` renames and `d` deletes the highlighted preset | `filter_presets` |
 | `Esc` | Close configure popup / overlay | — |
 | `j` / `↓` | Move selection down | `list.next_row` |
 | `k` / `↑` | Move selection up | `list.previous_row` |

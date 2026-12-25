@@ -7978,13 +7978,26 @@ impl App {
                 let entry = self.column_filters.entry(tab).or_default();
                 entry.insert(col.clone(), vals.iter().cloned().collect());
             }
-            for (col, vals) in &pane.column_exclusions {
-                // Empty where a local config clears a global exclusion.
-                if vals.is_empty() {
-                    continue;
-                }
-                let entry = self.column_exclusions.entry(tab).or_default();
-                entry.insert(col.clone(), vals.iter().cloned().collect());
+            let exclusions = pane.column_exclusions.clone();
+            self.apply_saved_exclusions(tab, exclusions);
+        }
+    }
+
+    /// Sets the exclusions `saved` for `tab` in a config or a preset. An
+    /// empty list, by which a local config clears a global exclusion, sets
+    /// none. Names are kept as saved, since both hosts' names for a column
+    /// can hold values.
+    fn apply_saved_exclusions(
+        &mut self,
+        tab: Tab,
+        saved: impl IntoIterator<Item = (String, Vec<String>)>,
+    ) {
+        for (column, values) in saved {
+            if !values.is_empty() {
+                self.column_exclusions
+                    .entry(tab)
+                    .or_default()
+                    .insert(column, values.into_iter().collect());
             }
         }
     }
@@ -8023,14 +8036,13 @@ impl App {
     }
 
     /// The active view of `tab`: the search text, the tab's column filters
-    /// and its grouping.
+    /// and exclusions, and its grouping.
     pub fn current_filter_preset(&self, tab: Tab, name: String) -> FilterPreset {
-        FilterPreset {
-            name,
-            search: self.search_query.clone(),
-            column_filters: self
-                .column_filters
-                .get(&tab)
+        type Columns = HashMap<String, HashSet<String>>;
+        fn preset_columns(
+            columns: Option<&Columns>,
+        ) -> std::collections::BTreeMap<String, Vec<String>> {
+            columns
                 .into_iter()
                 .flatten()
                 .filter(|(_, values)| !values.is_empty())
@@ -8039,14 +8051,21 @@ impl App {
                     values.sort();
                     (column.clone(), values)
                 })
-                .collect(),
+                .collect()
+        }
+        FilterPreset {
+            name,
+            search: self.search_query.clone(),
+            column_filters: preset_columns(self.column_filters.get(&tab)),
+            column_exclusions: preset_columns(self.column_exclusions.get(&tab)),
             group_by_column: self.group_by_column.get(&tab).cloned().flatten(),
             group_ascending: self.group_ascending.get(&tab).copied().unwrap_or(true),
         }
     }
 
     /// Makes the saved view of `tab` named `name` the active one, replacing
-    /// the search text, every column filter of the tab and its grouping.
+    /// the search text, every column filter and exclusion of the tab and its
+    /// grouping.
     pub fn switch_to_filter_preset(&mut self, tab: Tab, name: &str) {
         let Some(preset) = self.config.filter_presets.find(tab, name).cloned() else {
             self.show_error(format!("No filter preset named \"{name}\""));
@@ -8061,6 +8080,7 @@ impl App {
                 self.set_column_filter(tab, &column, values.into_iter().collect());
             }
         }
+        self.apply_saved_exclusions(tab, preset.column_exclusions);
         self.group_by_column.insert(tab, preset.group_by_column);
         self.group_ascending.insert(tab, preset.group_ascending);
         self.update_filter_selection();
@@ -10436,6 +10456,27 @@ mod tests {
         app.apply_config();
 
         assert!(app.column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn a_filter_preset_restores_the_exclusions_it_was_saved_with() {
+        let mut app = App::default();
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&["wontfix", "bug"]));
+        let preset = app.current_filter_preset(Tab::Issues, "mine".to_string());
+        assert_eq!(
+            preset.column_exclusions,
+            [("Labels".to_string(), values(&["bug", "wontfix"]))].into()
+        );
+        app.config.filter_presets.upsert(Tab::Issues, preset);
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&[]));
+        app.set_column_exclusion(Tab::Issues, "Author", value_set(&["bot"]));
+
+        app.switch_to_filter_preset(Tab::Issues, "mine");
+
+        assert_eq!(
+            app.column_exclusions[&Tab::Issues],
+            [("Labels".to_string(), value_set(&["wontfix", "bug"]))].into()
+        );
     }
 
     #[test]

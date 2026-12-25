@@ -1929,8 +1929,9 @@ issue_idle_days = 14
 # [mrs]
 # columns = ["ID", "State", "Status", "Title", "Labels"]
 
-# Named views of a tab: search text, column filters and grouping. `F`
-# (filter_presets) switches to one, or saves the current view under a name.
+# Named views of a tab: search text, column filters and exclusions, and
+# grouping. `F` (filter_presets) switches to one, or saves the current view
+# under a name.
 # A preset's search applies to every tab, since the search bar is shared.
 # [[filter_presets.mrs]]
 # name = "open, mine"
@@ -1939,6 +1940,8 @@ issue_idle_days = 14
 # group_ascending = true
 # [filter_presets.mrs.column_filters]
 # State = ["opened"]
+# [filter_presets.mrs.column_exclusions]
+# Author = ["renovate-bot"]
 
 # Bind keys to your own shell commands, run through $SHELL -c (gh-dash compatible;
 # `prs` is accepted for `mrs`). Template arguments per table:

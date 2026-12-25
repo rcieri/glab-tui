@@ -5323,11 +5323,13 @@ pub(crate) fn is_text_column(col: &str) -> bool {
 }
 
 /// Whether `a` and `b` are the same value to an exclusion of `col`: text
-/// columns ignore case, the rest accept the raw API values older configs
-/// saved.
+/// columns ignore case, runner tags match exactly, the rest accept the raw
+/// API values older configs saved.
 fn excludes_alike(col: &str, a: &str, b: &str) -> bool {
     if is_text_column(col) {
         a.to_lowercase() == b.to_lowercase()
+    } else if col == crate::ui::list_tab::ColumnDef::label(RunnerColumn::Tags) {
+        a == b
     } else {
         column_filter_matches(col, &[a.to_string()], &HashSet::from([b.to_string()]))
     }
@@ -10291,6 +10293,18 @@ mod tests {
         picker.toggle_item("bug".to_string());
 
         assert!(picker.is_excluded("Bug"));
+    }
+
+    #[test]
+    fn runner_tags_are_excluded_by_their_exact_name() {
+        let mut picker = column_filter_picker("Tags", &["SUCCESS", "success"], &[]);
+        picker.toggle_item("success".to_string());
+
+        picker.toggle_exclusion("SUCCESS".to_string());
+
+        assert_eq!(picker.selected_items, value_set(&["success"]));
+        assert!(picker.is_excluded("SUCCESS"));
+        assert!(!picker.is_excluded("success"));
     }
 
     #[test]

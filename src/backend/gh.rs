@@ -18,6 +18,7 @@ use crate::domain::mr::{
     DiscussionNote, MR_DIFF_MAX_BYTES, MergeMethod, MergeMethods, MergeRequest, NoteKind,
     NotePosition, ReviewState, ensure_complete_diff,
 };
+use crate::domain::mr_state::CheckStatus;
 use crate::domain::notifications::{Notification, NotificationDetail};
 use crate::domain::pipelines::{CommitSummary, Job, Pipeline};
 use crate::domain::releases::Release;
@@ -1023,12 +1024,12 @@ fn parse_pr_stacks_response(
     map
 }
 
-/// Most PRs one review and merge state query asks for: 50 PRs times two
-/// review connections of 100 stays inside GitHub's node limit.
+/// Most PRs one state query asks for: 50 PRs times two review connections of
+/// 100 and one commit stays inside GitHub's node limit.
 const PR_STATE_QUERY_BATCH_SIZE: usize = 50;
 
-/// Build a GraphQL query to fetch the review and merge state of a batch of
-/// PR numbers, one `pr_<number>` alias per PR.
+/// Build a GraphQL query to fetch the review, merge and check state of a batch
+/// of PR numbers, one `pr_<number>` alias per PR.
 fn pr_state_graphql_query(owner: &str, repo: &str, pr_numbers: &[u64]) -> String {
     let owner = owner.replace('\\', "\\\\").replace('"', "\\\"");
     let repo = repo.replace('\\', "\\\\").replace('"', "\\\"");
@@ -1042,6 +1043,7 @@ fn pr_state_graphql_query(owner: &str, repo: &str, pr_numbers: &[u64]) -> String
              mergeStateStatus \
              latestOpinionatedReviews(first: 100) {{ nodes {{ author {{ login }} state }} }} \
              latestReviews(first: 100) {{ nodes {{ author {{ login }} }} }} \
+             commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }} \
              }} "
         ));
     }
@@ -1081,6 +1083,46 @@ mod pr_state_types {
         pub(super) latest_opinionated_reviews: Option<GhReviewConnection>,
         #[serde(rename = "latestReviews")]
         pub(super) latest_reviews: Option<GhReviewConnection>,
+        pub(super) commits: Option<GhCommitConnection>,
+    }
+
+    impl GhPrStateNode {
+        /// The combined status of the head commit's checks, `None` for a PR
+        /// without checks, an unresolved head commit and a state this version
+        /// does not know.
+        pub(super) fn check_status(&self) -> Option<CheckStatus> {
+            let head = self.commits.as_ref()?.nodes.last()?.as_ref()?;
+            match head.commit.status_check_rollup.as_ref()?.state.as_str() {
+                "SUCCESS" => Some(CheckStatus::Success),
+                "FAILURE" | "ERROR" => Some(CheckStatus::Failed),
+                "PENDING" | "EXPECTED" => Some(CheckStatus::Pending),
+                _ => None,
+            }
+        }
+    }
+
+    /// A PR's commits, cut to the head commit by `last: 1`. A node is `None`
+    /// for a commit GitHub could not resolve.
+    #[derive(Deserialize)]
+    pub(super) struct GhCommitConnection {
+        #[serde(default)]
+        pub(super) nodes: Vec<Option<GhCommitNode>>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhCommitNode {
+        pub(super) commit: GhCommit,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhCommit {
+        #[serde(rename = "statusCheckRollup")]
+        pub(super) status_check_rollup: Option<GhStatusCheckRollup>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhStatusCheckRollup {
+        pub(super) state: String,
     }
 
     #[derive(Deserialize)]
@@ -1103,7 +1145,7 @@ mod pr_state_types {
     }
 }
 
-/// The review and merge state of each PR a state query reply resolved. A
+/// The review, merge and check state of each PR a state query reply resolved. A
 /// null alias (a PR GitHub could not resolve) is left out of the map.
 fn parse_pr_state_response(raw: &str, current_user: Option<&str>) -> Result<MrStateMap> {
     let resp: pr_state_types::GhStateBatchResponse =
@@ -1130,7 +1172,10 @@ fn parse_pr_state_response(raw: &str, current_user: Option<&str>) -> Result<MrSt
             &reviews,
             current_user,
         );
-        map.insert(node.number, (approval, mergeability, None));
+        map.insert(
+            node.number,
+            (approval, mergeability, None, node.check_status()),
+        );
     }
     Ok(map)
 }
@@ -2458,6 +2503,7 @@ impl MrOps for GhBackend {
                             blocking_discussions_resolved: None,
                             approval: None,
                             mergeability: None,
+                            check_status: None,
                             workflow: None,
                             project_path: project.to_string(),
                             web_url: gp.url,
@@ -2569,6 +2615,7 @@ impl MrOps for GhBackend {
                             blocking_discussions_resolved: None,
                             approval: None,
                             mergeability: None,
+                            check_status: None,
                             workflow: None,
                             project_path,
                             web_url: item.html_url.clone(),
@@ -2703,6 +2750,7 @@ impl MrOps for GhBackend {
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: gp.url,
@@ -5672,6 +5720,7 @@ mod tests {
             "mergeStateStatus": "CLEAN",
             "latestOpinionatedReviews": {"nodes": []},
             "latestReviews": {"nodes": []},
+            "commits": {"nodes": []},
         });
         for (key, value) in fields.as_object().unwrap() {
             node[key] = value.clone();
@@ -5803,6 +5852,58 @@ mod tests {
 
         assert!(state[&8].1.clone().unwrap().conflicts);
         assert!(!state[&9].1.clone().unwrap().conflicts);
+    }
+
+    fn head_commit_with_checks(rollup: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"nodes": [{"commit": {"statusCheckRollup": rollup}}]})
+    }
+
+    #[rstest]
+    #[case::success("SUCCESS", Some(CheckStatus::Success))]
+    #[case::failure("FAILURE", Some(CheckStatus::Failed))]
+    #[case::error("ERROR", Some(CheckStatus::Failed))]
+    #[case::pending("PENDING", Some(CheckStatus::Pending))]
+    #[case::expected("EXPECTED", Some(CheckStatus::Pending))]
+    #[case::a_state_github_adds_later("PAUSED", None)]
+    fn pr_state_reply_reads_the_head_commits_check_status(
+        #[case] rollup_state: &str,
+        #[case] expected: Option<CheckStatus>,
+    ) {
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_3": pr_state_node(3, serde_json::json!({
+                "commits": head_commit_with_checks(serde_json::json!({"state": rollup_state})),
+            })),
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), None).unwrap();
+
+        assert_eq!(state[&3].3, expected);
+    }
+
+    #[rstest]
+    #[case::no_checks(head_commit_with_checks(serde_json::Value::Null))]
+    #[case::no_commits(serde_json::json!({"nodes": []}))]
+    #[case::an_unresolved_head_commit(serde_json::json!({"nodes": [null]}))]
+    fn pr_state_reply_without_checks_has_no_check_status(#[case] commits: serde_json::Value) {
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_3": pr_state_node(3, serde_json::json!({"commits": commits})),
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), None).unwrap();
+
+        assert_eq!(state[&3].3, None);
+    }
+
+    #[test]
+    fn pr_state_queries_ask_for_the_head_commits_combined_check_status() {
+        let queries = pr_state_queries("owner", "repo", &[4]);
+
+        assert!(
+            queries[0]
+                .contains("commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"),
+            "{}",
+            queries[0]
+        );
     }
 
     #[test]

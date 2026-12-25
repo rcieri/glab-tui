@@ -1,5 +1,5 @@
-//! End-to-end coverage for the review and merge state of GitHub PRs, which
-//! comes from a GraphQL query separate from the `gh pr list` row listing.
+//! End-to-end coverage for the review, merge and check state of GitHub PRs,
+//! which comes from a GraphQL query separate from the `gh pr list` row listing.
 //!
 //! The mock `gh` serves `tests/fixtures/gh_prs.json` for `pr list` and
 //! answers the state query (`api graphql` asking for
@@ -16,7 +16,7 @@ const PR_TITLES: [&str; 4] = [
     "Rewrite the monorepo build",
 ];
 const STATE_COLUMNS_CONFIG: &str =
-    "[mrs]\ncolumns = [\"ID\", \"Title\", \"Approval\", \"Mergeable\", \"Workflow\"]\n";
+    "[mrs]\ncolumns = [\"ID\", \"Title\", \"Approval\", \"Mergeable\", \"Workflow\", \"Action\"]\n";
 
 fn session_on_prs_tab(extra_env: &[(&str, &str)]) -> TestSession {
     let sandbox = Sandbox::new(true).unwrap();
@@ -88,8 +88,8 @@ fn prs_still_list_when_their_review_state_cannot_be_fetched() {
         let row = row_of(&session, title);
         assert_eq!(
             row.matches('—').count(),
-            3,
-            "Approval, Mergeable and Workflow of {title:?} stay unknown: {row:?}"
+            4,
+            "Approval, Mergeable, Workflow and Action of {title:?} stay unknown: {row:?}"
         );
     }
     let screen = session.emulator.get_text();
@@ -145,6 +145,15 @@ fn approval_and_mergeable_columns_show_the_state_query_reply() {
             "`pr list` still asks for {kept}: {line}"
         );
     }
+}
+
+#[test]
+fn action_column_shows_the_check_status_of_the_state_query_reply() {
+    let mut session = session_on_prs_tab(&[]);
+
+    wait_for_row_with(&mut session, "Stack bottom", "SUCCESS");
+    wait_for_row_with(&mut session, "Stack top", "FAILED");
+    wait_for_row_with(&mut session, "Lone change", "PENDING");
 }
 
 #[test]

@@ -1728,6 +1728,43 @@ impl Config {
         path
     }
 
+    /// The `[<pane>]` view settings of `tab`. The Dashboard has none.
+    pub fn pane(&self, tab: crate::tab::Tab) -> Option<&PaneConfig> {
+        use crate::tab::Tab;
+        match tab {
+            Tab::Issues => Some(&self.issues),
+            Tab::MergeRequests => Some(&self.mrs),
+            Tab::Pipelines => Some(&self.pipelines),
+            Tab::Jobs => Some(&self.jobs),
+            Tab::Runners => Some(&self.runners),
+            Tab::Releases => Some(&self.releases),
+            Tab::Todos => Some(&self.todos),
+            Tab::Milestones => Some(&self.milestones),
+            Tab::Branches => Some(&self.branches),
+            Tab::Environments => Some(&self.environments),
+            Tab::Terminal => Some(&self.terminal),
+            Tab::Dashboard => None,
+        }
+    }
+
+    pub fn pane_mut(&mut self, tab: crate::tab::Tab) -> Option<&mut PaneConfig> {
+        use crate::tab::Tab;
+        match tab {
+            Tab::Issues => Some(&mut self.issues),
+            Tab::MergeRequests => Some(&mut self.mrs),
+            Tab::Pipelines => Some(&mut self.pipelines),
+            Tab::Jobs => Some(&mut self.jobs),
+            Tab::Runners => Some(&mut self.runners),
+            Tab::Releases => Some(&mut self.releases),
+            Tab::Todos => Some(&mut self.todos),
+            Tab::Milestones => Some(&mut self.milestones),
+            Tab::Branches => Some(&mut self.branches),
+            Tab::Environments => Some(&mut self.environments),
+            Tab::Terminal => Some(&mut self.terminal),
+            Tab::Dashboard => None,
+        }
+    }
+
     /// Per-request page size, clamped to GitLab's accepted `per_page` range.
     pub fn api_per_page_clamped(&self) -> usize {
         self.api_per_page.clamp(1, 100)
@@ -2773,6 +2810,41 @@ page_size = 250
         let expected = [("MRs".to_string(), vec![])];
         assert_eq!(Config::load().issues.column_exclusions, expected.into());
         assert!(App::new().column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn a_global_exclusion_survives_a_scope_change_and_a_local_save() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd =
+            enter_repo_with_configs("[issues.column_exclusions]\nLabels = [\"wontfix\"]\n", "");
+
+        let mut app = App::new();
+        app.drill_into("group/project".to_string());
+        app.save_layout(SaveMenu::Local);
+
+        assert_eq!(
+            App::new().get_column_exclusion(Tab::Issues, "Labels"),
+            ["wontfix".to_string()].into()
+        );
+    }
+
+    #[test]
+    fn a_global_save_does_not_replace_a_repo_local_exclusion_on_the_next_scope_change() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd =
+            enter_repo_with_configs("", "[issues.column_exclusions]\nLabels = [\"wontfix\"]\n");
+
+        let mut app = App::new();
+        app.set_column_exclusion(Tab::Issues, "Labels", ["bug".to_string()].into());
+        app.save_layout(SaveMenu::Global);
+        app.reset_on_scope_change();
+
+        assert_eq!(
+            app.get_column_exclusion(Tab::Issues, "Labels"),
+            ["wontfix".to_string()].into()
+        );
     }
 
     #[test]

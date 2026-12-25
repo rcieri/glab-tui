@@ -5732,6 +5732,7 @@ impl App {
         self.search_query.clear();
         self.column_filters.clear();
         self.column_exclusions.clear();
+        self.apply_saved_column_filters();
         self.selected_issues.clear();
         self.selected_mrs.clear();
         self.assigning.clear();
@@ -7942,19 +7943,8 @@ impl App {
         self.icons = Arc::new(self.config.icons.icons());
 
         for tab in Tab::ALL {
-            let pane = match tab {
-                Tab::Issues => &self.config.issues,
-                Tab::MergeRequests => &self.config.mrs,
-                Tab::Pipelines => &self.config.pipelines,
-                Tab::Jobs => &self.config.jobs,
-                Tab::Runners => &self.config.runners,
-                Tab::Releases => &self.config.releases,
-                Tab::Todos => &self.config.todos,
-                Tab::Milestones => &self.config.milestones,
-                Tab::Branches => &self.config.branches,
-                Tab::Environments => &self.config.environments,
-                Tab::Terminal => &self.config.terminal,
-                Tab::Dashboard => continue,
+            let Some(pane) = self.config.pane(tab) else {
+                continue;
             };
             if let Some(cols) = &pane.columns {
                 let col_set: std::collections::HashSet<String> = cols.iter().cloned().collect();
@@ -7973,6 +7963,17 @@ impl App {
                 self.group_by_column.insert(tab, None);
             }
             self.group_ascending.insert(tab, pane.group_ascending);
+        }
+        self.apply_saved_column_filters();
+    }
+
+    /// Sets the column filters and exclusions `app.config` holds, beside the
+    /// ones other columns have.
+    fn apply_saved_column_filters(&mut self) {
+        for tab in Tab::ALL {
+            let Some(pane) = self.config.pane(tab) else {
+                continue;
+            };
             for (col, vals) in &pane.column_filters {
                 let entry = self.column_filters.entry(tab).or_default();
                 entry.insert(col.clone(), vals.iter().cloned().collect());
@@ -9271,21 +9272,13 @@ impl App {
         self.rebuild_group_map();
     }
 
-    pub fn save_layout(&self, target: SaveMenu) {
+    /// Writes the current view to the `target` config file. The next scope
+    /// change applies the column filters and exclusions saved here.
+    pub fn save_layout(&mut self, target: SaveMenu) {
         let mut cfg = self.config.clone();
         for tab in Tab::ALL {
-            let pane = match tab {
-                Tab::Issues => &mut cfg.issues,
-                Tab::MergeRequests => &mut cfg.mrs,
-                Tab::Pipelines => &mut cfg.pipelines,
-                Tab::Jobs => &mut cfg.jobs,
-                Tab::Runners => &mut cfg.runners,
-                Tab::Releases => &mut cfg.releases,
-                Tab::Todos => &mut cfg.todos,
-                Tab::Milestones => &mut cfg.milestones,
-                Tab::Branches => &mut cfg.branches,
-                Tab::Environments => &mut cfg.environments,
-                Tab::Dashboard | Tab::Terminal => continue,
+            let Some(pane) = cfg.pane_mut(tab) else {
+                continue;
             };
             pane.columns = self.saved_columns(tab);
             pane.column_filters = self
@@ -9314,6 +9307,16 @@ impl App {
 
         if let Err(e) = cfg.save_layout(target) {
             eprintln!("Failed to save layout: {e}");
+            return;
+        }
+        // Read back instead of taken from `cfg`: a repo-local file can
+        // override what a Global save wrote.
+        let saved = Config::load();
+        for tab in Tab::ALL {
+            if let (Some(pane), Some(saved)) = (self.config.pane_mut(tab), saved.pane(tab)) {
+                pane.column_filters.clone_from(&saved.column_filters);
+                pane.column_exclusions.clone_from(&saved.column_exclusions);
+            }
         }
     }
 
@@ -10197,6 +10200,69 @@ mod tests {
         app.reset_on_scope_change();
 
         assert!(app.column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn a_scope_change_restores_the_saved_filters_and_drops_the_session_ones() {
+        let mut app = App::default();
+        app.config.issues.column_filters = [("State".to_string(), values(&["OPEN"]))].into();
+        app.config.issues.column_exclusions = [("Labels".to_string(), values(&["wontfix"]))].into();
+        app.apply_config();
+        app.set_column_filter(Tab::Issues, "State", value_set(&["CLOSED"]));
+        app.set_column_filter(Tab::Issues, "Author", value_set(&["ada"]));
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&[]));
+        app.set_column_exclusion(Tab::MergeRequests, "Author", value_set(&["bot"]));
+
+        app.drill_into("group/project".to_string());
+
+        assert_eq!(
+            app.column_filters,
+            [(
+                Tab::Issues,
+                [("State".to_string(), value_set(&["OPEN"]))].into()
+            )]
+            .into()
+        );
+        assert_eq!(
+            app.column_exclusions,
+            [(
+                Tab::Issues,
+                [("Labels".to_string(), value_set(&["wontfix"]))].into()
+            )]
+            .into()
+        );
+    }
+
+    #[test]
+    fn jumping_to_an_item_after_a_scope_change_drops_the_restored_filters() {
+        let mut app = App::default();
+        app.config.issues.column_filters = [("State".to_string(), values(&["CLOSED"]))].into();
+        app.config.issues.column_exclusions = [("Labels".to_string(), values(&["wontfix"]))].into();
+        app.reset_on_scope_change();
+        app.issues.set_items(vec![labelled_issue(1, &["wontfix"])]);
+        assert!(listed_issues(&mut app).is_empty());
+
+        assert!(app.focus_issue(None, 1));
+    }
+
+    #[test]
+    fn a_scope_change_restores_the_filters_saved_since_the_start() {
+        let _config = crate::config::isolate_config();
+        let mut app = App::new();
+        app.set_column_filter(Tab::Issues, "State", value_set(&["OPEN"]));
+        app.set_column_exclusion(Tab::Issues, "Labels", value_set(&["wontfix"]));
+        app.save_layout(SaveMenu::Global);
+
+        app.reset_on_scope_change();
+
+        assert_eq!(
+            app.get_column_filter(Tab::Issues, "State"),
+            Some(&value_set(&["OPEN"]))
+        );
+        assert_eq!(
+            app.get_column_exclusion(Tab::Issues, "Labels"),
+            value_set(&["wontfix"])
+        );
     }
 
     #[test]

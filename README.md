@@ -593,6 +593,7 @@ These two sections apply to every tab.
 ### Saving & persistence
 
 - The **Save View** button at the bottom of the popup writes the current layout — enabled columns in their order, group-by, order, filters, page size, the tab list and the `[layout]` settings — to `config.toml` (repo-local `.glab-tui/config.toml` or global `~/.config/glab-tui/config.toml`).
+- Switching the repository or group, or drilling into a project, goes back to the saved column filters and exclusions and drops the ones set only for the session.
 
 ### Excluding values
 

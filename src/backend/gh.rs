@@ -1091,7 +1091,7 @@ mod pr_state_types {
         /// without checks, an unresolved head commit and a state this version
         /// does not know.
         pub(super) fn check_status(&self) -> Option<CheckStatus> {
-            let head = self.commits.as_ref()?.nodes.last()?.as_ref()?;
+            let head = self.commits.as_ref()?.nodes.as_ref()?.last()?.as_ref()?;
             match head.commit.status_check_rollup.as_ref()?.state.as_str() {
                 "SUCCESS" => Some(CheckStatus::Success),
                 "FAILURE" | "ERROR" => Some(CheckStatus::Failed),
@@ -1101,12 +1101,11 @@ mod pr_state_types {
         }
     }
 
-    /// A PR's commits, cut to the head commit by `last: 1`. A node is `None`
-    /// for a commit GitHub could not resolve.
+    /// A PR's commits, cut to the head commit by `last: 1`. The schema allows
+    /// `null` for the list, and for a commit GitHub could not resolve.
     #[derive(Deserialize)]
     pub(super) struct GhCommitConnection {
-        #[serde(default)]
-        pub(super) nodes: Vec<Option<GhCommitNode>>,
+        pub(super) nodes: Option<Vec<Option<GhCommitNode>>>,
     }
 
     #[derive(Deserialize)]
@@ -5884,6 +5883,7 @@ mod tests {
     #[case::no_checks(head_commit_with_checks(serde_json::Value::Null))]
     #[case::no_commits(serde_json::json!({"nodes": []}))]
     #[case::an_unresolved_head_commit(serde_json::json!({"nodes": [null]}))]
+    #[case::a_null_commit_list(serde_json::json!({"nodes": null}))]
     fn pr_state_reply_without_checks_has_no_check_status(#[case] commits: serde_json::Value) {
         let reply = serde_json::json!({"data": {"repository": {
             "pr_3": pr_state_node(3, serde_json::json!({"commits": commits})),

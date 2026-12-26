@@ -622,10 +622,13 @@ impl App {
     }
 
     /// The tab the sidebar and the title show: the Dashboard while one of
-    /// its queues is listed in the MRs/PRs or Issues table.
+    /// its queues is listed in the MRs/PRs or Issues table, or Milestones
+    /// while a milestone drill-down is open.
     pub fn shown_tab(&self) -> Tab {
         if self.dashboard.queue_table.is_some() {
             Tab::Dashboard
+        } else if self.milestone_drill.is_some() {
+            Tab::Milestones
         } else {
             self.active_tab
         }
@@ -707,8 +710,12 @@ impl App {
     pub fn table_area(&self) -> Option<Rect> {
         self.dashboard
             .queue_table_area
-            .or(self.content_rect)
-            .or_else(|| self.layout.as_ref().map(|l| l.content_area))
+            .or_else(|| match self.milestone_drill.as_ref() {
+                Some(drill) => drill.table_area,
+                None => self
+                    .content_rect
+                    .or_else(|| self.layout.as_ref().map(|l| l.content_area)),
+            })
     }
 
     /// The Dashboard's cards in the current scope, in order, without the
@@ -800,7 +807,7 @@ impl App {
     }
 
     /// GitHub issues have no due date.
-    fn shows_due_dates(&self) -> bool {
+    pub(crate) fn shows_due_dates(&self) -> bool {
         self.kind().is_gitlab()
     }
 

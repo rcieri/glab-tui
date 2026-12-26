@@ -160,7 +160,7 @@ pub enum Event {
         result: Result<(), String>,
     },
     MilestonesFetched(Vec<crate::domain::milestones::Milestone>),
-    MilestoneIssuesFetched(u64, Vec<crate::domain::issues::Issue>),
+    MilestoneIssuesFetched(u64, u64, Result<Vec<crate::domain::issues::Issue>, String>),
     JobTraceFetched(u64, Result<crate::domain::job_trace::JobTrace, String>),
     /// What a followed job log gained since it was last read.
     JobTraceFollowed(u64, Result<crate::domain::job_trace::TraceUpdate, String>),

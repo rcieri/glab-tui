@@ -219,8 +219,13 @@ pub(crate) fn activate_row(
                 .dashboard
                 .queue_table
                 .is_some_and(|table| table.tab() == toggled);
-            if toggled == left || hides_queue_table {
+            let hides_milestone_drill = app
+                .milestone_drill
+                .as_ref()
+                .is_some_and(|drill| drill.kind.tab() == toggled);
+            if toggled == left || hides_queue_table || hides_milestone_drill {
                 app.close_queue_table();
+                app.close_milestone_drill();
                 app.land_on_available_tab();
                 if app.shown_tab() != left {
                     crate::handlers::tabs::load_entered_tab(app, tx, fx);

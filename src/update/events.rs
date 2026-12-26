@@ -168,7 +168,13 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::IssuesFetched(listed, issues) => {
             app.tab_fetches.succeed(Tab::Issues);
-            app.issues.set_items(issues);
+            if app.saved_repo_issues.is_some() {
+                app.project_cache.data.issues = issues.clone();
+                app.saved_repo_issues = Some(issues);
+            } else {
+                app.issues.set_items(issues);
+                app.project_cache.data.issues = app.issues.items().to_vec();
+            }
             app.sync_linked_references();
             if let Some(target_iid) = app.pending_issue_select.take() {
                 app.select_visible_issue(None, target_iid);
@@ -176,7 +182,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.rebuild_milestone_progress_cache();
             app.update_filter_selection();
             crate::handlers::tabs::maybe_fetch_related_mrs(app, tx);
-            app.project_cache.data.issues = app.issues.items().to_vec();
             app.project_cache.data.issues_state_query = listed;
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
@@ -213,12 +218,20 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .iter()
                 .any(|i| i.iid == iid && app.is_listed_in(&i.project_path, Some(&project)));
             if !is_listed {
-                app.issues.push(*issue);
+                app.issues.push(*issue.clone());
                 app.update_filter_selection();
+            }
+            let in_saved = app.saved_repo_issues.as_deref().is_some_and(|saved| {
+                saved
+                    .iter()
+                    .any(|i| i.iid == iid && app.is_listed_in(&i.project_path, Some(&project)))
+            });
+            if !in_saved && let Some(saved) = app.saved_repo_issues.as_mut() {
+                saved.push(*issue);
             }
             app.focus_issue(Some(&project), iid);
             crate::handlers::tabs::maybe_fetch_related_mrs(app, tx);
-            app.project_cache.data.issues = app.issues.items().to_vec();
+            app.project_cache.data.issues = app.repo_issues().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::IssueFetched(iid, Err(err)) => {
@@ -351,8 +364,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.project_cache.data.releases = app.releases.items().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
-        Event::MilestonesFetched(milestones) => {
+        Event::MilestonesFetched(mut milestones) => {
             app.tab_fetches.succeed(Tab::Milestones);
+            milestones.sort_by(|a, b| {
+                crate::domain::milestones::default_milestone_sort_key(a)
+                    .cmp(&crate::domain::milestones::default_milestone_sort_key(b))
+            });
             app.milestones.set_items(milestones);
             app.update_filter_selection();
             app.project_cache.data.milestones = app.milestones.items().to_vec();
@@ -373,13 +390,27 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     app.selected_milestone_issues = Some(cached.clone());
                 }
             }
+            if let Some(drill) = app.milestone_drill.as_mut()
+                && let Some(ms) = app.milestones.items().iter().find(|m| {
+                    m.iid == drill.milestone_iid && m.project_path == drill.milestone_project
+                })
+                && drill.milestone_title != ms.title
+            {
+                drill.milestone_title = ms.title.clone();
+                app.update_filter_selection();
+            }
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
 
-            if app.scope.is_repository() {
+            if app.can_drill_milestone_items() {
                 let client = app.gitlab_client.clone();
                 let tx = app.scoped_sender(tx.clone());
                 let repo_path = app.scope.as_str().to_string();
                 let milestones = app.milestones.items().to_vec();
+                let gens: std::collections::HashMap<u64, u64> = milestones
+                    .iter()
+                    .filter(|m| m.iid > 0)
+                    .map(|m| (m.iid, app.bump_milestone_issue_gen(m.iid)))
+                    .collect();
                 if let Some(client) = client {
                     let prefetch = fx.spawn_cancellable(async move {
                         for (i, m) in milestones.iter().filter(|m| m.iid > 0).enumerate() {
@@ -391,6 +422,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                             } else {
                                 &repo_path
                             };
+                            let req_gen = gens.get(&m.iid).copied().unwrap_or(0);
                             match crate::domain::milestones::list_milestone_issues(
                                 &client,
                                 project_context,
@@ -401,7 +433,11 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                             {
                                 Ok(issues) => {
                                     if tx
-                                        .send(Event::MilestoneIssuesFetched(m.iid, issues))
+                                        .send(Event::MilestoneIssuesFetched(
+                                            m.iid,
+                                            req_gen,
+                                            Ok(issues),
+                                        ))
                                         .is_err()
                                     {
                                         break;
@@ -415,7 +451,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                                             m.title
                                         )),
                                     ));
-                                    break;
+                                    continue;
                                 }
                             }
                         }
@@ -424,11 +460,30 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
         }
-        Event::MilestoneIssuesFetched(iid, issues) => {
+        Event::MilestoneIssuesFetched(iid, req_gen, result) => {
+            app.clear_milestone_issue_in_flight(iid, req_gen);
+            if req_gen < app.current_milestone_issue_gen(iid) {
+                return;
+            }
+            let issues = match result {
+                Ok(issues) => issues,
+                Err(msg) => {
+                    app.show_error(msg);
+                    return;
+                }
+            };
             let total = issues.len();
             let closed = issues.iter().filter(|i| i.state == "closed").count();
             app.milestone_progress_cache.insert(iid, (closed, total));
             app.milestone_issues_cache.insert(iid, issues.clone());
+            if app
+                .milestone_drill
+                .as_ref()
+                .is_some_and(|d| d.milestone_iid == iid)
+            {
+                app.sync_milestone_drill_issues();
+                app.update_filter_selection();
+            }
             if app.selected_milestone_iid == Some(iid) {
                 app.selected_milestone_issues = Some(issues.clone());
             }
@@ -450,6 +505,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 if app.selected_milestone_iid == Some(iid) {
                     app.selected_milestone_iid = None;
                     app.selected_milestone_issues = None;
+                }
+                if app.milestone_drill.as_ref().is_some_and(|d| {
+                    d.milestone_iid == iid
+                        && app.scope.project_of(&d.milestone_project) == project_path
+                }) {
+                    app.close_milestone_drill();
                 }
             }
             app.rebuild_milestone_progress_cache();
@@ -664,14 +725,22 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
                 Err(e) => crate::domain::issues::RelatedMrsState::Failed(e),
             };
-            if app.issues.update_first(
+            let updated_displayed = app.issues.update_first(
                 |i| i.iid == issue_iid,
                 |issue| {
-                    issue.related_mrs = Some(new_state);
+                    issue.related_mrs = Some(new_state.clone());
                 },
-            ) {
+            );
+            let mut updated_saved = false;
+            if let Some(saved) = app.saved_repo_issues.as_mut()
+                && let Some(issue) = saved.iter_mut().find(|i| i.iid == issue_iid)
+            {
+                issue.related_mrs = Some(new_state);
+                updated_saved = true;
+            }
+            if updated_displayed || updated_saved {
                 app.sync_linked_references();
-                app.project_cache.data.issues = app.issues.items().to_vec();
+                app.project_cache.data.issues = app.repo_issues().to_vec();
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }
@@ -1018,6 +1087,21 @@ fn refetch_tab(
 fn refetch_after_mutation(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     if let Some(client) = app.gitlab_client.clone() {
         refetch_tab(app, &client.muted(), tab, tx, fx);
+    }
+    if tab == Tab::Issues
+        && let Some((iid, title)) = app
+            .milestone_drill
+            .as_ref()
+            .map(|d| (d.milestone_iid, d.milestone_title.clone()))
+    {
+        let project_path = app
+            .milestones
+            .items()
+            .iter()
+            .find(|m| m.iid == iid)
+            .map(|m| m.project_path.clone())
+            .unwrap_or_default();
+        crate::handlers::tabs::spawn_milestone_issues_fetch(app, iid, title, project_path, tx, fx);
     }
     let (Some((project_context, mr_iid, scope)), Some(client)) = (
         app.diff_view().map(|d| {

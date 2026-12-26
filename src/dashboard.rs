@@ -17,8 +17,9 @@
 //!   `spawn_refresh_active_tab` (`refresh_tab(Tab::Dashboard)` only sends
 //!   `Event::DashboardRefreshed`). `App::dashboard_fetch_plan(DashboardRefresh)`
 //!   picks sources from `App::needed_dashboard_sources()` (only the lists the
-//!   shown tiles need, including MR/PR and Issues for Contributors and MR/PR
-//!   while `person = "me"` still needs the signed-in login) and whether the
+//!   shown tiles need, including MR/PR and Issues for Contributors, MR/PR
+//!   while `person = "me"` still needs the signed-in login, and Issues in
+//!   group scope when Milestones is shown) and whether the
 //!   activity feed is read (when Contributors is shown in repo scope): `Full`
 //!   reads every needed source; `Missing` only sources not yet refreshed
 //!   (`TabFetches::is_refreshed`) and a `NotLoaded` feed; `Periodic` nothing
@@ -806,21 +807,26 @@ impl App {
     }
 
     /// The tabs whose lists the shown Dashboard cards summarize (including
-    /// MR/PR and Issues when Contributors is shown, and MR/PR while `person` is
-    /// `Me` and the signed-in login is still unknown).
+    /// MR/PR and Issues when Contributors is shown, MR/PR while `person` is
+    /// `Me` and the signed-in login is still unknown, and Issues in group
+    /// scope when Milestones is shown).
     pub(crate) fn needed_dashboard_sources(&self) -> Vec<Tab> {
         let cards = self.dashboard_cards();
         let has_contributors = cards.contains(&DashboardCard::Contributors);
         let needs_signed_in_for_issues = cards.contains(&DashboardCard::Issues)
             && self.dashboard.person == DashboardPerson::Me
             && self.dashboard_signed_in_user().is_none();
+        let needs_issues_for_group_milestones =
+            self.scope.is_group() && cards.contains(&DashboardCard::Milestones);
         self.shown_dashboard_sources()
             .filter(|tab| {
                 let card_shown = DashboardCard::for_tab(*tab).is_some_and(|c| cards.contains(&c));
                 let needed_by_contributors =
                     has_contributors && matches!(tab, Tab::MergeRequests | Tab::Issues);
                 let needed_for_login = needs_signed_in_for_issues && *tab == Tab::MergeRequests;
-                card_shown || needed_by_contributors || needed_for_login
+                let needed_for_milestones =
+                    needs_issues_for_group_milestones && *tab == Tab::Issues;
+                card_shown || needed_by_contributors || needed_for_login || needed_for_milestones
             })
             .collect()
     }
@@ -1220,6 +1226,9 @@ impl App {
     /// took the key: everywhere below the tab level, so a drill-down is not
     /// left for another tab by accident.
     pub fn step_dashboard_sideways(&mut self, step: CardStep) -> bool {
+        if self.dashboard_cards().is_empty() {
+            return false;
+        }
         match self.dashboard.focus {
             DashboardFocus::Tab => false,
             DashboardFocus::Cards => {
@@ -1275,6 +1284,10 @@ impl App {
     /// from a queue or person into its list, and from a listed item out to
     /// it in its tab. A person also becomes the one the cards count for.
     pub fn enter_dashboard(&mut self) -> DashboardAction {
+        if self.dashboard_cards().is_empty() {
+            self.dashboard.leave();
+            return DashboardAction::Stay;
+        }
         let now = self.dashboard_now();
         match self.dashboard.focus {
             DashboardFocus::Tab => {
@@ -2651,15 +2664,29 @@ mod tests {
             Some(DashboardCard::Issues)
         );
 
-        // Zero cards: navigation and Enter/Esc do not panic.
+        // Zero cards: navigation and Enter/Esc do not panic, and focus leaves
+        // any hidden card/list back to the tab level so h/l switch tabs.
         app.config.dashboard.cards = Some(vec![]);
         app.step_dashboard(true);
-        app.step_dashboard_sideways(CardStep::Left);
+        assert!(!app.step_dashboard_sideways(CardStep::Left));
         app.select_first_on_dashboard();
         app.select_last_on_dashboard();
         let empty_rows = app.dashboard_rows(app.dashboard_now());
         assert_eq!(app.dashboard.selected_card(&empty_rows), None);
         assert_eq!(app.enter_dashboard(), DashboardAction::Stay);
-        assert_eq!(app.dashboard.focus, DashboardFocus::Cards);
+        assert_eq!(app.dashboard.focus, DashboardFocus::Tab);
+    }
+
+    #[test]
+    fn group_milestones_tile_includes_issues_source_for_progress() {
+        let mut app = App::default();
+        app.scope = crate::scope::Scope::Group("group".to_string());
+        app.config.dashboard.enabled = true;
+        app.config.dashboard.cards = Some(vec![DashboardCard::Milestones]);
+
+        assert_eq!(
+            app.needed_dashboard_sources(),
+            vec![Tab::Issues, Tab::Milestones]
+        );
     }
 }

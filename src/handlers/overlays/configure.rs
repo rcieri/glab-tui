@@ -231,6 +231,10 @@ pub(crate) fn activate_row(
                     crate::handlers::tabs::load_entered_tab(app, tx, fx);
                 }
             }
+            if app.shown_tab() == crate::tab::Tab::Dashboard && app.dashboard_cards().is_empty() {
+                app.close_queue_table();
+                app.dashboard.leave();
+            }
             refocus(app, row);
         }
         ConfigureRow::Layout(setting) => setting.step(&mut app.config.layout, true),
@@ -242,6 +246,10 @@ pub(crate) fn activate_row(
                     && !app.dashboard_cards().contains(&card)
                 {
                     app.close_queue_table();
+                }
+                if app.dashboard_cards().is_empty() {
+                    app.close_queue_table();
+                    app.dashboard.leave();
                 }
                 refresh_active_tab(app, tx, fx);
             }
@@ -608,5 +616,31 @@ mod tests {
             app.dashboard_cards()[..2],
             [DashboardCard::Contributors, DashboardCard::MergeRequests]
         );
+    }
+
+    #[test]
+    fn hiding_last_dashboard_tile_leaves_list_focus_for_tab_level() {
+        use crate::dashboard::{DashboardCard, DashboardFocus};
+
+        let mut app = configure_open_on(Tab::Dashboard);
+        app.config.dashboard.enabled = true;
+        app.config.dashboard.cards = Some(vec![DashboardCard::Pipelines]);
+        app.dashboard.focus = DashboardFocus::List;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+
+        focus_row(
+            &mut app,
+            ConfigureRow::DashboardTile(DashboardCard::Pipelines),
+        );
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            &tx,
+            &mut fx,
+        );
+
+        assert!(app.dashboard_cards().is_empty());
+        assert_eq!(app.dashboard.focus, DashboardFocus::Tab);
     }
 }

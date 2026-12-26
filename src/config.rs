@@ -2408,6 +2408,7 @@ impl Config {
                     continue;
                 };
                 layout::migrate_legacy_keys(&mut repo_local);
+                drop_invalid_dashboard_values(&mut repo_local);
                 let saved: toml::Table = repo_local
                     .as_table()
                     .into_iter()
@@ -3329,6 +3330,30 @@ diff_addition_emph_bg = "#123456"
         assert!(
             !global_saved.contains("cards"),
             "repo-local cards leaked into global config:\n{global_saved}"
+        );
+    }
+
+    #[test]
+    fn invalid_repo_local_dashboard_cards_does_not_mask_global_save() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join(".glab-tui")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &repo.join(".glab-tui").join("config.toml"),
+            "[dashboard]\ncards = 42\n",
+        )
+        .unwrap();
+
+        let mut config = Config::load();
+        config.dashboard.cards = Some(vec![crate::dashboard::DashboardCard::Releases]);
+        config.save_layout(SaveMenu::Global).unwrap();
+
+        let reloaded = Config::load();
+        assert_eq!(
+            reloaded.dashboard.cards,
+            Some(vec![crate::dashboard::DashboardCard::Releases])
         );
     }
 }

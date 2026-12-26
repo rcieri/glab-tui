@@ -29,6 +29,11 @@ pub struct Milestone {
     /// milestone page `GhBackend` builds from the project and number.
     #[serde(default)]
     pub web_url: Option<String>,
+    /// The milestone belongs to a group, not a project: GitLab reports a
+    /// `group_id` for it. Its `project_path` is then the group path, which
+    /// `glab milestone edit`/`delete` take as `--group`, not `-R`.
+    #[serde(default)]
+    pub group_milestone: bool,
 }
 
 pub async fn list_milestones(

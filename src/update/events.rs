@@ -617,6 +617,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                         created_at: String::new(),
                         project_path: project.clone(),
                         web_url: None,
+                        group_milestone: false,
                     })
                     .collect();
                 cache_updated = true;
@@ -970,6 +971,13 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             execution,
         } => {
             app.finish_rerun(row, status, *execution);
+        }
+        Event::AssigneesSent {
+            target,
+            sent,
+            failed,
+        } => {
+            crate::handlers::assign::finish(app, target, sent, failed);
         }
         Event::CommandStarted(msg) => {
             app.show_notice(msg.clone());

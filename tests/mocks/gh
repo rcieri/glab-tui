@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Prints a fixture with every HOURS_AGO_<n> replaced by the UTC time n hours
 # before now, for fixtures whose readers only keep recent entries.
@@ -109,7 +109,8 @@ elif [[ "$*" == "auth status"* ]]; then
         exit 1
     fi
     exit 0
-elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* ]]; then
+elif [[ "$*" == "pr merge "* || "$*" == "run rerun "* || "$*" == "run cancel "* \
+        || "$*" == "issue edit "* || "$*" == "pr edit "* ]]; then
     # Mutations whose output glab-tui does not read.
     exit 0
 fi

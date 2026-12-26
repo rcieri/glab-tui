@@ -272,12 +272,12 @@ fn milestones_tab_drills_down_into_issues_and_mrs() {
 
     session.press_keys(b"l");
     session
-        .wait_for_screen_contains("# Issues", 5000)
+        .wait_for_screen_contains("# Issues:", 5000)
         .expect("l should move right to the Issues card and table");
 
     session.press_keys(b"\t");
     session
-        .wait_for_screen_contains("! Merge Requests", 5000)
+        .wait_for_screen_contains("! Merge Requests:", 5000)
         .expect("Tab should switch milestone drill-down to Merge Requests");
 
     session.press_keys(b"\x1b");

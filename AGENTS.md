@@ -100,9 +100,11 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 * [src/tab.rs](src/tab.rs): `Tab`, each tab's name, title and column lists. It holds no state.
 * [src/tab_fetches.rs](src/tab_fetches.rs): `TabFetches` (`App::tab_fetches`), the only writer of each tab's loading, loaded, refreshed and stale state, its last failure and retry backoff (see its module doc) and its current request.
 * [src/word_diff.rs](src/word_diff.rs): `changed_ranges`, the word diff behind the diff view's word-level marks; see its module doc.
+* [src/people_picker.rs](src/people_picker.rs): `PeoplePicker`, the rows and people behind the `assign` keys; see its module doc.
 * [src/path_glob.rs](src/path_glob.rs): glob matching of repository paths, for `[review] collapsed_files`. See its module doc.
 * [src/handlers/](src/handlers/): Keypress handlers split by concern, called from `update`. Each takes `tx: &UnboundedSender<Event>` (where its tasks report) and `fx: &mut Effects` (where it queues them): handlers never call `tokio::spawn`, `std::thread::spawn` or `.await`.
     * [mod.rs](src/handlers/mod.rs): Module declarations.
+    * [assign.rs](src/handlers/assign.rs): The `assign` keys: opens the people picker and sends its changes.
     * [tabs.rs](src/handlers/tabs.rs): Per-tab keybindings (create/edit/delete/approve/merge/view-diff etc.).
     * [overlays/](src/handlers/overlays/): One module per overlay: `submit_dialog`, `help`, `switch_repo`, `date_picker`, `review_threads`, `text_input`, `selector`, `edit_menu` and `configure` (the Configure View).
     * [diff_view.rs](src/handlers/diff_view.rs): Diff view keys, `spawn_mr_review_task` / `post_review_comment` and `add_diff_comment` (draft in review mode, else posted at once).

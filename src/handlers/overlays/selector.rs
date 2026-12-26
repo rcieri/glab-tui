@@ -180,6 +180,12 @@ pub fn handle_key(
                 )),
                 None => app.push_modal(crate::app::Modal::Selector(selector)),
             },
+            Some(Action::SelectorToggle)
+                if matches!(selector.purpose, app::SelectorPurpose::People(_)) =>
+            {
+                selector.toggle_person();
+                app.push_modal(crate::app::Modal::Selector(selector));
+            }
             Some(Action::SelectorToggle) => {
                 if !filtered_items.is_empty() {
                     let item = &filtered_items[selector.cursor_idx];
@@ -277,6 +283,9 @@ pub fn handle_key(
                                     .to_string(),
                             );
                         }
+                    }
+                    app::SelectorPurpose::People(_) => {
+                        handlers::assign::submit(app, selector, tx, fx);
                     }
                     app::SelectorPurpose::ColumnFilter { tab, column } => {
                         app.apply_column_filter_picker(

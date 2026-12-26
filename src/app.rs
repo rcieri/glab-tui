@@ -55,6 +55,7 @@ use crate::form::{
     Button, ButtonRow, ButtonTone, Form, Group, GroupId, GroupKind, ItemList, ListEntry, Note,
     NoteLevel, Radio, Toggle, Toggles,
 };
+use crate::people_picker::PeoplePicker;
 use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::tab::Tab;
 use crate::templates::TemplateKind;
@@ -76,6 +77,7 @@ use fuzzy_matcher::skim::SkimMatcherV2;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::ListState;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
@@ -400,6 +402,8 @@ pub enum SelectorPurpose {
     FilterPresets {
         tab: Tab,
     },
+    /// The assignees of the listed issues or MRs/PRs the picker carries.
+    People(PeoplePicker),
 }
 
 /// How a diff comment gets written once its type is picked.
@@ -526,13 +530,20 @@ impl Selector {
                 .collect();
         }
 
+        let picks_people = matches!(self.purpose, SelectorPurpose::People(_));
+        // The matcher takes capitals literally, and a login has no case.
+        let pattern = if picks_people {
+            Cow::Owned(query.to_lowercase())
+        } else {
+            Cow::Borrowed(query)
+        };
         let matcher = &*FUZZY_MATCHER;
         let mut scored: Vec<(i64, String, Option<Vec<usize>>)> = self
             .all_items
             .iter()
             .filter_map(|item| {
                 matcher
-                    .fuzzy_indices(item, query)
+                    .fuzzy_indices(item, &pattern)
                     .map(|(score, indices)| (score, item.clone(), Some(indices)))
             })
             .collect();
@@ -543,11 +554,18 @@ impl Selector {
             .map(|(_, item, indices)| (item, indices))
             .collect();
 
+        // People are listed as `@login` and typed with or without the `@`.
+        let typed = if picks_people {
+            format!("@{}", query.trim_start_matches('@'))
+        } else {
+            query.to_string()
+        };
         let exact_match = self
             .all_items
             .iter()
-            .any(|item| item.to_lowercase() == query.to_lowercase());
-        if !exact_match {
+            .any(|item| item.to_lowercase() == typed.to_lowercase());
+        let is_lone_at = picks_people && typed == "@";
+        if !exact_match && !is_lone_at {
             if self.purpose == SelectorPurpose::JumpToId {
                 if let Some((kind, id)) = parse_jump_input(query) {
                     let loaded = self.all_items.iter().any(|item| {
@@ -604,6 +622,49 @@ impl Selector {
             multi_select: false,
             state: ListState::default(),
             request: None,
+        }
+    }
+
+    /// The people picker over `picker`'s rows, loading until `show_people`.
+    pub fn people(title: String, picker: PeoplePicker) -> Self {
+        let selected_items = picker.assigned_to_all();
+        let mut selector = Self::single_choice(title, Vec::new(), SelectorPurpose::People(picker));
+        selector.selected_items = selected_items;
+        selector.multi_select = true;
+        selector.is_loading = true;
+        selector.state.select(Some(0));
+        selector
+    }
+
+    /// Lists `members` in a people picker, after the people already assigned.
+    pub fn show_people(&mut self, members: Vec<String>) {
+        if let SelectorPurpose::People(picker) = &self.purpose {
+            self.all_items = picker.people(members);
+            self.is_loading = false;
+        }
+    }
+
+    /// Steps the row under a people picker's cursor to its next state. A typed
+    /// name joins the list, so it stays visible once the filter is cleared.
+    pub fn toggle_person(&mut self) {
+        if self.is_loading {
+            return;
+        }
+        let Some(mut person) = self.get_filtered_items().into_iter().nth(self.cursor_idx) else {
+            return;
+        };
+        if !self.all_items.contains(&person) {
+            person = format!("@{}", self.search_query.trim().trim_start_matches('@'));
+            self.all_items.push(person.clone());
+            self.cursor_idx = self
+                .get_filtered_items()
+                .iter()
+                .position(|item| *item == person)
+                .unwrap_or(0);
+            self.state.select(Some(self.cursor_idx));
+        }
+        if let SelectorPurpose::People(picker) = &mut self.purpose {
+            picker.toggle(&person, &mut self.selected_items);
         }
     }
 
@@ -4938,6 +4999,10 @@ pub struct App {
     pub selected_jobs: std::collections::HashSet<u64>,
     pub selected_issues: std::collections::HashSet<(String, u64)>,
     pub selected_mrs: std::collections::HashSet<(String, u64)>,
+    /// Rows whose assignee calls are running, by key. The people picker does
+    /// not open on them. A scope change empties the set, though calls started
+    /// before it run on.
+    pub assigning: HashSet<(crate::people_picker::Assignable, (String, u64))>,
     pub selected_branches: std::collections::HashSet<String>,
     /// Notification ids picked for a batch read/done on the Todos tab.
     pub selected_todos: std::collections::HashSet<String>,
@@ -5174,6 +5239,7 @@ impl App {
             selected_jobs: std::collections::HashSet::new(),
             selected_issues: std::collections::HashSet::new(),
             selected_mrs: std::collections::HashSet::new(),
+            assigning: HashSet::new(),
             selected_branches: std::collections::HashSet::new(),
             selected_todos: std::collections::HashSet::new(),
             fetching_todo_details: std::collections::HashSet::new(),
@@ -5694,6 +5760,7 @@ impl App {
         self.column_filters.clear();
         self.selected_issues.clear();
         self.selected_mrs.clear();
+        self.assigning.clear();
         self.selected_branches.clear();
         self.selected_todos.clear();
         self.fetching_todo_details.clear();
@@ -5849,23 +5916,21 @@ impl App {
         theme: &crate::config::Theme,
         width: u16,
     ) -> &[ratatui::text::Line<'static>] {
-        let hit = self
+        let stale = !self
             .milestone_desc_cache
             .as_ref()
             .is_some_and(|c| c.markdown == md && c.width == width && c.theme == *theme);
-        if !hit {
-            let lines = crate::utils::markdown::render_markdown(md, theme, width);
-            self.milestone_desc_cache = Some(RenderedMarkdownCache {
-                markdown: md.to_string(),
-                width,
-                theme: *theme,
-                lines,
-            });
+        if stale {
+            self.milestone_desc_cache = None;
         }
         &self
             .milestone_desc_cache
-            .as_ref()
-            .expect("populated above")
+            .get_or_insert_with(|| RenderedMarkdownCache {
+                markdown: md.to_string(),
+                width,
+                theme: *theme,
+                lines: crate::utils::markdown::render_markdown(md, theme, width),
+            })
             .lines
     }
 
@@ -9073,6 +9138,18 @@ impl App {
             Ok(items) => (items, None),
             Err(error) => (Vec::new(), Some(error)),
         };
+        if let Some(selector) = self.selector_mut()
+            && matches!(selector.purpose, SelectorPurpose::People(_))
+        {
+            selector.show_people(items);
+            if let Some(error) = failure {
+                self.push_notice(
+                    crate::notice::Notice::error(format!("Failed to load members: {error}"))
+                        .from_request(request),
+                );
+            }
+            return false;
+        }
         if items.is_empty()
             && let Some(cached) = self.cached_selector_items()
         {
@@ -10159,6 +10236,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         };
         let closed = Milestone {
             iid: 8,

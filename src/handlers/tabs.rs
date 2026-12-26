@@ -5,6 +5,7 @@ use crate::git_helpers::{get_default_branch, slugify};
 use crate::handlers::list_actions::{self, CursorMove};
 use crate::keybinding::KeyPress;
 use crate::keymap::{Action, KeyContext};
+use crate::people_picker::Assignable;
 use crate::tab::Tab;
 use ratatui::widgets::ListState;
 use tokio::sync::mpsc::UnboundedSender;
@@ -844,6 +845,13 @@ pub fn handle_active_tab_key(
             _ if app
                 .config
                 .keybindings
+                .matches(Action::IssuesAssign, key_event) =>
+            {
+                crate::handlers::assign::open(app, Assignable::Issue, tx, fx);
+            }
+            _ if app
+                .config
+                .keybindings
                 .matches(Action::IssuesEditEntity, key_event) =>
             {
                 if app.selected_issues.len() > 1 {
@@ -1125,6 +1133,8 @@ pub fn handle_active_tab_key(
                 {
                     app.drill_into(mr.project_path.clone());
                 }
+            } else if app.config.keybindings.matches(Action::MrsAssign, key_event) {
+                crate::handlers::assign::open(app, Assignable::Mr, tx, fx);
             } else if app
                 .config
                 .keybindings
@@ -2457,7 +2467,9 @@ pub fn handle_active_tab_key(
                             .as_ref()
                             .is_some_and(|d| d.on_milestone && !d.in_pane)
                         {
-                            app.set_milestone_drill_on_milestone(false);
+                            if app.can_drill_milestone_items() {
+                                app.set_milestone_drill_on_milestone(false);
+                            }
                         } else if app
                             .milestone_drill
                             .as_ref()
@@ -2861,7 +2873,12 @@ fn enter_milestone_drill(
 }
 
 fn step_milestone_drill(app: &mut App, down: bool, tx: &UnboundedSender<Event>) {
-    let Some((kind, in_pane)) = app.milestone_drill.as_ref().map(|d| (d.kind, d.in_pane)) else {
+    let Some((kind, in_pane)) = app
+        .milestone_drill
+        .as_ref()
+        .filter(|d| !d.on_milestone)
+        .map(|d| (d.kind, d.in_pane))
+    else {
         return;
     };
     app.detail_scroll = 0;
@@ -5594,8 +5611,6 @@ pub(crate) mod tests {
         );
         assert_eq!(app.active_tab, Tab::MergeRequests);
 
-        // Esc clears search_query first, then exits the entered pane back to pane-selection,
-        // then closes the drill-down back to Milestones
         app.search_query = "MR Two".to_string();
         app.sync_list_views();
         assert_eq!(app.mrs.view_rows().count(), 1);
@@ -5688,5 +5703,53 @@ pub(crate) mod tests {
         assert!(app.milestone_drill.is_none());
         assert_eq!(app.active_tab, Tab::Pipelines);
         assert_eq!(app.shown_tab(), Tab::Pipelines);
+    }
+
+    #[test]
+    fn enter_on_milestone_card_is_noop_without_milestone_items_capability() {
+        use crate::app::MilestoneItemsKind;
+        let mut app = App::default();
+        app.scope = crate::scope::Scope::Group("org".to_string());
+        app.open_milestone_drill(
+            7,
+            String::new(),
+            "v3.0".to_string(),
+            MilestoneItemsKind::Issues,
+        );
+        assert!(!app.can_drill_milestone_items());
+        assert!(app.milestone_drill.as_ref().is_some_and(|d| d.on_milestone));
+
+        dispatch(&mut app, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            app.milestone_drill
+                .as_ref()
+                .is_some_and(|d| d.on_milestone && !d.in_pane),
+            "Enter on Milestone card without MILESTONE_ITEMS must stay on Milestone card"
+        );
+    }
+
+    #[test]
+    fn j_k_on_milestone_card_preserves_description_scroll() {
+        use crate::app::MilestoneItemsKind;
+        let mut app = App::default();
+        app.open_milestone_drill(
+            7,
+            String::new(),
+            "v3.0".to_string(),
+            MilestoneItemsKind::Issues,
+        );
+        app.detail_scroll = 5;
+
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+        );
+        assert_eq!(app.detail_scroll, 5);
+
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE),
+        );
+        assert_eq!(app.detail_scroll, 5);
     }
 }

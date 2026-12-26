@@ -588,7 +588,13 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
                     .fg(theme.yellow)
                     .bg(item_bg)
                     .add_modifier(Modifier::BOLD);
-                let (marker, marker_color) = if is_selected {
+                let is_mixed = matches!(
+                    &selector.purpose,
+                    crate::app::SelectorPurpose::People(picker) if picker.is_mixed(item)
+                );
+                let (marker, marker_color) = if is_mixed {
+                    (&icons.check_mixed, theme.yellow)
+                } else if is_selected {
                     (&icons.check_on, theme.green)
                 } else {
                     (&icons.check_off, theme.text_muted)

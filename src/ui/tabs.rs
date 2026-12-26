@@ -910,6 +910,7 @@ fn milestone_stat_line(
 fn milestone_focus_hint(
     on_milestone: bool,
     focus: super::cards::CardFocus,
+    show_items: bool,
     show_mrs: bool,
 ) -> &'static str {
     if focus.is_list() {
@@ -917,8 +918,10 @@ fn milestone_focus_hint(
     } else if on_milestone {
         if show_mrs {
             " e edit · c/r/d · o open · J/K scroll · l cards · Esc back "
-        } else {
+        } else if show_items {
             " e edit · c/r/d · o open · J/K scroll · l issues · Esc back "
+        } else {
+            " e edit · c/r/d · o open · J/K scroll · Esc back "
         }
     } else if focus.is_rows() {
         " j/k pick · Enter list · Esc cards "
@@ -1011,7 +1014,7 @@ pub(crate) fn render_milestone_drill_down(
         card_count,
         selected_card,
         MILESTONE_CARD_HEIGHT,
-        in_pane,
+        in_pane || drill.on_milestone,
     );
     let header_area = grid_layout.card_areas.first().copied().flatten();
     let issues_card_area = if show_items {
@@ -1200,8 +1203,7 @@ pub(crate) fn render_milestone_drill_down(
             app,
             milestone.as_ref(),
             list_area,
-            drill.focus,
-            show_mrs,
+            milestone_focus_hint(true, drill.focus, show_items, show_mrs),
         );
         return;
     }
@@ -1232,7 +1234,7 @@ pub(crate) fn render_milestone_drill_down(
     };
     let table_block = super::cards::pane_block(
         table_title,
-        milestone_focus_hint(false, drill.focus, show_mrs),
+        milestone_focus_hint(false, drill.focus, show_items, show_mrs),
         in_pane && !app.focus_column_checklist(),
         theme,
     );
@@ -1266,14 +1268,13 @@ fn render_milestone_description(
     app: &mut App,
     milestone: Option<&crate::domain::milestones::Milestone>,
     area: Rect,
-    focus: super::cards::CardFocus,
-    show_mrs: bool,
+    hint: &'static str,
 ) {
     let theme = &ctx.theme;
     let icons = ctx.icons;
     let desc_block = super::cards::pane_block(
         format!(" {} Description ", icons.label_details),
-        milestone_focus_hint(true, focus, show_mrs),
+        hint,
         false,
         theme,
     );
@@ -1941,6 +1942,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         // 3 closed of 5 total — the case that triggered the panic.
         app.milestone_progress_cache.insert(7, (3, 5));
@@ -1985,6 +1987,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.milestone_progress_cache.insert(9, (4, 4));
         app.refresh_list_view(Tab::Milestones);
@@ -2026,6 +2029,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(5);
@@ -2073,6 +2077,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(6);
@@ -2287,6 +2292,7 @@ mod tests {
                 due_date: Some("2020-01-01".to_string()),
                 created_at: String::new(),
                 project_path: String::new(),
+                group_milestone: false,
                 web_url: None,
             },
             Milestone {
@@ -2299,6 +2305,7 @@ mod tests {
                 due_date: Some("2020-01-01".to_string()),
                 created_at: String::new(),
                 project_path: String::new(),
+                group_milestone: false,
                 web_url: None,
             },
         ]);
@@ -2329,6 +2336,64 @@ mod tests {
         let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
         assert!(content.contains("60% (3/5)"));
         assert!(content.contains("late)"));
+    }
+
+    #[test]
+    fn milestone_focus_hint_omits_items_when_unavailable() {
+        let hint = milestone_focus_hint(true, super::super::cards::CardFocus::Cards, false, false);
+        assert!(!hint.contains("issues"));
+        assert!(!hint.contains("cards"));
+    }
+
+    #[test]
+    fn render_milestone_drill_down_keeps_description_on_compact_terminal() {
+        use crate::app::MilestoneItemsKind;
+        use crate::domain::milestones::Milestone;
+        let backend = TestBackend::new(100, 24);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.milestones.set_items(vec![Milestone {
+            id: 1,
+            iid: 7,
+            title: "v1.0".to_string(),
+            description: Some("Compact terminal description".to_string()),
+            state: "active".to_string(),
+            start_date: None,
+            due_date: None,
+            created_at: String::new(),
+            project_path: String::new(),
+            group_milestone: false,
+            web_url: None,
+        }]);
+        app.open_milestone_drill(
+            7,
+            String::new(),
+            "v1.0".to_string(),
+            MilestoneItemsKind::Issues,
+        );
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, area.width, 16);
+                let detail_rect = Rect::new(0, 16, area.width, 8);
+                render_milestone_drill_down(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Description"));
+        assert!(content.contains("Compact terminal description"));
     }
 
     #[test]

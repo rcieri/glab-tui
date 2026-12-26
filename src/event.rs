@@ -20,14 +20,12 @@ pub enum Event {
     KeyPress(crate::keybinding::KeyPress),
     Mouse(MouseEvent),
     Resize(u16, u16),
-    /// The jobs of `pipeline_id` for the cache the previews read, listed by
-    /// the fetch `App::begin_jobs_request` numbered `request`. The rows of the
-    /// Jobs tab arrive as `JobsTabFetched`.
-    PipelineJobs {
-        pipeline_id: u64,
-        request: crate::app::JobsRequest,
-        jobs: Vec<crate::domain::pipelines::Job>,
-    },
+    /// The reply to a request of `App::pipeline_jobs`, `None` when the fetch
+    /// failed. The rows of the Jobs tab arrive as `JobsTabFetched`.
+    PipelineJobs(
+        crate::pipeline_jobs::JobsRequest,
+        Option<Vec<crate::domain::pipelines::Job>>,
+    ),
     /// The children of the pipeline currently descended into, re-fetched:
     /// `None` when the fetch failed.
     ChildLevelFetched(

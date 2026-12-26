@@ -10,7 +10,7 @@ use crate::backend::BackendKind;
 use crate::domain::issues::Issue;
 use crate::domain::mr::{MergeRequest, RelatedIssuesState};
 use crate::domain::mr_state::{self, ApprovalTone, MergeTone, WorkflowStatus};
-use crate::domain::pipelines::Job;
+use crate::pipeline_jobs::PipelineJobs;
 use crate::ui::helpers::{
     get_stages_dots, pipeline_status_badge, render_fuzzy_cell, render_labels_cell,
 };
@@ -36,10 +36,8 @@ impl Row for MergeRequest {
 /// App state the MRs/PRs cells read beyond the MR/PR.
 pub struct MrCells<'a> {
     pub label_colors: &'a HashMap<String, Color>,
-    /// Jobs by pipeline id, drawn as the Pipeline cell's stage dots.
-    pub pipeline_jobs: &'a HashMap<u64, Vec<Job>>,
-    /// Pipelines whose jobs are being fetched.
-    pub fetching_pipelines: &'a HashSet<u64>,
+    /// The jobs drawn as the Pipeline cell's stage dots.
+    pub pipeline_jobs: &'a PipelineJobs,
     /// MRs/PRs whose linked issues are being fetched.
     pub fetching_related_issues: &'a HashSet<u64>,
     /// The listed issues, whose state a linked issue listed without one
@@ -203,15 +201,15 @@ impl MrColumn {
     }
 
     /// The Pipeline cell: the stage dots of the head pipeline, or its status
-    /// while its jobs list no stage.
+    /// while its jobs list no stage or could not be loaded.
     fn pipeline_cell(mr: &MergeRequest, ctx: &CellContext<'_, MrCells<'_>>) -> Cell<'static> {
         let (theme, icons) = (ctx.theme, ctx.icons);
         let Some(pipeline) = &mr.head_pipeline else {
             return muted(NONE, ctx);
         };
-        let stages_dots = if let Some(jobs) = ctx.extra.pipeline_jobs.get(&pipeline.id()) {
+        let stages_dots = if let Some(jobs) = ctx.extra.pipeline_jobs.get(pipeline.id()) {
             get_stages_dots(jobs, icons)
-        } else if ctx.extra.fetching_pipelines.contains(&pipeline.id()) {
+        } else if ctx.extra.pipeline_jobs.is_requested(pipeline.id()) {
             icons.label_loading.clone()
         } else {
             String::new()

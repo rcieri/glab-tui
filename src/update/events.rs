@@ -1,7 +1,10 @@
 use crate::app::App;
+use crate::domain::mr::head_pipelines;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
 use crate::handlers;
+use crate::handlers::tabs::PipelineContents;
+use crate::pipeline_jobs::StatusList;
 use crate::tab::Tab;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -14,6 +17,11 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             result,
         } => {
             let waiting = app.opening_pipeline.take();
+            if let (Some(waiting), Ok(PipelineContents::Jobs(jobs))) = (&waiting, &result) {
+                app.pipeline_jobs
+                    .settle(waiting.jobs_request, Some(jobs.clone()));
+                app.sync_cached_jobs();
+            }
             let shows_jobs =
                 handlers::tabs::apply_opened_pipeline(app, pipeline_id, opening, result);
             if let (Some(waiting), Some(client)) = (waiting, app.gitlab_client.clone()) {
@@ -33,29 +41,27 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             if app.pipeline_descent.settle(request) {
                 match level {
                     Some(level) => {
-                        app.drop_jobs_of_changed_children(&level.children);
+                        app.pipeline_jobs
+                            .see(StatusList::Pipelines, &level.children);
                         app.pipeline_descent.set_on_screen(level);
+                        app.sync_cached_jobs();
                     }
                     None => app.pipeline_descent.mark_refresh_failed(),
                 }
             }
         }
-        Event::PipelineJobs {
-            pipeline_id,
-            request,
-            jobs,
-        } => {
-            if !app.predates_forgotten_jobs(pipeline_id, request) {
-                app.fetching_pipelines.remove(&pipeline_id);
-                app.pipeline_jobs.insert(pipeline_id, jobs);
-                app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
+        Event::PipelineJobs(request, jobs) => {
+            if app.pipeline_jobs.settle(request, jobs) {
+                app.sync_cached_jobs();
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }
         Event::JobsChanged { pipeline_ids } => {
             for pipeline_id in pipeline_ids {
-                app.forget_pipeline_jobs(pipeline_id);
+                app.pipeline_jobs.forget(pipeline_id);
             }
+            app.sync_cached_jobs();
+            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::JobsTabFetched(pipeline_id, jobs) => {
             app.tab_fetches.succeed(Tab::Jobs);
@@ -172,7 +178,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::MrsFetched(listed, mrs) => {
             app.tab_fetches.succeed(Tab::MergeRequests);
+            app.pipeline_jobs
+                .see(StatusList::MergeRequests, head_pipelines(&mrs));
             app.mrs.set_items(mrs);
+            app.sync_cached_jobs();
             app.apply_pr_stacks();
             app.sync_linked_references();
             if let Some(target_iid) = app.pending_mr_select.take() {
@@ -222,7 +231,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .iter()
                 .any(|m| m.iid == iid && app.is_listed_in(&m.project_path, Some(&project)));
             if !is_listed {
+                app.pipeline_jobs
+                    .see(StatusList::MergeRequests, &mr.head_pipeline);
                 app.mrs.push(*mr);
+                app.sync_cached_jobs();
                 app.apply_pr_stacks();
                 app.update_filter_selection();
             }
@@ -280,7 +292,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::PipelinesFetched(pipelines) => {
             app.tab_fetches.succeed(Tab::Pipelines);
-            app.drop_jobs_of_changed_pipelines(&pipelines);
+            app.pipeline_jobs.see(StatusList::Pipelines, &pipelines);
             if app.nav_depth() > 0 {
                 // Inside a descent the list on screen is a child level;
                 // the top-level list goes into the saved top level.
@@ -292,17 +304,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
             app.update_filter_selection();
-            let top_ids: std::collections::HashSet<u64> =
-                app.root_pipelines().iter().map(|p| p.id()).collect();
-            let listed_ids = app.descent_pipeline_ids();
-            app.pipeline_jobs.retain(|id, _| listed_ids.contains(id));
-            // Fetches of the top level's jobs are dropped, so the highlight
-            // prefetch reads them for the new list. Fetches for the child
-            // levels are kept.
-            app.fetching_pipelines
-                .retain(|id| listed_ids.contains(id) && !top_ids.contains(id));
+            app.sync_cached_jobs();
             app.project_cache.data.pipelines = app.root_pipelines().to_vec();
-            app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::TodosFetched { notifications } => {

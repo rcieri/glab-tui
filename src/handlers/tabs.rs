@@ -228,7 +228,8 @@ impl PipelineRetry {
 }
 
 /// Retries every selected pipeline, or `pipe_id` when none is selected,
-/// showing them running until the refresh that follows.
+/// showing them running until the refresh that follows. Their cached jobs are
+/// forgotten once the retry landed.
 fn spawn_pipeline_retry(
     app: &mut App,
     tx: &UnboundedSender<Event>,
@@ -251,9 +252,6 @@ fn spawn_pipeline_retry(
         .map(|&id| (id, app.project_path_for_pipeline(id)))
         .collect();
     let rows = flip_pipeline_statuses(app, &pipe_ids, "running");
-    for &id in &pipe_ids {
-        app.forget_pipeline_jobs(id);
-    }
     fx.spawn(async move {
         run_optimistic_mutation(
             OptimisticTable::Pipelines,
@@ -272,6 +270,9 @@ fn spawn_pipeline_retry(
         )
         .await;
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let _ = tx.send(Event::JobsChanged {
+            pipeline_ids: pipe_ids,
+        });
         let _ = tx.send(Event::RefreshAfterMutation(tab));
     });
 }
@@ -2767,6 +2768,7 @@ fn spawn_open_pipeline(
     let tx = app.start_tab_fetch(crate::tab::Tab::Jobs, tx.clone());
     app.opening_pipeline = Some(crate::app::OpeningPipeline {
         request: tx.request(),
+        jobs_request: app.pipeline_jobs.begin_opening(pipeline_id),
         pipeline_id,
         project: project_context.clone(),
         opening,
@@ -2873,7 +2875,8 @@ async fn fetch_pipeline_contents(
 
 /// Applies an `Event::PipelineOpened` reply. A reply for a pipeline that is no
 /// longer listed on the Pipelines tab (the user moved on while it was in
-/// flight) only caches the jobs, so it never yanks the user to another view.
+/// flight) changes nothing here, so it never yanks the user to another view.
+/// The `PipelineOpened` arm of `events::apply` caches the jobs either way.
 /// Returns whether it put the pipeline's jobs on the Jobs tab.
 pub fn apply_opened_pipeline(
     app: &mut App,
@@ -2900,7 +2903,6 @@ pub fn apply_opened_pipeline(
             false
         }
         PipelineContents::Jobs(jobs) => {
-            app.pipeline_jobs.insert(pipeline_id, jobs.clone());
             if !is_still_listed {
                 return false;
             }
@@ -4291,9 +4293,9 @@ pub(crate) mod tests {
     }
 
     /// The user left the Pipelines tab while the jobs fetch was in flight: the
-    /// reply is cached but must not pull them onto the Jobs tab.
+    /// reply must not pull them onto the Jobs tab.
     #[test]
-    fn jobs_reply_after_leaving_pipelines_is_cached_without_switching_tabs() {
+    fn jobs_reply_after_leaving_pipelines_does_not_switch_tabs() {
         let mut app = App::default();
         app.pipeline_descent
             .on_screen_mut()
@@ -4311,8 +4313,6 @@ pub(crate) mod tests {
         assert_eq!(app.active_tab, crate::tab::Tab::Issues);
         assert_eq!(app.active_pipeline_id, None);
         assert!(app.jobs.items().is_empty());
-        let cached: Vec<u64> = app.pipeline_jobs[&7].iter().map(|j| j.id()).collect();
-        assert_eq!(cached, vec![70]);
         assert!(!app.tab_fetches.is_loading(crate::tab::Tab::Jobs));
     }
 

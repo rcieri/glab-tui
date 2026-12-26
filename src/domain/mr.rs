@@ -105,6 +105,13 @@ pub struct MergeRequest {
     pub stack_entries: Option<Vec<StackEntry>>,
 }
 
+/// The head pipelines of `mrs`, as far as they are known.
+pub fn head_pipelines(
+    mrs: &[MergeRequest],
+) -> impl Iterator<Item = &crate::domain::pipelines::Pipeline> {
+    mrs.iter().filter_map(|mr| mr.head_pipeline.as_ref())
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 pub struct StackInfo {
     pub number: u64,

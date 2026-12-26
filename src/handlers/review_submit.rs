@@ -503,7 +503,7 @@ mod tests {
             Some("Success")
         );
         assert!(
-            crate::utils::cache::load_cache(app.scope.as_str())
+            crate::utils::cache::load_cache(&app.scope.cache_key())
                 .prefs
                 .draft_comments
                 .is_empty(),
@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(app.draft_comments, [draft("held back, now anchored again")]);
         assert!(app.stale_draft_comments.is_empty());
         assert_eq!(
-            crate::utils::cache::load_cache(app.scope.as_str())
+            crate::utils::cache::load_cache(&app.scope.cache_key())
                 .prefs
                 .draft_comments
                 .get(PROJECT)

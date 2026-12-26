@@ -300,3 +300,115 @@ fn github_org_scope_lists_issues_and_prs_from_search() {
         .wait_for_screen_contains("Org PR in project-b", 5000)
         .expect("the org's PR is listed");
 }
+
+#[test]
+fn github_custom_repo_group_lists_issues_prs_and_actions() {
+    let sandbox = Sandbox::new(true).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(
+        conf_dir.join("config.toml"),
+        r#"
+[groups.mine]
+repos = ["acme/project-a", "me/dotfiles"]
+"#,
+    )
+    .unwrap();
+    let mut session = TestSession::launch_with_args(sandbox, 30, 140, &["-g", "mine"], &[]);
+    session
+        .wait_for_screen_contains("Org issue in project-b", 5000)
+        .expect("custom repo group lists issues");
+    session
+        .wait_for_cli_call(
+            "gh api search/issues?q=repo:acme/project-a+repo:me/dotfiles+is:issue",
+            5000,
+        )
+        .expect("issues search uses repo: qualifiers");
+
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains("Org PR in project-b", 5000)
+        .expect("custom repo group lists PRs");
+    session
+        .wait_for_cli_call(
+            "gh api search/issues?q=repo:acme/project-a+repo:me/dotfiles+is:pr",
+            5000,
+        )
+        .expect("PRs search uses repo: qualifiers");
+
+    session.send_input(b"l");
+    session
+        .wait_for_cli_call("gh api repos/acme/project-a/actions/runs", 5000)
+        .expect("Actions loops over configured repos (first)");
+    session
+        .wait_for_cli_call("gh api repos/me/dotfiles/actions/runs", 5000)
+        .expect("Actions loops over configured repos (second)");
+    let calls = session.get_cli_calls();
+    assert!(
+        !calls.contains("orgs/mine/repos"),
+        "custom repo group does not query org repos; calls:\n{calls}"
+    );
+}
+
+#[test]
+fn gitlab_custom_repo_group_fans_out_per_repo_via_config_group() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(
+        conf_dir.join("config.toml"),
+        r#"
+group = "mine"
+
+[groups.mine]
+repos = ["group-a/proj-1", "group-b/proj-2"]
+"#,
+    )
+    .unwrap();
+    let mut session = TestSession::launch_with_args(sandbox, 30, 140, &[], &[]);
+    session
+        .wait_for_screen_contains("Group: mine", 5000)
+        .expect("config.group opens custom repo group");
+    session
+        .wait_for_cli_call("glab issue list --output json -R group-a/proj-1", 5000)
+        .expect("issues fan out to first repo");
+    session
+        .wait_for_cli_call("glab issue list --output json -R group-b/proj-2", 5000)
+        .expect("issues fan out to second repo");
+
+    session.send_input(b"l");
+    session
+        .wait_for_cli_call("glab mr list --output json -R group-a/proj-1", 5000)
+        .expect("MRs fan out to first repo");
+    session
+        .wait_for_cli_call("glab mr list --output json -R group-b/proj-2", 5000)
+        .expect("MRs fan out to second repo");
+
+    session.send_input(b"l");
+    session
+        .wait_for_cli_call("glab api /projects/group-a%2Fproj-1/pipelines", 5000)
+        .expect("Pipelines fan out to first repo");
+    session
+        .wait_for_cli_call("glab api /projects/group-b%2Fproj-2/pipelines", 5000)
+        .expect("Pipelines fan out to second repo");
+
+    // Milestones fan out per repo, while Branches remains gated by Capabilities.
+    session.press_keys(b"lllll");
+    session
+        .wait_for_cli_call(
+            "glab milestone list --output json --project group-a/proj-1",
+            5000,
+        )
+        .expect("Milestones fan out to first repo");
+    session
+        .wait_for_cli_call(
+            "glab milestone list --output json --project group-b/proj-2",
+            5000,
+        )
+        .expect("Milestones fan out to second repo");
+
+    session.send_input(b"l");
+    session
+        .wait_for_screen_contains("Branches tab is not available in group scope", 5000)
+        .expect("Branches tab shows group-scope placeholder");
+}

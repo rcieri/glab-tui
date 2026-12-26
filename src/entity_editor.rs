@@ -1778,7 +1778,7 @@ pub fn rebuild_edit_menu(app: &mut App, entity_type: &str, entity_iid: u64) {
         let is_github = app.is_github();
 
         let issues_ref = app.milestone_issues(milestone.iid);
-        let progress = app.milestone_progress_cache.get(&milestone.iid).copied();
+        let progress = app.milestone_progress(&milestone);
         let mut doc = build_milestone_document(&milestone, issues_ref, progress, is_github);
         doc.fields.push(crate::app::Field::text(
             "Description",

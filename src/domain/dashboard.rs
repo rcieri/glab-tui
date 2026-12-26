@@ -605,7 +605,7 @@ pub struct MilestoneProgress<'a> {
 /// `progress` maps a milestone iid to its `(closed, total)` issues.
 pub fn upcoming_milestones<'a>(
     milestones: &'a [Milestone],
-    progress: impl Fn(u64) -> Option<(usize, usize)>,
+    progress: impl Fn(&Milestone) -> Option<(usize, usize)>,
     today: NaiveDate,
     limit: usize,
 ) -> Vec<MilestoneProgress<'a>> {
@@ -614,7 +614,7 @@ pub fn upcoming_milestones<'a>(
         .filter(|m| m.state != "closed")
         .map(|milestone| MilestoneProgress {
             milestone,
-            issues: progress(milestone.iid).filter(|&(_, total)| total > 0),
+            issues: progress(milestone).filter(|&(_, total)| total > 0),
             due_in_days: days_until(milestone.due_date.as_deref(), today),
         })
         .collect();
@@ -1239,7 +1239,7 @@ mod tests {
             milestone(4, "overdue", "open", Some("2026-10-20")),
             milestone(5, "soon", "active", Some("2026-11-01")),
         ];
-        let progress = |iid| match iid {
+        let progress = |m: &Milestone| match m.iid {
             4 => Some((1, 4)),
             5 => Some((0, 0)),
             _ => None,

@@ -65,7 +65,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             }
 
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::JobsTabFetched(pipeline_id, jobs) => {
             app.tab_fetches.succeed(Tab::Jobs);
@@ -178,7 +178,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::handlers::tabs::maybe_fetch_related_mrs(app, tx);
             app.project_cache.data.issues = app.issues.items().to_vec();
             app.project_cache.data.issues_state_query = listed;
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::MrsFetched(listed, mrs) => {
             app.tab_fetches.succeed(Tab::MergeRequests);
@@ -203,7 +203,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             crate::handlers::tabs::maybe_fetch_mr_related_issues(app, tx);
             app.project_cache.data.mrs = app.mrs.items().to_vec();
             app.project_cache.data.mrs_state_query = listed;
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::IssueFetched(iid, Ok(issue)) => {
             let project = issue.project_path.clone();
@@ -219,7 +219,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.focus_issue(Some(&project), iid);
             crate::handlers::tabs::maybe_fetch_related_mrs(app, tx);
             app.project_cache.data.issues = app.issues.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::IssueFetched(iid, Err(err)) => {
             app.show_error(format!("Failed to fetch issue #{iid}: {err}"));
@@ -239,7 +239,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.focus_mr(Some(&project), iid);
             crate::handlers::tabs::maybe_fetch_mr_related_issues(app, tx);
             app.project_cache.data.mrs = app.mrs.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::MrFetched(iid, Err(err)) => {
             app.show_error(format!("Failed to fetch MR #{iid}: {err}"));
@@ -313,19 +313,19 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .retain(|id| listed_ids.contains(id) && !top_ids.contains(id));
             app.project_cache.data.pipelines = app.root_pipelines().to_vec();
             app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::TodosFetched { notifications } => {
             app.tab_fetches.succeed(Tab::Todos);
             app.set_todos(notifications);
             app.update_filter_selection();
             app.project_cache.data.todos = app.todos.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::TodoChanged(change, Ok(())) => {
             app.apply_todo_change(&change);
             app.project_cache.data.todos = app.todos.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::TodoChanged(change, Err(err)) => {
             app.show_cli_error(change.failure_message(app.kind(), &err));
@@ -342,14 +342,14 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.runners.set_items(runners);
             app.update_filter_selection();
             app.project_cache.data.runners = app.runners.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::ReleasesFetched(releases) => {
             app.tab_fetches.succeed(Tab::Releases);
             app.releases.set_items(releases);
             app.update_filter_selection();
             app.project_cache.data.releases = app.releases.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::MilestonesFetched(milestones) => {
             app.tab_fetches.succeed(Tab::Milestones);
@@ -373,7 +373,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     app.selected_milestone_issues = Some(cached.clone());
                 }
             }
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
 
             if app.scope.is_repository() {
                 let client = app.gitlab_client.clone();
@@ -427,17 +427,23 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::MilestoneIssuesFetched(iid, issues) => {
             let total = issues.len();
             let closed = issues.iter().filter(|i| i.state == "closed").count();
-            app.milestone_progress_cache.insert(iid, (closed, total));
+            let project = issues
+                .first()
+                .map(|i| app.scope.project_of(&i.project_path))
+                .unwrap_or_else(|| app.scope.as_str())
+                .to_string();
+            app.milestone_progress_cache
+                .insert((project, iid), (closed, total));
             app.milestone_issues_cache.insert(iid, issues.clone());
             if app.selected_milestone_iid == Some(iid) {
                 app.selected_milestone_issues = Some(issues.clone());
             }
             app.project_cache.data.milestone_issues.insert(iid, issues);
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::MilestoneUpdated | Event::MilestoneClosed | Event::MilestoneReopened => {
             app.project_cache.data.milestones = app.milestones.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::MilestoneDeleted => {
             app.tab_fetches.complete(Tab::Milestones);
@@ -454,11 +460,11 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             }
             app.rebuild_milestone_progress_cache();
             app.project_cache.data.milestones = app.milestones.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::ReleaseUpdated => {
             app.project_cache.data.releases = app.releases.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::ReleaseDeleted => {
             app.tab_fetches.complete(Tab::Releases);
@@ -467,7 +473,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     .retain(|r| r.tag_name != tag || r.project_or(&app.scope) != project);
             }
             app.project_cache.data.releases = app.releases.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         // A deletion's `CommandCompleted` arrives first and already refetches
         // the list, so this arm only clears the rows the fetch replaces.
@@ -483,7 +489,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.branches.set_items(branches);
             app.update_filter_selection();
             app.project_cache.data.branches = app.branches.items().to_vec();
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::EnvironmentsFetched(envs) => {
             app.tab_fetches.succeed(Tab::Environments);
@@ -492,7 +498,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.project_cache
                 .data
                 .set_environments(app.environments.items());
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::DashboardRefreshed => {
             app.tab_fetches.complete(Tab::Dashboard);
@@ -500,7 +506,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::ContributionsFetched(result) => app.apply_contributions(result),
         Event::SelectorItemsFetched { request, items } => {
             if app.apply_selector_items(request, items) {
-                crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+                crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
             }
         }
         Event::RepoAttributesFetched { labels, members } => {
@@ -526,7 +532,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 app.cached_members = members.clone();
                 app.project_cache.data.members = members;
             }
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
         }
         Event::ProjectAttributesFetched {
             project,
@@ -638,7 +644,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.project_cache
                 .data
                 .set_deployments(&environment, &deployments);
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
             app.show_deployments(environment, deployments);
             app.update_filter_selection();
         }
@@ -672,7 +678,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             ) {
                 app.sync_linked_references();
                 app.project_cache.data.issues = app.issues.items().to_vec();
-                crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+                crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
             }
         }
         Event::MrRelatedIssuesFetched { mr_iid, result } => {
@@ -695,7 +701,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             ) {
                 app.sync_linked_references();
                 app.project_cache.data.mrs = app.mrs.items().to_vec();
-                crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+                crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
             }
         }
         Event::FetchFailed(tab, err_msg) => {

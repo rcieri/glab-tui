@@ -2244,6 +2244,9 @@ pub fn handle_active_tab_key(
         crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::tab::Tab::Variables => {
+            handled = crate::handlers::variables::handle_tab_key(app, key_event, tx, fx);
+        }
         crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -4849,6 +4852,17 @@ pub(crate) mod tests {
             Action::EnvironmentsRollbackDeployment => {
                 app_with_focused_deployments(two_deployments())
             }
+            Action::VariablesDelete => {
+                let mut app = App::default();
+                app.active_tab = Tab::Variables;
+                app.variables
+                    .set_items(vec![crate::domain::variables::Variable::new(
+                        "DEPLOY_TOKEN",
+                        crate::domain::variables::VariableKind::Variable,
+                    )]);
+                app.sync_list_views();
+                app
+            }
             Action::TodosMarkAllAsRead => {
                 let mut app = App::default();
                 app.active_tab = Tab::Todos;
@@ -4995,6 +5009,13 @@ pub(crate) mod tests {
                 }]))
                 .expect("environment fixture"),
             ),
+            Tab::Variables => {
+                app.variables
+                    .set_items(vec![crate::domain::variables::Variable::new(
+                        "TOKEN",
+                        crate::domain::variables::VariableKind::Variable,
+                    )])
+            }
             other => panic!("no list fixture for {other:?}"),
         }
         app.list_navigation_mut(tab).expect("a list tab").first();
@@ -5046,6 +5067,7 @@ pub(crate) mod tests {
             Action::TodosCopyReference => "#1",
             Action::BranchesCopyBranch => "main",
             Action::EnvironmentsCopyUrl => "https://example.com",
+            Action::VariablesCopyKey => "TOKEN",
             other => panic!("no expected copy for {other:?}"),
         }
     }

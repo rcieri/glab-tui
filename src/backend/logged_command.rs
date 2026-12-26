@@ -66,6 +66,9 @@ pub(crate) struct LoggedCommand {
     invocation: Invocation,
     started_at: DateTime<Local>,
     clock: Instant,
+    /// Whether the entry keeps its invocation, which is what lets the
+    /// Terminal tab run the call again.
+    is_replayable: bool,
 }
 
 impl LoggedCommand {
@@ -75,7 +78,15 @@ impl LoggedCommand {
             invocation,
             started_at: Local::now(),
             clock: Instant::now(),
+            is_replayable: true,
         }
+    }
+
+    /// Keeps the call out of the Terminal tab's re-run: its input, a secret,
+    /// is not part of the invocation, so replaying it would send none.
+    pub(crate) fn without_replay(mut self) -> Self {
+        self.is_replayable = false;
+        self
     }
 
     pub(crate) fn command_line(&self) -> String {
@@ -132,7 +143,7 @@ impl LoggedCommand {
             exit_code: output.exit_code,
             stdout: captured_text(output.stdout),
             stderr: captured_text(output.stderr),
-            invocation: Some(self.invocation),
+            invocation: self.is_replayable.then_some(self.invocation),
         }
     }
 }
@@ -210,6 +221,27 @@ mod tests {
             stdout,
             stderr,
         }
+    }
+
+    #[test]
+    fn a_call_without_replay_is_logged_by_its_command_line_alone() {
+        let (sender, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tx = TerminalCommandSender::new(move |entry| {
+            let _ = sender.send(entry);
+        });
+        let logged = LoggedCommand::start(
+            "Saving Variable K",
+            Invocation::new(Program::Glab, &["variable", "set", "K"]),
+        )
+        .without_replay();
+
+        logged.finish(Some(&tx), "Success".to_string(), ChildOutput::NOT_STARTED);
+
+        let Ok(entry) = rx.try_recv() else {
+            panic!("the call was not logged");
+        };
+        assert_eq!(entry.command, "SAVING VARIABLE K: glab variable set K");
+        assert_eq!(entry.execution.invocation, None);
     }
 
     #[test]

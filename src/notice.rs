@@ -38,9 +38,10 @@ pub enum NoticeLevel {
     Error,
 }
 
-/// Names one request a modal started. A notice carrying it is drawn inside
-/// that modal while the modal still holds the same tag, and falls back to
-/// the toast or the header bar once the modal is gone.
+/// Names one request the user waits on: a request a modal started, or a
+/// value read whose reply opens the variable edit overlay. A notice carrying
+/// it is drawn inside that modal while the modal still holds the same tag,
+/// and falls back to the toast or the header bar once the modal is gone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RequestTag(u64);
 

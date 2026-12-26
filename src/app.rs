@@ -63,6 +63,7 @@ use crate::ui::list_tab::branches::BranchColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::issues::IssueColumn;
 use crate::ui::list_tab::jobs::JobColumn;
+use crate::ui::list_tab::keys::{GpgKeyColumn, SshKeyColumn};
 use crate::ui::list_tab::milestones::{MilestoneCells, MilestoneColumn};
 use crate::ui::list_tab::mrs::MrColumn;
 use crate::ui::list_tab::pipelines::PipelineCells;
@@ -391,6 +392,12 @@ pub enum SelectorPurpose {
     },
     DraftActions {
         index: usize,
+    },
+    /// A key of this machine to add to the account, from the Keys tab.
+    /// `keys[i]` is the key of `Selector::all_items[i]`, as offered when the
+    /// picker opened: a refresh meanwhile may change a row's label.
+    LocalKey {
+        keys: Vec<crate::keys_tab::LocalKey>,
     },
     /// The `[review] comment_types` tag of the diff comment about to be
     /// written at `draft`'s anchor.
@@ -3466,6 +3473,8 @@ pub enum TextInputAction {
     },
     CreateBranch(String), // ref_branch name
     EditPageSize,
+    /// The title of the SSH key `addition` uploads, asked for before the add.
+    KeyTitle(crate::domain::keys::KeyAddition),
     /// Names the active view of `tab` to save it as a filter preset.
     SaveFilterPreset {
         tab: Tab,
@@ -3926,6 +3935,7 @@ pub enum ConfirmAction {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
     },
+    DeleteKey(crate::domain::keys::KeyTarget),
     DeleteFilterPreset {
         tab: Tab,
         name: String,
@@ -3954,6 +3964,7 @@ impl ConfirmAction {
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
                 | Self::RollbackDeployment { .. }
+                | Self::DeleteKey(_)
                 | Self::DeleteFilterPreset { .. }
         )
     }
@@ -4471,6 +4482,29 @@ impl SubmitDialog {
                     format!("Stop Environment '{name}'"),
                     body,
                     "Stop".to_string(),
+                    vec![],
+                )
+            }
+            ConfirmAction::DeleteKey(target) => {
+                let label = target.kind_label();
+                let name = crate::utils::format::sanitize_untrusted(&target.name()).into_owned();
+                let key_identity = target.identity();
+                let identity_label = key_identity.label;
+                let identity =
+                    crate::utils::format::sanitize_untrusted(&key_identity.value).into_owned();
+                let account = app
+                    .keys
+                    .identity
+                    .as_ref()
+                    .map(|identity| format!(" from {}@{}", identity.user, identity.host))
+                    .unwrap_or_default();
+                (
+                    format!("Delete {label} '{name}'"),
+                    format!(
+                        "Delete {label} '{name}'{account}?\n\n{identity_label}: {identity}\n\n\
+                         Whatever signs in or signs commits with it stops working."
+                    ),
+                    "Delete".to_string(),
                     vec![],
                 )
             }
@@ -5019,6 +5053,9 @@ pub struct App {
     pub dashboard_clock: crate::domain::dashboard::Now,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub ssh_keys: ListTab<SshKeyColumn>,
+    pub gpg_keys: ListTab<GpgKeyColumn>,
+    pub keys: crate::keys_tab::KeysTabState,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -5195,6 +5232,9 @@ impl App {
             dashboard_clock: crate::domain::dashboard::Now::current(config.dashboard.idle_days()),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            ssh_keys: ListTab::default(),
+            gpg_keys: ListTab::default(),
+            keys: crate::keys_tab::KeysTabState::default(),
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5586,6 +5626,31 @@ impl App {
         self.scope.display()
     }
 
+    /// What the top bar names beside the app: the scope, or on the
+    /// account-scoped Keys tab the host and user.
+    pub fn header_context(&self) -> String {
+        match (self.shown_tab(), &self.keys.identity) {
+            (Tab::Keys, Some(identity)) => format!("{}@{}", identity.user, identity.host),
+            (Tab::Keys, None) => "account".to_string(),
+            _ => self.scope_label(),
+        }
+    }
+
+    pub fn copy_selected_key_fingerprint(&mut self) -> anyhow::Result<()> {
+        let target = self
+            .selected_key_target()
+            .ok_or_else(|| anyhow::anyhow!("No key selected"))?;
+        let fingerprint = target.fingerprint().ok_or_else(|| {
+            anyhow::anyhow!(
+                "the host lists none for {} {}",
+                target.kind_label(),
+                target.name()
+            )
+        })?;
+        self.clipboard.set_text(fingerprint.to_string())?;
+        Ok(())
+    }
+
     /// The sender for a background fetch started now: its results are dropped
     /// if the scope changes before they arrive.
     pub fn scoped_sender(
@@ -5652,6 +5717,7 @@ impl App {
         self.dashboard.reset_for_scope(person);
         self.pipeline_descent.reset();
         self.pipeline_jobs.clear();
+        self.clear_account_keys();
         self.fetching_pipelines.clear();
         self.fetching_related_mrs.clear();
         self.pending_related_mrs_iid = None;
@@ -7077,6 +7143,10 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Keys => Some(match self.keys.section {
+                crate::keys_tab::KeysSection::Ssh => &mut self.ssh_keys,
+                crate::keys_tab::KeysSection::Gpg => &mut self.gpg_keys,
+            }),
             _ => None,
         }
     }
@@ -7099,6 +7169,10 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Keys => Some(match self.keys.section {
+                crate::keys_tab::KeysSection::Ssh => &self.ssh_keys,
+                crate::keys_tab::KeysSection::Gpg => &self.gpg_keys,
+            }),
             _ => None,
         }
     }
@@ -7161,6 +7235,8 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut ssh_keys,
+            ref mut gpg_keys,
             ref pipeline_jobs,
             ref pipeline_watches,
             ref milestone_progress_cache,
@@ -7249,6 +7325,10 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Keys => {
+                ssh_keys.refresh(inputs);
+                gpg_keys.refresh(inputs);
+            }
             _ => {}
         }
     }
@@ -7312,6 +7392,7 @@ impl App {
             Tab::Milestones => !self.milestones.items().is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Keys => !self.ssh_keys.items().is_empty() || !self.gpg_keys.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7815,6 +7896,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Keys => &self.config.keys,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -9043,6 +9125,12 @@ impl App {
 
     pub fn collect_unique_column_values(&self, tab: Tab, col: &str) -> Vec<String> {
         use std::collections::BTreeSet;
+        if tab == Tab::Keys {
+            let kind = self.kind();
+            let mut values = self.ssh_keys.distinct_filter_values(col, kind);
+            values.extend(self.gpg_keys.distinct_filter_values(col, kind));
+            return values;
+        }
         let mut values: BTreeSet<String> = BTreeSet::new();
         // Rows listed for one state cannot offer the others, so every state
         // stays selectable while the server narrows the list.
@@ -9138,6 +9226,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Keys => &mut cfg.keys,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);
@@ -9315,6 +9404,7 @@ mod tests {
                 Tab::Jobs,
                 Tab::Todos,
                 Tab::Milestones,
+                Tab::Keys,
                 Tab::Terminal
             ]
         );
@@ -9327,6 +9417,7 @@ mod tests {
                 Tab::Pipelines,
                 Tab::Jobs,
                 Tab::Todos,
+                Tab::Keys,
                 Tab::Terminal
             ]
         );

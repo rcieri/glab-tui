@@ -110,6 +110,10 @@ fn shared_action(action: Action) -> Option<SharedAction> {
             what: "environment URL",
             copy: App::copy_selected_environment_url,
         },
+        Action::KeysCopyFingerprint => Copy {
+            what: "the fingerprint",
+            copy: App::copy_selected_key_fingerprint,
+        },
         Action::IssuesSelectionToggle
         | Action::MrsSelectionToggle
         | Action::PipelinesSelectionToggle
@@ -139,6 +143,7 @@ fn needs_row(tab: Tab, shared: SharedAction) -> bool {
         | Tab::Branches
         | Tab::Environments
         | Tab::Dashboard
+        | Tab::Keys
         | Tab::Terminal => matches!(
             shared,
             SharedAction::OpenInBrowser | SharedAction::Copy { .. }
@@ -321,7 +326,7 @@ fn browser_target(app: &App, tab: Tab) -> Option<Result<BrowserTarget, String>> 
             project: scope.as_str().to_string(),
             name: app.environments.cursor_row()?.name.clone(),
         },
-        Tab::Dashboard | Tab::Terminal => return None,
+        Tab::Keys | Tab::Dashboard | Tab::Terminal => return None,
     };
     Some(Ok(target))
 }

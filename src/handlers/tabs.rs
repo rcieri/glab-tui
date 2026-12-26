@@ -2244,6 +2244,9 @@ pub fn handle_active_tab_key(
         crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::tab::Tab::Keys => {
+            handled = crate::handlers::keys::handle_key(app, key_event, tx, fx);
+        }
         crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -4849,6 +4852,18 @@ pub(crate) mod tests {
             Action::EnvironmentsRollbackDeployment => {
                 app_with_focused_deployments(two_deployments())
             }
+            Action::KeysDelete => {
+                let mut app = App::default();
+                app.active_tab = Tab::Keys;
+                app.ssh_keys.set_items(
+                    crate::domain::keys::parse_gitlab_ssh_keys(
+                        r#"[{"id": 1, "title": "laptop", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHzlhNEe/cI2qV2NKWnq5nIFBBz+8uVIw4vA1EFys22L"}]"#,
+                    )
+                    .expect("ssh key fixture parses"),
+                );
+                app.sync_list_views();
+                app
+            }
             Action::TodosMarkAllAsRead => {
                 let mut app = App::default();
                 app.active_tab = Tab::Todos;
@@ -4995,6 +5010,16 @@ pub(crate) mod tests {
                 }]))
                 .expect("environment fixture"),
             ),
+            Tab::Keys => app.ssh_keys.set_items(vec![crate::domain::keys::SshKey {
+                id: 1,
+                title: "laptop".to_string(),
+                key_type: "ed25519".to_string(),
+                fingerprint: "SHA256:abc".to_string(),
+                usage: crate::domain::keys::SshKeyUsage::Auth,
+                expires_at: None,
+                created_at: None,
+                public_key: "ssh-ed25519 AAAA".to_string(),
+            }]),
             other => panic!("no list fixture for {other:?}"),
         }
         app.list_navigation_mut(tab).expect("a list tab").first();
@@ -5046,6 +5071,7 @@ pub(crate) mod tests {
             Action::TodosCopyReference => "#1",
             Action::BranchesCopyBranch => "main",
             Action::EnvironmentsCopyUrl => "https://example.com",
+            Action::KeysCopyFingerprint => "SHA256:abc",
             other => panic!("no expected copy for {other:?}"),
         }
     }

@@ -48,6 +48,9 @@ pub fn handle_key(
         KeyCode::Enter => {
             let value = text_input.value().to_string();
             match text_input.action {
+                crate::app::TextInputAction::KeyTitle(addition) => {
+                    crate::handlers::keys::submit_title(app, addition, &value, tx, fx);
+                }
                 crate::app::TextInputAction::EditPageSize => {
                     if let Ok(new_size) = value.trim().parse::<usize>()
                         && new_size > 0

@@ -244,6 +244,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: filters,
+            column_exclusions: None,
             sort,
         }
     }

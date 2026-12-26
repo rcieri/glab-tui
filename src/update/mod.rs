@@ -1559,6 +1559,204 @@ mod tests {
         assert_eq!(spawned(&effects), 1, "the group's client is built again");
     }
 
+    #[test]
+    fn jumping_to_an_mrs_pipeline_drops_the_restored_filters_that_would_hide_it() {
+        let _home = crate::config::isolate_home();
+        let mut app = App::default();
+        app.config.pipelines.column_filters =
+            [("Status".to_string(), vec!["FAILED".to_string()])].into();
+        app.reset_on_scope_change();
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            head_pipeline: Some(pipeline(7, "success")),
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "success")]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
+    #[test]
+    fn jumping_to_an_mrs_pipeline_leaves_a_child_pipeline_level() {
+        let _home = crate::config::isolate_home();
+        let mut app = App::default();
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(8, "failed")]);
+        app.pipeline_descent.on_screen_mut().select(&8);
+        app.descend_into(
+            8,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(9, "failed")],
+                pending: Vec::new(),
+            },
+        );
+        assert_eq!(app.nav_depth(), 1);
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            head_pipeline: Some(pipeline(7, "success")),
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "success")]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.nav_depth(), 0);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
+    /// `P` on an MR whose head pipeline is 7, with `listed` in the root list
+    /// and the cursor on pipeline 8.
+    fn jump_to_pipeline_7(listed: &[u64]) -> App {
+        let mut app = app_with_client();
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(listed.iter().map(|id| pipeline(*id, "failed")).collect());
+        app.pipeline_descent.on_screen_mut().select(&8);
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            head_pipeline: Some(pipeline(7, "failed")),
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        app
+    }
+
+    fn highlighted_pipeline(app: &App) -> Option<u64> {
+        app.pipeline_descent
+            .on_screen()
+            .cursor_row()
+            .map(|p| p.id())
+    }
+
+    #[test]
+    fn jumping_to_a_listed_pipeline_highlights_it_before_the_refresh() {
+        let _home = crate::config::isolate_home();
+        let app = jump_to_pipeline_7(&[8, 7]);
+
+        assert_eq!(highlighted_pipeline(&app), Some(7));
+        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(1));
+        assert!(app.fetching_pipelines.contains(&7), "its jobs are fetched");
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_a_listed_jump_target_highlighted() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8, 7]);
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(7));
+    }
+
+    #[test]
+    fn a_refresh_leaves_the_cursor_where_the_user_moved_it_after_a_listed_jump() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8, 7]);
+
+        update(&mut app, press(KeyCode::Char('k'), KeyModifiers::NONE));
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "failed")]),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(8));
+    }
+
+    #[test]
+    fn a_failed_refresh_drops_the_jump_to_an_unlisted_pipeline() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8]);
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "failed")]),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(8));
+    }
+
+    fn pipeline_on(id: u64, branch: &str) -> crate::domain::pipelines::Pipeline {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "status": "failed", "ref": branch, "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .expect("pipeline fixture")
+    }
+
+    /// Jumps from an MR on branch `feature` that lists no head pipeline, with
+    /// pipeline 7 of that branch in the root list and the child 9 of pipeline
+    /// 8, on `child_branch`, on screen.
+    fn jump_by_branch_from_a_child_level(child_branch: &str) -> App {
+        let root = || vec![pipeline_on(8, "main"), pipeline_on(7, "feature")];
+        let mut app = App::default();
+        app.pipeline_descent.on_screen_mut().set_items(root());
+        app.pipeline_descent.on_screen_mut().select(&8);
+        app.descend_into(
+            8,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline_on(9, child_branch)],
+                pending: Vec::new(),
+            },
+        );
+        assert_eq!(app.nav_depth(), 1);
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            source_branch: "feature".to_string(),
+            head_pipeline: None,
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(&mut app, Event::PipelinesFetched(root()));
+        app.sync_list_views();
+        app
+    }
+
+    #[test]
+    fn jumping_by_branch_finds_a_root_pipeline_from_a_child_level() {
+        let _home = crate::config::isolate_home();
+        let app = jump_by_branch_from_a_child_level("main");
+
+        assert_eq!(app.nav_depth(), 0);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
+    #[test]
+    fn jumping_by_branch_ignores_a_child_pipeline_on_that_branch() {
+        let _home = crate::config::isolate_home();
+        let app = jump_by_branch_from_a_child_level("feature");
+
+        assert_eq!(app.nav_depth(), 0);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
     fn app_with_searched_job_trace() -> App {
         let mut app = App::default();
         app.active_tab = Tab::Jobs;
@@ -2978,6 +3176,7 @@ mod tests {
             purpose: crate::app::SelectorPurpose::ColumnFilter {
                 tab: Tab::Issues,
                 column: "State".to_string(),
+                excluded: Default::default(),
             },
             multi_select: true,
             state: ratatui::widgets::ListState::default(),
@@ -3047,6 +3246,7 @@ mod tests {
             purpose: crate::app::SelectorPurpose::ColumnFilter {
                 tab: Tab::MergeRequests,
                 column: "State".to_string(),
+                excluded: Default::default(),
             },
             multi_select: true,
             state: ratatui::widgets::ListState::default(),

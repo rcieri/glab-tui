@@ -341,6 +341,7 @@ pub struct Icons {
     pub check_on: String,
     pub check_off: String,
     pub check_mixed: String,
+    pub check_excluded: String,
     pub radio_on: String,
     pub radio_off: String,
     pub label_details: String,
@@ -470,6 +471,7 @@ impl Icons {
             check_on: "\u{f4a7}".to_string(),
             check_off: "\u{f51d}".to_string(),
             check_mixed: "\u{f48b}".to_string(),
+            check_excluded: "\u{f52f}".to_string(),
             radio_on: "\u{f444}".to_string(),
             radio_off: "\u{f4aa}".to_string(),
             label_details: "\u{f4a5}".to_string(),
@@ -601,6 +603,7 @@ impl Icons {
             check_on: "+".to_string(),
             check_off: "-".to_string(),
             check_mixed: "~".to_string(),
+            check_excluded: "x".to_string(),
             radio_on: "*".to_string(),
             radio_off: "o".to_string(),
             label_details: "i".to_string(),
@@ -1124,6 +1127,35 @@ fn mask_repo_local_values(
     }
 }
 
+/// Lists each column exclusion of `repo_local` under the names `other` has
+/// for its column too, since editing an exclusion can store it under the
+/// other host's name (`MRs` / `PRs`).
+fn add_exclusion_names(repo_local: &mut toml::Table, other: &toml::Table) {
+    for (pane_key, pane) in repo_local.iter_mut() {
+        let Some(exclusions) = pane
+            .get_mut("column_exclusions")
+            .and_then(toml::Value::as_table_mut)
+        else {
+            continue;
+        };
+        let other_names = other
+            .get(pane_key)
+            .and_then(|pane| pane.get("column_exclusions"))
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(toml::Table::keys);
+        for name in other_names {
+            let same = exclusions
+                .iter()
+                .find(|(column, _)| crate::column_order::same_column(column, name));
+            if let Some((_, values)) = same {
+                let values = values.clone();
+                exclusions.insert(name.clone(), values);
+            }
+        }
+    }
+}
+
 /// Rewrites one parsed config file into the shape `Config` reads, before it
 /// is merged with the others.
 fn normalize_config_file(file: &mut toml::Value) {
@@ -1444,6 +1476,7 @@ pub struct CustomKeybindingConfig {
 pub struct PaneConfig {
     pub columns: Option<Vec<String>>,
     pub column_filters: HashMap<String, Vec<String>>,
+    pub column_exclusions: HashMap<String, Vec<String>>,
     pub group_by_column: Option<String>,
     pub group_ascending: bool,
     pub page_size: Option<usize>,
@@ -1454,6 +1487,7 @@ impl Default for PaneConfig {
         Self {
             columns: None,
             column_filters: HashMap::new(),
+            column_exclusions: HashMap::new(),
             group_by_column: None,
             group_ascending: true,
             page_size: None,
@@ -1848,6 +1882,43 @@ impl Config {
         path
     }
 
+    /// The `[<pane>]` view settings of `tab`. The Dashboard has none.
+    pub fn pane(&self, tab: crate::tab::Tab) -> Option<&PaneConfig> {
+        use crate::tab::Tab;
+        match tab {
+            Tab::Issues => Some(&self.issues),
+            Tab::MergeRequests => Some(&self.mrs),
+            Tab::Pipelines => Some(&self.pipelines),
+            Tab::Jobs => Some(&self.jobs),
+            Tab::Runners => Some(&self.runners),
+            Tab::Releases => Some(&self.releases),
+            Tab::Todos => Some(&self.todos),
+            Tab::Milestones => Some(&self.milestones),
+            Tab::Branches => Some(&self.branches),
+            Tab::Environments => Some(&self.environments),
+            Tab::Terminal => Some(&self.terminal),
+            Tab::Dashboard => None,
+        }
+    }
+
+    pub fn pane_mut(&mut self, tab: crate::tab::Tab) -> Option<&mut PaneConfig> {
+        use crate::tab::Tab;
+        match tab {
+            Tab::Issues => Some(&mut self.issues),
+            Tab::MergeRequests => Some(&mut self.mrs),
+            Tab::Pipelines => Some(&mut self.pipelines),
+            Tab::Jobs => Some(&mut self.jobs),
+            Tab::Runners => Some(&mut self.runners),
+            Tab::Releases => Some(&mut self.releases),
+            Tab::Todos => Some(&mut self.todos),
+            Tab::Milestones => Some(&mut self.milestones),
+            Tab::Branches => Some(&mut self.branches),
+            Tab::Environments => Some(&mut self.environments),
+            Tab::Terminal => Some(&mut self.terminal),
+            Tab::Dashboard => None,
+        }
+    }
+
     /// Per-request page size, clamped to GitLab's accepted `per_page` range.
     pub fn api_per_page_clamped(&self) -> usize {
         self.api_per_page.clamp(1, 100)
@@ -2007,14 +2078,17 @@ issue_idle_days = 14
 # columns = ["ID", "State", "Title", "Labels"]
 # [issues.column_filters]
 # State = ["opened"]
+# [issues.column_exclusions]
+# Labels = ["wontfix"]
 # group_by_column = "State"
 # group_ascending = true
 
 # [mrs]
 # columns = ["ID", "State", "Status", "Title", "Labels"]
 
-# Named views of a tab: search text, column filters and grouping. `F`
-# (filter_presets) switches to one, or saves the current view under a name.
+# Named views of a tab: search text, column filters and exclusions, and
+# grouping. `F` (filter_presets) switches to one, or saves the current view
+# under a name.
 # A preset's search applies to every tab, since the search bar is shared.
 # [[filter_presets.mrs]]
 # name = "open, mine"
@@ -2023,6 +2097,8 @@ issue_idle_days = 14
 # group_ascending = true
 # [filter_presets.mrs.column_filters]
 # State = ["opened"]
+# [filter_presets.mrs.column_exclusions]
+# Author = ["renovate-bot"]
 
 # Bind keys to your own shell commands, run through $SHELL -c (gh-dash compatible;
 # `prs` is accepted for `mrs`). Template arguments per table:
@@ -2351,9 +2427,15 @@ impl Config {
                     ),
                 );
             }
-            if !pane.column_filters.is_empty() {
+            for (key, columns) in [
+                ("column_filters", &pane.column_filters),
+                ("column_exclusions", &pane.column_exclusions),
+            ] {
+                if columns.is_empty() {
+                    continue;
+                }
                 let mut filters = toml::Table::new();
-                for (col, vals) in &pane.column_filters {
+                for (col, vals) in columns {
                     filters.insert(
                         col.clone(),
                         toml::Value::Array(
@@ -2363,7 +2445,7 @@ impl Config {
                         ),
                     );
                 }
-                table.insert("column_filters".to_string(), toml::Value::Table(filters));
+                table.insert(key.to_string(), toml::Value::Table(filters));
             }
             if let Some(col) = &pane.group_by_column {
                 table.insert(
@@ -2391,7 +2473,13 @@ impl Config {
             (PANE_KEYS[9], &self.environments, &base_config.environments),
         ] {
             if pane != base_pane {
-                let val = pane_to_value(pane);
+                let mut pane = pane.clone();
+                // The loader merges tables key by key, so an exclusion
+                // cleared here needs an empty list to override the base one.
+                for column in base_pane.column_exclusions.keys() {
+                    pane.column_exclusions.entry(column.clone()).or_default();
+                }
+                let val = pane_to_value(&pane);
                 if val.as_table().is_some_and(|t| !t.is_empty()) {
                     table.insert(tab_name.to_string(), val);
                 } else {
@@ -2412,13 +2500,17 @@ impl Config {
                 };
                 layout::migrate_legacy_keys(&mut repo_local);
                 drop_invalid_dashboard_values(&mut repo_local);
-                let saved: toml::Table = repo_local
+                let mut saved: toml::Table = repo_local
                     .as_table()
                     .into_iter()
                     .flatten()
                     .filter(|(key, _)| SAVED_KEYS.contains(&key.as_str()))
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect();
+                add_exclusion_names(&mut saved, table);
+                if let Some(global) = global_before.as_table() {
+                    add_exclusion_names(&mut saved, global);
+                }
                 mask_repo_local_values(table, global_before.as_table(), &saved);
             }
         }
@@ -2851,6 +2943,111 @@ page_size = 250
         )
         .unwrap();
         assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn a_local_save_keeps_a_global_exclusion_cleared() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &Config::config_path(),
+            "[issues.column_exclusions]\nLabels = [\"wontfix\"]\nAuthor = [\"renovate-bot\"]\n",
+        )
+        .unwrap();
+
+        let mut config = Config::load();
+        config.issues.column_exclusions.remove("Labels");
+        config.save_layout(SaveMenu::Local).unwrap();
+
+        let expected = [
+            ("Labels".to_string(), vec![]),
+            ("Author".to_string(), vec!["renovate-bot".to_string()]),
+        ];
+        assert_eq!(Config::load().issues.column_exclusions, expected.into());
+    }
+
+    /// A repository inside the isolated home, entered, whose repo-local
+    /// config is `repo_local` over the global config `global`.
+    fn enter_repo_with_configs(global: &str, repo_local: &str) -> CurrentDirGuard {
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir(repo.join(".glab-tui")).unwrap();
+        private_fs::write(&Config::config_path(), global).unwrap();
+        private_fs::write(&repo.join(".glab-tui").join("config.toml"), repo_local).unwrap();
+        CurrentDirGuard::enter(&repo)
+    }
+
+    #[test]
+    fn a_global_exclusion_lifted_under_the_other_hosts_name_stays_lifted_locally() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs("[issues.column_exclusions]\nMRs = [\"#1\"]\n", "");
+
+        let mut app = App::new();
+        app.set_column_exclusion(Tab::Issues, "PRs", Default::default());
+        app.save_layout(SaveMenu::Local);
+
+        let expected = [("MRs".to_string(), vec![])];
+        assert_eq!(Config::load().issues.column_exclusions, expected.into());
+        assert!(App::new().column_exclusions.is_empty());
+    }
+
+    #[test]
+    fn a_global_exclusion_survives_a_scope_change_and_a_local_save() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd =
+            enter_repo_with_configs("[issues.column_exclusions]\nLabels = [\"wontfix\"]\n", "");
+
+        let mut app = App::new();
+        app.drill_into("group/project".to_string());
+        app.save_layout(SaveMenu::Local);
+
+        assert_eq!(
+            App::new().get_column_exclusion(Tab::Issues, "Labels"),
+            ["wontfix".to_string()].into()
+        );
+    }
+
+    #[test]
+    fn a_global_save_does_not_replace_a_repo_local_exclusion_on_the_next_scope_change() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd =
+            enter_repo_with_configs("", "[issues.column_exclusions]\nLabels = [\"wontfix\"]\n");
+
+        let mut app = App::new();
+        app.set_column_exclusion(Tab::Issues, "Labels", ["bug".to_string()].into());
+        app.save_layout(SaveMenu::Global);
+        app.reset_on_scope_change();
+
+        assert_eq!(
+            app.get_column_exclusion(Tab::Issues, "Labels"),
+            ["wontfix".to_string()].into()
+        );
+    }
+
+    #[test]
+    fn saving_globally_leaves_out_a_repo_local_exclusion_edited_under_the_other_name() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[issues.column_exclusions]\n\"Related MRs\" = [\"#1\"]\n",
+            "[issues.column_exclusions]\nMRs = [\"#2\"]\n",
+        );
+
+        let mut app = App::new();
+        let edited = ["#1", "#2", "#3"].map(String::from);
+        app.set_column_exclusion(Tab::Issues, "PRs", edited.into());
+        app.save_layout(SaveMenu::Global);
+
+        let expected = [("Related MRs".to_string(), vec!["#1".to_string()])];
+        assert_eq!(
+            Config::load_global_only().issues.column_exclusions,
+            expected.into()
+        );
     }
 
     #[test]

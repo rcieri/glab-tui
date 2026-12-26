@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 - **Child pipelines stay current**: Inside a descent into child pipelines, the periodic refresh and `F5` refetch the level on screen instead of the top-level list, and `Esc` shows the level above at once and refetches it. A top-level refresh that lands inside a descent no longer drops the cached jobs of the levels above or saves the child level as the top-level list for the next start. A child spawned in another project (`trigger: project:`) is refetched, retried, cancelled and opened in that project (#960).
 - **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
 - **Edit, close, reopen and delete GitLab group milestones**: In group scope, the group's own milestones are now named to `glab milestone edit|delete` with `--group <group>` instead of `-R <group>`, which glab rejected. Erasing a milestone's description in the edit form now clears it, for project and group milestones alike (#737).
+- **Jumping to another tab ends select mode**: A jump such as `P` (related pipelines) on an MR, or opening a pipeline's jobs, now ends select mode and clears the selection, as switching tabs does. The next cursor move no longer selects every row from an old anchor (#973).
 
 ## [0.10.0] - 2026-12-05
 

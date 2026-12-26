@@ -174,6 +174,7 @@ mod tests {
             discussion_id: Some(discussion.to_string()),
             resolved,
             resolvable: resolved.map(|_| true),
+            thread_node_id: None,
             kind: NoteKind::Discussion,
         }
     }

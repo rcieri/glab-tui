@@ -771,6 +771,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
             app.apply_diff_folds(&mut diff_view);
+            if !reopened && let Some(previous) = app.diff_view() {
+                diff_view.resume_from(previous);
+            }
             app.open_diff_view(diff_view);
             let set_aside = match held_back {
                 0 => None,
@@ -789,6 +792,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     failures.push(format!("Failed to load review comments: {err}"));
                 }
             }
+            app.refresh_diff_threads();
             if let Some(err) = viewed_error {
                 failures.push(format!(
                     "Failed to load GitHub viewed state, so marks stay local until the next \
@@ -806,18 +810,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             } else {
                 let messages: Vec<String> = set_aside.into_iter().chain(failures).collect();
                 app.show_cli_error(messages.join(". "));
-            }
-            let mut diff_ref: Option<&crate::app::DiffView> = None;
-            let mut overview_mut: Option<&mut crate::app::ReviewThreadsOverview> = None;
-            for m in &mut app.modal_stack {
-                match m {
-                    crate::app::Modal::Diff(d) => diff_ref = Some(&**d),
-                    crate::app::Modal::ReviewThreads(r) => overview_mut = Some(&mut **r),
-                    _ => {}
-                }
-            }
-            if let (Some(overview), Some(diff_view)) = (overview_mut, diff_ref) {
-                overview.refresh(&app.current_comments, diff_view);
             }
             app.last_fetched_mr_iid = Some(mr_iid);
             app.in_review_mode = true;
@@ -970,6 +962,30 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::JobStatusRevert { job_id, status } => {
             app.jobs.update(&job_id, |job| job.status = status);
+        }
+        Event::ThreadResolutionFinished {
+            thread_id,
+            was_resolved,
+            result,
+        } => {
+            app.resolving_threads.remove(&thread_id);
+            match result {
+                Ok(()) => apply(
+                    app,
+                    Event::CommandCompleted(Tab::MergeRequests, Ok(CommandOutcome::Mutated)),
+                    tx,
+                    fx,
+                ),
+                Err(error) => {
+                    crate::domain::diff_threads::set_resolved(
+                        &mut app.current_comments,
+                        &thread_id,
+                        was_resolved,
+                    );
+                    app.refresh_diff_threads();
+                    app.show_cli_error(error);
+                }
+            }
         }
         Event::WatchedPipelinePolled(reply) => {
             handlers::pipeline_watch::apply_poll(app, reply, tx, fx);

@@ -67,7 +67,7 @@ pub enum ReviewCommand {
         /// MR/PR number
         iid: u64,
     },
-    /// Resolve a review thread (GitLab only)
+    /// Resolve a review thread
     Resolve {
         /// MR/PR number
         iid: u64,
@@ -348,8 +348,21 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<ReviewO
             thread,
             unresolve,
         } => {
+            let notes = list_mr_notes(&client, &project, iid).await?;
+            let threads = group_threads(&notes, |_| true);
+            let target = threads
+                .iter()
+                .find(|candidate| candidate.id == thread)
+                .with_context(|| {
+                    format!("thread {thread} not found among the discussions of {iid}")
+                })?;
+            if !target.is_resolvable() {
+                bail!(
+                    "cannot resolve thread '{thread}': a general comment or review summary has no resolved state"
+                );
+            }
             client
-                .set_thread_resolved(&project, iid, &thread, !unresolve)
+                .set_thread_resolved(&project, iid, target.resolution_id(), !unresolve)
                 .await?;
             Ok(json!({ "iid": iid, "thread": thread, "resolved": !unresolve }).into())
         }

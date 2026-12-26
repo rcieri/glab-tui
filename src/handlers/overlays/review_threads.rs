@@ -108,14 +108,15 @@ fn jump_to_review_thread(app: &mut App, overview: &crate::app::ReviewThreadsOver
     };
     let was_hiding_reviewed = diff_view.hide_reviewed;
     if let Some(opened_file) = diff_view.jump_to_anchor(position) {
-        let stopped_hiding_reviewed = was_hiding_reviewed && !diff_view.hide_reviewed;
+        let is_hiding_reviewed = diff_view.hide_reviewed;
         let project_path = diff_view.project_path.clone();
         let mr_iid = diff_view.mr_iid;
         app.remember_fold_choice(&project_path, mr_iid, &[opened_file], false);
-        if stopped_hiding_reviewed {
-            app.hide_reviewed_files = false;
-            app.show_notice("Showing reviewed files to reach the thread");
-        }
+        crate::handlers::diff_view::keep_reviewed_files_shown(
+            app,
+            was_hiding_reviewed,
+            is_hiding_reviewed,
+        );
         return true;
     }
     let file_path = position
@@ -134,7 +135,7 @@ fn review_thread_actions_selector(
     let thread = overview.selected_thread()?;
     let mr_iid = app.diff_view().map(|d| d.mr_iid)?;
     let selector = if thread.notes.len() == 1 {
-        crate::app::Selector::comment_actions(thread.root(), mr_iid, app.is_github())
+        crate::app::Selector::comment_actions(thread.root(), mr_iid)
     } else {
         Some(crate::app::Selector::comment_choice(
             thread

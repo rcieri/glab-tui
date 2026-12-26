@@ -46,6 +46,7 @@ use crate::custom_commands::ConfigProblem;
 use crate::domain::mr::{DiscussionNote, MergeMethod, NotePosition};
 use crate::domain::review::DraftComment;
 use crate::domain::review_threads::{ReviewThread, group_threads};
+use crate::domain::snippets::SnippetVisibility;
 use crate::domain::state_query::{StateQueries, StateQuery};
 use crate::domain::viewed_files::{
     FileViewedState, Fingerprint, PrViewedFiles, SettleCount, ViewedSync,
@@ -68,6 +69,7 @@ use crate::ui::list_tab::mrs::MrColumn;
 use crate::ui::list_tab::pipelines::PipelineCells;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
+use crate::ui::list_tab::snippets::SnippetColumn;
 use crate::ui::list_tab::todos::TodoColumn;
 use crate::ui::list_tab::{ListNavigation, ListTab, Row, RowFilter, ViewInputs};
 use crate::utils::format::{expand_tabs, strip_ansi_escapes};
@@ -89,6 +91,11 @@ pub(crate) static FUZZY_MATCHER: LazyLock<SkimMatcherV2> = LazyLock::new(SkimMat
 
 trait ClipboardWriter {
     fn set_text(&mut self, text: String) -> anyhow::Result<()>;
+
+    /// The clipboard's text. A writer that only records copies has none to give.
+    fn get_text(&mut self) -> anyhow::Result<String> {
+        anyhow::bail!("Clipboard reading is unavailable")
+    }
 }
 
 #[derive(Default)]
@@ -96,16 +103,25 @@ struct SystemClipboard {
     inner: Option<arboard::Clipboard>,
 }
 
-impl ClipboardWriter for SystemClipboard {
-    fn set_text(&mut self, text: String) -> anyhow::Result<()> {
+impl SystemClipboard {
+    fn open(&mut self) -> anyhow::Result<&mut arboard::Clipboard> {
         if self.inner.is_none() {
             self.inner = Some(arboard::Clipboard::new()?);
         }
         self.inner
             .as_mut()
-            .ok_or_else(|| anyhow::anyhow!("Clipboard is unavailable"))?
-            .set_text(text)?;
+            .ok_or_else(|| anyhow::anyhow!("Clipboard is unavailable"))
+    }
+}
+
+impl ClipboardWriter for SystemClipboard {
+    fn set_text(&mut self, text: String) -> anyhow::Result<()> {
+        self.open()?.set_text(text)?;
         Ok(())
+    }
+
+    fn get_text(&mut self) -> anyhow::Result<String> {
+        Ok(self.open()?.get_text()?)
     }
 }
 
@@ -256,6 +272,9 @@ pub enum InspectorContent {
     },
     PipelineStages(Vec<crate::domain::pipelines::Job>),
     Custom(Vec<ratatui::text::Line<'static>>),
+    /// Source lines drawn as they are: indentation kept, long lines clipped
+    /// instead of wrapped.
+    Code(Vec<ratatui::text::Line<'static>>),
     Empty(&'static str),
 }
 
@@ -392,6 +411,10 @@ pub enum SelectorPurpose {
     DraftActions {
         index: usize,
     },
+    /// The visibilities snippet `snippet_id` can change to.
+    SnippetVisibility {
+        snippet_id: String,
+    },
     /// The `[review] comment_types` tag of the diff comment about to be
     /// written at `draft`'s anchor.
     CommentType {
@@ -427,6 +450,7 @@ impl SelectorPurpose {
             self,
             SelectorPurpose::CommentActions { .. }
                 | SelectorPurpose::DraftActions { .. }
+                | SelectorPurpose::SnippetVisibility { .. }
                 | SelectorPurpose::CommentType { .. }
                 | SelectorPurpose::RelatedMrs
                 | SelectorPurpose::LinkedIssues
@@ -744,6 +768,25 @@ impl Selector {
             vec!["Edit Draft".to_string(), "Delete Draft".to_string()],
             SelectorPurpose::DraftActions { index: draft_idx },
         )
+    }
+
+    /// The visibilities GitLab offers for the snippet `snippet_id`, which sits
+    /// at `current`.
+    pub fn snippet_visibility(snippet_id: String, current: SnippetVisibility) -> Self {
+        let items: Vec<String> = SnippetVisibility::GITLAB_CHOICES
+            .iter()
+            .map(|visibility| visibility.label().to_string())
+            .collect();
+        let mut picker = Self::single_choice(
+            " Snippet Visibility ".to_string(),
+            items,
+            SelectorPurpose::SnippetVisibility { snippet_id },
+        );
+        picker.cursor_idx = SnippetVisibility::GITLAB_CHOICES
+            .iter()
+            .position(|visibility| *visibility == current)
+            .unwrap_or(0);
+        picker
     }
 
     /// `SAVE_FILTER_PRESET_ITEM`, then the names of `tab`'s saved views.
@@ -3466,6 +3509,11 @@ pub enum TextInputAction {
     },
     CreateBranch(String), // ref_branch name
     EditPageSize,
+    /// The title of the snippet (the description of the gist) holding
+    /// `content`, the clipboard's text.
+    CreateSnippet {
+        content: String,
+    },
     /// Names the active view of `tab` to save it as a filter preset.
     SaveFilterPreset {
         tab: Tab,
@@ -3926,6 +3974,7 @@ pub enum ConfirmAction {
         environment: String,
         deployment: Box<crate::domain::deployments::Deployment>,
     },
+    DeleteSnippet(Box<crate::domain::snippets::Snippet>),
     DeleteFilterPreset {
         tab: Tab,
         name: String,
@@ -3954,6 +4003,7 @@ impl ConfirmAction {
                 | Self::CancelJobs { .. }
                 | Self::StopEnvironment(_)
                 | Self::RollbackDeployment { .. }
+                | Self::DeleteSnippet(_)
                 | Self::DeleteFilterPreset { .. }
         )
     }
@@ -4451,6 +4501,25 @@ impl SubmitDialog {
                     format!("Mark All {todos} Read"),
                     body,
                     "Mark All".to_string(),
+                    vec![],
+                )
+            }
+            ConfirmAction::DeleteSnippet(snippet) => {
+                let title = crate::utils::format::sanitize_untrusted(&snippet.title);
+                let (noun, heading) = if kind.is_github() {
+                    ("gist", "Delete Gist")
+                } else {
+                    ("snippet", "Delete Snippet")
+                };
+                let files = if snippet.file_count == 1 {
+                    "its file".to_string()
+                } else {
+                    format!("its {} files", snippet.file_count)
+                };
+                (
+                    heading.to_string(),
+                    format!("Delete {noun} '{title}'? This removes {files} for good."),
+                    "Delete".to_string(),
                     vec![],
                 )
             }
@@ -5020,6 +5089,13 @@ pub struct App {
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
     pub environment_deployments: Option<EnvironmentDeployments>,
+    pub snippets: ListTab<SnippetColumn>,
+    /// Which snippets the Snippets tab lists on GitLab; GitHub has one list.
+    pub snippet_source: crate::domain::snippets::SnippetSource,
+    /// The preview of the highlighted snippet; see `snippet_viewer`.
+    pub snippet_viewer: Option<crate::snippet_viewer::SnippetViewer>,
+    /// Numbers every snippet file read of the session, across viewers.
+    pub snippet_reads: crate::snippet_viewer::SnippetReadNumbers,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
     pub group_list_state: ratatui::widgets::ListState,
@@ -5196,6 +5272,10 @@ impl App {
             branches: ListTab::default(),
             environments: ListTab::default(),
             environment_deployments: None,
+            snippets: ListTab::default(),
+            snippet_source: crate::domain::snippets::SnippetSource::default(),
+            snippet_viewer: None,
+            snippet_reads: crate::snippet_viewer::SnippetReadNumbers::default(),
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
             group_list_state: ratatui::widgets::ListState::default(),
@@ -5685,6 +5765,10 @@ impl App {
         self.milestones.reset_cursor();
         self.branches.reset_cursor();
         self.environments.reset_cursor();
+        self.snippets.set_items(Vec::new());
+        self.snippets.reset_cursor();
+        self.snippet_source = crate::domain::snippets::SnippetSource::default();
+        self.snippet_viewer = None;
     }
 
     pub fn drill_into(&mut self, repo: String) {
@@ -6557,6 +6641,16 @@ impl App {
         Ok(())
     }
 
+    /// Puts `text` on the clipboard.
+    pub fn copy_text(&mut self, text: String) -> anyhow::Result<()> {
+        self.clipboard.set_text(text)
+    }
+
+    /// The clipboard's text.
+    pub fn paste_text(&mut self) -> anyhow::Result<String> {
+        self.clipboard.get_text()
+    }
+
     pub fn copy_selected_runner_url(&mut self) -> anyhow::Result<()> {
         let url = self
             .runners
@@ -6583,6 +6677,28 @@ impl App {
             .selected_environment_url()
             .ok_or_else(|| anyhow::anyhow!("environment has no external URL"))?;
         self.clipboard.set_text(url)?;
+        Ok(())
+    }
+
+    pub fn copy_selected_snippet_url(&mut self) -> anyhow::Result<()> {
+        let url = self
+            .snippets
+            .cursor_row()
+            .map(|snippet| snippet.web_url.clone())
+            .filter(|url| !url.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("the snippet has no URL"))?;
+        self.clipboard.set_text(url)?;
+        Ok(())
+    }
+
+    pub fn copy_previewed_snippet_file(&mut self) -> anyhow::Result<()> {
+        let text = self
+            .snippet_viewer
+            .as_ref()
+            .and_then(|viewer| viewer.loaded_text())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("the file is not loaded yet"))?;
+        self.clipboard.set_text(text)?;
         Ok(())
     }
 
@@ -7044,8 +7160,9 @@ impl App {
     }
 
     /// Whether `action` can act in the current scope: a tab action needs its
-    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits need
-    /// `MANAGE_RUNNERS`.
+    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), runner edits need
+    /// `MANAGE_RUNNERS` and switching to the repository's snippets needs
+    /// `PROJECT_SNIPPETS`.
     pub fn offers(&self, action: crate::keymap::Action) -> bool {
         use crate::keymap::{Action, KeyContext, UNLISTED_TAB_ACTIONS};
         let capabilities = self.capabilities();
@@ -7059,6 +7176,9 @@ impl App {
             action,
             Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription
         );
+        if action == Action::SnippetsToggleSource {
+            return capabilities.contains(Capabilities::PROJECT_SNIPPETS);
+        }
         !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
     }
 
@@ -7077,6 +7197,7 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Snippets => Some(&mut self.snippets),
             _ => None,
         }
     }
@@ -7099,6 +7220,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Snippets => Some(&self.snippets),
             _ => None,
         }
     }
@@ -7161,6 +7283,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut snippets,
             ref pipeline_jobs,
             ref pipeline_watches,
             ref milestone_progress_cache,
@@ -7249,6 +7372,7 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Snippets => snippets.refresh(inputs),
             _ => {}
         }
     }
@@ -7312,6 +7436,7 @@ impl App {
             Tab::Milestones => !self.milestones.items().is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Snippets => !self.snippets.items().is_empty(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -7568,6 +7693,7 @@ impl App {
         StateQueries {
             issues: self.requested_state_query(Tab::Issues),
             mrs: self.requested_state_query(Tab::MergeRequests),
+            snippets: self.snippet_source,
         }
     }
 
@@ -7716,6 +7842,29 @@ impl App {
             .join(" › ")
     }
 
+    /// The Snippets tab title's tail: how many snippets are listed, whose
+    /// they are, and on GitLab in a repository the key that switches to the
+    /// other source.
+    pub fn snippets_breadcrumb(&self) -> String {
+        let mut breadcrumb = format!(
+            "{} · {}",
+            self.snippets.items().len(),
+            self.snippet_source.label()
+        );
+        if self.offers(crate::keymap::Action::SnippetsToggleSource) {
+            let key = self
+                .config
+                .keybindings
+                .display(crate::keymap::Action::SnippetsToggleSource);
+            let other = match self.snippet_source.toggled() {
+                crate::domain::snippets::SnippetSource::Personal => "my snippets",
+                crate::domain::snippets::SnippetSource::Project => "project snippets",
+            };
+            breadcrumb.push_str(&format!(" · {key} {other}"));
+        }
+        breadcrumb
+    }
+
     /// The pipeline path in the Jobs tab title: the opened pipeline and its
     /// parents, e.g. `#1002 › #2001`. Empty for the branch's pipeline.
     pub fn jobs_breadcrumb(&self) -> String {
@@ -7772,6 +7921,7 @@ impl App {
         app.apply_config();
         app.dashboard.person = app.configured_dashboard_person();
         app.land_on_available_tab();
+        app.detail_visible = app.active_tab.previews_by_default();
         let problems = app.load_keybindings();
         app.report_config_problems(problems);
         app
@@ -7815,6 +7965,7 @@ impl App {
                 Tab::Milestones => &self.config.milestones,
                 Tab::Branches => &self.config.branches,
                 Tab::Environments => &self.config.environments,
+                Tab::Snippets => &self.config.snippets,
                 Tab::Terminal => &self.config.terminal,
                 Tab::Dashboard => continue,
             };
@@ -8449,7 +8600,7 @@ impl App {
             .preview_visible_by_tab
             .get(&tab)
             .copied()
-            .unwrap_or(false);
+            .unwrap_or(tab.previews_by_default());
         self.active_tab = tab;
     }
 
@@ -9138,6 +9289,7 @@ impl App {
                 Tab::Milestones => &mut cfg.milestones,
                 Tab::Branches => &mut cfg.branches,
                 Tab::Environments => &mut cfg.environments,
+                Tab::Snippets => &mut cfg.snippets,
                 Tab::Dashboard | Tab::Terminal => continue,
             };
             pane.columns = self.saved_columns(tab);
@@ -9315,6 +9467,7 @@ mod tests {
                 Tab::Jobs,
                 Tab::Todos,
                 Tab::Milestones,
+                Tab::Snippets,
                 Tab::Terminal
             ]
         );
@@ -9327,6 +9480,7 @@ mod tests {
                 Tab::Pipelines,
                 Tab::Jobs,
                 Tab::Todos,
+                Tab::Snippets,
                 Tab::Terminal
             ]
         );
@@ -14621,6 +14775,103 @@ index 123456..789012 100644
             status: status.to_string(),
             ..Default::default()
         }
+    }
+
+    /// An `App` on the Snippets tab whose clipboard holds `text`, or cannot be
+    /// read at all when it is `None`.
+    fn snippets_app_pasting(text: Option<&'static str>) -> App {
+        struct PastingClipboard(Option<&'static str>);
+
+        impl ClipboardWriter for PastingClipboard {
+            fn set_text(&mut self, _text: String) -> anyhow::Result<()> {
+                Ok(())
+            }
+
+            fn get_text(&mut self) -> anyhow::Result<String> {
+                self.0
+                    .map(str::to_string)
+                    .ok_or_else(|| anyhow::anyhow!("no display"))
+            }
+        }
+
+        App {
+            clipboard: Box::new(PastingClipboard(text)),
+            active_tab: Tab::Snippets,
+            ..App::default()
+        }
+    }
+
+    fn press_n_on_snippets(app: &mut App) {
+        let press = crate::keybinding::KeyPress::from(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char('n'),
+        ));
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+        assert!(crate::handlers::snippets::handle_key(
+            app, &press, &tx, &mut fx
+        ));
+    }
+
+    #[test]
+    fn n_on_the_snippets_tab_asks_for_the_title_of_the_clipboard_text() {
+        let mut app = snippets_app_pasting(Some("echo hi\n"));
+
+        press_n_on_snippets(&mut app);
+
+        let input = app.text_input().expect("the title prompt opens");
+        assert_eq!(input.value(), "");
+        assert!(
+            matches!(&input.action, TextInputAction::CreateSnippet { content } if content == "echo hi\n"),
+            "{:?}",
+            input.action
+        );
+    }
+
+    #[test]
+    fn n_on_the_snippets_tab_refuses_an_empty_clipboard_without_a_prompt() {
+        let mut app = snippets_app_pasting(Some("  \n"));
+
+        press_n_on_snippets(&mut app);
+
+        assert!(app.text_input().is_none());
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some("The clipboard is empty")
+        );
+    }
+
+    #[test]
+    fn n_on_the_snippets_tab_reports_a_clipboard_that_cannot_be_read() {
+        let mut app = snippets_app_pasting(None);
+
+        press_n_on_snippets(&mut app);
+
+        assert!(app.text_input().is_none());
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some("Failed to read the clipboard: no display")
+        );
+    }
+
+    #[test]
+    fn a_blank_title_creates_no_snippet() {
+        let mut app = snippets_app_pasting(Some("echo hi\n"));
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+
+        crate::handlers::snippets::create_from_title(
+            &mut app,
+            "echo hi\n".to_string(),
+            "   ",
+            &tx,
+            &mut fx,
+        );
+
+        assert!(fx.into_vec().is_empty());
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some("A snippet needs a title")
+        );
     }
 
     fn app_with_recording_clipboard() -> (App, std::rc::Rc<std::cell::RefCell<Option<String>>>) {

@@ -295,6 +295,7 @@ pub struct Icons {
     pub tab_milestone: String,
     pub tab_branch: String,
     pub tab_environment: String,
+    pub tab_snippet: String,
     pub tab_terminal: String,
     pub status_success: String,
     pub status_failed: String,
@@ -366,6 +367,10 @@ pub struct Icons {
     pub suggestion_start: String,
     pub suggestion_end: String,
     pub label_files: String,
+    pub snippet_public: String,
+    pub snippet_internal: String,
+    pub snippet_private: String,
+    pub snippet_secret: String,
     pub label_configure: String,
     pub label_diff: String,
     pub label_page_size: String,
@@ -424,6 +429,7 @@ impl Icons {
             tab_milestone: "\u{f45d}".to_string(),
             tab_branch: "\u{f418}".to_string(),
             tab_environment: "\u{f450}".to_string(),
+            tab_snippet: "\u{f40e}".to_string(),
             tab_terminal: "\u{f489}".to_string(),
             status_success: "\u{f49e}".to_string(),
             status_failed: "\u{f52f}".to_string(),
@@ -495,6 +501,10 @@ impl Icons {
             suggestion_start: "┌─── Code Suggestion ───".to_string(),
             suggestion_end: "└─── End of Suggestion ───".to_string(),
             label_files: "\u{f40d}".to_string(),
+            snippet_public: "\u{f444}".to_string(),
+            snippet_internal: "\u{f4aa}".to_string(),
+            snippet_private: "\u{f456}".to_string(),
+            snippet_secret: "\u{f456}".to_string(),
             label_configure: "\u{f423}".to_string(),
             label_diff: "\u{f440}".to_string(),
             label_page_size: "\u{f452}".to_string(),
@@ -555,6 +565,7 @@ impl Icons {
             tab_milestone: "%".to_string(),
             tab_branch: "/".to_string(),
             tab_environment: "=".to_string(),
+            tab_snippet: "~".to_string(),
             tab_terminal: "$".to_string(),
             status_success: "+".to_string(),
             status_failed: "x".to_string(),
@@ -626,6 +637,10 @@ impl Icons {
             suggestion_start: "+--- Code Suggestion ---".to_string(),
             suggestion_end: "+--- End of Suggestion ---".to_string(),
             label_files: "/".to_string(),
+            snippet_public: "o".to_string(),
+            snippet_internal: "+".to_string(),
+            snippet_private: "#".to_string(),
+            snippet_secret: "#".to_string(),
             label_configure: "*".to_string(),
             label_diff: "+".to_string(),
             label_page_size: "#".to_string(),
@@ -1060,7 +1075,7 @@ fn repo_local_config_paths() -> Vec<PathBuf> {
 }
 
 /// The pane names serialized in `save_layout`.
-pub const PANE_KEYS: [&str; 10] = [
+pub const PANE_KEYS: [&str; 11] = [
     "issues",
     "mrs",
     "pipelines",
@@ -1071,10 +1086,11 @@ pub const PANE_KEYS: [&str; 10] = [
     "milestones",
     "branches",
     "environments",
+    "snippets",
 ];
 
 /// The top-level keys `save_layout` writes.
-const SAVED_KEYS: [&str; 14] = [
+const SAVED_KEYS: [&str; 15] = [
     "theme_preset",
     "page_size",
     "prefetch_tabs",
@@ -1089,6 +1105,7 @@ const SAVED_KEYS: [&str; 14] = [
     PANE_KEYS[7],
     PANE_KEYS[8],
     PANE_KEYS[9],
+    PANE_KEYS[10],
 ];
 
 /// For each value `repo_local` sets, puts back in `written` what `global`
@@ -1628,6 +1645,7 @@ pub struct Config {
     pub milestones: PaneConfig,
     pub branches: PaneConfig,
     pub environments: PaneConfig,
+    pub snippets: PaneConfig,
     pub terminal: PaneConfig,
     pub filter_presets: FilterPresets,
 }
@@ -1668,6 +1686,7 @@ impl Default for Config {
             milestones: PaneConfig::default(),
             branches: PaneConfig::default(),
             environments: PaneConfig::default(),
+            snippets: PaneConfig::default(),
             terminal: PaneConfig::default(),
             filter_presets: FilterPresets::default(),
         }
@@ -1734,7 +1753,7 @@ theme_preset = "default"
 # appearance = "dark"
 
 # Tab to open on launch. Valid values: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, snippets, gists, terminal. Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -1809,7 +1828,7 @@ page_size = 100
 # tab, and a name that is no tab is skipped (reported in the Terminal tab). A
 # [layout] value its key cannot hold keeps the default and is reported too.
 # Names: issues, mrs, pipelines, jobs, runners, releases, todos, milestones,
-# branches, environments, terminal.
+# branches, environments, snippets, terminal.
 # tabs = ["mrs", "issues", "pipelines", "todos", "terminal"]
 # nav_visible = true            # navigation sidebar (toggle_nav, Alt+n)
 # nav_width = 22
@@ -2211,6 +2230,7 @@ impl Config {
             (PANE_KEYS[7], &self.milestones, &base_config.milestones),
             (PANE_KEYS[8], &self.branches, &base_config.branches),
             (PANE_KEYS[9], &self.environments, &base_config.environments),
+            (PANE_KEYS[10], &self.snippets, &base_config.snippets),
         ] {
             if pane != base_pane {
                 let val = pane_to_value(pane);
@@ -2671,6 +2691,32 @@ page_size = 250
             "page_size = 50\nprefetch_tabs = true\n[layout]\npreview = \"bottom\"\n",
         )
         .unwrap();
+        assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn saving_globally_leaves_out_repo_local_snippets_settings() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir(repo.join(".glab-tui")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &repo.join(".glab-tui").join("config.toml"),
+            "[snippets]\ngroup_ascending = false\n",
+        )
+        .unwrap();
+        private_fs::write(&Config::config_path(), "page_size = 50\n").unwrap();
+
+        let mut config = Config::load();
+        assert!(!config.snippets.group_ascending);
+        config.prefetch_tabs = true;
+        config.save_layout(SaveMenu::Global).unwrap();
+
+        let written: toml::Table =
+            toml::from_str(&std::fs::read_to_string(Config::config_path()).unwrap()).unwrap();
+        let expected: toml::Table =
+            toml::from_str("page_size = 50\nprefetch_tabs = true\n").unwrap();
         assert_eq!(written, expected);
     }
 

@@ -1,0 +1,39 @@
+[
+  {
+    "id": 2231,
+    "title": "glab merge args scratch",
+    "description": "",
+    "visibility": "private",
+    "updated_at": "2026-10-05T10:00:00.000Z",
+    "web_url": "https://gitlab.com/-/snippets/2231",
+    "file_name": "merge_args.rs",
+    "files": [
+      {"path": "merge_args.rs", "raw_url": "https://gitlab.com/-/snippets/2231/raw/main/merge_args.rs"},
+      {"path": "test.rs", "raw_url": "https://gitlab.com/-/snippets/2231/raw/main/test.rs"}
+    ]
+  },
+  {
+    "id": 2198,
+    "title": "ratatui overlay sizing notes",
+    "description": "",
+    "visibility": "internal",
+    "updated_at": "2026-10-02T08:30:00.000Z",
+    "web_url": "https://gitlab.com/-/snippets/2198",
+    "file_name": "notes.md",
+    "files": [
+      {"path": "notes.md", "raw_url": "https://gitlab.com/-/snippets/2198/raw/main/notes.md"}
+    ]
+  },
+  {
+    "id": 2150,
+    "title": "ci cache cleanup script",
+    "description": "",
+    "visibility": "public",
+    "updated_at": "2026-09-28T17:45:00.000Z",
+    "web_url": "https://gitlab.com/-/snippets/2150",
+    "file_name": "cleanup.sh",
+    "files": [
+      {"path": "cleanup.sh", "raw_url": "https://gitlab.com/-/snippets/2150/raw/main/cleanup.sh"}
+    ]
+  }
+]

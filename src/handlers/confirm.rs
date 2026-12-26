@@ -31,6 +31,7 @@ pub fn confirmation(app: &mut App, action: Action) {
         Action::BranchesDeleteBranch => delete_branch(app),
         Action::EnvironmentsStopEnvironment => stop_environment(app),
         Action::EnvironmentsRollbackDeployment => rollback_deployment(app),
+        Action::SnippetsDeleteSnippet => crate::handlers::snippets::confirm_delete(app),
         Action::TodosMarkAllAsRead => crate::handlers::todos::confirm_mark_all_read(app),
         _ => {}
     }

@@ -638,6 +638,8 @@ pub fn spawn_refresh_shown_tab(
                     d.milestone_title.clone(),
                 )
             })
+            && !(refresh == crate::dashboard::DashboardRefresh::Periodic
+                && app.is_milestone_issue_in_flight(iid))
         {
             crate::handlers::tabs::spawn_milestone_issues_fetch(
                 app,
@@ -1446,7 +1448,7 @@ fn select_milestone_issues(
                                 let _ = tx.send(Event::MilestoneIssuesFetched(
                                     milestone_iid,
                                     req_gen,
-                                    issues,
+                                    Ok(issues),
                                 ));
                             }
                             Err(e) => {

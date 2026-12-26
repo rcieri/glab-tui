@@ -433,7 +433,11 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                             {
                                 Ok(issues) => {
                                     if tx
-                                        .send(Event::MilestoneIssuesFetched(m.iid, req_gen, issues))
+                                        .send(Event::MilestoneIssuesFetched(
+                                            m.iid,
+                                            req_gen,
+                                            Ok(issues),
+                                        ))
                                         .is_err()
                                     {
                                         break;
@@ -447,7 +451,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                                             m.title
                                         )),
                                     ));
-                                    break;
+                                    continue;
                                 }
                             }
                         }
@@ -456,10 +460,18 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
         }
-        Event::MilestoneIssuesFetched(iid, req_gen, issues) => {
+        Event::MilestoneIssuesFetched(iid, req_gen, result) => {
+            app.clear_milestone_issue_in_flight(iid, req_gen);
             if req_gen < app.current_milestone_issue_gen(iid) {
                 return;
             }
+            let issues = match result {
+                Ok(issues) => issues,
+                Err(msg) => {
+                    app.show_error(msg);
+                    return;
+                }
+            };
             let total = issues.len();
             let closed = issues.iter().filter(|i| i.state == "closed").count();
             app.milestone_progress_cache.insert(iid, (closed, total));

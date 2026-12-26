@@ -317,7 +317,9 @@ fn handle_selector_mouse(app: &mut App, row: u16, col: u16) {
     sel.state.select(Some(item_idx));
 
     // Toggle or select
-    if sel.multi_select {
+    if matches!(sel.purpose, crate::app::SelectorPurpose::People(_)) {
+        sel.toggle_person();
+    } else if sel.multi_select {
         let item = items[item_idx].to_string();
         if sel.selected_items.contains(&item) {
             sel.selected_items.remove(&item);

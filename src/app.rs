@@ -55,6 +55,7 @@ use crate::form::{
     Button, ButtonRow, ButtonTone, Form, Group, GroupId, GroupKind, ItemList, ListEntry, Note,
     NoteLevel, Radio, Toggle, Toggles,
 };
+use crate::people_picker::PeoplePicker;
 use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::tab::Tab;
 use crate::templates::TemplateKind;
@@ -64,7 +65,7 @@ use crate::ui::list_tab::issues::IssueColumn;
 use crate::ui::list_tab::jobs::JobColumn;
 use crate::ui::list_tab::milestones::{MilestoneCells, MilestoneColumn};
 use crate::ui::list_tab::mrs::MrColumn;
-use crate::ui::list_tab::pipelines::{PipelineCells, PipelineColumn};
+use crate::ui::list_tab::pipelines::PipelineCells;
 use crate::ui::list_tab::releases::ReleaseColumn;
 use crate::ui::list_tab::runners::RunnerColumn;
 use crate::ui::list_tab::todos::TodoColumn;
@@ -76,6 +77,7 @@ use fuzzy_matcher::skim::SkimMatcherV2;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::widgets::ListState;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
@@ -400,6 +402,8 @@ pub enum SelectorPurpose {
     FilterPresets {
         tab: Tab,
     },
+    /// The assignees of the listed issues or MRs/PRs the picker carries.
+    People(PeoplePicker),
 }
 
 /// How a diff comment gets written once its type is picked.
@@ -526,13 +530,20 @@ impl Selector {
                 .collect();
         }
 
+        let picks_people = matches!(self.purpose, SelectorPurpose::People(_));
+        // The matcher takes capitals literally, and a login has no case.
+        let pattern = if picks_people {
+            Cow::Owned(query.to_lowercase())
+        } else {
+            Cow::Borrowed(query)
+        };
         let matcher = &*FUZZY_MATCHER;
         let mut scored: Vec<(i64, String, Option<Vec<usize>>)> = self
             .all_items
             .iter()
             .filter_map(|item| {
                 matcher
-                    .fuzzy_indices(item, query)
+                    .fuzzy_indices(item, &pattern)
                     .map(|(score, indices)| (score, item.clone(), Some(indices)))
             })
             .collect();
@@ -543,11 +554,18 @@ impl Selector {
             .map(|(_, item, indices)| (item, indices))
             .collect();
 
+        // People are listed as `@login` and typed with or without the `@`.
+        let typed = if picks_people {
+            format!("@{}", query.trim_start_matches('@'))
+        } else {
+            query.to_string()
+        };
         let exact_match = self
             .all_items
             .iter()
-            .any(|item| item.to_lowercase() == query.to_lowercase());
-        if !exact_match {
+            .any(|item| item.to_lowercase() == typed.to_lowercase());
+        let is_lone_at = picks_people && typed == "@";
+        if !exact_match && !is_lone_at {
             if self.purpose == SelectorPurpose::JumpToId {
                 if let Some((kind, id)) = parse_jump_input(query) {
                     let loaded = self.all_items.iter().any(|item| {
@@ -604,6 +622,49 @@ impl Selector {
             multi_select: false,
             state: ListState::default(),
             request: None,
+        }
+    }
+
+    /// The people picker over `picker`'s rows, loading until `show_people`.
+    pub fn people(title: String, picker: PeoplePicker) -> Self {
+        let selected_items = picker.assigned_to_all();
+        let mut selector = Self::single_choice(title, Vec::new(), SelectorPurpose::People(picker));
+        selector.selected_items = selected_items;
+        selector.multi_select = true;
+        selector.is_loading = true;
+        selector.state.select(Some(0));
+        selector
+    }
+
+    /// Lists `members` in a people picker, after the people already assigned.
+    pub fn show_people(&mut self, members: Vec<String>) {
+        if let SelectorPurpose::People(picker) = &self.purpose {
+            self.all_items = picker.people(members);
+            self.is_loading = false;
+        }
+    }
+
+    /// Steps the row under a people picker's cursor to its next state. A typed
+    /// name joins the list, so it stays visible once the filter is cleared.
+    pub fn toggle_person(&mut self) {
+        if self.is_loading {
+            return;
+        }
+        let Some(mut person) = self.get_filtered_items().into_iter().nth(self.cursor_idx) else {
+            return;
+        };
+        if !self.all_items.contains(&person) {
+            person = format!("@{}", self.search_query.trim().trim_start_matches('@'));
+            self.all_items.push(person.clone());
+            self.cursor_idx = self
+                .get_filtered_items()
+                .iter()
+                .position(|item| *item == person)
+                .unwrap_or(0);
+            self.state.select(Some(self.cursor_idx));
+        }
+        if let SelectorPurpose::People(picker) = &mut self.purpose {
+            picker.toggle(&person, &mut self.selected_items);
         }
     }
 
@@ -4602,15 +4663,6 @@ fn key_sequences(keybindings: &crate::keymap::Keymap) -> crate::keybinding::KeyS
     crate::keybinding::KeySequences::new(keybindings.all_bindings())
 }
 
-pub struct NavFrame {
-    /// The pipeline that was descended into from this level.
-    pub parent_id: u64,
-    pub items: Vec<crate::domain::pipelines::Pipeline>,
-    /// The id of the pipeline the cursor was on.
-    pub cursor: Option<u64>,
-    pub pending: Vec<crate::domain::pipelines::PendingTrigger>,
-}
-
 /// Why a tab shows rows that may be out of date. Kept per tab in
 /// `TabFetches::stale` until that tab's own fetch succeeds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4748,7 +4800,6 @@ pub struct App {
     pub terminal_inspector: Option<TerminalInspector>,
     pub issues: ListTab<IssueColumn>,
     pub mrs: ListTab<MrColumn>,
-    pub pipelines: ListTab<PipelineColumn>,
     pub search_query: String,
     pub is_typing_search: bool,
     pub active_pipeline_id: Option<u64>,
@@ -4762,8 +4813,7 @@ pub struct App {
     pub runners: ListTab<RunnerColumn>,
     pub releases: ListTab<ReleaseColumn>,
     pub pipeline_jobs: std::collections::HashMap<u64, Vec<crate::domain::pipelines::Job>>,
-    pub pipeline_nav: Vec<NavFrame>,
-    pub pending_triggers: Vec<crate::domain::pipelines::PendingTrigger>,
+    pub pipeline_descent: crate::pipeline_descent::Descent,
     pub fetching_pipelines: std::collections::HashSet<u64>,
     jobs_requests_begun: u64,
     /// Per pipeline, the last jobs request begun before its cached jobs were
@@ -4839,6 +4889,10 @@ pub struct App {
     pub selected_jobs: std::collections::HashSet<u64>,
     pub selected_issues: std::collections::HashSet<(String, u64)>,
     pub selected_mrs: std::collections::HashSet<(String, u64)>,
+    /// Rows whose assignee calls are running, by key. The people picker does
+    /// not open on them. A scope change empties the set, though calls started
+    /// before it run on.
+    pub assigning: HashSet<(crate::people_picker::Assignable, (String, u64))>,
     pub selected_branches: std::collections::HashSet<String>,
     /// Notification ids picked for a batch read/done on the Todos tab.
     pub selected_todos: std::collections::HashSet<String>,
@@ -5028,7 +5082,6 @@ impl App {
             terminal_inspector: None,
             issues: ListTab::default(),
             mrs: ListTab::default(),
-            pipelines: ListTab::default(),
             search_query: String::new(),
             is_typing_search: false,
             active_pipeline_id: None,
@@ -5042,8 +5095,7 @@ impl App {
             runners: ListTab::default(),
             releases: ListTab::default(),
             pipeline_jobs: std::collections::HashMap::new(),
-            pipeline_nav: Vec::new(),
-            pending_triggers: Vec::new(),
+            pipeline_descent: Default::default(),
             fetching_pipelines: std::collections::HashSet::new(),
             jobs_requests_begun: 0,
             jobs_forgotten_after: std::collections::HashMap::new(),
@@ -5071,6 +5123,7 @@ impl App {
             selected_jobs: std::collections::HashSet::new(),
             selected_issues: std::collections::HashSet::new(),
             selected_mrs: std::collections::HashSet::new(),
+            assigning: HashSet::new(),
             selected_branches: std::collections::HashSet::new(),
             selected_todos: std::collections::HashSet::new(),
             fetching_todo_details: std::collections::HashSet::new(),
@@ -5582,6 +5635,7 @@ impl App {
         self.column_filters.clear();
         self.selected_issues.clear();
         self.selected_mrs.clear();
+        self.assigning.clear();
         self.selected_branches.clear();
         self.selected_todos.clear();
         self.fetching_todo_details.clear();
@@ -5596,6 +5650,7 @@ impl App {
             self.set_active_tab(Tab::Dashboard);
         }
         self.dashboard.reset_for_scope(person);
+        self.pipeline_descent.reset();
         self.pipeline_jobs.clear();
         self.fetching_pipelines.clear();
         self.fetching_related_mrs.clear();
@@ -5623,7 +5678,7 @@ impl App {
         self.milestone_prefetch = None;
         self.issues.reset_cursor();
         self.mrs.reset_cursor();
-        self.pipelines.reset_cursor();
+        self.pipeline_descent.on_screen_mut().reset_cursor();
         self.runners.reset_cursor();
         self.releases.reset_cursor();
         self.todos.reset_cursor();
@@ -5681,7 +5736,11 @@ impl App {
         self.clear_tab_filters(Tab::Pipelines);
         self.switch_to_tab(Tab::Pipelines);
         self.refresh_list_view(Tab::Pipelines);
-        self.pipelines.view_rows().any(|p| p.id() == id) && self.pipelines.select(&id)
+        self.pipeline_descent
+            .on_screen()
+            .view_rows()
+            .any(|p| p.id() == id)
+            && self.pipeline_descent.on_screen_mut().select(&id)
     }
 
     /// Switch to the Milestones tab, drop filters that would hide the
@@ -5935,7 +5994,8 @@ impl App {
     /// pipeline. A listed row always wins so an older Jobs-tab project never
     /// redirects actions on other pipelines.
     pub fn pipeline_project(&self, id: u64) -> Option<&str> {
-        self.pipelines
+        self.pipeline_descent
+            .on_screen()
             .get(&id)
             .map(|p| p.project_path.as_str())
             .filter(|p| !p.is_empty())
@@ -5970,11 +6030,7 @@ impl App {
         self.active_pipeline_project = self.pipeline_project(id).map(str::to_owned);
         self.active_pipeline_id = Some(id);
         let project = self.project_path_for_jobs();
-        let parents = self
-            .pipeline_nav
-            .iter()
-            .map(|frame| frame.parent_id)
-            .collect();
+        let parents = self.pipeline_descent.parent_ids().collect();
         if let Some(client) = self.gitlab_client.as_mut() {
             client.opened_pipeline = Some(Box::new(crate::domain::client::OpenedPipeline {
                 id,
@@ -6099,7 +6155,12 @@ impl App {
                 self.selected_mrs.len().saturating_sub(before)
             }
             Tab::Pipelines => {
-                let keys: Vec<u64> = self.pipelines.view_rows().map(|p| p.id()).collect();
+                let keys: Vec<u64> = self
+                    .pipeline_descent
+                    .on_screen()
+                    .view_rows()
+                    .map(|p| p.id())
+                    .collect();
                 let before = self.selected_pipelines.len();
                 for key in keys {
                     self.selected_pipelines.insert(key);
@@ -6160,7 +6221,7 @@ impl App {
             match self.active_tab {
                 Tab::Issues => self.issues.anchor_at_cursor(),
                 Tab::MergeRequests => self.mrs.anchor_at_cursor(),
-                Tab::Pipelines => self.pipelines.anchor_at_cursor(),
+                Tab::Pipelines => self.pipeline_descent.on_screen_mut().anchor_at_cursor(),
                 Tab::Jobs => self.jobs.anchor_at_cursor(),
                 Tab::Branches => self.branches.anchor_at_cursor(),
                 Tab::Todos => self.todos.anchor_at_cursor(),
@@ -6198,9 +6259,13 @@ impl App {
                 }
             }
             Tab::Pipelines => {
-                if let Some(range) = self.pipelines.visual_range() {
-                    self.selected_pipelines =
-                        self.pipelines.view_rows_in(range).map(|p| p.id()).collect();
+                if let Some(range) = self.pipeline_descent.on_screen_mut().visual_range() {
+                    self.selected_pipelines = self
+                        .pipeline_descent
+                        .on_screen()
+                        .view_rows_in(range)
+                        .map(|p| p.id())
+                        .collect();
                 }
             }
             Tab::Jobs => {
@@ -6308,7 +6373,7 @@ impl App {
     }
 
     fn cursor_pipeline(&self) -> Option<&crate::domain::pipelines::Pipeline> {
-        self.pipelines.cursor_row()
+        self.pipeline_descent.on_screen().cursor_row()
     }
 
     pub fn selected_pipeline_sha(&self) -> Option<String> {
@@ -6409,7 +6474,7 @@ impl App {
 
     pub fn selected_job_sha(&self) -> Option<String> {
         self.active_pipeline_id
-            .and_then(|pipe_id| self.pipelines.get(&pipe_id))
+            .and_then(|pipe_id| self.pipeline_descent.on_screen().get(&pipe_id))
             .map(|p| p.head_sha().to_string())
             .filter(|sha| !sha.is_empty())
     }
@@ -7010,7 +7075,7 @@ impl App {
         match tab {
             Tab::Issues => Some(&mut self.issues),
             Tab::MergeRequests => Some(&mut self.mrs),
-            Tab::Pipelines => Some(&mut self.pipelines),
+            Tab::Pipelines => Some(self.pipeline_descent.on_screen_mut()),
             Tab::Jobs => Some(&mut self.jobs),
             Tab::Todos => Some(&mut self.todos),
             Tab::Milestones => Some(&mut self.milestones),
@@ -7032,7 +7097,7 @@ impl App {
         match tab {
             Tab::Issues => Some(&self.issues),
             Tab::MergeRequests => Some(&self.mrs),
-            Tab::Pipelines => Some(&self.pipelines),
+            Tab::Pipelines => Some(self.pipeline_descent.on_screen()),
             Tab::Jobs => Some(&self.jobs),
             Tab::Todos => Some(&self.todos),
             Tab::Milestones => Some(&self.milestones),
@@ -7094,7 +7159,7 @@ impl App {
         let Self {
             ref mut issues,
             ref mut mrs,
-            ref mut pipelines,
+            ref mut pipeline_descent,
             ref mut jobs,
             ref mut todos,
             ref mut milestones,
@@ -7169,9 +7234,11 @@ impl App {
                 let key = if search_query.trim().is_empty() {
                     0
                 } else {
-                    cells.search_key(pipelines.items())
+                    cells.search_key(pipeline_descent.on_screen().items())
                 };
-                pipelines.refresh_with_extra(inputs, &cells, &key);
+                pipeline_descent
+                    .on_screen_mut()
+                    .refresh_with_extra(inputs, &cells, &key);
             }
             Tab::Jobs => jobs.refresh(inputs),
             Tab::Todos => todos.refresh(inputs),
@@ -7244,7 +7311,7 @@ impl App {
         match tab {
             Tab::Issues => !self.issues.items().is_empty(),
             Tab::MergeRequests => !self.mrs.items().is_empty(),
-            Tab::Pipelines => !self.pipelines.items().is_empty(),
+            Tab::Pipelines => !self.pipeline_descent.on_screen().items().is_empty(),
             Tab::Runners => !self.runners.items().is_empty(),
             Tab::Releases => !self.releases.items().is_empty(),
             Tab::Todos => !self.todos.items().is_empty(),
@@ -7267,7 +7334,9 @@ impl App {
         // `workflow` is #[serde(skip)]: cached rows arrive with it unset.
         self.mrs.update_all(crate::fetch::derive_workflow);
         self.sync_linked_references();
-        self.pipelines.set_items(data.pipelines);
+        self.pipeline_descent
+            .on_screen_mut()
+            .set_items(data.pipelines);
         self.runners.set_items(data.runners);
         self.releases.set_items(data.releases);
         self.todos.set_items(data.todos);
@@ -7574,30 +7643,24 @@ impl App {
 
     /// How many levels down the pipeline descent currently is.
     pub fn nav_depth(&self) -> usize {
-        self.pipeline_nav.len()
+        self.pipeline_descent.depth()
     }
 
-    /// The pipeline whose children are currently listed, if inside a descent.
-    pub fn current_parent_id(&self) -> Option<u64> {
-        self.pipeline_nav.last().map(|frame| frame.parent_id)
-    }
-
-    /// Put a freshly fetched top-level pipeline list where it belongs while a
-    /// descent is open: in the outermost frame, so it appears when the user
-    /// ascends back out rather than replacing the child level on screen.
-    pub fn replace_root_level(&mut self, pipelines: Vec<crate::domain::pipelines::Pipeline>) {
-        match self.pipeline_nav.first_mut() {
-            Some(root) => root.items = pipelines,
-            None => self.pipelines.set_items(pipelines),
-        }
+    /// True while the shown tab is Pipelines with a child level on screen.
+    pub fn shows_child_pipelines(&self) -> bool {
+        self.shown_tab() == Tab::Pipelines && self.nav_depth() > 0
     }
 
     /// The top-level pipelines, wherever a descent into a child level put
     /// them.
     pub fn root_pipelines(&self) -> &[crate::domain::pipelines::Pipeline] {
-        self.pipeline_nav
-            .first()
-            .map_or(self.pipelines.items(), |root| &root.items)
+        self.pipeline_descent.top()
+    }
+
+    /// The ids of the pipelines on every level of the descent: the top level,
+    /// the levels above the one on screen, and the one on screen.
+    pub fn descent_pipeline_ids(&self) -> std::collections::HashSet<u64> {
+        self.pipeline_descent.all_rows().map(|p| p.id()).collect()
     }
 
     /// Numbers a new fetch of a pipeline's jobs. Its `Event::PipelineJobs`
@@ -7630,11 +7693,7 @@ impl App {
         &mut self,
         fetched: &[crate::domain::pipelines::Pipeline],
     ) {
-        let root = self
-            .pipeline_nav
-            .first()
-            .map_or(self.pipelines.items(), |frame| &frame.items);
-        let changed: Vec<u64> = ids_with_changed_status(root, fetched).collect();
+        let changed: Vec<u64> = ids_with_changed_status(self.root_pipelines(), fetched).collect();
         for id in changed {
             self.forget_pipeline_jobs(id);
         }
@@ -7646,7 +7705,8 @@ impl App {
         &mut self,
         fetched: &[crate::domain::pipelines::Pipeline],
     ) {
-        let changed: Vec<u64> = ids_with_changed_status(self.pipelines.items(), fetched).collect();
+        let changed: Vec<u64> =
+            ids_with_changed_status(self.pipeline_descent.on_screen().items(), fetched).collect();
         for id in changed {
             self.forget_pipeline_jobs(id);
         }
@@ -7655,9 +7715,9 @@ impl App {
     /// The descent path for the tab title, e.g. `#1002 › #2001`. Empty at the
     /// top level, where the plain tab name says everything.
     pub fn nav_breadcrumb(&self) -> String {
-        self.pipeline_nav
-            .iter()
-            .map(|frame| format!("#{}", frame.parent_id))
+        self.pipeline_descent
+            .parent_ids()
+            .map(|id| format!("#{id}"))
             .collect::<Vec<_>>()
             .join(" › ")
     }
@@ -7689,31 +7749,23 @@ impl App {
         for child in &level.children {
             self.forget_pipeline_jobs(child.id());
         }
-        self.pipeline_nav.push(NavFrame {
-            parent_id,
-            items: self.pipelines.items().to_vec(),
-            cursor: self.pipelines.cursor_row().map(|p| p.id()),
-            pending: std::mem::take(&mut self.pending_triggers),
-        });
-        self.pipelines.set_items(level.children);
-        self.pipelines.reset_cursor();
-        self.pending_triggers = level.pending;
+        // A child row without a project of its own is in its parent's.
+        let project = match (
+            self.pipeline_descent.on_screen().get(&parent_id),
+            self.pipeline_descent.project(),
+        ) {
+            (Some(row), Some(parent_project)) if row.project_path.is_empty() => {
+                parent_project.to_owned()
+            }
+            _ => self.project_path_for_pipeline(parent_id),
+        };
+        self.pipeline_descent.descend(parent_id, project, level);
     }
 
     /// Step back out one level. Returns `false` at the top level, where the
     /// caller keeps whatever `Esc` meant before.
     pub fn ascend(&mut self) -> bool {
-        match self.pipeline_nav.pop() {
-            Some(frame) => {
-                self.pipelines.set_items(frame.items);
-                if !frame.cursor.is_some_and(|id| self.pipelines.select(&id)) {
-                    self.pipelines.reset_cursor();
-                }
-                self.pending_triggers = frame.pending;
-                true
-            }
-            None => false,
-        }
+        self.pipeline_descent.ascend()
     }
 
     pub fn new() -> Self {
@@ -8582,6 +8634,18 @@ impl App {
             Ok(items) => (items, None),
             Err(error) => (Vec::new(), Some(error)),
         };
+        if let Some(selector) = self.selector_mut()
+            && matches!(selector.purpose, SelectorPurpose::People(_))
+        {
+            selector.show_people(items);
+            if let Some(error) = failure {
+                self.push_notice(
+                    crate::notice::Notice::error(format!("Failed to load members: {error}"))
+                        .from_request(request),
+                );
+            }
+            return false;
+        }
         if items.is_empty()
             && let Some(cached) = self.cached_selector_items()
         {
@@ -8669,7 +8733,13 @@ impl App {
                     .iter()
                     .map(|i| &i.project_path)
                     .chain(self.mrs.items().iter().map(|m| &m.project_path))
-                    .chain(self.pipelines.items().iter().map(|p| &p.project_path))
+                    .chain(
+                        self.pipeline_descent
+                            .on_screen()
+                            .items()
+                            .iter()
+                            .map(|p| &p.project_path),
+                    )
                     .chain(self.milestones.items().iter().map(|ms| &ms.project_path))
                     .filter(|path| !path.is_empty())
                     .cloned()
@@ -9183,6 +9253,7 @@ mod tests {
     use super::*;
     use crate::domain::issues::{Author, Issue};
     use crate::domain::milestones::Milestone;
+    use rstest::rstest;
 
     /// The issues the Issues table lists, in table order.
     fn listed_issues(app: &mut App) -> Vec<&Issue> {
@@ -9193,13 +9264,13 @@ mod tests {
     /// The pipelines the Pipelines table lists, in table order.
     fn listed_pipelines(app: &mut App) -> Vec<&crate::domain::pipelines::Pipeline> {
         app.refresh_list_view(Tab::Pipelines);
-        app.pipelines.view_rows().collect()
+        app.pipeline_descent.on_screen().view_rows().collect()
     }
 
     /// The row the Pipelines cursor is on, counted in table order.
     fn pipeline_cursor(app: &mut App) -> Option<usize> {
         app.refresh_list_view(Tab::Pipelines);
-        app.pipelines.cursor_pos()
+        app.pipeline_descent.on_screen().cursor_pos()
     }
 
     /// The MRs/PRs the MRs/PRs table lists, in table order.
@@ -9267,21 +9338,21 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_repository_lists_every_tab_and_only_gitlab_manages_runners() {
+    #[rstest]
+    #[case::gitlab(BackendKind::GitLab)]
+    #[case::github(BackendKind::GitHub)]
+    fn a_repository_lists_every_tab_and_only_gitlab_manages_runners(#[case] kind: BackendKind) {
         let repo = crate::scope::Scope::Repository("acme/app".to_string());
-        for kind in [BackendKind::GitLab, BackendKind::GitHub] {
-            let capabilities = kind.capabilities(&repo);
-            assert!(
-                Tab::ALL
-                    .iter()
-                    .all(|tab| tab.is_listable_with(capabilities))
-            );
-            assert_eq!(
-                capabilities.contains(Capabilities::MANAGE_RUNNERS),
-                kind.is_gitlab()
-            );
-        }
+        let capabilities = kind.capabilities(&repo);
+        assert!(
+            Tab::ALL
+                .iter()
+                .all(|tab| tab.is_listable_with(capabilities))
+        );
+        assert_eq!(
+            capabilities.contains(Capabilities::MANAGE_RUNNERS),
+            kind.is_gitlab()
+        );
     }
 
     #[test]
@@ -9651,6 +9722,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         };
         let closed = Milestone {
             iid: 8,
@@ -10442,7 +10514,8 @@ mod tests {
             ..App::default()
         };
 
-        app.pipelines
+        app.pipeline_descent
+            .on_screen_mut()
             .set_items(vec![crate::domain::pipelines::Pipeline {
                 id: 555,
                 status: "success".to_string(),
@@ -10460,7 +10533,8 @@ mod tests {
                 web_url: None,
                 commit: None,
             }]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
 
         assert_eq!(
             app.selected_pipeline_sha().as_deref(),
@@ -10828,7 +10902,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        app.pipelines.set_items(vec![pipe]);
+        app.pipeline_descent.on_screen_mut().set_items(vec![pipe]);
         app.active_tab = Tab::Pipelines;
 
         let added = app.select_all_filtered();
@@ -11433,7 +11507,9 @@ diff --git a/VERSION b/VERSION
         };
         let mut in_project_b = nav_pipe(7);
         in_project_b.project_path = "acme/project-b".to_string();
-        app.pipelines.set_items(vec![nav_pipe(5), in_project_b]);
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![nav_pipe(5), in_project_b]);
         app.active_pipeline_id = Some(5);
         app.active_pipeline_project = Some("acme/project-a".to_string());
 
@@ -14248,7 +14324,9 @@ index 123456..789012 100644
             web_url: None,
             commit: None,
         };
-        app.pipelines.set_items(vec![p_success, p_failed]);
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![p_success, p_failed]);
 
         // Filter Pipelines by new display value "SUCCESS"
         app.column_filters
@@ -14428,7 +14506,7 @@ index 123456..789012 100644
     #[test]
     fn pipeline_metadata_columns_filter_and_offer_values() {
         let mut app = App::default();
-        app.pipelines.set_items(vec![
+        app.pipeline_descent.on_screen_mut().set_items(vec![
             crate::domain::pipelines::Pipeline {
                 id: 1,
                 status: "success".to_string(),
@@ -14879,7 +14957,8 @@ index 123456..789012 100644
         // actually says used to match nothing, so a pipeline sitting visibly in
         // the table looked missing.
         let mut app = App::default();
-        app.pipelines
+        app.pipeline_descent
+            .on_screen_mut()
             .set_items(vec![crate::domain::pipelines::Pipeline {
                 id: 22598077,
                 status: "running".to_string(),
@@ -15230,7 +15309,9 @@ index 123456..789012 100644
             status: "failed".to_string(),
             ..p_success.clone()
         };
-        app.pipelines.set_items(vec![p_success, p_failed]);
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![p_success, p_failed]);
 
         // Seed a Status = SUCCESS filter via the picker helper, narrowing
         // the table to the success row.
@@ -15271,7 +15352,7 @@ index 123456..789012 100644
     #[test]
     fn status_filter_cycles_running_failed_success_then_all() {
         let mut app = App::default();
-        app.pipelines.set_items(vec![
+        app.pipeline_descent.on_screen_mut().set_items(vec![
             pipeline_with_status(1, "running"),
             pipeline_with_status(2, "failed"),
             pipeline_with_status(3, "success"),
@@ -15298,7 +15379,7 @@ index 123456..789012 100644
     #[test]
     fn status_filter_cycle_restarts_from_a_picker_filter_it_does_not_step_through() {
         let mut app = App::default();
-        app.pipelines.set_items(vec![
+        app.pipeline_descent.on_screen_mut().set_items(vec![
             pipeline_with_status(1, "running"),
             pipeline_with_status(2, "canceled"),
         ]);
@@ -15326,17 +15407,21 @@ index 123456..789012 100644
             clipboard: Box::new(RecordingClipboard(copied.clone())),
             ..App::default()
         };
-        app.pipelines
-            .set_items(vec![pipeline_with_status(41, "success"), {
+        app.pipeline_descent.on_screen_mut().set_items(vec![
+            pipeline_with_status(41, "success"),
+            {
                 let mut no_url = pipeline_with_status(42, "failed");
                 no_url.web_url = None;
                 no_url
-            }]);
-        app.pipelines.select(&app.pipelines.items()[0].id());
+            },
+        ]);
+        let id = app.pipeline_descent.on_screen().items()[0].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
 
         app.copy_selected_pipeline_url().unwrap();
         app.copy_selected_pipeline_id().unwrap();
-        app.pipelines.select(&app.pipelines.items()[1].id());
+        let id = app.pipeline_descent.on_screen().items()[1].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
         let missing_url = app.copy_selected_pipeline_url().unwrap_err();
 
         assert_eq!(
@@ -15533,7 +15618,7 @@ index 123456..789012 100644
             active_tab: Tab::Pipelines,
             ..App::default()
         };
-        app.pipelines.set_items(
+        app.pipeline_descent.on_screen_mut().set_items(
             (100..110)
                 .map(|id| crate::domain::pipelines::Pipeline {
                     id,
@@ -15554,22 +15639,26 @@ index 123456..789012 100644
                 })
                 .collect(),
         );
-        app.pipelines.select(&app.pipelines.items()[2].id());
+        let id = app.pipeline_descent.on_screen().items()[2].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
         app.sync_list_views();
 
         // Start visual select mode on Pipelines tab at index 2
         app.toggle_select_mode();
         assert!(app.select_mode);
-        assert_eq!(app.pipelines.visual_range(), Some(2..=2));
+        assert_eq!(
+            app.pipeline_descent.on_screen_mut().visual_range(),
+            Some(2..=2)
+        );
         assert_eq!(app.selected_pipelines.len(), 1);
         assert!(app.selected_pipelines.contains(&102));
 
         // Scroll down 3 lines to index 5
         for _ in 0..3 {
-            app.pipelines.next();
+            app.pipeline_descent.on_screen_mut().next();
             app.update_visual_selection();
         }
-        assert_eq!(app.pipelines.cursor_pos(), Some(5));
+        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(5));
         assert_eq!(app.selected_pipelines.len(), 4); // indices 2, 3, 4, 5
         assert!(app.selected_pipelines.contains(&102));
         assert!(app.selected_pipelines.contains(&103));
@@ -15577,9 +15666,9 @@ index 123456..789012 100644
         assert!(app.selected_pipelines.contains(&105));
 
         // Scroll up 1 line to index 4
-        app.pipelines.previous();
+        app.pipeline_descent.on_screen_mut().previous();
         app.update_visual_selection();
-        assert_eq!(app.pipelines.cursor_pos(), Some(4));
+        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(4));
         assert_eq!(app.selected_pipelines.len(), 3); // indices 2, 3, 4
         assert!(!app.selected_pipelines.contains(&105));
     }
@@ -16084,9 +16173,13 @@ index 123456..789012 100644
     #[test]
     fn test_descend_then_ascend_restores_list_cursor_and_pending() {
         let mut app = App::default();
-        app.pipelines
-            .set_items(vec![nav_pipe(1001), nav_pipe(1002), nav_pipe(1003)]);
-        app.pipelines.select(&app.pipelines.items()[1].id());
+        app.pipeline_descent.on_screen_mut().set_items(vec![
+            nav_pipe(1001),
+            nav_pipe(1002),
+            nav_pipe(1003),
+        ]);
+        let id = app.pipeline_descent.on_screen().items()[1].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
 
         app.descend_into(
             1002,
@@ -16101,7 +16194,8 @@ index 123456..789012 100644
         );
 
         assert_eq!(
-            app.pipelines
+            app.pipeline_descent
+                .on_screen()
                 .items()
                 .iter()
                 .map(|p| p.id)
@@ -16110,13 +16204,14 @@ index 123456..789012 100644
             "the tab now lists the level below"
         );
         assert_eq!(pipeline_cursor(&mut app), Some(0));
-        assert_eq!(app.pending_triggers.len(), 1);
+        assert_eq!(app.pipeline_descent.pending().len(), 1);
         assert_eq!(app.nav_depth(), 1);
 
         assert!(app.ascend(), "one level down, so ascending succeeds");
 
         assert_eq!(
-            app.pipelines
+            app.pipeline_descent
+                .on_screen()
                 .items()
                 .iter()
                 .map(|p| p.id)
@@ -16130,7 +16225,7 @@ index 123456..789012 100644
             "the cursor returns to the row we descended from"
         );
         assert!(
-            app.pending_triggers.is_empty(),
+            app.pipeline_descent.pending().is_empty(),
             "the inner level's pending triggers do not outlive it"
         );
         assert_eq!(app.nav_depth(), 0);
@@ -16142,11 +16237,12 @@ index 123456..789012 100644
     }
 
     #[test]
-    fn test_replace_root_level_updates_the_outermost_frame_not_the_visible_list() {
+    fn a_scope_switch_ends_the_descent() {
         let mut app = App::default();
-        app.pipelines
+        app.pipeline_descent
+            .on_screen_mut()
             .set_items(vec![nav_pipe(1001), nav_pipe(1002)]);
-        app.pipelines.select(&app.pipelines.items()[1].id());
+        app.pipeline_descent.on_screen_mut().select(&1002);
         app.descend_into(
             1002,
             crate::domain::pipelines::ChildLevel {
@@ -16155,10 +16251,57 @@ index 123456..789012 100644
             },
         );
 
-        app.replace_root_level(vec![nav_pipe(1001), nav_pipe(1002), nav_pipe(1003)]);
+        app.reset_on_scope_change();
+
+        assert_eq!(app.nav_depth(), 0);
+        assert_eq!(app.nav_breadcrumb(), "");
+        assert!(app.pipeline_descent.pending().is_empty());
+    }
+
+    #[test]
+    fn a_level_below_a_child_is_listed_in_the_childs_project() {
+        let mut app = App {
+            scope: crate::scope::Scope::Group("group".to_string()),
+            ..App::default()
+        };
+        let mut parent = nav_pipe(1002);
+        parent.project_path = "group/app".to_string();
+        app.pipeline_descent.on_screen_mut().set_items(vec![parent]);
+        app.pipeline_descent.on_screen_mut().select(&1002);
+        let level = |id| crate::domain::pipelines::ChildLevel {
+            children: vec![nav_pipe(id)],
+            pending: Vec::new(),
+        };
+        app.descend_into(1002, level(2001));
+        app.pipeline_descent.on_screen_mut().select(&2001);
+
+        app.descend_into(2001, level(3001));
+
+        assert_eq!(app.pipeline_descent.project(), Some("group/app"));
+    }
+
+    #[test]
+    fn test_set_top_updates_the_outermost_frame_not_the_visible_list() {
+        let mut app = App::default();
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![nav_pipe(1001), nav_pipe(1002)]);
+        let id = app.pipeline_descent.on_screen().items()[1].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
+        app.descend_into(
+            1002,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![nav_pipe(2001)],
+                pending: Vec::new(),
+            },
+        );
+
+        app.pipeline_descent
+            .set_top(vec![nav_pipe(1001), nav_pipe(1002), nav_pipe(1003)]);
 
         assert_eq!(
-            app.pipelines
+            app.pipeline_descent
+                .on_screen()
                 .items()
                 .iter()
                 .map(|p| p.id)
@@ -16169,7 +16312,8 @@ index 123456..789012 100644
 
         app.ascend();
         assert_eq!(
-            app.pipelines
+            app.pipeline_descent
+                .on_screen()
                 .items()
                 .iter()
                 .map(|p| p.id)
@@ -16187,9 +16331,11 @@ index 123456..789012 100644
     #[test]
     fn refetched_pipelines_drop_the_cached_jobs_of_those_whose_status_changed() {
         let mut app = App::default();
-        app.pipelines
+        app.pipeline_descent
+            .on_screen_mut()
             .set_items(vec![nav_pipe(1001), nav_pipe(1002)]);
-        app.pipelines.select(&app.pipelines.items()[1].id());
+        let id = app.pipeline_descent.on_screen().items()[1].id();
+        app.pipeline_descent.on_screen_mut().select(&id);
         app.descend_into(
             1002,
             crate::domain::pipelines::ChildLevel {

@@ -145,6 +145,7 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 | [**Homebrew**](https://formulae.brew.sh/formula/glab-tui) | [![Homebrew](https://img.shields.io/homebrew/v/glab-tui?label=)](https://formulae.brew.sh/formula/glab-tui) | `brew install glab-tui` |
 | [**Nix**](https://search.nixos.org/packages?query=glab-tui) | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/glab-tui.svg?header=)](https://search.nixos.org/packages?query=glab-tui) | `nix --extra-experimental-features 'nix-command flakes' profile install nixpkgs#glab-tui` |
 | [**Scoop**](https://scoop.sh/#/apps?q=glab-tui) | [![Scoop](https://img.shields.io/scoop/v/glab-tui?bucket=extras&label=)](https://scoop.sh/#/apps?q=glab-tui) | `scoop bucket add extras` then `scoop install glab-tui` |
+| [**Chocolatey**](https://community.chocolatey.org/packages/glab-tui) | [![Chocolatey](https://img.shields.io/chocolatey/v/glab-tui?label=)](https://community.chocolatey.org/packages/glab-tui) | `choco install glab-tui` |
 | [**Docker**](#docker) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/pkgs/container/glab-tui) | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
 | [**GitHub Releases**](#install-script-linux--macos) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | Manual / Self-update (`glab-tui -u`) |
 
@@ -671,6 +672,7 @@ These two sections apply to every tab.
 |---|---|---|
 | `n` | Create new issue (prompts for title) | `create_issue` |
 | `e` | Open edit menu for selected issue (opens bulk edit menu when multiple are selected) | `edit_entity` |
+| `Alt+a` | Assign or unassign people without the edit menu (see [Assigning people from the list](#assigning-people-from-the-list)) | `assign` |
 | `m` | Create MR/PR from selected issue | `create_mr` |
 | `c` | Close selected issue | `close_entity` |
 | `r` | Reopen selected issue | `reopen_entity` |
@@ -682,6 +684,12 @@ These two sections apply to every tab.
 | `M` | Jump to related Merge Requests / Pull Requests (single target jumps directly; multiple targets open a selector) | `jump_related_mrs` |
 | `J` | Scroll description panel down | `scroll_down` |
 | `K` | Scroll description panel up | `scroll_up` |
+
+#### Assigning people from the list
+
+`Alt+a` on the Issues and Merge Requests tabs opens a people picker for the highlighted row, or for every selected row that is still loaded (`Space`, or `v` select mode). `Space` toggles a person, `Enter` applies the change at once and `Esc` discards it (with a filter set, the first `Esc` clears the filter). People already assigned are listed first. The list holds up to 100 members per project: for anyone it lacks, type the name into the filter (`/`), leave the filter with `Enter` and press `Space` on the `+ Create` row.
+
+With several rows selected, a person assigned to only some of them has a third marker. They stay as each row has them until you toggle them: once assigns them to every row, twice to none, and a third time brings the third marker back. Rows from several projects offer the people who can be assigned in all of those projects. When a row fails, the others are still changed, and the failed rows are selected again. `Alt+a` does not open while an earlier `Alt+a` change of one of its rows is still being sent.
 
 **Issue edit menu fields**
 
@@ -706,6 +714,7 @@ These two sections apply to every tab.
 |---|---|---|
 | `n` | Create MR from issue ID (prompts for issue IID) | `create_mr` |
 | `e` | Open edit menu for selected MR (opens bulk edit menu when multiple are selected) | `edit_entity` |
+| `Alt+a` | Assign or unassign people without the edit menu (see [Assigning people from the list](#assigning-people-from-the-list)) | `assign` |
 | `a` | Approve selected MR | `approve_mr` |
 | `A` | Revoke your approval *(GitLab only)* | `revoke_mr` |
 | `R` | Rebase source branch onto target | `rebase_mr` |

@@ -681,6 +681,7 @@ fn configure_heading(
         ConfigureSection::GroupBy => (&icons.label_group, t.green),
         ConfigureSection::Order => (&icons.label_order, t.yellow),
         ConfigureSection::Tabs => (&icons.label_navigation, t.header_fg),
+        ConfigureSection::DashboardTiles => (&icons.tab_dashboard, t.header_fg),
         ConfigureSection::Layout => (&icons.label_configure, t.purple),
         ConfigureSection::View | ConfigureSection::Save => return None,
     };
@@ -825,6 +826,21 @@ fn configure_row_item(
                 "  [{}] {}",
                 checkbox(shown),
                 shown_tab.title(ctx.kind, icons)
+            ))
+            .style(style)
+        }
+        ConfigureRow::DashboardTile(card) => {
+            let shown = app.config.dashboard.card_order().contains(&(card, true));
+            let drawn = app.dashboard_cards().contains(&card);
+            let style = match (is_active, drawn) {
+                (true, _) => active_style,
+                (false, true) => Style::default().fg(t.text_normal),
+                (false, false) => Style::default().fg(t.text_muted),
+            };
+            ListItem::new(format!(
+                "  [{}] {}",
+                checkbox(shown),
+                card.title(ctx.kind, icons)
             ))
             .style(style)
         }

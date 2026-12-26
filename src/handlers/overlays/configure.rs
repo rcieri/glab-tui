@@ -1,5 +1,7 @@
 use crate::app::{App, SaveMenu};
-use crate::configure_view::{ConfigureRow, configure_rows, move_tab, toggle_tab};
+use crate::configure_view::{
+    ConfigureRow, configure_rows, move_dashboard_card, move_tab, toggle_dashboard_card, toggle_tab,
+};
 use crate::effect::Effects;
 use crate::event::Event;
 use crate::fetch::spawn_refresh_shown_tab;
@@ -127,6 +129,9 @@ pub fn handle_key(
                         enabled.contains(&t)
                     })
                 }
+                ConfigureRow::DashboardTile(card) => {
+                    move_dashboard_card(&mut app.config.dashboard, card, towards_end)
+                }
                 _ => false,
             };
             if moved {
@@ -226,9 +231,30 @@ pub(crate) fn activate_row(
                     crate::handlers::tabs::load_entered_tab(app, tx, fx);
                 }
             }
+            if app.shown_tab() == crate::tab::Tab::Dashboard && app.dashboard_cards().is_empty() {
+                app.close_queue_table();
+                app.dashboard.leave();
+            }
             refocus(app, row);
         }
         ConfigureRow::Layout(setting) => setting.step(&mut app.config.layout, true),
+        ConfigureRow::DashboardTile(card) => {
+            toggle_dashboard_card(&mut app.config.dashboard, card);
+            if app.shown_tab() == crate::tab::Tab::Dashboard {
+                if let Some(table) = app.dashboard.queue_table
+                    && table.tab() == card.tab().unwrap_or(crate::tab::Tab::Dashboard)
+                    && !app.dashboard_cards().contains(&card)
+                {
+                    app.close_queue_table();
+                }
+                if app.dashboard_cards().is_empty() {
+                    app.close_queue_table();
+                    app.dashboard.leave();
+                }
+                refresh_active_tab(app, tx, fx);
+            }
+            refocus(app, row);
+        }
         ConfigureRow::Save => {
             if let Some(c) = app.configure_mut() {
                 c.save_menu_open = true;
@@ -655,5 +681,65 @@ mod tests {
         assert!(!app.config.dashboard.enabled);
         assert!(!app.available_tabs().contains(&Tab::Dashboard));
         assert!(configure_rows(&app).contains(&ConfigureRow::Tab(Tab::Dashboard)));
+    }
+
+    #[test]
+    fn dashboard_tiles_can_be_toggled_and_reordered_in_configure_view() {
+        use crate::dashboard::DashboardCard;
+
+        let mut app = configure_open_on(Tab::Issues);
+        app.config.dashboard.enabled = true;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+
+        focus_row(&mut app, ConfigureRow::DashboardTile(DashboardCard::Issues));
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            &tx,
+            &mut fx,
+        );
+        assert!(!app.dashboard_cards().contains(&DashboardCard::Issues));
+
+        focus_row(
+            &mut app,
+            ConfigureRow::DashboardTile(DashboardCard::MergeRequests),
+        );
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT)),
+            &tx,
+            &mut fx,
+        );
+        assert_eq!(
+            app.dashboard_cards()[..2],
+            [DashboardCard::Contributors, DashboardCard::MergeRequests]
+        );
+    }
+
+    #[test]
+    fn hiding_last_dashboard_tile_leaves_list_focus_for_tab_level() {
+        use crate::dashboard::{DashboardCard, DashboardFocus};
+
+        let mut app = configure_open_on(Tab::Dashboard);
+        app.config.dashboard.enabled = true;
+        app.config.dashboard.cards = Some(vec![DashboardCard::Pipelines]);
+        app.dashboard.focus = DashboardFocus::List;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+
+        focus_row(
+            &mut app,
+            ConfigureRow::DashboardTile(DashboardCard::Pipelines),
+        );
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            &tx,
+            &mut fx,
+        );
+
+        assert!(app.dashboard_cards().is_empty());
+        assert_eq!(app.dashboard.focus, DashboardFocus::Tab);
     }
 }

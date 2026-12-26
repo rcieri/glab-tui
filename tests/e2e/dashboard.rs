@@ -342,3 +342,101 @@ fn an_80_by_24_terminal_scrolls_the_cards_to_the_one_selected() {
         "j walks the one-card-wide grid down to Milestones, scrolled into view",
     );
 }
+
+#[test]
+fn custom_dashboard_cards_config_renders_only_configured_tiles_in_order() {
+    const CUSTOM_CONFIG: &str =
+        "icons = \"ascii\"\n[dashboard]\nenabled = true\ncards = [\"pipelines\", \"issues\"]\n";
+    let mut session = TestSession::with_config_and_args(
+        false,
+        40,
+        150,
+        Some(CUSTOM_CONFIG),
+        &["--tab", "dashboard"],
+    );
+    for call in ["/pipelines?per_page", "issue list"] {
+        session
+            .wait_for_cli_call(call, 15000)
+            .unwrap_or_else(|e| panic!("the dashboard fetches `{call}`: {e}"));
+    }
+    session
+        .wait_for_screen_contains("Pipelines", 15000)
+        .expect("Pipelines card renders");
+    session
+        .wait_for_screen_contains("Issues ·", 15000)
+        .expect("Issues card renders");
+
+    let text = session.emulator.get_text();
+    let pipe_pos = text.find("Pipelines").expect("Pipelines card present");
+    let issue_pos = text.find("Issues ·").expect("Issues card present");
+    assert!(
+        pipe_pos < issue_pos,
+        "Pipelines should render before Issues in configured order"
+    );
+    assert!(!text.contains("Milestones ·"));
+    assert!(!text.contains("Releases ·"));
+
+    // Grid navigation moves right from Pipelines to Issues.
+    session.press_keys(b"\rl");
+    wait_for_line(
+        &mut session,
+        "┏",
+        "Issues",
+        "l moves across the configured 2-card row from Pipelines to Issues",
+    );
+}
+
+#[test]
+fn invalid_dashboard_card_name_reports_config_problem_without_failing_startup() {
+    const BAD_CARDS_CONFIG: &str = "icons = \"ascii\"\n[dashboard]\nenabled = true\ncards = [\"issues\", \"bogus_tile\", \"issues\"]\n";
+    let mut session = TestSession::with_config_and_args(
+        false,
+        40,
+        150,
+        Some(BAD_CARDS_CONFIG),
+        &["--tab", "dashboard"],
+    );
+    session
+        .wait_for_cli_call("issue list", 15000)
+        .expect("valid card still fetches");
+    session
+        .wait_for_screen_contains("config problem(s); see the Terminal tab", 15000)
+        .expect("startup reports config problems in a toast");
+    session
+        .wait_for_screen_contains("Issues ·", 15000)
+        .expect("valid Issues card still renders");
+}
+
+#[test]
+fn configure_view_toggles_and_reorders_dashboard_tiles_and_persists() {
+    let mut session = dashboard_session();
+    session.press_keys(b",");
+    session
+        .wait_for_screen_contains("DASHBOARD TILES (all tabs)", 5000)
+        .expect("Configure View shows the DASHBOARD TILES section");
+
+    // Step to DASHBOARD TILES (3 Tab presses from the top of Configure View),
+    // move Issues past Contributors, toggle MRs off, then step to Save View and save locally.
+    session.press_keys(b"\t\t\t");
+    session.press_keys(b"jJkk ");
+    session
+        .wait_for_screen_contains("[ ] ! MRs", 5000)
+        .expect("Space toggles the MRs tile off");
+
+    session.press_keys(b"\t\t\r");
+    session
+        .wait_for_screen_contains("Local", 5000)
+        .expect("Enter on Save View opens the save target menu");
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("╭ @ Contributors", 5000)
+        .expect("Save View closes Configure View and renders the reordered tiles");
+
+    let saved = std::fs::read_to_string(session.sandbox.repo_dir.join(".glab-tui/config.toml"))
+        .expect("local config.toml was written");
+    assert!(
+        saved.contains("cards = [\n    \"contributors\",\n    \"issues\",\n    \"pipelines\",\n    \"milestones\",\n    \"releases\",\n]")
+            || saved.contains("cards = [\"contributors\", \"issues\", \"pipelines\", \"milestones\", \"releases\"]"),
+        "expected persisted dashboard.cards order, got:\n{saved}"
+    );
+}

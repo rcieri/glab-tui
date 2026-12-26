@@ -6,6 +6,7 @@ pub use layout::{
     DEFAULT_PREVIEW_MIN_WIDTH, LayoutConfig, NavPosition, PaneSize, PreviewPlacement,
 };
 
+use crate::custom_commands::ConfigProblem;
 use crate::utils::private_fs;
 use ratatui::style::Color;
 use serde::{Deserialize, Serialize};
@@ -1077,11 +1078,12 @@ pub const PANE_KEYS: [&str; 10] = [
 ];
 
 /// The top-level keys `save_layout` writes.
-const SAVED_KEYS: [&str; 14] = [
+const SAVED_KEYS: [&str; 15] = [
     "theme_preset",
     "page_size",
     "prefetch_tabs",
     "layout",
+    "dashboard",
     PANE_KEYS[0],
     PANE_KEYS[1],
     PANE_KEYS[2],
@@ -1563,7 +1565,7 @@ fn def_watch_interval_seconds() -> u64 {
 }
 
 /// The `[dashboard]` table.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DashboardConfig {
     /// The Dashboard tab is opt-in, so it does not take the first tab from
@@ -1573,6 +1575,20 @@ pub struct DashboardConfig {
     pub person: String,
     pub mr_idle_days: u32,
     pub issue_idle_days: u32,
+    /// Tiles shown on the Dashboard, in order. A tile left out is hidden.
+    /// `None` shows every tile in the built-in order.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "dashboard_cards"
+    )]
+    pub cards: Option<Vec<crate::dashboard::DashboardCard>>,
+    /// What `Config::load` left out of `[dashboard]`: values their key cannot
+    /// hold (the key keeps its default) and `cards` names that name no tile
+    /// or repeat one. The app reports them at startup instead of failing the
+    /// whole config.
+    #[serde(skip)]
+    pub problems: Vec<ConfigProblem>,
 }
 
 impl Default for DashboardConfig {
@@ -1583,6 +1599,8 @@ impl Default for DashboardConfig {
             person: "me".to_string(),
             mr_idle_days: idle.mrs,
             issue_idle_days: idle.issues,
+            cards: None,
+            problems: Vec::new(),
         }
     }
 }
@@ -1594,6 +1612,142 @@ impl DashboardConfig {
             issues: self.issue_idle_days,
         }
     }
+
+    /// Every dashboard tile in display order with whether it is enabled: the
+    /// listed tiles first, in list order, then the hidden ones in the built-in
+    /// order. `None` enables every tile in the built-in order.
+    pub fn card_order(&self) -> Vec<(crate::dashboard::DashboardCard, bool)> {
+        use crate::dashboard::DashboardCard;
+        let Some(listed) = self.cards.as_ref() else {
+            return DashboardCard::ALL
+                .iter()
+                .map(|&card| (card, true))
+                .collect();
+        };
+        let mut order: Vec<(DashboardCard, bool)> = Vec::with_capacity(DashboardCard::ALL.len());
+        for &card in listed {
+            if !order.iter().any(|(seen, _)| *seen == card) {
+                order.push((card, true));
+            }
+        }
+        for card in DashboardCard::ALL {
+            if !listed.contains(&card) {
+                order.push((card, false));
+            }
+        }
+        order
+    }
+
+    /// Stores `order` as the card list, keeping only the enabled tiles. Every
+    /// tile enabled in the built-in order stores `None`, so a tile added in a
+    /// later release shows up instead of starting hidden.
+    pub fn set_card_order(&mut self, order: &[(crate::dashboard::DashboardCard, bool)]) {
+        use crate::dashboard::DashboardCard;
+        let shown: Vec<DashboardCard> = order
+            .iter()
+            .filter(|(_, shown)| *shown)
+            .map(|(card, _)| *card)
+            .collect();
+        self.cards = (shown != DashboardCard::ALL).then_some(shown);
+    }
+}
+
+mod dashboard_cards {
+    use crate::dashboard::DashboardCard;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        cards: &Option<Vec<DashboardCard>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match cards {
+            Some(cards) => serializer.collect_seq(cards.iter().map(|card| card.config_name())),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Vec<DashboardCard>>, D::Error> {
+        let names = Vec::<String>::deserialize(deserializer)?;
+        let mut cards = Vec::with_capacity(names.len());
+        for name in &names {
+            if let Some(card) = DashboardCard::from_config_name(name)
+                && !cards.contains(&card)
+            {
+                cards.push(card);
+            }
+        }
+        Ok(Some(cards))
+    }
+}
+
+/// Removes from one parsed config file's `[dashboard]` every value its key
+/// cannot hold, so that key keeps its default instead of the whole config
+/// falling back to the defaults, and describes what it removed and every
+/// `cards` entry that names no tile or repeats one.
+fn drop_invalid_dashboard_values(file: &mut toml::Value) -> Vec<ConfigProblem> {
+    use crate::dashboard::DashboardCard;
+    let Some(root) = file.as_table_mut() else {
+        return Vec::new();
+    };
+    let Some(dash_value) = root.get_mut("dashboard") else {
+        return Vec::new();
+    };
+    let Some(dash) = dash_value.as_table_mut() else {
+        root.remove("dashboard");
+        return vec![ConfigProblem {
+            binding: "dashboard".to_string(),
+            problem: "not a table, kept the defaults".to_string(),
+        }];
+    };
+    const DASHBOARD_KEYS: &[&str] = &[
+        "enabled",
+        "person",
+        "mr_idle_days",
+        "issue_idle_days",
+        "cards",
+    ];
+    let invalid: Vec<(String, String)> = dash
+        .iter()
+        .filter_map(|(key, value)| {
+            if !DASHBOARD_KEYS.contains(&key.as_str()) {
+                return Some((key.clone(), "unknown key".to_string()));
+            }
+            let alone = toml::Table::from_iter([(key.clone(), value.clone())]);
+            toml::Value::Table(alone)
+                .try_into::<DashboardConfig>()
+                .err()
+                .map(|error| (key.clone(), error.message().to_string()))
+        })
+        .collect();
+    let mut problems: Vec<ConfigProblem> = invalid
+        .into_iter()
+        .map(|(key, error)| {
+            dash.remove(&key);
+            ConfigProblem {
+                binding: key,
+                problem: format!("{error}, kept the default"),
+            }
+        })
+        .collect();
+    if let Some(cards) = dash.get("cards").and_then(toml::Value::as_array) {
+        let mut seen: Vec<DashboardCard> = Vec::new();
+        for name in cards.iter().filter_map(toml::Value::as_str) {
+            match DashboardCard::from_config_name(name) {
+                None => problems.push(ConfigProblem {
+                    binding: format!("cards: {name:?}"),
+                    problem: "no dashboard tile has this name, so it was left out".to_string(),
+                }),
+                Some(card) if seen.contains(&card) => problems.push(ConfigProblem {
+                    binding: format!("cards: {name:?}"),
+                    problem: "duplicate dashboard tile, so the repeat was left out".to_string(),
+                }),
+                Some(card) => seen.push(card),
+            }
+        }
+    }
+    problems
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1906,6 +2060,9 @@ enabled = false
 person = "me"
 mr_idle_days = 7
 issue_idle_days = 14
+# Tiles to show, in order (unset = all tiles in default order, [] = no tiles).
+# Valid values: merge_requests, issues, contributors, pipelines, milestones, releases
+# cards = ["merge_requests", "issues", "contributors", "pipelines", "milestones", "releases"]
 
 # [review]
 # Tags offered before each diff comment. The one picked prefixes the comment as
@@ -1986,6 +2143,7 @@ issue_idle_days = 14
         let mut merged_value: toml::Value = toml::from_str(&default_toml)
             .unwrap_or_else(|_| toml::Value::Table(toml::Table::new()));
         let mut layout_problems = Vec::new();
+        let mut dashboard_problems = Vec::new();
 
         let path = Self::config_path();
         if let Ok(global_contents) = std::fs::read_to_string(&path)
@@ -1993,6 +2151,7 @@ issue_idle_days = 14
         {
             normalize_config_file(&mut global_val);
             layout_problems.extend(layout::drop_invalid_values(&mut global_val));
+            dashboard_problems.extend(drop_invalid_dashboard_values(&mut global_val));
             merge_toml_values(&mut merged_value, global_val);
         }
 
@@ -2002,6 +2161,7 @@ issue_idle_days = 14
             {
                 normalize_config_file(&mut workspace_val);
                 layout_problems.extend(layout::drop_invalid_values(&mut workspace_val));
+                dashboard_problems.extend(drop_invalid_dashboard_values(&mut workspace_val));
                 merge_toml_values(&mut merged_value, workspace_val);
             }
         }
@@ -2011,6 +2171,7 @@ issue_idle_days = 14
             Config::default()
         });
         config.layout.problems = layout_problems;
+        config.dashboard.problems = dashboard_problems;
         config
     }
 
@@ -2121,6 +2282,7 @@ impl Config {
         {
             normalize_config_file(&mut global_val);
             layout::drop_invalid_values(&mut global_val);
+            drop_invalid_dashboard_values(&mut global_val);
             merge_toml_values(&mut merged_value, global_val);
         }
 
@@ -2211,22 +2373,38 @@ impl Config {
             table.remove("prefetch_tabs");
         }
 
+        let mut dash_table = table
+            .get("dashboard")
+            .and_then(|v| v.as_table())
+            .cloned()
+            .unwrap_or_default();
         if self.dashboard.enabled != base_config.dashboard.enabled {
-            let dash = table
-                .entry("dashboard")
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-            if !dash.is_table() {
-                *dash = toml::Value::Table(toml::Table::new());
-            }
-            dash.as_table_mut().unwrap().insert(
+            dash_table.insert(
                 "enabled".to_string(),
                 toml::Value::Boolean(self.dashboard.enabled),
             );
-        } else if let Some(dash) = table.get_mut("dashboard").and_then(|v| v.as_table_mut()) {
-            dash.remove("enabled");
-            if dash.is_empty() {
-                table.remove("dashboard");
-            }
+        } else {
+            dash_table.remove("enabled");
+        }
+        if self.dashboard.card_order() != base_config.dashboard.card_order() {
+            let cards: Vec<toml::Value> = match &self.dashboard.cards {
+                Some(cards) => cards
+                    .iter()
+                    .map(|c| toml::Value::String(c.config_name().to_string()))
+                    .collect(),
+                None => crate::dashboard::DashboardCard::ALL
+                    .iter()
+                    .map(|c| toml::Value::String(c.config_name().to_string()))
+                    .collect(),
+            };
+            dash_table.insert("cards".to_string(), toml::Value::Array(cards));
+        } else {
+            dash_table.remove("cards");
+        }
+        if dash_table.is_empty() {
+            table.remove("dashboard");
+        } else {
+            table.insert("dashboard".to_string(), toml::Value::Table(dash_table));
         }
 
         let layout_diff = self.layout.diff_from(&base_config.layout);
@@ -2321,6 +2499,7 @@ impl Config {
                     continue;
                 };
                 layout::migrate_legacy_keys(&mut repo_local);
+                drop_invalid_dashboard_values(&mut repo_local);
                 let mut saved: toml::Table = repo_local
                     .as_table()
                     .into_iter()
@@ -3242,6 +3421,139 @@ diff_addition_emph_bg = "#123456"
         assert_eq!(
             config.resolve_theme(Some(Appearance::Light)),
             Theme::preset("nord").unwrap()
+        );
+    }
+
+    #[test]
+    fn dashboard_cards_parse_order_dedup_and_report_problems() {
+        use crate::dashboard::DashboardCard;
+
+        let mut val: toml::Value = toml::from_str(
+            r#"
+            [dashboard]
+            enabled = true
+            cards = ["pipelines", "issues", "bogus", "issues", "merge_requests"]
+            "#,
+        )
+        .unwrap();
+        let problems = drop_invalid_dashboard_values(&mut val);
+        assert_eq!(problems.len(), 2);
+        assert!(problems.iter().any(|p| p.binding == "cards: \"bogus\""));
+        assert!(problems.iter().any(|p| p.binding == "cards: \"issues\""));
+
+        let cfg: Config = val.try_into().unwrap();
+        assert_eq!(
+            cfg.dashboard.cards,
+            Some(vec![
+                DashboardCard::Pipelines,
+                DashboardCard::Issues,
+                DashboardCard::MergeRequests,
+            ])
+        );
+
+        let mut bad_type: toml::Value = toml::from_str("[dashboard]\ncards = 42\n").unwrap();
+        let bad_problems = drop_invalid_dashboard_values(&mut bad_type);
+        assert_eq!(bad_problems.len(), 1);
+        assert_eq!(bad_problems[0].binding, "cards");
+        let cfg_bad: Config = bad_type.try_into().unwrap();
+        assert_eq!(cfg_bad.dashboard.cards, None);
+
+        let mut not_table: toml::Value = toml::from_str("dashboard = \"yes\"\n").unwrap();
+        let table_problems = drop_invalid_dashboard_values(&mut not_table);
+        assert_eq!(table_problems.len(), 1);
+        assert_eq!(table_problems[0].binding, "dashboard");
+
+        let mut unknown_key: toml::Value =
+            toml::from_str("[dashboard]\ncrads = [\"issues\"]\n").unwrap();
+        let unknown_problems = drop_invalid_dashboard_values(&mut unknown_key);
+        assert_eq!(unknown_problems.len(), 1);
+        assert_eq!(unknown_problems[0].binding, "crads");
+        let cfg_unknown: Config = unknown_key.try_into().unwrap();
+        assert_eq!(cfg_unknown.dashboard.cards, None);
+    }
+
+    #[test]
+    fn save_layout_persists_and_clears_dashboard_cards() {
+        let _home = isolate_home();
+
+        let mut config = Config::default();
+        config.dashboard.enabled = true;
+        config.dashboard.cards = Some(vec![
+            crate::dashboard::DashboardCard::Releases,
+            crate::dashboard::DashboardCard::Issues,
+        ]);
+        config.save_layout(SaveMenu::Global).unwrap();
+
+        let saved = std::fs::read_to_string(Config::config_path()).unwrap();
+        let loaded = Config::load();
+        assert_eq!(
+            loaded.dashboard.cards,
+            Some(vec![
+                crate::dashboard::DashboardCard::Releases,
+                crate::dashboard::DashboardCard::Issues,
+            ]),
+            "{saved}"
+        );
+
+        config.dashboard.cards = Some(vec![]);
+        config.save_layout(SaveMenu::Global).unwrap();
+        let saved_empty = std::fs::read_to_string(Config::config_path()).unwrap();
+        assert!(saved_empty.contains("cards = []"), "{saved_empty}");
+
+        config.dashboard.cards = None;
+        config.save_layout(SaveMenu::Global).unwrap();
+        let saved_default = std::fs::read_to_string(Config::config_path()).unwrap();
+        assert!(!saved_default.contains("cards"), "{saved_default}");
+    }
+
+    #[test]
+    fn global_save_does_not_copy_repo_local_dashboard_cards() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join(".glab-tui")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &repo.join(".glab-tui").join("config.toml"),
+            "[dashboard]\ncards = [\"issues\"]\n",
+        )
+        .unwrap();
+
+        let config = Config::load();
+        assert_eq!(
+            config.dashboard.cards,
+            Some(vec![crate::dashboard::DashboardCard::Issues])
+        );
+
+        config.save_layout(SaveMenu::Global).unwrap();
+        let global_saved = std::fs::read_to_string(Config::config_path()).unwrap_or_default();
+        assert!(
+            !global_saved.contains("cards"),
+            "repo-local cards leaked into global config:\n{global_saved}"
+        );
+    }
+
+    #[test]
+    fn invalid_repo_local_dashboard_cards_does_not_mask_global_save() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(repo.join(".glab-tui")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &repo.join(".glab-tui").join("config.toml"),
+            "[dashboard]\ncards = 42\n",
+        )
+        .unwrap();
+
+        let mut config = Config::load();
+        config.dashboard.cards = Some(vec![crate::dashboard::DashboardCard::Releases]);
+        config.save_layout(SaveMenu::Global).unwrap();
+
+        let reloaded = Config::load();
+        assert_eq!(
+            reloaded.dashboard.cards,
+            Some(vec![crate::dashboard::DashboardCard::Releases])
         );
     }
 }

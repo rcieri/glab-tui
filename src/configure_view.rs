@@ -3,7 +3,8 @@
 //! means the same thing to each of them.
 
 use crate::app::App;
-use crate::config::{LayoutConfig, NavPosition, PaneSize, PreviewPlacement};
+use crate::config::{DashboardConfig, LayoutConfig, NavPosition, PaneSize, PreviewPlacement};
+use crate::dashboard::DashboardCard;
 use crate::tab::Tab;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +14,7 @@ pub enum ConfigureSection {
     Order,
     View,
     Tabs,
+    DashboardTiles,
     Layout,
     Save,
 }
@@ -25,6 +27,7 @@ impl ConfigureSection {
             ConfigureSection::GroupBy => Some("GROUP BY"),
             ConfigureSection::Order => Some("ORDER"),
             ConfigureSection::Tabs => Some("TABS (all tabs)"),
+            ConfigureSection::DashboardTiles => Some("DASHBOARD TILES (all tabs)"),
             ConfigureSection::Layout => Some("LAYOUT (all tabs)"),
             ConfigureSection::View | ConfigureSection::Save => None,
         }
@@ -193,6 +196,7 @@ pub enum ConfigureRow {
     PrefetchTabs,
     Theme,
     Tab(Tab),
+    DashboardTile(DashboardCard),
     Layout(LayoutSetting),
     Save,
 }
@@ -207,6 +211,7 @@ impl ConfigureRow {
                 ConfigureSection::View
             }
             ConfigureRow::Tab(_) => ConfigureSection::Tabs,
+            ConfigureRow::DashboardTile(_) => ConfigureSection::DashboardTiles,
             ConfigureRow::Layout(_) => ConfigureSection::Layout,
             ConfigureRow::Save => ConfigureSection::Save,
         }
@@ -239,6 +244,13 @@ pub fn configure_rows(app: &App) -> Vec<ConfigureRow> {
             .tab_order()
             .into_iter()
             .map(|(tab, _)| ConfigureRow::Tab(tab)),
+    );
+    rows.extend(
+        app.config
+            .dashboard
+            .card_order()
+            .into_iter()
+            .map(|(card, _)| ConfigureRow::DashboardTile(card)),
     );
     rows.extend(
         LayoutSetting::ALL
@@ -313,6 +325,59 @@ pub fn move_tab(
     shown.swap(from, to);
     let order: Vec<(Tab, bool)> = shown.into_iter().map(|tab| (tab, true)).collect();
     layout.set_tab_order(&order);
+    true
+}
+
+/// Shows or hides `card` on the Dashboard. Unlike tabs, all tiles may be
+/// hidden. A tile shown again goes after the last shown tile that precedes it
+/// in the built-in order, so hiding and showing a tile of the default order
+/// stores no card list.
+pub fn toggle_dashboard_card(dashboard: &mut DashboardConfig, card: DashboardCard) {
+    let mut order = dashboard.card_order();
+    let Some(index) = order.iter().position(|(c, _)| *c == card) else {
+        return;
+    };
+    if order[index].1 {
+        order[index].1 = false;
+    } else {
+        order.remove(index);
+        let built_in_rank = |c: DashboardCard| DashboardCard::ALL.iter().position(|all| *all == c);
+        let insert_at = order
+            .iter()
+            .rposition(|&(c, shown)| shown && built_in_rank(c) < built_in_rank(card))
+            .map_or(0, |pos| pos + 1);
+        order.insert(insert_at, (card, true));
+    }
+    dashboard.set_card_order(&order);
+}
+
+/// Swaps a shown `card` with the next (`towards_end`) or previous shown tile.
+/// Hidden tiles have no position to move. Returns whether it moved.
+pub fn move_dashboard_card(
+    dashboard: &mut DashboardConfig,
+    card: DashboardCard,
+    towards_end: bool,
+) -> bool {
+    let mut shown: Vec<DashboardCard> = dashboard
+        .card_order()
+        .into_iter()
+        .filter(|(_, shown)| *shown)
+        .map(|(c, _)| c)
+        .collect();
+    let Some(from) = shown.iter().position(|c| *c == card) else {
+        return false;
+    };
+    let to = if towards_end {
+        (from + 1 < shown.len()).then(|| from + 1)
+    } else {
+        from.checked_sub(1)
+    };
+    let Some(to) = to else {
+        return false;
+    };
+    shown.swap(from, to);
+    let order: Vec<(DashboardCard, bool)> = shown.into_iter().map(|c| (c, true)).collect();
+    dashboard.set_card_order(&order);
     true
 }
 
@@ -484,5 +549,55 @@ mod tests {
 
         LayoutSetting::NavPosition.step(&mut app.config.layout, false);
         assert_eq!(app.config.layout.nav_position, NavPosition::Left);
+    }
+
+    #[test]
+    fn hiding_and_showing_a_tile_of_the_default_order_stores_no_card_list() {
+        let mut dash = DashboardConfig::default();
+
+        toggle_dashboard_card(&mut dash, DashboardCard::Issues);
+        assert_eq!(
+            dash.cards,
+            Some(vec![
+                DashboardCard::MergeRequests,
+                DashboardCard::Contributors,
+                DashboardCard::Pipelines,
+                DashboardCard::Milestones,
+                DashboardCard::Releases,
+            ])
+        );
+        toggle_dashboard_card(&mut dash, DashboardCard::Issues);
+        assert_eq!(dash.cards, None);
+    }
+
+    #[test]
+    fn moving_a_tile_swaps_it_with_the_next_shown_one() {
+        let mut dash = DashboardConfig::default();
+
+        assert!(move_dashboard_card(
+            &mut dash,
+            DashboardCard::MergeRequests,
+            true
+        ));
+        assert_eq!(
+            dash.cards.as_ref().unwrap()[..2],
+            [DashboardCard::Issues, DashboardCard::MergeRequests]
+        );
+        assert!(!move_dashboard_card(
+            &mut dash,
+            DashboardCard::Issues,
+            false
+        ));
+    }
+
+    #[test]
+    fn every_tile_can_be_hidden() {
+        let mut dash = DashboardConfig::default();
+
+        for card in DashboardCard::ALL {
+            toggle_dashboard_card(&mut dash, card);
+        }
+        assert_eq!(dash.cards, Some(vec![]));
+        assert!(!move_dashboard_card(&mut dash, DashboardCard::Issues, true));
     }
 }

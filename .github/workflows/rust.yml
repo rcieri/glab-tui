@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: ["main"]
 
+# A new push to a PR cancels the PR's older run. Every push to main has a
+# group of its own (the run id), so runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-Dwarnings"

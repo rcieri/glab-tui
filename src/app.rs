@@ -8419,20 +8419,15 @@ impl App {
     /// and the zoomed preview behind, and restores `tab`'s own preview.
     pub fn switch_to_tab(&mut self, tab: Tab) {
         self.set_active_tab(tab);
-        self.selected_pipelines.clear();
-        self.selected_jobs.clear();
-        self.selected_issues.clear();
-        self.selected_mrs.clear();
-        self.selected_branches.clear();
-        self.selected_todos.clear();
-        self.select_mode = false;
+        self.clear_selections();
         self.details_zoomed = false;
         self.update_filter_selection();
     }
 
     /// Makes `tab` active, keeping each tab's preview visibility apart:
-    /// the one being left is remembered and `tab`'s is restored. Any jump,
-    /// to the tab already active included, closes an open queue table.
+    /// the one being left is remembered and `tab`'s is restored. Leaving a
+    /// tab ends select mode and clears the selections. Any jump, to the tab
+    /// already active included, closes an open queue table.
     pub fn set_active_tab(&mut self, tab: Tab) {
         if self.dashboard.queue_table.is_some() {
             self.dashboard.leave();
@@ -8450,6 +8445,7 @@ impl App {
             .get(&tab)
             .copied()
             .unwrap_or(false);
+        self.clear_selections();
         self.active_tab = tab;
     }
 

@@ -1826,6 +1826,37 @@ mod tests {
         assert_eq!(app.selected_job().map(|job| job.id), Some(71));
     }
 
+    #[test]
+    fn jumping_from_an_mr_to_its_pipelines_ends_select_mode() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items((1..=4).map(|id| pipeline(id, "failed")).collect::<Vec<_>>());
+        app.mrs.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "iid": 3, "title": "MR 3", "state": "opened",
+                "updated_at": "2026-01-01T00:00:00Z", "author": { "username": "alice" },
+                "target_branch": "main", "draft": false, "project_path": "acme/app",
+            }))
+            .expect("merge request fixture"),
+        ]);
+        app.sync_list_views();
+        update(&mut app, press(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.selected_pipelines.len(), 1);
+        app.switch_to_tab(Tab::MergeRequests);
+
+        update(&mut app, press(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.selected_mrs.len(), 1);
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Char('j'), KeyModifiers::NONE));
+
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        assert!(!app.select_mode);
+        assert!(app.selected_mrs.is_empty());
+        assert!(app.selected_pipelines.is_empty());
+    }
+
     fn opened_pipeline_id(app: &App) -> Option<u64> {
         app.gitlab_client
             .as_ref()

@@ -212,6 +212,25 @@ fn a_job_action_refetches_the_jobs_tab_and_reports_a_failed_refetch(
         .expect("the failed refresh is reported");
 }
 
+/// A job action changes the status of its pipeline, so the list `Esc` leads
+/// back to is fetched again once the action has landed.
+#[test]
+fn a_job_action_refetches_the_pipelines() {
+    const LIST_CALL: &str = "/pipelines?per_page";
+    let mut session = session_on_pipelines(&[]);
+    session.send_input(b"\x1bj");
+    session
+        .wait_for_screen_contains("rspec", 5000)
+        .expect("the Jobs tab shows the pipeline's job");
+    let before = session.get_cli_calls().matches(LIST_CALL).count();
+
+    session.send_input(b"r");
+
+    session
+        .wait_for_cli_call_count(LIST_CALL, before + 1, 5000)
+        .expect("the pipelines are fetched again");
+}
+
 /// `Esc` back to the Pipelines tab closes the opened pipeline: the next visit
 /// to the Jobs tab fetches the checked-out branch's pipeline instead of
 /// showing the jobs that were open. The title names the opened pipeline

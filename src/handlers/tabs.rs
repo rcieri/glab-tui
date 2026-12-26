@@ -296,8 +296,8 @@ impl JobAction {
 }
 
 /// Runs `action` on the jobs of `rows`, which belong to `pipeline_id`. Then
-/// the pipeline's cached jobs are forgotten and the Jobs tab is refetched, at
-/// once or when it is next entered.
+/// the pipeline's cached jobs are forgotten, and the pipelines and the Jobs tab
+/// are refetched, at once or when next entered.
 pub(crate) fn spawn_job_action(
     app: &App,
     tx: &UnboundedSender<Event>,
@@ -2353,6 +2353,8 @@ pub fn handle_active_tab_key(
                     } else {
                         app.close_opened_pipeline();
                         app.set_active_tab(crate::tab::Tab::Pipelines);
+                        crate::fetch::spawn_refresh_pipelines_level(fx, app, tx);
+                        app.last_list_refresh = std::time::Instant::now();
                     }
                 } else if app.active_tab == crate::tab::Tab::Pipelines && app.nav_depth() > 0 {
                     app.ascend();

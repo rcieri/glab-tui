@@ -982,6 +982,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
 /// instead, and comes back here once the opening's reply is applied. While
 /// another tab is active, Jobs is fetched when it is next entered: leaving it
 /// may have closed the pipeline the mutation was on.
+/// A mutation of jobs changes the status of their pipeline, so the pipelines
+/// are refetched too, or when next shown if none are loaded.
 fn refetch_tab(
     app: &mut App,
     client: &crate::domain::client::GitlabClient,
@@ -989,6 +991,13 @@ fn refetch_tab(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    if tab == Tab::Jobs {
+        if app.active_tab == Tab::Pipelines || app.has_rows(Tab::Pipelines) {
+            refetch_tab(app, &client.clone().muted(), Tab::Pipelines, tx, fx);
+        } else {
+            app.tab_fetches.forget(Tab::Pipelines);
+        }
+    }
     if app.waits_for_pipeline_opening(tab) {
         if let Some(opening) = app.opening_pipeline.as_mut() {
             opening.refetch_jobs = true;

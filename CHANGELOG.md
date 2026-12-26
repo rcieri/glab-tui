@@ -28,6 +28,7 @@ All notable changes to this project will be documented in this file.
 - **Resolve and reopen GitLab review threads**: Resolving or reopening a review thread in the diff view or via `glab-tui review resolve` now passes `<iid> <discussion-id>` to `glab mr note resolve|reopen` instead of reversing the arguments (#827).
 - **Edit, close, reopen and delete GitLab group milestones**: In group scope, the group's own milestones are now named to `glab milestone edit|delete` with `--group <group>` instead of `-R <group>`, which glab rejected. Erasing a milestone's description in the edit form now clears it, for project and group milestones alike (#737).
 - **Jumping to another tab ends select mode**: A jump such as `P` (related pipelines) on an MR, or opening a pipeline's jobs, now ends select mode and clears the selection, as switching tabs does. The next cursor move no longer selects every row from an old anchor (#973).
+- **Failed refreshes after a job action are reported**: Retrying, starting or cancelling a job now ends in a normal refresh of the Jobs tab, so a refresh that fails shows its error instead of leaving the optimistic status in place, and the preview of a pipeline no longer replaces the rows of the Jobs tab (#766).
 
 ## [0.10.0] - 2026-12-05
 

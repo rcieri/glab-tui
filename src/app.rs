@@ -4823,7 +4823,7 @@ pub struct OpeningPipeline {
     /// The project the pipeline belongs to.
     pub project: String,
     pub opening: crate::handlers::tabs::PipelineOpening,
-    /// A mutation refetch of the Jobs tab begins once the opening's reply is
+    /// A mutation refetch of the Jobs tab waits until the opening's reply is
     /// applied, in the `PipelineOpened` arm of `events::apply`.
     pub refetch_jobs: bool,
     /// This opening, or an opening it replaced, superseded a Jobs fetch in

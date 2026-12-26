@@ -1,4 +1,5 @@
 use crate::{Sandbox, TestSession};
+use rstest::rstest;
 
 /// Opens the GitLab Pipelines tab (Issues -> Merge Requests -> Pipelines)
 /// and waits for the fixture pipeline.
@@ -169,6 +170,46 @@ fn a_jobs_tab_refresh_fetches_the_opened_pipeline_again() {
     session
         .wait_for_cli_call_count(JOBS_CALL, before + 1, 5000)
         .expect("the refresh fetches the opened pipeline's jobs");
+}
+
+/// Retrying, starting or cancelling a job ends in a refresh of the Jobs tab,
+/// so a refresh that fails is reported like any other.
+#[rstest]
+#[case::retry(b"r", b"", "ci retry 54321")]
+#[case::start(b"S", b"", "/jobs/54321/play")]
+#[case::cancel(b"c", b"\x1b[D\r", "ci cancel job 54321")]
+fn a_job_action_refetches_the_jobs_tab_and_reports_a_failed_refetch(
+    #[case] key: &[u8],
+    #[case] confirm: &[u8],
+    #[case] action_call: &str,
+) {
+    const JOBS_CALL: &str = "/pipelines/12345/jobs";
+    // The highlighted pipeline's preview and the opened Jobs tab list the
+    // jobs first.
+    let mut session = session_on_pipelines(&[
+        ("TEST_GLAB_FAIL_MATCH", JOBS_CALL),
+        ("TEST_GLAB_FAIL_NTH", "3"),
+    ]);
+    session
+        .wait_for_cli_call_count(JOBS_CALL, 1, 5000)
+        .expect("the highlighted pipeline's jobs are fetched");
+    session.send_input(b"\x1bj");
+    session
+        .wait_for_screen_contains("rspec", 5000)
+        .expect("the Jobs tab shows the pipeline's job");
+
+    session.send_input(key);
+    if !confirm.is_empty() {
+        session.settle(300);
+        session.send_input(confirm);
+    }
+
+    session
+        .wait_for_cli_call(action_call, 5000)
+        .expect("the action reaches GitLab");
+    session
+        .wait_for_screen_contains("Failed to fetch jobs for pipeline 12345", 8000)
+        .expect("the failed refresh is reported");
 }
 
 /// `Esc` back to the Pipelines tab closes the opened pipeline: the next visit

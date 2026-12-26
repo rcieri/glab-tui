@@ -16,11 +16,12 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let waiting = app.opening_pipeline.take();
             let shows_jobs =
                 handlers::tabs::apply_opened_pipeline(app, pipeline_id, opening, result);
-            if waiting.is_some_and(|waiting| {
-                waiting.refetch_jobs || (waiting.superseded_jobs_fetch && !shows_jobs)
-            }) && let Some(client) = app.gitlab_client.clone()
-            {
-                refetch_tab(app, &client.muted(), Tab::Jobs, tx, fx);
+            if let (Some(waiting), Some(client)) = (waiting, app.gitlab_client.clone()) {
+                if waiting.refetch_jobs {
+                    refetch_tab(app, &client.muted(), Tab::Jobs, tx, fx);
+                } else if waiting.superseded_jobs_fetch && !shows_jobs {
+                    crate::fetch::spawn_tab_refresh(fx, &client.muted(), app, Tab::Jobs, tx);
+                }
             }
         }
         Event::ClientReady { scope, result } => {
@@ -42,32 +43,19 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::PipelineJobs {
             pipeline_id,
             request,
-            ..
-        } if app.predates_forgotten_jobs(pipeline_id, request) => {
-            // A Jobs-tab mutation numbers its refresh before the mutation runs,
-            // so its reply can be read after the jobs were forgotten. Nothing
-            // else replaces the optimistic rows it was meant to settle.
-            if app.active_tab == Tab::Jobs
-                && app.active_pipeline_id == Some(pipeline_id)
-                && let Some(client) = app.gitlab_client.clone()
-            {
-                refetch_tab(app, &client.muted(), Tab::Jobs, tx, fx);
+            jobs,
+        } => {
+            if !app.predates_forgotten_jobs(pipeline_id, request) {
+                app.fetching_pipelines.remove(&pipeline_id);
+                app.pipeline_jobs.insert(pipeline_id, jobs);
+                app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
+                crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }
-        Event::PipelineJobs {
-            pipeline_id: id,
-            jobs,
-            ..
-        } => {
-            app.fetching_pipelines.remove(&id);
-            app.pipeline_jobs.insert(id, jobs.clone());
-
-            if app.active_tab == Tab::Jobs && app.active_pipeline_id == Some(id) {
-                app.jobs.set_items(jobs);
+        Event::JobsChanged { pipeline_ids } => {
+            for pipeline_id in pipeline_ids {
+                app.forget_pipeline_jobs(pipeline_id);
             }
-
-            app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
-            crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::JobsTabFetched(pipeline_id, jobs) => {
             app.tab_fetches.succeed(Tab::Jobs);
@@ -988,7 +976,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
 
 /// Refetches `tab` after a mutation. A Jobs refetch that waits for the
 /// pipeline opening in flight is marked in `App::opening_pipeline`
-/// instead, and begins once the opening's reply is applied.
+/// instead, and comes back here once the opening's reply is applied. While
+/// another tab is active, Jobs is fetched when it is next entered: leaving it
+/// may have closed the pipeline the mutation was on.
 fn refetch_tab(
     app: &mut App,
     client: &crate::domain::client::GitlabClient,
@@ -1000,6 +990,10 @@ fn refetch_tab(
         if let Some(opening) = app.opening_pipeline.as_mut() {
             opening.refetch_jobs = true;
         }
+        return;
+    }
+    if tab == Tab::Jobs && app.active_tab != Tab::Jobs {
+        app.tab_fetches.forget(Tab::Jobs);
         return;
     }
     if tab == Tab::Pipelines && app.nav_depth() > 0 {

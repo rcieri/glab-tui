@@ -1,4 +1,4 @@
-use crate::TestSession;
+use crate::{Sandbox, TestSession};
 
 /// Opens the GitLab Pipelines tab (Issues -> Merge Requests -> Pipelines)
 /// and waits for the fixture pipeline.
@@ -284,4 +284,64 @@ fn a_watched_github_run_is_announced_once_it_stops_running() {
     session
         .wait_for_cli_call("Action #12345 on main failed test-owner/test-repo", 5000)
         .expect("the desktop notifier announces the outcome");
+}
+
+/// The first bridges call lists the children on `Enter`, the second is the
+/// refresh.
+#[test]
+fn a_failed_refresh_of_a_child_list_is_marked_and_logged() {
+    let mut session = session_on_pipelines(&[
+        ("TEST_GLAB_FAIL_MATCH", "/bridges"),
+        ("TEST_GLAB_FAIL_NTH", "2"),
+    ]);
+    session.send_input(b"\r");
+    session
+        .wait_for_screen_contains("#2001", 5000)
+        .expect("the child pipeline is listed");
+
+    session.send_input(b"\x12"); // Ctrl+r
+
+    session
+        .wait_for_screen_contains("Offline: refresh failed", 5000)
+        .expect("the header marks the child list");
+    session
+        .wait_for_screen_contains("mock: 404 Not Found", 5000)
+        .expect("the failure is logged in the Terminal tab");
+    let text = session.emulator.get_text();
+    assert!(text.contains("#2001"), "the rows stay:\n{text}");
+}
+
+/// `Enter` logs the one bridges call the Terminal pane shows. A periodic
+/// refresh starts only once the one before it was answered, so at the third
+/// call the first refresh is done.
+#[test]
+fn a_periodic_refresh_of_a_child_list_logs_nothing() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(
+        conf_dir.join("config.toml"),
+        "refresh_interval_seconds = 1\n",
+    )
+    .unwrap();
+    let mut session = TestSession::launch(sandbox, 40, 200, &[]);
+    session
+        .wait_for_screen_contains("Issues", 5000)
+        .expect("app starts");
+    session.press_keys(b"ll");
+    session
+        .wait_for_screen_contains(PIPELINE_ROW, 5000)
+        .expect("the pipeline is listed");
+    session.send_input(b"\r");
+    session
+        .wait_for_screen_contains("#2001", 5000)
+        .expect("the child pipeline is listed");
+
+    session
+        .wait_for_cli_call_count("/bridges", 3, 10000)
+        .expect("the child list refreshes periodically");
+    session.settle(500);
+
+    let text = session.emulator.get_text();
+    assert_eq!(text.matches("FETCHING BRIDGES").count(), 1, "{text}");
 }

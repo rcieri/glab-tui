@@ -1004,6 +1004,79 @@ mod tests {
         );
     }
 
+    fn answer_child_refetch(app: &mut App, level: Option<crate::domain::pipelines::ChildLevel>) {
+        let request = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        update(app, Event::ChildLevelFetched(request, level));
+    }
+
+    #[test]
+    fn a_failed_refetch_marks_the_child_list() {
+        let mut app = descended_app();
+
+        answer_child_refetch(&mut app, None);
+
+        assert_eq!(
+            app.shown_stale(),
+            Some(crate::app::StaleData::RefreshFailed)
+        );
+    }
+
+    #[test]
+    fn a_later_successful_refetch_clears_the_mark_of_the_child_list() {
+        let mut app = descended_app();
+        answer_child_refetch(&mut app, None);
+
+        answer_child_refetch(&mut app, Some(child_level("running")));
+
+        assert_eq!(app.shown_stale(), None);
+    }
+
+    #[test]
+    fn a_failed_top_level_fetch_leaves_the_child_list_unmarked() {
+        let mut app = descended_app();
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+
+        assert_eq!(app.shown_stale(), None);
+        app.ascend();
+        assert_eq!(
+            app.shown_stale(),
+            Some(crate::app::StaleData::RefreshFailed),
+            "the top-level list keeps its own mark"
+        );
+    }
+
+    #[test]
+    fn a_marked_child_list_leaves_other_tabs_unmarked() {
+        let mut app = descended_app();
+        answer_child_refetch(&mut app, None);
+
+        app.active_tab = Tab::Issues;
+
+        assert_eq!(app.shown_stale(), None);
+    }
+
+    #[test]
+    fn a_child_list_esc_puts_back_starts_unmarked() {
+        let _home = crate::config::isolate_home();
+        let mut app = descended_app();
+        app.detail_visible = false;
+        answer_child_refetch(&mut app, None);
+        app.descend_into(2001, child_level("running"));
+
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.nav_depth(), 1);
+        assert!(app.pipeline_descent.is_refetching());
+        assert_eq!(app.shown_stale(), None);
+    }
+
     #[test]
     fn a_failed_mutation_inside_a_descent_reverts_the_saved_top_level_row() {
         let mut app = descended_app();

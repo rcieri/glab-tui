@@ -53,6 +53,9 @@ struct Level {
     request: Option<u64>,
     /// Whether that refetch has not answered yet.
     awaiting: bool,
+    /// Whether the last answered refetch of this level failed, so its rows
+    /// may be out of date.
+    refresh_failed: bool,
     above: Above,
 }
 
@@ -172,10 +175,27 @@ impl Descent {
         self.path.last().is_some_and(|level| level.awaiting)
     }
 
+    /// Whether the child level on screen kept its rows because its last
+    /// answered refetch failed. `false` at the top level, which is a tab
+    /// fetch.
+    pub fn refresh_failed(&self) -> bool {
+        self.path.last().is_some_and(|level| level.refresh_failed)
+    }
+
+    /// The refetch of the level on screen failed, so the level keeps its rows.
+    pub fn mark_refresh_failed(&mut self) {
+        if let Some(level) = self.path.last_mut() {
+            level.refresh_failed = true;
+        }
+    }
+
     /// Replaces the level on screen with a refetch of it.
     pub fn set_on_screen(&mut self, level: ChildLevel) {
         self.on_screen.set_items(level.children);
         self.pending = level.pending;
+        if let Some(level) = self.path.last_mut() {
+            level.refresh_failed = false;
+        }
     }
 
     /// Shows the children of `parent_id` (listed in `project`), saving the
@@ -187,6 +207,7 @@ impl Descent {
             project,
             request: None,
             awaiting: false,
+            refresh_failed: false,
             above: Above {
                 rows: list.items().to_vec(),
                 cursor: list.cursor_row().map(Pipeline::id),
@@ -198,8 +219,8 @@ impl Descent {
         self.pending = level.pending;
     }
 
-    /// Shows the level above with the rows and cursor it had. Returns `false`
-    /// at the top level.
+    /// Shows the level above with the rows and cursor it had, not marked as
+    /// failed, since `Esc` refetches it. Returns `false` at the top level.
     pub fn ascend(&mut self) -> bool {
         let Some(level) = self.path.pop() else {
             return false;
@@ -210,6 +231,9 @@ impl Descent {
             list.reset_cursor();
         }
         self.pending = level.above.pending;
+        if let Some(shown) = self.path.last_mut() {
+            shown.refresh_failed = false;
+        }
         true
     }
 

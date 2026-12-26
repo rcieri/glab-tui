@@ -1009,13 +1009,52 @@ pub(crate) fn render_milestone_drill_down(
     } else {
         1
     };
-    let grid_layout = super::cards::layout_card_grid(
+    let probe_layout = super::cards::layout_card_grid(
         workspace,
         card_count,
         selected_card,
         MILESTONE_CARD_HEIGHT,
         in_pane || drill.on_milestone,
     );
+    let probe_inner_width = probe_layout
+        .card_areas
+        .first()
+        .copied()
+        .flatten()
+        .map_or(0, |r| r.width.saturating_sub(2));
+    let header_items = milestone.as_ref().map_or_else(Vec::new, |m| {
+        let issues_ref = app.milestone_issues(m.iid);
+        let progress = app.milestone_progress_cache.get(&m.iid).copied();
+        let doc = crate::entity_editor::build_milestone_document(
+            m,
+            issues_ref,
+            progress,
+            ctx.kind.is_github(),
+        );
+        let field_list = super::inspector::FieldList::read_only(&doc.fields, &app.label_colors)
+            .with_due_urgency();
+        super::inspector::build_field_list_items(ctx, &field_list, probe_inner_width)
+    });
+    let header_rows: usize = header_items
+        .iter()
+        .map(ratatui::widgets::ListItem::height)
+        .sum();
+    let card_height = MILESTONE_CARD_HEIGHT.max(
+        u16::try_from(header_rows)
+            .unwrap_or(u16::MAX)
+            .saturating_add(2),
+    );
+    let grid_layout = if card_height == MILESTONE_CARD_HEIGHT {
+        probe_layout
+    } else {
+        super::cards::layout_card_grid(
+            workspace,
+            card_count,
+            selected_card,
+            card_height,
+            in_pane || drill.on_milestone,
+        )
+    };
     let header_area = grid_layout.card_areas.first().copied().flatten();
     let issues_card_area = if show_items {
         grid_layout.card_areas.get(1).copied().flatten()
@@ -1044,24 +1083,9 @@ pub(crate) fn render_milestone_drill_down(
                 theme.border
             }));
         let inner = header_block.inner(header_rect);
-        let field_items = if let Some(m) = milestone.as_ref() {
-            let issues_ref = app.milestone_issues(m.iid);
-            let progress = app.milestone_progress_cache.get(&m.iid).copied();
-            let doc = crate::entity_editor::build_milestone_document(
-                m,
-                issues_ref,
-                progress,
-                ctx.kind.is_github(),
-            );
-            let field_list = super::inspector::FieldList::read_only(&doc.fields, &app.label_colors)
-                .with_due_urgency();
-            super::inspector::build_field_list_items(ctx, &field_list, inner.width)
-        } else {
-            Vec::new()
-        };
         f.render_widget(header_block, header_rect);
         f.render_widget(
-            ratatui::widgets::List::new(field_items).style(Style::default().bg(theme.bg)),
+            ratatui::widgets::List::new(header_items).style(Style::default().bg(theme.bg)),
             inner,
         );
     }
@@ -2394,6 +2418,58 @@ mod tests {
         let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
         assert!(content.contains("Description"));
         assert!(content.contains("Compact terminal description"));
+    }
+
+    #[test]
+    fn render_milestone_drill_down_keeps_progress_visible_when_title_wraps() {
+        use crate::app::MilestoneItemsKind;
+        use crate::domain::milestones::Milestone;
+        let backend = TestBackend::new(180, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.milestones.set_items(vec![Milestone {
+            id: 1,
+            iid: 7,
+            title: "A".repeat(100),
+            description: None,
+            state: "active".to_string(),
+            start_date: None,
+            due_date: None,
+            created_at: String::new(),
+            project_path: "group/project".to_string(),
+            group_milestone: false,
+            web_url: None,
+        }]);
+        app.milestone_progress_cache.insert(7, (2, 4));
+        app.open_milestone_drill(
+            7,
+            "group/project".to_string(),
+            "A".repeat(100),
+            MilestoneItemsKind::Issues,
+        );
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, area.width, 30);
+                let detail_rect = Rect::new(0, 30, area.width, 10);
+                render_milestone_drill_down(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("Progress"), "buffer:\n{content}");
+        assert!(content.contains("50%"), "buffer:\n{content}");
     }
 
     #[test]

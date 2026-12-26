@@ -2822,26 +2822,18 @@ pub(crate) fn spawn_milestone_issues_fetch(
         app.scope.as_str().to_string()
     };
     let req_gen = app.bump_milestone_issue_gen(iid);
+    app.mark_milestone_issue_in_flight(iid, req_gen);
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        match crate::domain::milestones::list_milestone_issues(
+        let result = crate::domain::milestones::list_milestone_issues(
             &client,
             &project_context,
             iid,
             &title,
         )
         .await
-        {
-            Ok(issues) => {
-                let _ = tx.send(Event::MilestoneIssuesFetched(iid, req_gen, issues));
-            }
-            Err(e) => {
-                let _ = tx.send(Event::CommandCompleted(
-                    crate::tab::Tab::Milestones,
-                    Err(format!("Failed to fetch milestone issues: {e}")),
-                ));
-            }
-        }
+        .map_err(|e| format!("Failed to fetch milestone issues: {e}"));
+        let _ = tx.send(Event::MilestoneIssuesFetched(iid, req_gen, result));
     });
 }
 

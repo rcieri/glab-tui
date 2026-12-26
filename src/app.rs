@@ -5125,6 +5125,7 @@ pub struct App {
     pub milestone_drill: Option<MilestoneDrillDown>,
     pub milestone_desc_cache: Option<RenderedMarkdownCache>,
     pub milestone_issue_gen: std::collections::HashMap<u64, u64>,
+    pub milestone_issue_in_flight: std::collections::HashMap<u64, u64>,
     /// Repo-wide issues saved while `milestone_drill` temporarily swaps
     /// `issues` to a milestone's cached issues.
     pub saved_repo_issues: Option<Vec<crate::domain::issues::Issue>>,
@@ -5309,6 +5310,7 @@ impl App {
             milestone_drill: None,
             milestone_desc_cache: None,
             milestone_issue_gen: std::collections::HashMap::new(),
+            milestone_issue_in_flight: std::collections::HashMap::new(),
             saved_repo_issues: None,
             terminal_scroll: 0,
             dashboard: crate::dashboard::DashboardState::default(),
@@ -5806,6 +5808,7 @@ impl App {
         self.milestone_prefetch = None;
         self.milestone_desc_cache = None;
         self.milestone_issue_gen.clear();
+        self.milestone_issue_in_flight.clear();
         self.issues.reset_cursor();
         self.mrs.reset_cursor();
         self.pipeline_descent.on_screen_mut().reset_cursor();
@@ -5908,6 +5911,24 @@ impl App {
 
     pub fn current_milestone_issue_gen(&self, iid: u64) -> u64 {
         self.milestone_issue_gen.get(&iid).copied().unwrap_or(0)
+    }
+
+    pub fn mark_milestone_issue_in_flight(&mut self, iid: u64, req_gen: u64) {
+        self.milestone_issue_in_flight.insert(iid, req_gen);
+    }
+
+    pub fn clear_milestone_issue_in_flight(&mut self, iid: u64, req_gen: u64) {
+        if self
+            .milestone_issue_in_flight
+            .get(&iid)
+            .is_some_and(|&g| g <= req_gen)
+        {
+            self.milestone_issue_in_flight.remove(&iid);
+        }
+    }
+
+    pub fn is_milestone_issue_in_flight(&self, iid: u64) -> bool {
+        self.milestone_issue_in_flight.contains_key(&iid)
     }
 
     pub fn rendered_milestone_description(

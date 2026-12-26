@@ -1,6 +1,7 @@
 use super::bounded_output::CapturedStdout;
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
+use super::local_git;
 use super::{
     Backend, Capabilities, CiOps, DeploymentOps, IssueOps, MilestoneOps, MrOps, MrStateMap,
     NotificationOps, ReleaseOps, RepoOps, ReviewOps, RunnerOps, ViewEntity, WebTarget,
@@ -21,7 +22,7 @@ use crate::domain::mr::{
 use crate::domain::notifications::{Notification, NotificationDetail, NotificationTarget};
 use crate::domain::pipelines::{Job, Pipeline};
 use crate::domain::releases::Release;
-use crate::domain::review::{DraftComment, ReviewEvent};
+use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
 use crate::domain::runners::{Runner, RunnerType};
 use crate::domain::state_query::StateQuery;
 use crate::scope::Scope;
@@ -1919,6 +1920,52 @@ impl MrOps for GlabBackend {
         Ok(String::from_utf8(diff.bytes)?)
     }
 
+    async fn get_mr_diff_between(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = since_review_checkout(project, iid).await?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.reviewed_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::Between,
+                head_ref: &format!("refs/merge-requests/{iid}/head"),
+                subject: &format!("MR !{iid} since your last review"),
+                fetch_label: "Fetching MR Commits",
+                diff_label: "Diffing Since Last Review",
+            },
+        )
+        .await
+    }
+
+    async fn get_mr_diff_at(
+        &self,
+        project: &str,
+        iid: u64,
+        range: &ReviewedRange,
+    ) -> Result<String> {
+        let checkout = since_review_checkout(project, iid).await?;
+        local_git::diff_commits(
+            self.cli.tx(),
+            &checkout,
+            &local_git::CommitDiff {
+                base: &range.base_sha,
+                head: &range.head_sha,
+                range: local_git::DiffRange::SinceMergeBase,
+                head_ref: &format!("refs/merge-requests/{iid}/head"),
+                subject: &format!("MR !{iid}"),
+                fetch_label: "Fetching MR Commits",
+                diff_label: "Diffing Whole MR",
+            },
+        )
+        .await
+    }
+
     async fn check_out_mr_worktree(
         &self,
         project: &str,
@@ -2234,8 +2281,142 @@ impl MrOps for GlabBackend {
     }
 }
 
+/// The clone a since-review diff of MR `iid` is built in.
+async fn since_review_checkout(project: &str, iid: u64) -> Result<String> {
+    local_git::find_checkout(project).await?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "the diff of MR !{iid} since your last review needs a local clone of \
+             {project}; run glab-tui in a clone of {project} once, then retry"
+        )
+    })
+}
+
+/// One entry of `GET /projects/:id/merge_requests/:iid/versions`: the head
+/// commit the MR had after a push, and the merge base its diff starts from.
+/// GitLab's API description lets every field be null, so a field only fails
+/// the read where `viewer_reviewed_range` uses it.
+#[derive(Deserialize)]
+struct GiMrVersion {
+    head_commit_sha: Option<String>,
+    base_commit_sha: Option<String>,
+    created_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUserReply {
+    data: GiCurrentUserData,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUserData {
+    #[serde(rename = "currentUser")]
+    current_user: Option<GiCurrentUser>,
+}
+
+#[derive(Deserialize)]
+struct GiCurrentUser {
+    username: String,
+}
+
+const CURRENT_USER_QUERY: &str = "query { currentUser { username } }";
+
+fn parse_current_username(raw: &str) -> Result<String> {
+    let reply: GiCurrentUserReply =
+        serde_json::from_str(raw).context("parsing the current GitLab user")?;
+    reply
+        .data
+        .current_user
+        .map(|user| user.username)
+        .ok_or_else(|| anyhow::anyhow!("could not read your GitLab username from `currentUser`"))
+}
+
+/// The system note GitLab writes for the approver when an MR is approved.
+const APPROVAL_NOTE_BODY: &str = "approved this merge request";
+
+/// How many of an MR's newest versions `find_reviewed_range` reads.
+const MR_VERSIONS_PER_PAGE: usize = 100;
+
+/// GitLab has no review object, so the viewer's latest note or approval stands
+/// for one: the reviewed commit is the head the MR had when it was written.
+/// `versions` are the newest `MR_VERSIONS_PER_PAGE` versions, newest first as
+/// GitLab lists them, so the first one is the MR's head whatever its date. A
+/// review older than all of them, or a version newer than the reviewed one
+/// whose date cannot be read (it may be the one current at the review), is an
+/// error rather than a guess.
+fn viewer_reviewed_range(
+    viewer: &str,
+    notes: &[DiscussionNote],
+    versions: &[GiMrVersion],
+) -> Result<Option<ReviewedRange>> {
+    use crate::utils::format::parse_rfc3339;
+    let Some(reviewed_at) = notes
+        .iter()
+        .filter(|note| {
+            note.author.username.eq_ignore_ascii_case(viewer)
+                && (!note.system || note.body == APPROVAL_NOTE_BODY)
+        })
+        .filter_map(|note| parse_rfc3339(&note.created_at))
+        .max()
+    else {
+        return Ok(None);
+    };
+    let Some(newest) = versions.first() else {
+        anyhow::bail!("the MR has no version to compare your last note or approval against");
+    };
+    let mut reviewed = None;
+    for version in versions {
+        let Some(created_at) = version.created_at.as_deref().and_then(parse_rfc3339) else {
+            anyhow::bail!(
+                "a version of the MR has no readable date, so the one current at your last note or approval is unknown"
+            );
+        };
+        if created_at <= reviewed_at {
+            reviewed = Some(version);
+            break;
+        }
+    }
+    let Some(reviewed) = reviewed else {
+        anyhow::bail!(
+            "your last note or approval predates the {MR_VERSIONS_PER_PAGE} newest versions of the MR, the most glab-tui reads"
+        );
+    };
+    Ok(Some(ReviewedRange {
+        reviewed_sha: reviewed
+            .head_commit_sha
+            .clone()
+            .context("the MR version current at your last note or approval has no head commit")?,
+        head_sha: newest
+            .head_commit_sha
+            .clone()
+            .context("the newest version of the MR has no head commit")?,
+        base_sha: newest
+            .base_commit_sha
+            .clone()
+            .context("the newest version of the MR has no base commit")?,
+    }))
+}
+
 #[async_trait]
 impl ReviewOps for GlabBackend {
+    async fn find_reviewed_range(&self, project: &str, iid: u64) -> Result<Option<ReviewedRange>> {
+        let versions_endpoint = format!(
+            "/projects/{}/merge_requests/{iid}/versions?per_page={MR_VERSIONS_PER_PAGE}",
+            Self::encode_path(project)
+        );
+        let user_query = format!("query={CURRENT_USER_QUERY}");
+        let user_args = ["api", "graphql", "-f", user_query.as_str()];
+        let (notes, viewer_reply, versions_reply) = tokio::try_join!(
+            self.list_mr_notes(project, iid),
+            self.cli.run(&user_args, "Fetching GitLab User"),
+            self.cli
+                .raw_api(&versions_endpoint, "GET", None, "Fetching MR Versions"),
+        )?;
+        let viewer = parse_current_username(&viewer_reply)?;
+        let versions: Vec<GiMrVersion> = serde_json::from_str(&versions_reply)
+            .with_context(|| format!("parsing the versions of MR !{iid}"))?;
+        viewer_reviewed_range(&viewer, &notes, &versions)
+    }
+
     async fn list_mr_notes(&self, project: &str, mr_iid: u64) -> Result<Vec<DiscussionNote>> {
         let raw = self
             .cli
@@ -3002,6 +3183,142 @@ impl ReleaseOps for GlabBackend {
     }
 }
 
+/// Milestones from a project's `glab milestone list --output json` or a
+/// group's `groups/:id/milestones` reply, each given `project_path`.
+fn parse_glab_milestones(raw: &str, project_path: &str) -> Result<Vec<Milestone>> {
+    #[derive(Deserialize, Default)]
+    struct GiMs {
+        #[serde(default)]
+        id: u64,
+        #[serde(default)]
+        iid: u64,
+        #[serde(default)]
+        title: String,
+        pub description: Option<String>,
+        #[serde(default)]
+        state: String,
+        start_date: Option<String>,
+        due_date: Option<String>,
+        #[serde(default)]
+        created_at: String,
+        web_url: Option<String>,
+        group_id: Option<u64>,
+    }
+    let milestones: Vec<GiMs> = serde_json::from_str(raw)?;
+    Ok(milestones
+        .into_iter()
+        .map(|m| Milestone {
+            id: m.id,
+            iid: m.iid,
+            title: m.title,
+            description: m.description,
+            state: m.state,
+            start_date: m.start_date,
+            due_date: m.due_date,
+            created_at: m.created_at,
+            project_path: project_path.to_string(),
+            web_url: m.web_url,
+            // glab's `milestone list --output json` writes `"group_id": 0`
+            // for a project milestone.
+            group_milestone: m.group_id.is_some_and(|id| id != 0),
+        })
+        .collect())
+}
+
+/// Where `glab milestone edit`/`delete` find `milestone`: `--group <path>` for
+/// a group milestone (glab rejects a group path given to `-R`), `-R <path>` for
+/// a project milestone.
+fn milestone_target_args(path: &str, milestone: &Milestone) -> [String; 2] {
+    let flag = if milestone.group_milestone {
+        "--group"
+    } else {
+        "-R"
+    };
+    [flag.to_string(), path.to_string()]
+}
+
+/// Arguments that close (`state = "close"`) or reopen (`"activate"`) a milestone.
+fn milestone_state_args(path: &str, milestone: &Milestone, state: &str) -> Vec<String> {
+    let mut args = vec![
+        "milestone".into(),
+        "edit".into(),
+        milestone.id.to_string(),
+        "--state".into(),
+        state.into(),
+    ];
+    args.extend(milestone_target_args(path, milestone));
+    args
+}
+
+/// Arguments that edit a milestone's title, description and dates.
+fn milestone_update_args(
+    path: &str,
+    milestone: &Milestone,
+    title: &str,
+    description: &str,
+    start_date: Option<&str>,
+    due_date: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["milestone".into(), "edit".into(), milestone.id.to_string()];
+    args.extend(milestone_target_args(path, milestone));
+    args.extend(["--title".into(), title.into()]);
+    if !description.is_empty() {
+        args.push("--description".into());
+        args.push(description.into());
+    }
+    if let Some(start) = start_date
+        && !start.is_empty()
+    {
+        args.push("--start-date".into());
+        args.push(start.into());
+    }
+    if let Some(due) = due_date
+        && !due.is_empty()
+    {
+        args.push("--due-date".into());
+        args.push(due.into());
+    }
+    args
+}
+
+/// The `PUT` endpoint that clears the description of `milestone`, when the edit
+/// form erased one it had. `glab milestone edit` cannot clear it: an empty
+/// `--description` is never passed, so the old text would stay.
+fn milestone_description_clear_endpoint(
+    path: &str,
+    milestone: &Milestone,
+    description: &str,
+) -> Option<String> {
+    let had_description = milestone
+        .description
+        .as_deref()
+        .is_some_and(|d| !d.is_empty());
+    if !description.is_empty() || !had_description {
+        return None;
+    }
+    let owner = if milestone.group_milestone {
+        "groups"
+    } else {
+        "projects"
+    };
+    Some(format!(
+        "{owner}/{}/milestones/{}",
+        GlabBackend::encode_path(path),
+        milestone.id
+    ))
+}
+
+/// Arguments that delete a milestone.
+fn milestone_delete_args(path: &str, milestone: &Milestone) -> Vec<String> {
+    let mut args = vec![
+        "milestone".into(),
+        "delete".into(),
+        milestone.id.to_string(),
+    ];
+    args.extend(milestone_target_args(path, milestone));
+    args
+}
+
 #[async_trait]
 impl MilestoneOps for GlabBackend {
     async fn list_milestones(&self, scope: &Scope, page_size: usize) -> Result<Vec<Milestone>> {
@@ -3036,43 +3353,11 @@ impl MilestoneOps for GlabBackend {
                     .await?
             }
         };
-        #[derive(Deserialize, Default)]
-        struct GiMs {
-            #[serde(default)]
-            id: u64,
-            #[serde(default)]
-            iid: u64,
-            #[serde(default)]
-            title: String,
-            pub description: Option<String>,
-            #[serde(default)]
-            state: String,
-            start_date: Option<String>,
-            due_date: Option<String>,
-            #[serde(default)]
-            created_at: String,
-            web_url: Option<String>,
-        }
-        let milestones: Vec<GiMs> = serde_json::from_str(&raw)?;
         let project_fallback = match scope {
-            Scope::Repository(r) => r.clone(),
-            Scope::Group(g) => g.clone(),
+            Scope::Repository(r) => r,
+            Scope::Group(g) => g,
         };
-        Ok(milestones
-            .into_iter()
-            .map(|m| Milestone {
-                id: m.id,
-                iid: m.iid,
-                title: m.title,
-                description: m.description,
-                state: m.state,
-                start_date: m.start_date,
-                due_date: m.due_date,
-                created_at: m.created_at,
-                project_path: project_fallback.clone(),
-                web_url: m.web_url,
-            })
-            .collect())
+        parse_glab_milestones(&raw, project_fallback)
     }
 
     async fn list_milestone_issues(
@@ -3153,20 +3438,9 @@ impl MilestoneOps for GlabBackend {
         } else {
             "REOPENING MILESTONE"
         };
-        self.cli
-            .run(
-                &[
-                    "milestone",
-                    "edit",
-                    &milestone.id.to_string(),
-                    "--state",
-                    state,
-                    "-R",
-                    project,
-                ],
-                desc,
-            )
-            .await?;
+        let args = milestone_state_args(project, milestone, state);
+        let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        self.cli.run(&args_refs, desc).await?;
         Ok(())
     }
 
@@ -3179,49 +3453,30 @@ impl MilestoneOps for GlabBackend {
         start_date: Option<&str>,
         due_date: Option<&str>,
     ) -> Result<()> {
-        let mut args: Vec<String> = vec![
-            "milestone".into(),
-            "edit".into(),
-            milestone.id.to_string(),
-            "-R".into(),
-            project.to_string(),
-            "--title".into(),
-            title.into(),
-        ];
-        if !description.is_empty() {
-            args.push("--description".into());
-            args.push(description.into());
-        }
-        if let Some(start) = start_date
-            && !start.is_empty()
-        {
-            args.push("--start-date".into());
-            args.push(start.into());
-        }
-        if let Some(due) = due_date
-            && !due.is_empty()
-        {
-            args.push("--due-date".into());
-            args.push(due.into());
-        }
+        let args =
+            milestone_update_args(project, milestone, title, description, start_date, due_date);
         let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
         self.cli.run(&args_refs, "Updating Milestone").await?;
+        if let Some(endpoint) =
+            milestone_description_clear_endpoint(project, milestone, description)
+        {
+            let body = serde_json::json!({ "description": "" }).to_string();
+            self.cli
+                .raw_api(
+                    &endpoint,
+                    "PUT",
+                    Some(&body),
+                    "CLEARING MILESTONE DESCRIPTION",
+                )
+                .await?;
+        }
         Ok(())
     }
 
     async fn delete_milestone(&self, project: &str, milestone: &Milestone) -> Result<()> {
-        self.cli
-            .run(
-                &[
-                    "milestone",
-                    "delete",
-                    &milestone.id.to_string(),
-                    "-R",
-                    project,
-                ],
-                "Deleting Milestone",
-            )
-            .await?;
+        let args = milestone_delete_args(project, milestone);
+        let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        self.cli.run(&args_refs, "Deleting Milestone").await?;
         Ok(())
     }
 }
@@ -5109,5 +5364,351 @@ mod tests {
             error.to_string(),
             "Milestone URL unavailable; refresh the Milestones tab"
         );
+    }
+
+    fn reviewed_note(author: &str, system: bool, created_at: &str) -> DiscussionNote {
+        serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "body": "note",
+            "author": { "username": author },
+            "created_at": created_at,
+            "system": system,
+        }))
+        .expect("valid note")
+    }
+
+    fn mr_versions(json: &str) -> Vec<GiMrVersion> {
+        serde_json::from_str(json).expect("valid versions")
+    }
+
+    const MR_VERSIONS: &str = r#"[
+        {"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": "2026-07-03T09:00:00.000Z"},
+        {"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-02T09:00:00.000Z"},
+        {"head_commit_sha": "aaaa", "base_commit_sha": "0001", "created_at": "2026-07-01T09:00:00.000Z"}
+    ]"#;
+
+    #[test]
+    fn viewer_reviewed_range_pairs_the_version_current_at_the_latest_note_with_the_newest() {
+        let notes = [
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+            reviewed_note("test-user", false, "2026-07-02T10:00:00Z"),
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap(),
+            Some(ReviewedRange {
+                reviewed_sha: "bbbb".to_string(),
+                head_sha: "cccc".to_string(),
+                base_sha: "0003".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_ignores_system_notes_and_other_authors() {
+        let notes = [
+            reviewed_note("test-user", true, "2026-07-03T10:00:00Z"),
+            reviewed_note("reviewer-user", false, "2026-07-03T10:00:00Z"),
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
+                .unwrap()
+                .map(|range| range.reviewed_sha),
+            Some("aaaa".to_string())
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_counts_the_approval_of_the_viewer_as_a_review() {
+        let approval: DiscussionNote = serde_json::from_value(serde_json::json!({
+            "id": 2,
+            "body": APPROVAL_NOTE_BODY,
+            "author": { "username": "test-user" },
+            "created_at": "2026-07-02T10:00:00Z",
+            "system": true,
+        }))
+        .expect("valid note");
+        let notes = [
+            reviewed_note("test-user", false, "2026-07-01T10:00:00Z"),
+            approval,
+        ];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS))
+                .unwrap()
+                .map(|range| range.reviewed_sha),
+            Some("bbbb".to_string())
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_is_none_without_a_note_of_the_viewer() {
+        let notes = [reviewed_note(
+            "reviewer-user",
+            false,
+            "2026-07-02T10:00:00Z",
+        )];
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_the_note_predates_every_version_read() {
+        let notes = [reviewed_note("test-user", false, "2026-06-30T10:00:00Z")];
+        let error =
+            viewer_reviewed_range("test-user", &notes, &mr_versions(MR_VERSIONS)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "your last note or approval predates the 100 newest versions of the MR, the most glab-tui reads"
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_the_mr_has_no_version() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        let error = viewer_reviewed_range("test-user", &notes, &mr_versions("[]")).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the MR has no version to compare your last note or approval against"
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_a_version_newer_than_the_reviewed_one_has_no_readable_date()
+    {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        for head_date in ["\"not a date\"", "null"] {
+            let versions = format!(
+                r#"[
+                    {{"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": {head_date}}},
+                    {{"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-01T09:00:00.000Z"}}
+                ]"#
+            );
+            let error =
+                viewer_reviewed_range("test-user", &notes, &mr_versions(&versions)).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "a version of the MR has no readable date, so the one current at your last note or approval is unknown"
+            );
+        }
+    }
+
+    #[test]
+    fn viewer_reviewed_range_reads_past_null_fields_of_versions_it_does_not_use() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        let versions = r#"[
+            {"head_commit_sha": "cccc", "base_commit_sha": "0003", "created_at": "2026-07-03T09:00:00.000Z"},
+            {"head_commit_sha": "bbbb", "base_commit_sha": null, "created_at": "2026-07-02T09:00:00.000Z"},
+            {"head_commit_sha": null, "base_commit_sha": null, "created_at": null}
+        ]"#;
+        assert_eq!(
+            viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap(),
+            Some(ReviewedRange {
+                reviewed_sha: "bbbb".to_string(),
+                head_sha: "cccc".to_string(),
+                base_sha: "0003".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn viewer_reviewed_range_fails_when_the_newest_version_has_no_base_commit() {
+        let notes = [reviewed_note("test-user", false, "2026-07-02T10:00:00Z")];
+        let versions = r#"[
+            {"head_commit_sha": "cccc", "base_commit_sha": null, "created_at": "2026-07-03T09:00:00.000Z"},
+            {"head_commit_sha": "bbbb", "base_commit_sha": "0002", "created_at": "2026-07-02T09:00:00.000Z"}
+        ]"#;
+        let error = viewer_reviewed_range("test-user", &notes, &mr_versions(versions)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the newest version of the MR has no base commit"
+        );
+    }
+
+    #[test]
+    fn parse_current_username_reads_the_graphql_reply() {
+        assert_eq!(
+            parse_current_username(r#"{"data":{"currentUser":{"username":"test-user"}}}"#).unwrap(),
+            "test-user"
+        );
+    }
+
+    #[test]
+    fn parse_current_username_without_a_user_names_the_failed_lookup() {
+        assert_eq!(
+            parse_current_username(r#"{"data":{"currentUser":null}}"#)
+                .unwrap_err()
+                .to_string(),
+            "could not read your GitLab username from `currentUser`"
+        );
+    }
+
+    fn milestone_with(group_milestone: bool) -> Milestone {
+        Milestone {
+            id: 301,
+            iid: 3,
+            group_milestone,
+            ..Default::default()
+        }
+    }
+
+    fn strs(args: &[String]) -> Vec<&str> {
+        args.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn closing_a_project_milestone_targets_its_project() {
+        let args = milestone_state_args("test-group/alpha", &milestone_with(false), "close");
+        assert_eq!(
+            strs(&args),
+            [
+                "milestone",
+                "edit",
+                "301",
+                "--state",
+                "close",
+                "-R",
+                "test-group/alpha"
+            ]
+        );
+    }
+
+    #[test]
+    fn reopening_a_group_milestone_targets_its_group() {
+        let args = milestone_state_args("test-group/sub", &milestone_with(true), "activate");
+        assert_eq!(
+            strs(&args),
+            [
+                "milestone",
+                "edit",
+                "301",
+                "--state",
+                "activate",
+                "--group",
+                "test-group/sub"
+            ]
+        );
+    }
+
+    #[test]
+    fn editing_a_project_milestone_targets_its_project() {
+        let args = milestone_update_args(
+            "test-owner/test-repo",
+            &milestone_with(false),
+            "v2.0",
+            "",
+            None,
+            Some(""),
+        );
+        assert_eq!(
+            strs(&args),
+            [
+                "milestone",
+                "edit",
+                "301",
+                "-R",
+                "test-owner/test-repo",
+                "--title",
+                "v2.0"
+            ]
+        );
+    }
+
+    #[test]
+    fn editing_a_group_milestone_targets_its_group() {
+        let args = milestone_update_args(
+            "test-group",
+            &milestone_with(true),
+            "Group Roadmap",
+            "Group-wide release",
+            Some("2026-09-01"),
+            Some("2026-09-30"),
+        );
+        assert_eq!(
+            strs(&args),
+            [
+                "milestone",
+                "edit",
+                "301",
+                "--group",
+                "test-group",
+                "--title",
+                "Group Roadmap",
+                "--description",
+                "Group-wide release",
+                "--start-date",
+                "2026-09-01",
+                "--due-date",
+                "2026-09-30"
+            ]
+        );
+    }
+
+    #[test]
+    fn deleting_a_milestone_targets_its_project_or_group() {
+        assert_eq!(
+            strs(&milestone_delete_args(
+                "test-owner/test-repo",
+                &milestone_with(false)
+            )),
+            ["milestone", "delete", "301", "-R", "test-owner/test-repo"]
+        );
+        assert_eq!(
+            strs(&milestone_delete_args("test-group", &milestone_with(true))),
+            ["milestone", "delete", "301", "--group", "test-group"]
+        );
+    }
+
+    #[test]
+    fn erasing_a_milestone_description_clears_it_in_its_project_or_group() {
+        let described = |group_milestone| Milestone {
+            description: Some("Next release".into()),
+            ..milestone_with(group_milestone)
+        };
+        assert_eq!(
+            milestone_description_clear_endpoint("test-owner/test-repo", &described(false), "")
+                .as_deref(),
+            Some("projects/test-owner%2Ftest-repo/milestones/301")
+        );
+        assert_eq!(
+            milestone_description_clear_endpoint("test-group/sub", &described(true), "").as_deref(),
+            Some("groups/test-group%2Fsub/milestones/301")
+        );
+        // A new description goes to `--description`; nothing to clear.
+        assert_eq!(
+            milestone_description_clear_endpoint("test-group", &described(true), "New"),
+            None
+        );
+        // No description before, none after: nothing to clear.
+        assert_eq!(
+            milestone_description_clear_endpoint("test-group", &milestone_with(true), ""),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_glab_milestones_marks_only_milestones_with_a_group_id() {
+        let raw = r#"[
+            {"id": 301, "iid": 3, "title": "Group", "group_id": 77},
+            {"id": 101, "iid": 1, "title": "Project", "project_id": 12},
+            {"id": 102, "iid": 2, "title": "Zero", "project_id": 12, "group_id": 0},
+            {"id": 103, "iid": 4, "title": "Null", "project_id": 12, "group_id": null}
+        ]"#;
+        let milestones = parse_glab_milestones(raw, "test-group").expect("valid milestones");
+        let marks: Vec<(&str, bool)> = milestones
+            .iter()
+            .map(|m| (m.title.as_str(), m.group_milestone))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("Group", true),
+                ("Project", false),
+                ("Zero", false),
+                ("Null", false)
+            ]
+        );
+        assert!(milestones.iter().all(|m| m.project_path == "test-group"));
     }
 }

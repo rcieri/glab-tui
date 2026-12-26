@@ -19,6 +19,7 @@ use std::str::Chars;
 use chrono::{DateTime, Utc};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Replaces tab characters with spaces, advancing to the next `tab_width`
 /// column each time.
@@ -96,8 +97,9 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
 /// Splits `text` into rows of at most `width` display columns, as byte ranges
 /// of `text`. Unlike `wrap_text` it keeps runs of whitespace, so every byte
 /// offset (a cursor) falls in one row. Each `\n` ends a row and belongs to
-/// none, and a word longer than `width` is split between two characters. A
-/// character wider than `width` takes a row of its own.
+/// none, and a word longer than `width` is split between two grapheme
+/// clusters, measured whole so an emoji sequence takes the columns it is
+/// drawn in. A cluster wider than `width` takes a row of its own.
 pub fn wrap_ranges(text: &str, width: usize) -> Vec<std::ops::Range<usize>> {
     let width = width.max(1);
     let mut rows = Vec::new();
@@ -106,9 +108,9 @@ pub fn wrap_ranges(text: &str, width: usize) -> Vec<std::ops::Range<usize>> {
         let mut row_start = line_start;
         let mut row_columns = 0;
         let mut follows_whitespace = true;
-        for (offset, c) in line.char_indices() {
+        for (offset, cluster) in line.grapheme_indices(true) {
             let at = line_start + offset;
-            let is_whitespace = c.is_whitespace();
+            let is_whitespace = cluster.chars().next().is_some_and(char::is_whitespace);
             if !is_whitespace && follows_whitespace && row_columns > 0 {
                 let word_columns = line[offset..]
                     .split(char::is_whitespace)
@@ -120,7 +122,7 @@ pub fn wrap_ranges(text: &str, width: usize) -> Vec<std::ops::Range<usize>> {
                     row_columns = 0;
                 }
             }
-            let columns = Span::raw(&line[offset..offset + c.len_utf8()]).width();
+            let columns = Span::raw(cluster).width();
             if row_columns > 0 && row_columns + columns > width {
                 rows.push(row_start..at);
                 row_start = at;
@@ -939,6 +941,25 @@ mod tests {
     }
 
     #[test]
+    fn wrap_ranges_measures_emoji_sequences_as_one_cluster() {
+        // Each "©️" is two columns as drawn, though its characters measure
+        // 1 + 0 in isolation, so seven fit a 15-column row, not fifteen.
+        let text = "©️".repeat(16);
+        let rows = wrapped(&text, 15);
+        assert_eq!(rows.concat(), text);
+        assert!(rows.iter().all(|row| Span::raw(*row).width() <= 15));
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn wrap_ranges_treats_a_space_with_a_combining_mark_as_whitespace() {
+        // The cluster " \u{301}" starts with whitespace, so the word after it
+        // is measured at the boundary and moves whole to the next row.
+        assert_eq!(wrapped("abcd \u{301}ef", 6), ["abcd \u{301}", "ef"]);
+        assert_eq!(wrapped("abc  \u{301}de", 6), ["abc  \u{301}", "de"]);
+    }
+
+    #[test]
     fn format_elapsed_switches_units_at_a_second_and_a_minute() {
         use std::time::Duration;
         assert_eq!(format_elapsed(Duration::from_millis(999)), "999ms");
@@ -1212,9 +1233,12 @@ mod tests {
             let content = trace_line_content(line);
             assert!(
                 !content.contains("section_start") && !content.contains('\r'),
-                "{content:?}"
+                "{line:?} -> {content:?}"
             );
-            assert!(content.ends_with("$ cargo build\u{1b}[0m"), "{content:?}");
+            assert!(
+                content.ends_with("$ cargo build\u{1b}[0m"),
+                "{line:?} -> {content:?}"
+            );
         }
         for line in [
             "section_end:1715685562:build_script\r\u{1b}[0K",
@@ -1223,7 +1247,7 @@ mod tests {
             let content = trace_line_content(line);
             assert!(
                 !content.contains("section_end") && !content.contains('\r'),
-                "{content:?}"
+                "{line:?} -> {content:?}"
             );
         }
     }

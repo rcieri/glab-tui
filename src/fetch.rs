@@ -6,23 +6,40 @@ use crate::event::{Event, ScopedSender, TabSender};
 use crate::git_helpers::get_current_branch;
 use crate::tab::Tab;
 
+/// Which changes of an MR/PR the diff view shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DiffScope {
+    Whole,
+    /// The commits pushed since the viewer's last submitted review.
+    SinceLastReview,
+    /// A range resolved earlier, kept when an open since-last-review diff is
+    /// fetched again after a mutation (a review just submitted would
+    /// otherwise leave nothing to show). Its head moves to the MR/PR's
+    /// current head first.
+    Range(domain::review::ReviewedRange),
+}
+
 /// Fetches an MR/PR diff with its review comments and, when `sync_viewed`,
 /// GitHub's viewed state of its files, all concurrently so syncing does not
 /// make opening the diff slower. Only the diff itself is required: comments
 /// and viewed state that fail to load come back as their error beside the
 /// diff. The `DiffView` is built on a blocking thread, so the event loop keeps
 /// drawing (and the loading overlay stays up) while a large diff is parsed and
-/// highlighted.
+/// highlighted. A since-last-review diff never syncs the viewed state: its
+/// marks stay in the session. It also diffs the whole MR/PR at the range's
+/// head, whose new-side lines are the only ones the host accepts comments on.
 pub async fn fetch_diff_view(
     client: &domain::client::GitlabClient,
     project_path: &str,
     mr_iid: u64,
+    scope: DiffScope,
     sync_viewed: bool,
 ) -> anyhow::Result<(
     Box<app::DiffView>,
     Result<Vec<domain::mr::DiscussionNote>, String>,
     Option<Result<Box<domain::viewed_files::PrViewedFiles>, String>>,
 )> {
+    let sync_viewed = sync_viewed && scope == DiffScope::Whole;
     let viewed_files = async {
         if sync_viewed {
             Some(client.list_viewed_files(project_path, mr_iid).await)
@@ -30,15 +47,49 @@ pub async fn fetch_diff_view(
             None
         }
     };
+    let diff = async {
+        match scope {
+            DiffScope::Whole => anyhow::Ok((client.get_mr_diff(project_path, mr_iid).await?, None)),
+            DiffScope::SinceLastReview => {
+                let range = find_range_since_last_review(client, project_path, mr_iid).await?;
+                since_review_diffs(client, project_path, mr_iid, range).await
+            }
+            DiffScope::Range(kept) => {
+                let current = client.find_reviewed_range(project_path, mr_iid).await?;
+                let range = match current {
+                    Some(current) => kept.following_head(Some(current)),
+                    None => {
+                        let head_sha = client
+                            .backend
+                            .get_mr(project_path, mr_iid)
+                            .await
+                            .ok()
+                            .and_then(|mr| mr.sha)
+                            .filter(|sha| !sha.is_empty());
+                        match head_sha {
+                            Some(head_sha) => domain::review::ReviewedRange { head_sha, ..kept },
+                            None => kept,
+                        }
+                    }
+                };
+                since_review_diffs(client, project_path, mr_iid, range).await
+            }
+        }
+    };
     let (diff_res, comments_res, viewed_files) = tokio::join!(
-        client.get_mr_diff(project_path, mr_iid),
+        diff,
         client.list_mr_notes(project_path, mr_iid),
         viewed_files,
     );
-    let raw_diff = diff_res?;
+    let (raw_diff, since_review) = diff_res?;
     let project_path = project_path.to_string();
     let diff_view = tokio::task::spawn_blocking(move || {
-        Box::new(app::DiffView::new(mr_iid, project_path, raw_diff))
+        let mut view = app::DiffView::new(mr_iid, project_path, raw_diff);
+        if let Some((range, whole_raw_diff)) = since_review {
+            view.since_review = Some(range);
+            view.whole_diff_new_lines = Some(app::DiffView::new_side_lines(whole_raw_diff));
+        }
+        Box::new(view)
     })
     .await?;
     Ok((
@@ -46,6 +97,41 @@ pub async fn fetch_diff_view(
         comments_res.map_err(|err| format!("{err:#}")),
         viewed_files.map(|result| result.map(Box::new).map_err(|err| format!("{err:#}"))),
     ))
+}
+
+/// The diff of `range` and the whole MR/PR diff at the same head. They run one
+/// after the other because both may fetch into the same clone.
+async fn since_review_diffs(
+    client: &domain::client::GitlabClient,
+    project_path: &str,
+    mr_iid: u64,
+    range: domain::review::ReviewedRange,
+) -> anyhow::Result<(String, Option<(domain::review::ReviewedRange, String)>)> {
+    let raw_diff = client
+        .get_mr_diff_between(project_path, mr_iid, &range)
+        .await?;
+    let whole = client.get_mr_diff_at(project_path, mr_iid, &range).await?;
+    Ok((raw_diff, Some((range, whole))))
+}
+
+/// The commits since the viewer's last review, or why there is nothing to show.
+async fn find_range_since_last_review(
+    client: &domain::client::GitlabClient,
+    project_path: &str,
+    mr_iid: u64,
+) -> anyhow::Result<domain::review::ReviewedRange> {
+    let reference = format!("{}{mr_iid}", client.kind().mr_reference_prefix());
+    let range = client
+        .find_reviewed_range(project_path, mr_iid)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("you have not reviewed {reference} yet"))?;
+    if range.reviewed_sha == range.head_sha {
+        anyhow::bail!(
+            "no commits were pushed to {reference} since your last review at {}",
+            domain::review::short_sha(&range.reviewed_sha)
+        );
+    }
+    Ok(range)
 }
 
 /// Derive `workflow` for every MR in place.
@@ -373,29 +459,48 @@ pub fn dispatch_pending_mr_related_issues_fetch(
     true
 }
 
-/// Re-fetch the child level currently on screen, so refresh inside a descent
-/// updates what the user is looking at and not only the top-level list. A
+/// Refetches the child level on screen, in the project of its parent. A
 /// failed fetch leaves the level as it was: stale data is honest here, where an
-/// emptied list would not be.
+/// emptied list would not be. Does nothing at the top level.
 pub fn spawn_refresh_child_level(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
-    project_context: &str,
-    parent_id: u64,
-    tx: ScopedSender,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
+    let Some(project) = app.pipeline_descent.project().map(str::to_owned) else {
+        return;
+    };
+    let Some(request) = app.pipeline_descent.begin_refetch() else {
+        return;
+    };
     let client = client.clone().muted();
-    let project_context = project_context.to_string();
+    let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        if let Ok(bridges) =
-            domain::pipelines::list_pipeline_bridges(&client, &project_context, parent_id).await
-        {
-            let _ = tx.send(Event::ChildLevelFetched(
-                parent_id,
-                domain::pipelines::bridges_to_level(bridges),
-            ));
-        }
+        let level =
+            domain::pipelines::list_pipeline_bridges(&client, &project, request.parent_id())
+                .await
+                .ok()
+                .map(domain::pipelines::bridges_to_level);
+        let _ = tx.send(Event::ChildLevelFetched(request, level));
     });
+}
+
+/// Refetches the Pipelines level on screen: the child level inside a descent,
+/// the top-level list at the top level.
+pub fn spawn_refresh_pipelines_level(
+    fx: &mut Effects,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    if app.nav_depth() > 0 {
+        spawn_refresh_child_level(fx, &client, app, tx);
+    } else if !app.tab_fetches.is_loading(Tab::Pipelines) {
+        spawn_tab_refresh(fx, &client.muted(), app, Tab::Pipelines, tx);
+    }
 }
 
 /// Jobs of the pipeline opened from the Pipelines tab, else of the newest
@@ -1173,7 +1278,11 @@ fn prefetch_pipeline_jobs(
         if !Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)) {
             return;
         }
-        let pipe_id = app.pipelines.cursor_row().map(|p| p.id());
+        let pipe_id = app
+            .pipeline_descent
+            .on_screen()
+            .cursor_row()
+            .map(|p| p.id());
         if let Some(pipe_id) = pipe_id
             && !app.pipeline_jobs.contains_key(&pipe_id)
             && !app.fetching_pipelines.contains(&pipe_id)
@@ -1218,7 +1327,8 @@ fn prefetch_mr_head_jobs(
             let is_github = client.is_github;
             let resolved_pipe = head_pipeline_id.or_else(|| {
                 if is_github {
-                    app.pipelines
+                    app.pipeline_descent
+                        .on_screen()
                         .items()
                         .iter()
                         .find(|p| p.ref_branch() == source_branch)
@@ -1337,6 +1447,7 @@ mod tests {
     use super::*;
     use crate::domain::mr::{Author, MergeRequest};
     use crate::domain::mr_state::{ApprovalState, WorkflowStatus};
+    use rstest::rstest;
 
     fn mr_fixture(iid: u64, author: &str, approval: Option<ApprovalState>) -> MergeRequest {
         MergeRequest {
@@ -1640,24 +1751,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_fetches_no_stack_the_session_already_settled() {
-        for known in [None, Some(pr_stack_of_11())] {
-            let mut app = app_inspecting_pr_11();
-            let client = app.gitlab_client.clone().unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-            app.record_pr_stack("owner/repo", 11, known);
-            app.pr_stack_candidate =
-                Some((pr_11(), std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
+    #[rstest]
+    #[case::no_stack(None)]
+    #[case::a_stack(Some(pr_stack_of_11()))]
+    fn inspector_fetches_no_stack_the_session_already_settled(
+        #[case] known: Option<crate::domain::mr::PrStack>,
+    ) {
+        let mut app = app_inspecting_pr_11();
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.record_pr_stack("owner/repo", 11, known);
+        app.pr_stack_candidate = Some((pr_11(), std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
 
-            assert!(!dispatch_inspected_pr_stack_fetch(
-                &mut crate::effect::Effects::default(),
-                &client,
-                &mut app,
-                &tx
-            ));
-            assert_eq!(app.pr_stack_candidate, None);
-        }
+        assert!(!dispatch_inspected_pr_stack_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx
+        ));
+        assert_eq!(app.pr_stack_candidate, None);
     }
 
     #[test]
@@ -1733,36 +1845,37 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_fetches_no_notification_body_already_known_or_failed() {
-        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
-        let mut known = app_inspecting_notification_1();
-        known
-            .todos
+    #[rstest]
+    #[case::known(|app: &mut app::App| {
+        app.todos
             .update(&"1".to_string(), |t| t.body = Some("Hello".to_string()));
-        let mut failed = app_inspecting_notification_1();
-        failed
-            .failed_todo_details
+    })]
+    #[case::failed(|app: &mut app::App| {
+        app.failed_todo_details
             .insert("1".to_string(), "HTTP 404".to_string());
-        let mut gitlab = app_inspecting_notification_1();
-        gitlab
-            .todos
+    })]
+    #[case::gitlab(|app: &mut app::App| {
+        app.todos
             .update(&"1".to_string(), |t| t.detail_api_path = None);
+    })]
+    fn inspector_fetches_no_notification_body_already_known_or_failed(
+        #[case] prepare: fn(&mut app::App),
+    ) {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_inspecting_notification_1();
+        prepare(&mut app);
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.todo_detail_candidate = Some(("1".to_string(), rested));
 
-        for mut app in [known, failed, gitlab] {
-            let client = app.gitlab_client.clone().unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-            app.todo_detail_candidate = Some(("1".to_string(), rested));
-
-            assert!(!dispatch_inspected_todo_detail_fetch(
-                &mut crate::effect::Effects::default(),
-                &client,
-                &mut app,
-                &tx
-            ));
-            assert!(app.fetching_todo_details.is_empty());
-            assert_eq!(app.todo_detail_candidate, None);
-        }
+        assert!(!dispatch_inspected_todo_detail_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx
+        ));
+        assert!(app.fetching_todo_details.is_empty());
+        assert_eq!(app.todo_detail_candidate, None);
     }
 
     #[tokio::test]

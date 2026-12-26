@@ -27,8 +27,12 @@ pub enum Event {
         request: crate::app::JobsRequest,
         jobs: Vec<crate::domain::pipelines::Job>,
     },
-    /// The children of the pipeline currently descended into, re-fetched.
-    ChildLevelFetched(u64, crate::domain::pipelines::ChildLevel),
+    /// The children of the pipeline currently descended into, re-fetched:
+    /// `None` when the fetch failed.
+    ChildLevelFetched(
+        crate::pipeline_descent::LevelRequest,
+        Option<crate::domain::pipelines::ChildLevel>,
+    ),
     /// What lies below a pipeline opened from the Pipelines tab.
     PipelineOpened {
         pipeline_id: u64,
@@ -113,6 +117,13 @@ pub enum Event {
         result: Result<crate::domain::notifications::NotificationDetail, String>,
     },
     JobsTabFetched(u64, Vec<crate::domain::pipelines::Job>),
+    /// The people picker's calls ran for the rows `sent`. `failed` holds the
+    /// ones whose call failed.
+    AssigneesSent {
+        target: crate::people_picker::Assignable,
+        sent: Vec<(String, u64)>,
+        failed: Vec<crate::handlers::assign::FailedRow>,
+    },
     CommandStarted(String),
     CommandCompleted(crate::tab::Tab, Result<CommandOutcome, String>),
     /// Non-error feedback from a background task, shown in the header bar.

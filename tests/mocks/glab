@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Prints a fixture with every HOURS_AGO_<n> replaced by the UTC time n hours
 # before now, for fixtures whose readers only keep recent entries.
@@ -130,6 +130,15 @@ if [[ "$*" == *"api"* ]]; then
         fi
         exit 0
     fi
+    if [[ "$2" == "graphql" && "$*" == *"query { currentUser { username } }"* ]]; then
+        echo '{"data": {"currentUser": {"username": "test-user"}}}'
+        exit 0
+    fi
+    if [[ "$*" == *"/merge_requests/"*"/versions?"* ]]; then
+        # Must precede the /merge_requests list case.
+        cat "$FIXTURES_DIR/mr_versions.json"
+        exit 0
+    fi
     if [[ "$2" == runners/* ]]; then
         cat "$FIXTURES_DIR/runner_${2#runners/}.json"
     elif [[ "$*" =~ /events\?(.*\&)?page=1([^0-9]|$) ]]; then
@@ -253,6 +262,9 @@ EOF
         cat "$FIXTURES_DIR/todos_done.json"
     elif [[ "$*" == *"/todos"* ]]; then
         cat "$FIXTURES_DIR/todos.json"
+    elif [[ "$*" == *"-X PUT"*"/milestones/"* ]]; then
+        # A milestone edit through the API (clearing its description).
+        echo '{}'
     elif [[ "$*" == *"groups/test-group/milestones"* ]]; then
         cat "$FIXTURES_DIR/group_milestones.json"
     elif [[ "$*" == *"/milestones"* ]]; then

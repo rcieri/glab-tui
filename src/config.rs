@@ -339,6 +339,7 @@ pub struct Icons {
     pub separator: String,
     pub check_on: String,
     pub check_off: String,
+    pub check_mixed: String,
     pub radio_on: String,
     pub radio_off: String,
     pub label_details: String,
@@ -387,6 +388,7 @@ pub struct Icons {
     pub folder_collapsed: String,
     pub file_reviewed: String,
     pub file_changed_since_review: String,
+    pub file_folded: String,
     pub user: String,
     pub tag: String,
     pub date: String,
@@ -466,6 +468,7 @@ impl Icons {
             separator: "\u{f460}".to_string(),
             check_on: "\u{f4a7}".to_string(),
             check_off: "\u{f51d}".to_string(),
+            check_mixed: "\u{f48b}".to_string(),
             radio_on: "\u{f444}".to_string(),
             radio_off: "\u{f4aa}".to_string(),
             label_details: "\u{f4a5}".to_string(),
@@ -514,6 +517,7 @@ impl Icons {
             folder_collapsed: "\u{f07b}".to_string(),
             file_reviewed: "\u{f4a7}".to_string(),
             file_changed_since_review: "\u{f021}".to_string(),
+            file_folded: "\u{f066}".to_string(),
             user: "\u{f007}".to_string(),
             tag: "\u{f02b}".to_string(),
             date: "\u{f073}".to_string(),
@@ -595,6 +599,7 @@ impl Icons {
             separator: ">".to_string(),
             check_on: "+".to_string(),
             check_off: "-".to_string(),
+            check_mixed: "~".to_string(),
             radio_on: "*".to_string(),
             radio_off: "o".to_string(),
             label_details: "i".to_string(),
@@ -643,6 +648,7 @@ impl Icons {
             folder_collapsed: ">".to_string(),
             file_reviewed: "+".to_string(),
             file_changed_since_review: "~".to_string(),
+            file_folded: "=".to_string(),
             user: "@".to_string(),
             tag: "#".to_string(),
             date: "@".to_string(),
@@ -1481,6 +1487,39 @@ fn def_command_timeout_seconds() -> u64 {
     120
 }
 
+/// The `[review]` table: how the diff view prepares a review.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewConfig {
+    /// Tags offered before writing a diff comment. The chosen one prefixes the
+    /// comment body as `[tag]`. Empty skips the question.
+    pub comment_types: Vec<String>,
+    /// Globs (see `path_glob`) of files whose diff opens folded, such as
+    /// lockfiles and generated code.
+    pub collapsed_files: Vec<String>,
+}
+
+impl Default for ReviewConfig {
+    fn default() -> Self {
+        Self {
+            comment_types: Vec::new(),
+            collapsed_files: DEFAULT_COLLAPSED_FILES
+                .iter()
+                .map(|pattern| (*pattern).to_string())
+                .collect(),
+        }
+    }
+}
+
+const DEFAULT_COLLAPSED_FILES: &[&str] = &[
+    "*.lock",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "go.sum",
+    "*.min.js",
+    "*.min.css",
+];
+
 fn def_refresh_interval_seconds() -> u64 {
     60
 }
@@ -1578,6 +1617,7 @@ pub struct Config {
     pub icons: IconSet,
     pub layout: LayoutConfig,
     pub dashboard: DashboardConfig,
+    pub review: ReviewConfig,
     pub issues: PaneConfig,
     pub mrs: PaneConfig,
     pub pipelines: PaneConfig,
@@ -1617,6 +1657,7 @@ impl Default for Config {
             icons: IconSet::default(),
             layout: LayoutConfig::default(),
             dashboard: DashboardConfig::default(),
+            review: ReviewConfig::default(),
             issues: PaneConfig::default(),
             mrs: PaneConfig::default(),
             pipelines: PaneConfig::default(),
@@ -1794,6 +1835,15 @@ enabled = false
 person = "me"
 mr_idle_days = 7
 issue_idle_days = 14
+
+# [review]
+# Tags offered before each diff comment. The one picked prefixes the comment as
+# "[nit] ...". Empty (the default) asks nothing.
+# comment_types = ["nit", "question", "suggestion", "issue"]
+# Files whose diff opens folded in the diff view (`F` unfolds one for the session).
+# A pattern without "/" matches the file name at any depth, "*" stays in one
+# directory, "**" spans directories. Set [] to fold nothing.
+# collapsed_files = ["*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.min.css"]
 
 # Per-pane column config (unset = show all columns)
 # [issues]

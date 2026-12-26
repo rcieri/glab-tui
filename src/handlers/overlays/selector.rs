@@ -180,6 +180,12 @@ pub fn handle_key(
                 )),
                 None => app.push_modal(crate::app::Modal::Selector(selector)),
             },
+            Some(Action::SelectorToggle)
+                if matches!(selector.purpose, app::SelectorPurpose::People(_)) =>
+            {
+                selector.toggle_person();
+                app.push_modal(crate::app::Modal::Selector(selector));
+            }
             Some(Action::SelectorToggle) => {
                 if !filtered_items.is_empty() {
                     let item = &filtered_items[selector.cursor_idx];
@@ -278,6 +284,9 @@ pub fn handle_key(
                             );
                         }
                     }
+                    app::SelectorPurpose::People(_) => {
+                        handlers::assign::submit(app, selector, tx, fx);
+                    }
                     app::SelectorPurpose::ColumnFilter { tab, column } => {
                         app.apply_column_filter_picker(
                             tab,
@@ -360,7 +369,7 @@ pub fn handle_key(
                                     app.issues.set_items(Vec::new());
                                     app.milestone_progress_cache.clear();
                                     app.mrs.set_items(Vec::new());
-                                    app.pipelines.set_items(Vec::new());
+                                    app.pipeline_descent.on_screen_mut().set_items(Vec::new());
                                     app.runners.set_items(Vec::new());
                                     app.releases.set_items(Vec::new());
                                     app.todos.set_items(Vec::new());
@@ -377,7 +386,7 @@ pub fn handle_key(
 
                                     app.issues.reset_cursor();
                                     app.mrs.reset_cursor();
-                                    app.pipelines.reset_cursor();
+                                    app.pipeline_descent.on_screen_mut().reset_cursor();
                                     app.update_filter_selection();
 
                                     if !app.has_rows(app.active_tab) {
@@ -614,6 +623,27 @@ pub fn handle_key(
                                 }
                                 _ => {}
                             }
+                        }
+                    }
+
+                    app::SelectorPurpose::CommentType { draft, entry } => {
+                        let filtered_items = selector.get_filtered_items();
+                        let picked = selector
+                            .selected_items
+                            .iter()
+                            .next()
+                            .cloned()
+                            .or_else(|| filtered_items.get(selector.cursor_idx).cloned());
+                        app.close_selector();
+                        if let Some(picked) = picked {
+                            let comment_type = (picked != app::NO_COMMENT_TYPE).then_some(picked);
+                            handlers::diff_view::start_diff_comment(
+                                app,
+                                draft,
+                                entry,
+                                comment_type,
+                                fx,
+                            );
                         }
                     }
 

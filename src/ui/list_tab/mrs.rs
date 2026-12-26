@@ -10,7 +10,7 @@ use crate::backend::BackendKind;
 use crate::domain::issues::Issue;
 use crate::domain::mr::{MergeRequest, RelatedIssuesState};
 use crate::domain::mr_state::{self, ApprovalTone, MergeTone, WorkflowStatus};
-use crate::domain::pipelines::{Job, Pipeline};
+use crate::domain::pipelines::Job;
 use crate::ui::helpers::{
     get_stages_dots, pipeline_status_badge, render_fuzzy_cell, render_labels_cell,
 };
@@ -36,9 +36,6 @@ impl Row for MergeRequest {
 /// App state the MRs/PRs cells read beyond the MR/PR.
 pub struct MrCells<'a> {
     pub label_colors: &'a HashMap<String, Color>,
-    /// The listed pipelines, whose run on its source branch a GitHub PR
-    /// listed without a head pipeline shows.
-    pub pipelines: &'a [Pipeline],
     /// Jobs by pipeline id, drawn as the Pipeline cell's stage dots.
     pub pipeline_jobs: &'a HashMap<u64, Vec<Job>>,
     /// Pipelines whose jobs are being fetched.
@@ -65,7 +62,7 @@ pub enum MrColumn {
     Labels,
     /// The head pipeline, on GitLab.
     Pipeline,
-    /// The head workflow run, on GitHub.
+    /// The combined status of the head commit's checks, on GitHub.
     Action,
     Stack,
     Milestone,
@@ -205,32 +202,12 @@ impl MrColumn {
             .collect()
     }
 
-    /// The Pipeline cell: the stage dots of the head pipeline (on GitHub
-    /// the listed run of the source branch), or its status while its jobs
-    /// list no stage.
+    /// The Pipeline cell: the stage dots of the head pipeline, or its status
+    /// while its jobs list no stage.
     fn pipeline_cell(mr: &MergeRequest, ctx: &CellContext<'_, MrCells<'_>>) -> Cell<'static> {
         let (theme, icons) = (ctx.theme, ctx.icons);
-        let pipeline = mr.head_pipeline.as_ref().or_else(|| {
-            ctx.kind
-                .is_github()
-                .then(|| {
-                    ctx.extra
-                        .pipelines
-                        .iter()
-                        .find(|p| p.ref_branch() == mr.source_branch)
-                })
-                .flatten()
-        });
-        let Some(pipeline) = pipeline else {
-            return render_fuzzy_cell(
-                NONE,
-                ctx.query,
-                ctx.is_highlighted,
-                false,
-                Style::default().fg(theme.text_muted),
-                Alignment::Center,
-                theme,
-            );
+        let Some(pipeline) = &mr.head_pipeline else {
+            return muted(NONE, ctx);
         };
         let stages_dots = if let Some(jobs) = ctx.extra.pipeline_jobs.get(&pipeline.id()) {
             get_stages_dots(jobs, icons)
@@ -251,6 +228,17 @@ impl MrColumn {
             );
         }
         let (text, fg, bg) = pipeline_status_badge(pipeline.status(), icons, theme);
+        badge(&text, fg, bg, ctx)
+    }
+
+    /// The Action cell: the combined status of the head commit's checks. It
+    /// covers every run, so it draws no single run's stage dots.
+    fn action_cell(mr: &MergeRequest, ctx: &CellContext<'_, MrCells<'_>>) -> Cell<'static> {
+        let Some(status) = mr.check_status else {
+            return muted(NONE, ctx);
+        };
+        let (text, fg, bg) =
+            pipeline_status_badge(status.as_pipeline_status(), ctx.icons, ctx.theme);
         badge(&text, fg, bg, ctx)
     }
 }
@@ -384,8 +372,8 @@ impl ColumnDef for MrColumn {
         }
     }
 
-    /// The Pipeline cell reads the listed pipelines and their jobs, which
-    /// the row lacks, so the column neither filters nor sorts.
+    /// The Pipeline and Action columns neither filter nor sort: the Pipeline
+    /// cell reads the pipeline's jobs, which the row lacks.
     fn text(self, row: &MergeRequest, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Project => Cow::Borrowed(&row.project_path),
@@ -613,7 +601,8 @@ impl ColumnDef for MrColumn {
                 24,
                 theme,
             ),
-            Self::Pipeline | Self::Action => Self::pipeline_cell(row, ctx),
+            Self::Pipeline => Self::pipeline_cell(row, ctx),
+            Self::Action => Self::action_cell(row, ctx),
             Self::Stack => match &row.stack {
                 Some(s) => render_fuzzy_cell(
                     &format!("#{} {}/{}", s.number, s.position, s.size),

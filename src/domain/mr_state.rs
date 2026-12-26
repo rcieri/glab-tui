@@ -12,7 +12,8 @@
 //! repository scope, fills them with `gh api graphql` batches of 50 aliased
 //! `pullRequest(number:)` queries, plus the current login from
 //! `gh api user --jq .login`. A failed batch leaves only its own rows unknown.
-//! Either axis may be `None` (unknown), never a guessed value.
+//! Either axis may be `None` (unknown), never a guessed value. The GitHub query
+//! also reads [`CheckStatus`], which the `Action` column shows.
 //!
 //! `MergeRequest` carries `approval` and `mergeability` as `Option`s and a
 //! `#[serde(skip)]` derived `workflow`. After any load (live fetch or cache
@@ -235,6 +236,26 @@ pub struct MergeabilityState {
     pub needs_rebase: bool,
     /// Server has not settled the merge status yet. Transient, resolves on refresh.
     pub computing: bool,
+}
+
+/// The combined status of the checks on a PR's head commit: every check run
+/// and commit status together, as GitHub's own PR list shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckStatus {
+    Success,
+    Failed,
+    Pending,
+}
+
+impl CheckStatus {
+    /// The pipeline status that shows the same badge.
+    pub fn as_pipeline_status(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failed => "failed",
+            Self::Pending => "pending",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

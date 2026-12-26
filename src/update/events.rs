@@ -770,6 +770,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::FetchFailed(tab, err_msg) => {
             // Read before `fail` replaces the previous failure.
             let is_on_a_card = app.dashboard_card_shows_failure(tab, &err_msg);
+            if tab == Tab::Pipelines {
+                app.pending_pipeline_select = None;
+            }
             if app.has_rows(tab) {
                 app.tab_fetches
                     .fail(tab, crate::tab_fetches::Kept::Rows, app.last_tick);

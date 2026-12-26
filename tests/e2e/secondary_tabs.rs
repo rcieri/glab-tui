@@ -10,9 +10,7 @@
 //! them is visible on screen. The environments test only checks that the
 //! deployments endpoint is called.
 
-use std::time::{Duration, Instant};
-
-use crate::TestSession;
+use crate::{TestSession, list_pane, wait_for_list_pane};
 
 const ASCII_ICONS: &str = "icons = \"ascii\"\n";
 
@@ -39,32 +37,6 @@ fn search(session: &mut TestSession, query: &str) {
         .wait_for_screen_contains("FILTERED", 5000)
         .expect("Enter should keep the search as a filter");
     session.settle(300);
-}
-
-/// The screen above the Terminal pane, whose command log echoes arguments such
-/// as milestone titles back onto the screen.
-fn list_pane(session: &TestSession) -> String {
-    session
-        .emulator
-        .get_text()
-        .lines()
-        .take_while(|row| !row.contains(" Terminal "))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Polls the list pane until `ready` holds: one row reaching the screen does
-/// not mean the rest of the frame has, since a redraw can span several reads.
-fn wait_for_list_pane(session: &mut TestSession, what: &str, ready: impl Fn(&str) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let pane = list_pane(session);
-        if ready(&pane) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "{what}:\n{pane}");
-        session.settle(100);
-    }
 }
 
 fn assert_lists(session: &mut TestSession, rows: &[&str]) {

@@ -1270,15 +1270,20 @@ pub fn handle_active_tab_key(
                         .matches(Action::MrsViewRelatedPipelines, key_event) =>
                     {
                         let pipe_id = mr.head_pipeline.as_ref().map(|p| p.id()).or_else(|| {
-                            app.pipeline_descent
-                                .on_screen()
-                                .items()
+                            app.root_pipelines()
                                 .iter()
                                 .find(|p| p.ref_branch() == mr.source_branch)
                                 .map(|p| p.id())
                         });
                         app.set_active_tab_keeping_preview(crate::tab::Tab::Pipelines);
-                        app.pending_pipeline_select = pipe_id;
+                        if pipe_id.is_some() {
+                            while app.ascend() {}
+                            app.clear_tab_filters(crate::tab::Tab::Pipelines);
+                        }
+                        // A refresh keeps the cursor on its row, so only a
+                        // target the list lacks has to wait for one.
+                        app.pending_pipeline_select =
+                            pipe_id.filter(|id| !app.pipeline_descent.on_screen_mut().select(id));
                         if let Some(client) = app.gitlab_client.clone() {
                             crate::fetch::spawn_tab_refresh(
                                 fx,

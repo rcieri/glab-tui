@@ -1,10 +1,12 @@
 //! `[[filter_presets.<tab>]]`: named views of a list tab (search text, column
-//! filters, grouping and its order), switched to, saved, renamed and deleted
-//! from the filter preset selector (`global.filter_presets`).
+//! filters and exclusions, grouping and its order), switched to, saved,
+//! renamed and deleted from the filter preset selector
+//! (`global.filter_presets`).
 //!
 //! The search text is the one search bar every tab shares, so switching to a
-//! preset replaces the search of every tab. Its column filters and grouping
-//! are the tab's own.
+//! preset replaces the search of every tab. Its column filters, exclusions and
+//! grouping are the tab's own. A preset without exclusions clears the active
+//! ones.
 //!
 //! A config file that sets a tab's list replaces the list of every file
 //! merged before it, since arrays are not merged. The list in memory is
@@ -40,6 +42,8 @@ pub struct FilterPreset {
     pub search: String,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub column_filters: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub column_exclusions: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_by_column: Option<String>,
     #[serde(skip_serializing_if = "is_ascending")]
@@ -56,6 +60,7 @@ impl Default for FilterPreset {
             name: String::new(),
             search: String::new(),
             column_filters: BTreeMap::new(),
+            column_exclusions: BTreeMap::new(),
             group_by_column: None,
             group_ascending: true,
         }
@@ -415,6 +420,7 @@ name = "all"
                 name: "my bugs".to_string(),
                 search: "crash".to_string(),
                 column_filters: BTreeMap::from([("Labels".to_string(), vec!["bug".to_string()])]),
+                column_exclusions: BTreeMap::new(),
                 group_by_column: Some("State".to_string()),
                 group_ascending: false,
             }]
@@ -506,6 +512,10 @@ name = "+ Save current view as…"
                 name: "open bugs".to_string(),
                 search: "crash".to_string(),
                 column_filters: BTreeMap::from([("State".to_string(), vec!["OPEN".to_string()])]),
+                column_exclusions: BTreeMap::from([(
+                    "Labels".to_string(),
+                    vec!["wontfix".to_string()],
+                )]),
                 group_by_column: Some("Labels".to_string()),
                 group_ascending: false,
             },
@@ -528,6 +538,9 @@ group_ascending = false
 
 [filter_presets.issues.column_filters]
 State = ["OPEN"]
+
+[filter_presets.issues.column_exclusions]
+Labels = ["wontfix"]
 "#
         );
     }

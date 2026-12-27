@@ -411,6 +411,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         });
         let theme = crate::config::Theme::default();
@@ -454,6 +455,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         });
 
@@ -486,6 +488,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: Some(("Expires", true)),
         });
 
@@ -513,6 +516,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         });
 

@@ -745,6 +745,15 @@
         "reviewDecision": {},
         "mergeable": {},
         "mergeStateStatus": {},
+        "commits": {
+          "nodes": {
+            "commit": {
+              "statusCheckRollup": {
+                "state": {}
+              }
+            }
+          }
+        },
         "latestOpinionatedReviews": {
           "nodes": {
             "author": {

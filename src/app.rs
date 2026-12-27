@@ -63,6 +63,7 @@ use crate::form::{
     NoteLevel, Radio, Toggle, Toggles,
 };
 use crate::people_picker::PeoplePicker;
+use crate::pipeline_jobs::StatusList;
 use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::tab::Tab;
 use crate::templates::TemplateKind;
@@ -4819,11 +4820,13 @@ fn drop_unviewed_marks(
 pub struct OpeningPipeline {
     /// The Jobs request that fetches what lies below the pipeline.
     pub request: crate::tab_fetches::RequestId,
+    /// The same fetch as a request for the pipeline's cached jobs.
+    pub jobs_request: crate::pipeline_jobs::JobsRequest,
     pub pipeline_id: u64,
     /// The project the pipeline belongs to.
     pub project: String,
     pub opening: crate::handlers::tabs::PipelineOpening,
-    /// A mutation refetch of the Jobs tab begins once the opening's reply is
+    /// A mutation refetch of the Jobs tab waits until the opening's reply is
     /// applied, in the `PipelineOpened` arm of `events::apply`.
     pub refetch_jobs: bool,
     /// This opening, or an opening it replaced, superseded a Jobs fetch in
@@ -4878,14 +4881,8 @@ pub struct App {
     last_request_tag: crate::notice::RequestTag,
     pub runners: ListTab<RunnerColumn>,
     pub releases: ListTab<ReleaseColumn>,
-    pub pipeline_jobs: std::collections::HashMap<u64, Vec<crate::domain::pipelines::Job>>,
+    pub pipeline_jobs: crate::pipeline_jobs::PipelineJobs,
     pub pipeline_descent: crate::pipeline_descent::Descent,
-    pub fetching_pipelines: std::collections::HashSet<u64>,
-    jobs_requests_begun: u64,
-    /// Per pipeline, the last jobs request begun before its cached jobs were
-    /// last forgotten. A reply to that request or an earlier one was read
-    /// before what made them stale.
-    jobs_forgotten_after: std::collections::HashMap<u64, JobsRequest>,
     /// Issue iids whose `related_mrs` is currently being fetched. Distinct
     /// from `Issue::related_mrs == None` (genuinely not fetched) — only set
     /// once a `spawn_fetch_related_mrs` task is in flight.
@@ -5165,11 +5162,8 @@ impl App {
             last_request_tag: crate::notice::RequestTag::default(),
             runners: ListTab::default(),
             releases: ListTab::default(),
-            pipeline_jobs: std::collections::HashMap::new(),
+            pipeline_jobs: crate::pipeline_jobs::PipelineJobs::default(),
             pipeline_descent: Default::default(),
-            fetching_pipelines: std::collections::HashSet::new(),
-            jobs_requests_begun: 0,
-            jobs_forgotten_after: std::collections::HashMap::new(),
             fetching_related_mrs: std::collections::HashSet::new(),
             pending_related_mrs_iid: None,
             pending_related_mrs_since: None,
@@ -5396,24 +5390,6 @@ pub(crate) fn column_filter_matches(
 /// inspector all read it so they agree with what the table shows.
 pub(crate) fn runner_active_display(active: bool) -> &'static str {
     if active { "YES" } else { "NO" }
-}
-
-/// One fetch of a pipeline's jobs. Numbers grow through the session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct JobsRequest(u64);
-
-fn ids_with_changed_status<'a>(
-    listed: &'a [crate::domain::pipelines::Pipeline],
-    fetched: &'a [crate::domain::pipelines::Pipeline],
-) -> impl Iterator<Item = u64> + 'a {
-    fetched
-        .iter()
-        .filter(move |new| {
-            listed
-                .iter()
-                .any(|old| old.id() == new.id() && old.status() != new.status())
-        })
-        .map(|pipeline| pipeline.id())
 }
 
 macro_rules! define_modal_accessors {
@@ -5759,8 +5735,7 @@ impl App {
         }
         self.dashboard.reset_for_scope(person);
         self.pipeline_descent.reset();
-        self.pipeline_jobs.clear();
-        self.fetching_pipelines.clear();
+        self.pipeline_jobs.reset();
         self.fetching_related_mrs.clear();
         self.pending_related_mrs_iid = None;
         self.pending_related_mrs_since = None;
@@ -7448,7 +7423,13 @@ impl App {
         self.releases.set_items(data.releases);
         self.todos.set_items(data.todos);
         self.milestones.set_items(data.milestones);
-        self.pipeline_jobs = data.pipeline_jobs;
+        self.pipeline_jobs.restore(data.pipeline_jobs);
+        self.pipeline_jobs
+            .see(StatusList::Pipelines, self.pipeline_descent.all_rows());
+        self.pipeline_jobs.see(
+            StatusList::MergeRequests,
+            crate::domain::mr::head_pipelines(self.mrs.items()),
+        );
         self.branches.set_items(data.branches);
         self.environments.set_items(data.environments);
         self.milestone_issues_cache = data.milestone_issues;
@@ -7810,59 +7791,20 @@ impl App {
         self.pipeline_descent.top()
     }
 
-    /// The ids of the pipelines on every level of the descent: the top level,
-    /// the levels above the one on screen, and the one on screen.
-    pub fn descent_pipeline_ids(&self) -> std::collections::HashSet<u64> {
-        self.pipeline_descent.all_rows().map(|p| p.id()).collect()
-    }
-
-    /// Numbers a new fetch of a pipeline's jobs. Its `Event::PipelineJobs`
-    /// carries the number back.
-    pub fn begin_jobs_request(&mut self) -> JobsRequest {
-        self.jobs_requests_begun += 1;
-        JobsRequest(self.jobs_requests_begun)
-    }
-
-    /// Forgets the cached jobs of `pipeline_id` and every reply to a jobs
-    /// request begun so far, so the highlight prefetch loads them again and
-    /// no reply in flight puts the stale jobs back.
-    pub fn forget_pipeline_jobs(&mut self, pipeline_id: u64) {
-        self.pipeline_jobs.remove(&pipeline_id);
-        self.fetching_pipelines.remove(&pipeline_id);
-        self.jobs_forgotten_after
-            .insert(pipeline_id, JobsRequest(self.jobs_requests_begun));
-    }
-
-    /// Whether `request` began before `pipeline_id`'s jobs were last forgotten.
-    pub fn predates_forgotten_jobs(&self, pipeline_id: u64, request: JobsRequest) -> bool {
-        self.jobs_forgotten_after
-            .get(&pipeline_id)
-            .is_some_and(|&last| request <= last)
-    }
-
-    /// Forgets the cached jobs of every listed pipeline whose status differs in
-    /// `fetched`, so the highlight prefetch loads the jobs of its new outcome.
-    pub fn drop_jobs_of_changed_pipelines(
-        &mut self,
-        fetched: &[crate::domain::pipelines::Pipeline],
-    ) {
-        let changed: Vec<u64> = ids_with_changed_status(self.root_pipelines(), fetched).collect();
-        for id in changed {
-            self.forget_pipeline_jobs(id);
-        }
-    }
-
-    /// Forgets the cached jobs of every child on screen whose status differs in
-    /// `fetched`, so the highlight prefetch loads the jobs of its new outcome.
-    pub fn drop_jobs_of_changed_children(
-        &mut self,
-        fetched: &[crate::domain::pipelines::Pipeline],
-    ) {
-        let changed: Vec<u64> =
-            ids_with_changed_status(self.pipeline_descent.on_screen().items(), fetched).collect();
-        for id in changed {
-            self.forget_pipeline_jobs(id);
-        }
+    /// Drops the jobs of the pipelines neither the Pipelines tab nor the MR
+    /// list shows, and copies the rest into `project_cache` for its next save.
+    /// Every change of `pipeline_jobs` that outdates or brings jobs ends here.
+    pub fn sync_cached_jobs(&mut self) {
+        let listed: std::collections::HashSet<u64> = self
+            .pipeline_descent
+            .all_rows()
+            .chain(crate::domain::mr::head_pipelines(self.mrs.items()))
+            .map(|pipeline| pipeline.id())
+            .collect();
+        self.pipeline_jobs.drop_unlisted(&listed);
+        self.project_cache
+            .data
+            .set_pipeline_jobs(&self.pipeline_jobs);
     }
 
     /// The descent path for the tab title, e.g. `#1002 › #2001`. Empty at the
@@ -7896,12 +7838,14 @@ impl App {
 
     /// Show one level down in the Pipelines tab, remembering the current level
     /// so `ascend` can restore it without another API call. Forgets the cached
-    /// jobs of the level's children: there is no earlier status to compare
-    /// against, and one may have changed since its jobs were fetched.
+    /// jobs of the level's children: they were not listed since the level was
+    /// left, and may have been rerun with the same outcome.
     pub fn descend_into(&mut self, parent_id: u64, level: crate::domain::pipelines::ChildLevel) {
         for child in &level.children {
-            self.forget_pipeline_jobs(child.id());
+            self.pipeline_jobs.forget(child.id());
         }
+        self.pipeline_jobs
+            .see(StatusList::Pipelines, &level.children);
         // A child row without a project of its own is in its parent's.
         let project = match (
             self.pipeline_descent.on_screen().get(&parent_id),
@@ -7913,6 +7857,7 @@ impl App {
             _ => self.project_path_for_pipeline(parent_id),
         };
         self.pipeline_descent.descend(parent_id, project, level);
+        self.sync_cached_jobs();
     }
 
     /// Step back out one level. Returns `false` at the top level, where the
@@ -16984,36 +16929,6 @@ index 123456..789012 100644
             Some(1),
             "the cursor still points at the pipeline we descended from"
         );
-    }
-
-    #[test]
-    fn refetched_pipelines_drop_the_cached_jobs_of_those_whose_status_changed() {
-        let mut app = App::default();
-        app.pipeline_descent
-            .on_screen_mut()
-            .set_items(vec![nav_pipe(1001), nav_pipe(1002)]);
-        let id = app.pipeline_descent.on_screen().items()[1].id();
-        app.pipeline_descent.on_screen_mut().select(&id);
-        app.descend_into(
-            1002,
-            crate::domain::pipelines::ChildLevel {
-                children: vec![nav_pipe(2001)],
-                pending: Vec::new(),
-            },
-        );
-        for id in [1001, 1002, 2001] {
-            app.pipeline_jobs.insert(id, Vec::new());
-        }
-        let failed = crate::domain::pipelines::Pipeline {
-            status: "failed".to_string(),
-            ..nav_pipe(1002)
-        };
-
-        app.drop_jobs_of_changed_pipelines(&[nav_pipe(1001), failed]);
-
-        let mut cached: Vec<u64> = app.pipeline_jobs.keys().copied().collect();
-        cached.sort_unstable();
-        assert_eq!(cached, vec![1001, 2001]);
     }
 
     #[test]

@@ -112,6 +112,10 @@ branches_json() {
 
 # Match arguments to determine response
 if [[ "$*" == *"api"* ]]; then
+    if [[ "$*" == *"POST"*"/jobs/"*"/play"* || "$*" == *"/jobs/"*"/play"*"POST"* ]]; then
+        echo '{}'
+        exit 0
+    fi
     if [[ "$2" == "graphql" && "$*" == *"runners(first"* ]]; then
         cat "$FIXTURES_DIR/runner_details_graphql.json"
         exit 0
@@ -324,7 +328,8 @@ elif [[ "$*" == "ci retry "* || "$*" == "mr approve "* || "$*" == "todo done "* 
         || "$*" == "issue unsubscribe "* || "$*" == "mr unsubscribe "* \
         || "$*" == "issue close "* || "$*" == "mr close "* \
         || "$*" == "mr note resolve "* || "$*" == "mr note reopen "* \
-        || "$*" == "ci cancel pipeline "* || "$*" == "release delete "* \
+        || "$*" == "ci cancel pipeline "* || "$*" == "ci cancel job "* \
+        || "$*" == "release delete "* \
         || "$*" == "runner update "* || "$*" == "mr merge "* \
         || "$*" == "issue update "* || "$*" == "mr update "* \
         || "$*" == "milestone edit "* || "$*" == "milestone delete "* ]]; then

@@ -228,7 +228,8 @@ impl PipelineRetry {
 }
 
 /// Retries every selected pipeline, or `pipe_id` when none is selected,
-/// showing them running until the refresh that follows.
+/// showing them running until the refresh that follows. Their cached jobs are
+/// forgotten once the retry landed.
 fn spawn_pipeline_retry(
     app: &mut App,
     tx: &UnboundedSender<Event>,
@@ -251,9 +252,6 @@ fn spawn_pipeline_retry(
         .map(|&id| (id, app.project_path_for_pipeline(id)))
         .collect();
     let rows = flip_pipeline_statuses(app, &pipe_ids, "running");
-    for &id in &pipe_ids {
-        app.forget_pipeline_jobs(id);
-    }
     fx.spawn(async move {
         run_optimistic_mutation(
             OptimisticTable::Pipelines,
@@ -272,36 +270,64 @@ fn spawn_pipeline_retry(
         )
         .await;
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let _ = tx.send(Event::JobsChanged {
+            pipeline_ids: pipe_ids,
+        });
         let _ = tx.send(Event::RefreshAfterMutation(tab));
     });
 }
 
-/// Cancels `rows`' jobs, then refreshes the pipeline's job list as the jobs
-/// fetch numbered `request`.
-pub(crate) fn spawn_cancel_jobs(
-    client: crate::domain::client::GitlabClient,
-    tx: ScopedSender,
+/// What a key on the Jobs tab does to a job.
+#[derive(Clone, Copy)]
+pub(crate) enum JobAction {
+    Retry,
+    Start,
+    Cancel,
+}
+
+impl JobAction {
+    fn label(self) -> &'static str {
+        match self {
+            JobAction::Retry => "retry job",
+            JobAction::Start => "start job",
+            JobAction::Cancel => "cancel job",
+        }
+    }
+}
+
+/// Runs `action` on the jobs of `rows`, which belong to `pipeline_id`. Then
+/// the pipeline's cached jobs are forgotten and the Jobs tab is refetched, at
+/// once or when it is next entered.
+pub(crate) fn spawn_job_action(
+    app: &App,
+    tx: &UnboundedSender<Event>,
+    action: JobAction,
     project_path: String,
     pipeline_id: u64,
-    request: crate::app::JobsRequest,
     rows: Vec<OptimisticRow>,
     fx: &mut Effects,
 ) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        run_optimistic_mutation(OptimisticTable::Jobs, "cancel job", rows, &tx, |id| {
-            client.cancel_job(&project_path, id)
+        run_optimistic_mutation(OptimisticTable::Jobs, action.label(), rows, &tx, |id| {
+            let (client, project) = (&client, project_path.as_str());
+            async move {
+                match action {
+                    JobAction::Retry => client.retry_job(project, id).await,
+                    JobAction::Start => client.start_job(project, id).await,
+                    JobAction::Cancel => client.cancel_job(project, id).await,
+                }
+            }
         })
         .await;
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        if let Ok(jobs) =
-            crate::domain::pipelines::list_pipeline_jobs(&client, &project_path, pipeline_id).await
-        {
-            let _ = tx.send(Event::PipelineJobs {
-                pipeline_id,
-                request,
-                jobs,
-            });
-        }
+        let _ = tx.send(Event::JobsChanged {
+            pipeline_ids: vec![pipeline_id],
+        });
+        let _ = tx.send(Event::RefreshAfterMutation(Tab::Jobs));
     });
 }
 
@@ -1678,11 +1704,9 @@ pub fn handle_active_tab_key(
                         }
                     }
                     _ if app.config.keybindings.matches(Action::JobsRetry, key_event) => {
-                        if let Some(client) = &app.gitlab_client {
-                            let client_clone = client.clone();
+                        if app.gitlab_client.is_some() {
                             let pipe_id = app.active_pipeline_id.unwrap_or(0);
                             let project_context = app.project_path_for_pipeline(pipe_id);
-                            let tx = app.scoped_sender(tx.clone());
                             let job_ids: Vec<u64> = if app.selected_jobs.is_empty() {
                                 vec![job_id]
                             } else {
@@ -1690,31 +1714,15 @@ pub fn handle_active_tab_key(
                                 app.selected_jobs.drain().collect()
                             };
                             let rows = flip_job_statuses(app, &job_ids, "running");
-                            let request = app.begin_jobs_request();
-                            fx.spawn(async move {
-                                run_optimistic_mutation(
-                                    OptimisticTable::Jobs,
-                                    "retry job",
-                                    rows,
-                                    &tx,
-                                    |id| client_clone.retry_job(&project_context, id),
-                                )
-                                .await;
-                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                                if let Ok(jobs) = crate::domain::pipelines::list_pipeline_jobs(
-                                    &client_clone,
-                                    &project_context,
-                                    pipe_id,
-                                )
-                                .await
-                                {
-                                    let _ = tx.send(Event::PipelineJobs {
-                                        pipeline_id: pipe_id,
-                                        request,
-                                        jobs,
-                                    });
-                                }
-                            });
+                            spawn_job_action(
+                                app,
+                                tx,
+                                JobAction::Retry,
+                                project_context,
+                                pipe_id,
+                                rows,
+                                fx,
+                            );
                         }
                     }
                     _ if app
@@ -1724,15 +1732,9 @@ pub fn handle_active_tab_key(
                     {
                         // GitHub cannot start a manual job. The key is still
                         // taken there, so it never reaches a custom binding.
-                        if !app.is_github()
-                            && let Some(client) = &app.gitlab_client
-                        {
-                            let client_clone = client.clone();
-                            let request = app.begin_jobs_request();
+                        if !app.is_github() && app.gitlab_client.is_some() {
                             let pipe_id = app.active_pipeline_id.unwrap_or(0);
                             let project_context = app.project_path_for_pipeline(pipe_id);
-                            let tx = app.scoped_sender(tx.clone());
-
                             let mut previous = None;
                             app.jobs.update(&job_id, |job| {
                                 if job.status == "manual" {
@@ -1742,30 +1744,15 @@ pub fn handle_active_tab_key(
                                     ));
                                 }
                             });
-                            fx.spawn(async move {
-                                run_optimistic_mutation(
-                                    OptimisticTable::Jobs,
-                                    "start job",
-                                    vec![(job_id, previous)],
-                                    &tx,
-                                    |id| client_clone.start_job(&project_context, id),
-                                )
-                                .await;
-                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                                if let Ok(jobs) = crate::domain::pipelines::list_pipeline_jobs(
-                                    &client_clone,
-                                    &project_context,
-                                    pipe_id,
-                                )
-                                .await
-                                {
-                                    let _ = tx.send(Event::PipelineJobs {
-                                        pipeline_id: pipe_id,
-                                        request,
-                                        jobs,
-                                    });
-                                }
-                            });
+                            spawn_job_action(
+                                app,
+                                tx,
+                                JobAction::Start,
+                                project_context,
+                                pipe_id,
+                                vec![(job_id, previous)],
+                                fx,
+                            );
                         }
                     }
                     _ if app
@@ -2781,6 +2768,7 @@ fn spawn_open_pipeline(
     let tx = app.start_tab_fetch(crate::tab::Tab::Jobs, tx.clone());
     app.opening_pipeline = Some(crate::app::OpeningPipeline {
         request: tx.request(),
+        jobs_request: app.pipeline_jobs.begin_opening(pipeline_id),
         pipeline_id,
         project: project_context.clone(),
         opening,
@@ -2887,7 +2875,8 @@ async fn fetch_pipeline_contents(
 
 /// Applies an `Event::PipelineOpened` reply. A reply for a pipeline that is no
 /// longer listed on the Pipelines tab (the user moved on while it was in
-/// flight) only caches the jobs, so it never yanks the user to another view.
+/// flight) changes nothing here, so it never yanks the user to another view.
+/// The `PipelineOpened` arm of `events::apply` caches the jobs either way.
 /// Returns whether it put the pipeline's jobs on the Jobs tab.
 pub fn apply_opened_pipeline(
     app: &mut App,
@@ -2914,7 +2903,6 @@ pub fn apply_opened_pipeline(
             false
         }
         PipelineContents::Jobs(jobs) => {
-            app.pipeline_jobs.insert(pipeline_id, jobs.clone());
             if !is_still_listed {
                 return false;
             }
@@ -4305,9 +4293,9 @@ pub(crate) mod tests {
     }
 
     /// The user left the Pipelines tab while the jobs fetch was in flight: the
-    /// reply is cached but must not pull them onto the Jobs tab.
+    /// reply must not pull them onto the Jobs tab.
     #[test]
-    fn jobs_reply_after_leaving_pipelines_is_cached_without_switching_tabs() {
+    fn jobs_reply_after_leaving_pipelines_does_not_switch_tabs() {
         let mut app = App::default();
         app.pipeline_descent
             .on_screen_mut()
@@ -4325,8 +4313,6 @@ pub(crate) mod tests {
         assert_eq!(app.active_tab, crate::tab::Tab::Issues);
         assert_eq!(app.active_pipeline_id, None);
         assert!(app.jobs.items().is_empty());
-        let cached: Vec<u64> = app.pipeline_jobs[&7].iter().map(|j| j.id()).collect();
-        assert_eq!(cached, vec![70]);
         assert!(!app.tab_fetches.is_loading(crate::tab::Tab::Jobs));
     }
 

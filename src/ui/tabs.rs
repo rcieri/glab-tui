@@ -241,7 +241,6 @@ pub(crate) fn render_tab_merge_requests(
                 extra: MrCells {
                     label_colors: &app.label_colors,
                     pipeline_jobs: &app.pipeline_jobs,
-                    fetching_pipelines: &app.fetching_pipelines,
                     fetching_related_issues: &app.fetching_mr_related_issues,
                     issues: app.issues.items(),
                 },
@@ -371,8 +370,16 @@ pub(crate) fn render_tab_pipelines(
                 &pending_rows,
             );
         let doc = app.pipeline_descent.on_screen().cursor_row().map(|p| {
-            let jobs = app.pipeline_jobs.get(&p.id()).cloned().unwrap_or_default();
-            crate::entity_editor::build_pipeline_document(p, &jobs, is_github)
+            let jobs = app.pipeline_jobs.get(p.id()).unwrap_or_default();
+            let mut doc = crate::entity_editor::build_pipeline_document(p, jobs, is_github);
+            if app.pipeline_jobs.has_failed(p.id()) {
+                doc.fields.push(crate::app::Field::read_only_toned(
+                    "Jobs",
+                    "could not be loaded".to_string(),
+                    crate::app::FieldTone::Red,
+                ));
+            }
+            doc
         });
         render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_details);
     }
@@ -1661,7 +1668,7 @@ mod tests {
             ]))
             .unwrap(),
         );
-        app.fetching_pipelines.insert(10);
+        app.pipeline_jobs.request_missing(10);
         app.sync_list_views();
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -1691,6 +1698,50 @@ mod tests {
         assert!(row("idle").contains("SUCCESS"));
         assert!(row("manual").contains("MANUAL"));
         assert!(row("scheduled").contains("PENDING"));
+    }
+
+    #[test]
+    fn jobs_that_failed_to_load_are_not_shown_as_no_jobs() {
+        let mut app = App::default();
+        app.active_tab = Tab::Pipelines;
+        app.enabled_columns
+            .insert(Tab::Pipelines, ["ID", "Stages"].map(String::from).into());
+        app.detail_visible = true;
+        app.pipeline_descent.on_screen_mut().set_items(
+            serde_json::from_value(serde_json::json!([
+                { "id": 10, "status": "failed", "ref": "main", "updated_at": "" }
+            ]))
+            .unwrap(),
+        );
+        let request = app.pipeline_jobs.request_missing(10).expect("not loaded");
+        app.pipeline_jobs.settle(request, None);
+        app.sync_list_views();
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_tab_pipelines(
+                    f,
+                    ctx,
+                    &mut app,
+                    Rect::new(0, 0, area.width, 10),
+                    Rect::new(0, 10, area.width, 30),
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rows = buffer_rows(&terminal);
+        let row = rows.iter().find(|row| row.contains("#10")).unwrap();
+        assert!(row.contains('?'), "{row}");
+        assert!(!row.contains(icons.label_loading.as_str()), "{row}");
+        assert!(
+            rows.iter().any(|row| row.contains("could not be loaded")),
+            "{rows:#?}"
+        );
     }
 
     #[test]
@@ -1736,14 +1787,14 @@ mod tests {
             ]))
             .unwrap(),
         );
-        app.pipeline_jobs.insert(
+        app.pipeline_jobs.hold(
             10,
             serde_json::from_value(serde_json::json!([
                 { "id": 100, "name": "build", "stage": "build", "status": "success" }
             ]))
             .unwrap(),
         );
-        app.fetching_pipelines.insert(20);
+        app.pipeline_jobs.request_missing(20);
         app.sync_list_views();
 
         let icons = std::sync::Arc::clone(&app.icons);

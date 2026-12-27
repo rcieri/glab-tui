@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
 use ratatui::layout::{Alignment, Constraint};
@@ -9,7 +9,8 @@ use ratatui::widgets::Cell;
 
 use super::{CellContext, ColumnDef, Row, SortKey, cell_filter_values, col_w};
 use crate::backend::BackendKind;
-use crate::domain::pipelines::{Job, Pipeline, status_display};
+use crate::domain::pipelines::{Pipeline, status_display};
+use crate::pipeline_jobs::PipelineJobs;
 use crate::ui::helpers::{get_stages_dots, pipeline_status_badge, render_fuzzy_cell};
 use crate::utils::format::{format_ref, time_ago, truncate};
 
@@ -23,9 +24,9 @@ impl Row for Pipeline {
 
 /// App state the Pipelines cells read beyond the pipeline.
 pub struct PipelineCells<'a> {
-    /// Jobs by pipeline id, drawn as the Stages cell's dots and searched
-    /// by name, stage and status.
-    pub pipeline_jobs: &'a HashMap<u64, Vec<Job>>,
+    /// The jobs drawn as the Stages cell's dots and searched by name, stage
+    /// and status.
+    pub pipeline_jobs: &'a PipelineJobs,
     /// The watched pipelines, whose Status cell leads with an eye.
     pub watches: &'a crate::pipeline_watch::PipelineWatches,
 }
@@ -36,7 +37,7 @@ impl PipelineCells<'_> {
     pub fn search_key(&self, pipelines: &[Pipeline]) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for pipeline in pipelines {
-            if let Some(jobs) = self.pipeline_jobs.get(&pipeline.id()) {
+            if let Some(jobs) = self.pipeline_jobs.get(pipeline.id()) {
                 pipeline.id().hash(&mut hasher);
                 for job in jobs {
                     (job.name(), job.stage(), job.status()).hash(&mut hasher);
@@ -187,7 +188,7 @@ impl ColumnDef for PipelineColumn {
     }
 
     fn extra_search_texts<'e>(self, row: &Pipeline, extra: &'e PipelineCells<'_>) -> Vec<&'e str> {
-        match (self, extra.pipeline_jobs.get(&row.id())) {
+        match (self, extra.pipeline_jobs.get(row.id())) {
             (Self::Stages, Some(jobs)) => jobs
                 .iter()
                 .flat_map(|job| [job.name(), job.stage(), job.status()])
@@ -260,8 +261,9 @@ impl ColumnDef for PipelineColumn {
                 )
             }
             Self::Stages => {
-                let dots = match ctx.extra.pipeline_jobs.get(&row.id()) {
+                let dots = match ctx.extra.pipeline_jobs.get(row.id()) {
                     Some(jobs) => get_stages_dots(jobs, ctx.icons),
+                    None if ctx.extra.pipeline_jobs.has_failed(row.id()) => "?".to_string(),
                     None => ctx.icons.label_loading.clone(),
                 };
                 plain(&dots, theme.text_normal)
@@ -292,6 +294,7 @@ impl ColumnDef for PipelineColumn {
 mod tests {
     use super::*;
     use crate::ui::list_tab::{ListTab, ViewInputs};
+    use std::collections::HashMap;
 
     fn pipelines_view(
         kind: BackendKind,
@@ -355,7 +358,7 @@ mod tests {
     #[test]
     fn search_finds_a_pipeline_by_its_loaded_jobs() {
         let mut list = pipelines_view(BackendKind::GitLab, false, None);
-        let search = |list: &mut ListTab<PipelineColumn>, jobs: &HashMap<u64, Vec<Job>>| {
+        let search = |list: &mut ListTab<PipelineColumn>, jobs: &PipelineJobs| {
             let watches = crate::pipeline_watch::PipelineWatches::default();
             let cells = PipelineCells {
                 pipeline_jobs: jobs,
@@ -379,10 +382,10 @@ mod tests {
             list.view_rows().map(|p| p.id).collect::<Vec<u64>>()
         };
 
-        let mut jobs = HashMap::new();
+        let mut jobs = PipelineJobs::default();
         assert!(search(&mut list, &jobs).is_empty());
 
-        jobs.insert(
+        jobs.hold(
             2,
             serde_json::from_value(serde_json::json!([
                 {"id": 7, "status": "failed", "stage": "test", "name": "rspec"}

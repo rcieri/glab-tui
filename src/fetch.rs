@@ -1278,36 +1278,16 @@ fn prefetch_pipeline_jobs(
     fx: &mut Effects,
 ) {
     app.refresh_list_view(Tab::Pipelines);
-    if let Some(client) = &app.gitlab_client {
-        if !Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)) {
-            return;
-        }
-        let pipe_id = app
-            .pipeline_descent
-            .on_screen()
-            .cursor_row()
-            .map(|p| p.id());
-        if let Some(pipe_id) = pipe_id
-            && !app.pipeline_jobs.contains_key(&pipe_id)
-            && !app.fetching_pipelines.contains(&pipe_id)
-        {
-            app.fetching_pipelines.insert(pipe_id);
-            let client_clone = client.clone();
-            let request = app.begin_jobs_request();
-            let project_context = app.project_path_for_pipeline(pipe_id);
-            let tx = app.scoped_sender(tx.clone());
-            fx.spawn(async move {
-                let jobs =
-                    domain::pipelines::list_pipeline_jobs(&client_clone, &project_context, pipe_id)
-                        .await
-                        .unwrap_or_default();
-                let _ = tx.send(Event::PipelineJobs {
-                    pipeline_id: pipe_id,
-                    request,
-                    jobs,
-                });
-            });
-        }
+    let can_list = app
+        .gitlab_client
+        .as_ref()
+        .is_some_and(|client| Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)));
+    let highlighted = app.pipeline_descent.on_screen().cursor_row();
+    if let Some(pipeline_id) = highlighted.map(|pipeline| pipeline.id())
+        && can_list
+    {
+        let project = app.project_path_for_pipeline(pipeline_id);
+        prefetch_missing_jobs(app, pipeline_id, project, tx, fx);
     }
 }
 
@@ -1318,39 +1298,42 @@ fn prefetch_mr_head_jobs(
     fx: &mut Effects,
 ) {
     app.refresh_list_view(Tab::MergeRequests);
-    if let Some(client) = &app.gitlab_client {
-        let mr_info = app.mrs.cursor_row().map(|m| {
-            (
-                m.head_pipeline.as_ref().map(|p| p.id()),
-                m.project_path.clone(),
-            )
-        });
-        if let Some((Some(pipe_id), mr_project_path)) = mr_info
-            && !app.pipeline_jobs.contains_key(&pipe_id)
-            && !app.fetching_pipelines.contains(&pipe_id)
-        {
-            app.fetching_pipelines.insert(pipe_id);
-            let client_clone = client.clone();
-            let request = app.begin_jobs_request();
-            let project_context = if !mr_project_path.is_empty() {
-                mr_project_path
-            } else {
-                app.project_path_for_pipeline(pipe_id)
-            };
-            let tx = app.scoped_sender(tx.clone());
-            fx.spawn(async move {
-                let jobs =
-                    domain::pipelines::list_pipeline_jobs(&client_clone, &project_context, pipe_id)
-                        .await
-                        .unwrap_or_default();
-                let _ = tx.send(Event::PipelineJobs {
-                    pipeline_id: pipe_id,
-                    request,
-                    jobs,
-                });
-            });
-        }
+    let highlighted = app.mrs.cursor_row().and_then(|mr| {
+        let head = mr.head_pipeline.as_ref()?;
+        Some((head.id(), mr.project_path.clone()))
+    });
+    if let Some((pipeline_id, mr_project)) = highlighted {
+        let project = if mr_project.is_empty() {
+            app.project_path_for_pipeline(pipeline_id)
+        } else {
+            mr_project
+        };
+        prefetch_missing_jobs(app, pipeline_id, project, tx, fx);
     }
+}
+
+/// Fetches the jobs of `pipeline_id` unless they are held, on their way or
+/// failed. A failure is not raised: `PipelineJobs` keeps it for the previews.
+fn prefetch_missing_jobs(
+    app: &mut app::App,
+    pipeline_id: u64,
+    project: String,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let Some(request) = app.pipeline_jobs.request_missing(pipeline_id) else {
+        return;
+    };
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        let jobs = domain::pipelines::list_pipeline_jobs(&client, &project, pipeline_id)
+            .await
+            .ok();
+        let _ = tx.send(Event::PipelineJobs(request, jobs));
+    });
 }
 
 /// Shows the issues of the highlighted milestone, from the cache or, on a
@@ -1526,13 +1509,13 @@ mod tests {
         app.mrs
             .set_items(vec![mr(1, "alpha", 10), mr(2, "beta", 20)]);
         app.refresh_list_view(Tab::MergeRequests);
-        app.pipeline_jobs.insert(10, vec![]);
+        app.pipeline_jobs.hold(10, vec![]);
         app.search_query = "beta".to_string();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
 
         prefetch_highlighted(&mut app, &tx, &mut crate::effect::Effects::default());
 
-        assert!(app.fetching_pipelines.contains(&20));
+        assert!(app.pipeline_jobs.is_requested(20));
     }
 
     /// An app on the merge requests tab that highlights an MR from branch
@@ -1566,7 +1549,6 @@ mod tests {
 
         prefetch_highlighted(&mut app, &tx, &mut fx);
 
-        assert!(app.fetching_pipelines.is_empty());
         assert!(fx.into_vec().is_empty());
     }
 
@@ -1579,7 +1561,7 @@ mod tests {
 
         prefetch_highlighted(&mut app, &tx, &mut fx);
 
-        assert_eq!(app.fetching_pipelines.iter().collect::<Vec<_>>(), [&20]);
+        assert!(app.pipeline_jobs.is_requested(20));
         assert_eq!(fx.into_vec().len(), 1);
     }
 

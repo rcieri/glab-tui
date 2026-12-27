@@ -18,6 +18,7 @@ use crate::domain::mr::{
     DiscussionNote, MR_DIFF_MAX_BYTES, MergeMethod, MergeMethods, MergeRequest, NoteKind,
     NotePosition, ReviewState, ensure_complete_diff,
 };
+use crate::domain::mr_state::CheckStatus;
 use crate::domain::notifications::{Notification, NotificationDetail};
 use crate::domain::pipelines::{CommitSummary, Job, Pipeline};
 use crate::domain::releases::Release;
@@ -173,6 +174,115 @@ fn parse_gh_issues(raw: &str) -> Result<Vec<Issue>> {
         .into_iter()
         .map(issue_from_gh_json)
         .collect())
+}
+
+fn normalize_gh_search_state(raw: &str) -> String {
+    let lower = raw.to_lowercase();
+    if lower == "open" {
+        "opened".to_string()
+    } else {
+        lower
+    }
+}
+
+fn parse_gh_search_issues(raw: &str) -> Result<Vec<Issue>> {
+    #[derive(Deserialize)]
+    struct GhSearchIssueUser {
+        login: String,
+    }
+    #[derive(Deserialize)]
+    struct GhSearchIssueMs {
+        title: String,
+        number: u64,
+        #[serde(default)]
+        state: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct GhSearchIssueLabel {
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct GhSearchIssueItem {
+        number: u64,
+        title: String,
+        state: String,
+        #[serde(default)]
+        labels: Vec<GhSearchIssueLabel>,
+        user: Option<GhSearchIssueUser>,
+        body: Option<String>,
+        created_at: Option<String>,
+        updated_at: String,
+        closed_at: Option<String>,
+        milestone: Option<GhSearchIssueMs>,
+        #[serde(default)]
+        assignees: Vec<GhSearchIssueUser>,
+        html_url: Option<String>,
+        repository_url: Option<String>,
+        #[serde(default)]
+        pull_request: Option<serde_json::Value>,
+        #[serde(default)]
+        locked: bool,
+    }
+    #[derive(Deserialize)]
+    struct GhSearchResponse {
+        items: Vec<GhSearchIssueItem>,
+    }
+
+    let resp: GhSearchResponse = serde_json::from_str(raw)?;
+    let issues = resp
+        .items
+        .into_iter()
+        .filter(|item| item.pull_request.is_none())
+        .map(|item| {
+            let project_path = item
+                .repository_url
+                .as_deref()
+                .and_then(|url| url.strip_prefix("https://api.github.com/repos/"))
+                .map(String::from)
+                .or_else(|| {
+                    item.html_url.as_deref().and_then(|url| {
+                        let parts: Vec<&str> = url.split('/').collect();
+                        if parts.len() >= 5 {
+                            Some(format!("{}/{}", parts[3], parts[4]))
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .unwrap_or_default();
+
+            Issue {
+                iid: item.number,
+                title: item.title,
+                state: normalize_gh_search_state(&item.state),
+                labels: item.labels.into_iter().map(|l| l.name).collect(),
+                updated_at: item.updated_at,
+                created_at: item.created_at,
+                closed_at: item.closed_at,
+                author: crate::domain::issues::Author {
+                    username: item.user.map(|u| u.login).unwrap_or_default(),
+                },
+                milestone: item.milestone.map(|m| crate::domain::issues::Milestone {
+                    title: m.title,
+                    iid: m.number,
+                    id: 0,
+                    state: m.state.unwrap_or_default(),
+                }),
+                assignees: item
+                    .assignees
+                    .into_iter()
+                    .map(|a| crate::domain::issues::Assignee { username: a.login })
+                    .collect(),
+                description: item.body,
+                due_date: None,
+                web_url: item.html_url.unwrap_or_default(),
+                project_path,
+                related_mrs: None,
+                is_locked: Some(item.locked),
+            }
+        })
+        .collect();
+    Ok(issues)
 }
 
 /// Qualifies a PR head ref as `owner:branch` when the target repository is not
@@ -919,12 +1029,12 @@ fn parse_pr_stacks_response(
     map
 }
 
-/// Most PRs one review and merge state query asks for: 50 PRs times two
-/// review connections of 100 stays inside GitHub's node limit.
+/// Most PRs one state query asks for: 50 PRs times two review connections of
+/// 100 and one commit stays inside GitHub's node limit.
 const PR_STATE_QUERY_BATCH_SIZE: usize = 50;
 
-/// Build a GraphQL query to fetch the review and merge state of a batch of
-/// PR numbers, one `pr_<number>` alias per PR.
+/// Build a GraphQL query to fetch the review, merge and check state of a batch
+/// of PR numbers, one `pr_<number>` alias per PR.
 fn pr_state_graphql_query(owner: &str, repo: &str, pr_numbers: &[u64]) -> String {
     let owner = owner.replace('\\', "\\\\").replace('"', "\\\"");
     let repo = repo.replace('\\', "\\\\").replace('"', "\\\"");
@@ -938,6 +1048,7 @@ fn pr_state_graphql_query(owner: &str, repo: &str, pr_numbers: &[u64]) -> String
              mergeStateStatus \
              latestOpinionatedReviews(first: 100) {{ nodes {{ author {{ login }} state }} }} \
              latestReviews(first: 100) {{ nodes {{ author {{ login }} }} }} \
+             commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }} \
              }} "
         ));
     }
@@ -977,6 +1088,45 @@ mod pr_state_types {
         pub(super) latest_opinionated_reviews: Option<GhReviewConnection>,
         #[serde(rename = "latestReviews")]
         pub(super) latest_reviews: Option<GhReviewConnection>,
+        pub(super) commits: Option<GhCommitConnection>,
+    }
+
+    impl GhPrStateNode {
+        /// The combined status of the head commit's checks, `None` for a PR
+        /// without checks, an unresolved head commit and a state this version
+        /// does not know.
+        pub(super) fn check_status(&self) -> Option<CheckStatus> {
+            let head = self.commits.as_ref()?.nodes.as_ref()?.last()?.as_ref()?;
+            match head.commit.status_check_rollup.as_ref()?.state.as_str() {
+                "SUCCESS" => Some(CheckStatus::Success),
+                "FAILURE" | "ERROR" => Some(CheckStatus::Failed),
+                "PENDING" | "EXPECTED" => Some(CheckStatus::Pending),
+                _ => None,
+            }
+        }
+    }
+
+    /// A PR's commits, cut to the head commit by `last: 1`. The schema allows
+    /// `null` for the list, and for a commit GitHub could not resolve.
+    #[derive(Deserialize)]
+    pub(super) struct GhCommitConnection {
+        pub(super) nodes: Option<Vec<Option<GhCommitNode>>>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhCommitNode {
+        pub(super) commit: GhCommit,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhCommit {
+        #[serde(rename = "statusCheckRollup")]
+        pub(super) status_check_rollup: Option<GhStatusCheckRollup>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct GhStatusCheckRollup {
+        pub(super) state: String,
     }
 
     #[derive(Deserialize)]
@@ -999,7 +1149,7 @@ mod pr_state_types {
     }
 }
 
-/// The review and merge state of each PR a state query reply resolved. A
+/// The review, merge and check state of each PR a state query reply resolved. A
 /// null alias (a PR GitHub could not resolve) is left out of the map.
 fn parse_pr_state_response(raw: &str, current_user: Option<&str>) -> Result<MrStateMap> {
     let resp: pr_state_types::GhStateBatchResponse =
@@ -1026,7 +1176,10 @@ fn parse_pr_state_response(raw: &str, current_user: Option<&str>) -> Result<MrSt
             &reviews,
             current_user,
         );
-        map.insert(node.number, (approval, mergeability, None));
+        map.insert(
+            node.number,
+            (approval, mergeability, None, node.check_status()),
+        );
     }
     Ok(map)
 }
@@ -2091,104 +2244,7 @@ impl IssueOps for GhBackend {
                     .cli
                     .run(&["api", &endpoint], "Fetching Org Issues")
                     .await?;
-
-                #[derive(Deserialize)]
-                struct GhSearchIssueUser {
-                    login: String,
-                }
-                #[derive(Deserialize)]
-                struct GhSearchIssueMs {
-                    title: String,
-                    number: u64,
-                    #[serde(default)]
-                    state: Option<String>,
-                }
-                #[derive(Deserialize)]
-                struct GhSearchIssueLabel {
-                    name: String,
-                }
-                #[derive(Deserialize)]
-                struct GhSearchIssueItem {
-                    number: u64,
-                    title: String,
-                    state: String,
-                    #[serde(default)]
-                    labels: Vec<GhSearchIssueLabel>,
-                    user: Option<GhSearchIssueUser>,
-                    body: Option<String>,
-                    created_at: Option<String>,
-                    updated_at: String,
-                    closed_at: Option<String>,
-                    milestone: Option<GhSearchIssueMs>,
-                    #[serde(default)]
-                    assignees: Vec<GhSearchIssueUser>,
-                    html_url: Option<String>,
-                    repository_url: Option<String>,
-                    #[serde(default)]
-                    pull_request: Option<serde_json::Value>,
-                    #[serde(default)]
-                    locked: bool,
-                }
-                #[derive(Deserialize)]
-                struct GhSearchResponse {
-                    items: Vec<GhSearchIssueItem>,
-                }
-
-                let resp: GhSearchResponse = serde_json::from_str(&raw)?;
-                let issues: Vec<Issue> = resp
-                    .items
-                    .into_iter()
-                    .filter(|item| item.pull_request.is_none())
-                    .map(|item| {
-                        let project_path = item
-                            .repository_url
-                            .as_deref()
-                            .and_then(|url| url.strip_prefix("https://api.github.com/repos/"))
-                            .map(String::from)
-                            .or_else(|| {
-                                item.html_url.as_deref().and_then(|url| {
-                                    let parts: Vec<&str> = url.split('/').collect();
-                                    if parts.len() >= 5 {
-                                        Some(format!("{}/{}", parts[3], parts[4]))
-                                    } else {
-                                        None
-                                    }
-                                })
-                            })
-                            .unwrap_or_default();
-
-                        Issue {
-                            iid: item.number,
-                            title: item.title,
-                            state: item.state.to_lowercase(),
-                            labels: item.labels.into_iter().map(|l| l.name).collect(),
-                            updated_at: item.updated_at,
-                            created_at: item.created_at,
-                            closed_at: item.closed_at,
-                            author: crate::domain::issues::Author {
-                                username: item.user.map(|u| u.login).unwrap_or_default(),
-                            },
-                            milestone: item.milestone.map(|m| crate::domain::issues::Milestone {
-                                title: m.title,
-                                iid: m.number,
-                                id: 0,
-                                state: m.state.unwrap_or_default(),
-                            }),
-                            assignees: item
-                                .assignees
-                                .into_iter()
-                                .map(|a| crate::domain::issues::Assignee { username: a.login })
-                                .collect(),
-                            description: item.body,
-                            due_date: None,
-                            web_url: item.html_url.unwrap_or_default(),
-                            project_path,
-                            related_mrs: None,
-                            is_locked: Some(item.locked),
-                        }
-                    })
-                    .collect();
-                Ok(issues)
+                parse_gh_search_issues(&raw)
             }
         }
     }
@@ -2543,6 +2599,7 @@ impl MrOps for GhBackend {
                             blocking_discussions_resolved: None,
                             approval: None,
                             mergeability: None,
+                            check_status: None,
                             workflow: None,
                             project_path: project.to_string(),
                             web_url: gp.url,
@@ -2626,12 +2683,7 @@ impl MrOps for GhBackend {
                             })
                             .unwrap_or_default();
 
-                        let state_str = item.state.to_lowercase();
-                        let norm_state = if state_str == "open" {
-                            "opened".to_string()
-                        } else {
-                            state_str
-                        };
+                        let norm_state = normalize_gh_search_state(&item.state);
 
                         MergeRequest {
                             iid: item.number,
@@ -2662,6 +2714,7 @@ impl MrOps for GhBackend {
                             blocking_discussions_resolved: None,
                             approval: None,
                             mergeability: None,
+                            check_status: None,
                             workflow: None,
                             project_path,
                             web_url: item.html_url.clone(),
@@ -2798,6 +2851,7 @@ impl MrOps for GhBackend {
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: gp.url,
@@ -4155,6 +4209,7 @@ impl MilestoneOps for GhBackend {
                     created_at: m.created_at,
                     project_path: project.to_string(),
                     web_url: None,
+                    group_milestone: false,
                 }
             })
             .collect())
@@ -5070,6 +5125,7 @@ pub fn parse_github_actions_runs(raw: &str) -> Result<Vec<Pipeline>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn a_run_view_status_maps_to_gitlab_vocabulary_whatever_its_empty_conclusion() {
@@ -5350,17 +5406,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn merged_and_enqueued_async_merges_are_settled() {
-        for raw in [
-            r#"{"status":"merged","details":{"message":"Pull request merged","sha":"abc"}}"#,
-            r#"{"status":"enqueued","details":{"message":"Added to the merge queue"}}"#,
-        ] {
-            assert_eq!(
-                parse_async_merge_result(raw).unwrap(),
-                AsyncMergeProgress::Settled
-            );
-        }
+    #[rstest]
+    #[case::merged(
+        r#"{"status":"merged","details":{"message":"Pull request merged","sha":"abc"}}"#
+    )]
+    #[case::enqueued(r#"{"status":"enqueued","details":{"message":"Added to the merge queue"}}"#)]
+    fn merged_and_enqueued_async_merges_are_settled(#[case] raw: &str) {
+        assert_eq!(
+            parse_async_merge_result(raw).unwrap(),
+            AsyncMergeProgress::Settled
+        );
     }
 
     #[test]
@@ -5770,6 +5825,7 @@ mod tests {
             "mergeStateStatus": "CLEAN",
             "latestOpinionatedReviews": {"nodes": []},
             "latestReviews": {"nodes": []},
+            "commits": {"nodes": []},
         });
         for (key, value) in fields.as_object().unwrap() {
             node[key] = value.clone();
@@ -5901,6 +5957,59 @@ mod tests {
 
         assert!(state[&8].1.clone().unwrap().conflicts);
         assert!(!state[&9].1.clone().unwrap().conflicts);
+    }
+
+    fn head_commit_with_checks(rollup: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"nodes": [{"commit": {"statusCheckRollup": rollup}}]})
+    }
+
+    #[rstest]
+    #[case::success("SUCCESS", Some(CheckStatus::Success))]
+    #[case::failure("FAILURE", Some(CheckStatus::Failed))]
+    #[case::error("ERROR", Some(CheckStatus::Failed))]
+    #[case::pending("PENDING", Some(CheckStatus::Pending))]
+    #[case::expected("EXPECTED", Some(CheckStatus::Pending))]
+    #[case::a_state_github_adds_later("PAUSED", None)]
+    fn pr_state_reply_reads_the_head_commits_check_status(
+        #[case] rollup_state: &str,
+        #[case] expected: Option<CheckStatus>,
+    ) {
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_3": pr_state_node(3, serde_json::json!({
+                "commits": head_commit_with_checks(serde_json::json!({"state": rollup_state})),
+            })),
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), None).unwrap();
+
+        assert_eq!(state[&3].3, expected);
+    }
+
+    #[rstest]
+    #[case::no_checks(head_commit_with_checks(serde_json::Value::Null))]
+    #[case::no_commits(serde_json::json!({"nodes": []}))]
+    #[case::an_unresolved_head_commit(serde_json::json!({"nodes": [null]}))]
+    #[case::a_null_commit_list(serde_json::json!({"nodes": null}))]
+    fn pr_state_reply_without_checks_has_no_check_status(#[case] commits: serde_json::Value) {
+        let reply = serde_json::json!({"data": {"repository": {
+            "pr_3": pr_state_node(3, serde_json::json!({"commits": commits})),
+        }}});
+
+        let state = parse_pr_state_response(&reply.to_string(), None).unwrap();
+
+        assert_eq!(state[&3].3, None);
+    }
+
+    #[test]
+    fn pr_state_queries_ask_for_the_head_commits_combined_check_status() {
+        let queries = pr_state_queries("owner", "repo", &[4]);
+
+        assert!(
+            queries[0]
+                .contains("commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"),
+            "{}",
+            queries[0]
+        );
     }
 
     #[test]
@@ -6877,5 +6986,68 @@ mod tests {
     fn viewer_reviewed_range_is_none_without_reviews() {
         let pr = reviewed_commits(&pr_json(&[]));
         assert_eq!(viewer_reviewed_range("octocat", pr), None);
+    }
+
+    #[test]
+    fn parse_gh_search_issues_normalizes_open_state_for_preview_and_dashboard() {
+        let raw = r#"{
+            "total_count": 2,
+            "items": [
+                {
+                    "number": 5,
+                    "title": "Org issue open",
+                    "state": "open",
+                    "labels": [],
+                    "user": { "login": "octocat" },
+                    "body": "Open issue in org search.",
+                    "created_at": "2026-10-01T00:00:00Z",
+                    "updated_at": "2026-10-02T00:00:00Z",
+                    "closed_at": null,
+                    "milestone": null,
+                    "assignees": [],
+                    "html_url": "https://github.com/acme/project-b/issues/5",
+                    "repository_url": "https://api.github.com/repos/acme/project-b"
+                },
+                {
+                    "number": 6,
+                    "title": "Org issue closed",
+                    "state": "closed",
+                    "labels": [],
+                    "user": { "login": "octocat" },
+                    "body": "Closed issue in org search.",
+                    "created_at": "2026-10-01T00:00:00Z",
+                    "updated_at": "2026-10-02T00:00:00Z",
+                    "closed_at": "2026-10-03T00:00:00Z",
+                    "milestone": null,
+                    "assignees": [],
+                    "html_url": "https://github.com/acme/project-b/issues/6",
+                    "repository_url": "https://api.github.com/repos/acme/project-b"
+                }
+            ]
+        }"#;
+
+        let issues = parse_gh_search_issues(raw).unwrap();
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].state, "opened");
+        assert_eq!(issues[1].state, "closed");
+
+        let preview = crate::entity_editor::build_issue_document(&issues[0], true, false);
+        let state_field = preview
+            .fields
+            .iter()
+            .find(|f| f.label == "State")
+            .expect("State field in issue preview");
+        assert_eq!(state_field.value, "OPEN");
+
+        let now =
+            crate::domain::dashboard::Now::current(crate::domain::dashboard::IdleDays::default());
+        assert_eq!(
+            crate::domain::dashboard::IssueQueue::Open.count(
+                &issues,
+                crate::domain::dashboard::Person::Everyone,
+                now,
+            ),
+            1
+        );
     }
 }

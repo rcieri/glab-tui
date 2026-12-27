@@ -82,8 +82,8 @@ pub struct Issue {
 }
 
 impl Issue {
-    /// GitLab and GitHub repository listings say `opened`, GitHub
-    /// organization searches keep the API's `open`.
+    /// Listings say `opened`. Organization issues cached by an older
+    /// glab-tui can still hold GitHub's `open`.
     pub fn is_open(&self) -> bool {
         ["opened", "open"]
             .iter()

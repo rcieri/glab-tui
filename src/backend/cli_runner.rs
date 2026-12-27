@@ -8,7 +8,8 @@
 //! * `run_to_file` streams stdout through `bounded_output::output_into_file`
 //!   into a temporary file beside its target, renamed over the target only
 //!   once the call succeeded within its limit, so a failed, cut or dropped
-//!   call leaves no partial file.
+//!   call leaves no partial file. It is logged as a success only once the
+//!   target is saved.
 //! * `raw_api` (`<program> api [-X <method>] [--input -] <endpoint>`) runs
 //!   through `subprocess::output`.
 //! * `open_url` runs `git web--browse` (logged, no timeout or rate-limit slot).
@@ -195,17 +196,22 @@ impl CliRunner {
             logged.finish(self.tx(), format!("Failed: {reason}"), child_output);
             return Err(CommandFailed(format!("{binary} command failed: {reason}")).into());
         }
-        logged.finish(self.tx(), "Success".to_string(), output.child_output());
-        if output.stdout.is_truncated {
-            return Ok(SavedOutput::TooLarge);
-        }
-        file.sync_all().await?;
-        drop(file);
-        let target_path = target.to_path_buf();
-        tokio::task::spawn_blocking(move || partial.persist(target_path))
-            .await?
-            .with_context(|| format!("saving {}", target.display()))?;
-        Ok(SavedOutput::Saved)
+        let saved = if output.stdout.is_truncated {
+            Ok(SavedOutput::TooLarge)
+        } else {
+            save_partial(file, partial, target)
+                .await
+                .map(|()| SavedOutput::Saved)
+        };
+        let status = match &saved {
+            Ok(SavedOutput::Saved) => "Success".to_string(),
+            Ok(SavedOutput::TooLarge) => {
+                format!("Failed: the output is larger than {max_stdout_bytes} bytes")
+            }
+            Err(error) => format!("Failed: {error:#}"),
+        };
+        logged.finish(self.tx(), status, output.child_output());
+        saved.map_err(|error| CommandFailed(format!("{error:#}")).into())
     }
 
     /// Runs every request concurrently and returns each response paired with
@@ -359,6 +365,23 @@ impl CliRunner {
     }
 }
 
+/// Syncs `partial`, written through `file`, and renames it over `target`.
+async fn save_partial(
+    file: tokio::fs::File,
+    partial: tempfile::NamedTempFile,
+    target: &Path,
+) -> Result<()> {
+    let saving = || format!("saving {}", target.display());
+    file.sync_all().await.with_context(saving)?;
+    drop(file);
+    let target_path = target.to_path_buf();
+    tokio::task::spawn_blocking(move || partial.persist(target_path))
+        .await?
+        .map_err(|failed| failed.error)
+        .with_context(saving)?;
+    Ok(())
+}
+
 /// An empty file in `dir` that deletes itself when dropped unpersisted.
 fn partial_file_in(dir: &Path) -> std::io::Result<tempfile::NamedTempFile> {
     let mut builder = tempfile::Builder::new();
@@ -382,6 +405,57 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// A `git` runner and the statuses it logs.
+    fn logging_runner() -> (CliRunner, std::sync::mpsc::Receiver<String>) {
+        let (statuses, logged) = std::sync::mpsc::channel();
+        let mut runner = CliRunner::new(Program::Git);
+        runner.set_tx(TerminalCommandSender::new(move |entry| {
+            let _ = statuses.send(entry.status);
+        }));
+        (runner, logged)
+    }
+
+    #[tokio::test]
+    async fn run_to_file_logs_success_only_for_a_saved_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runner, logged) = logging_runner();
+        let taken = dir.path().join("taken");
+        std::fs::create_dir(&taken).unwrap();
+
+        let error = runner
+            .run_to_file(&["--version"], "Saving", &taken, 1024)
+            .await
+            .unwrap_err();
+        assert!(CommandFailed::caused(&error));
+        let status = logged.try_recv().unwrap();
+        assert_eq!(status, format!("Failed: {error}"));
+        assert!(
+            status.starts_with(&format!("Failed: saving {}: ", taken.display())),
+            "the status names the target and the cause: {status}"
+        );
+        assert_eq!(
+            status.matches("os error").count(),
+            1,
+            "the cause is named once: {status}"
+        );
+
+        let target = dir.path().join("version.txt");
+        runner
+            .run_to_file(&["--version"], "Saving", &target, 3)
+            .await
+            .unwrap();
+        assert_eq!(
+            logged.try_recv().unwrap(),
+            "Failed: the output is larger than 3 bytes"
+        );
+        runner
+            .run_to_file(&["--version"], "Saving", &target, 1024)
+            .await
+            .unwrap();
+        assert_eq!(logged.try_recv().unwrap(), "Success");
+        assert!(logged.try_recv().is_err(), "one row per call");
     }
 
     #[tokio::test]

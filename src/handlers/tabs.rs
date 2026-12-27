@@ -776,14 +776,14 @@ pub fn handle_active_tab_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) -> bool {
-    if Action::in_context(KeyContext::Tab(app.active_tab))
-        .any(|a| !app.offers(a) && app.config.keybindings.matches(a, key_event))
-    {
+    let context = KeyContext::Tab(app.active_tab);
+    let is_bound = app.config.keybindings.resolve(context, key_event).is_some();
+    if is_bound && app.resolve_offered(context, key_event).is_none() {
         return true;
     }
-    if let Some(action) = Action::in_context(KeyContext::Tab(app.active_tab))
-        .find(|a| a.is_destructive() && app.config.keybindings.matches(*a, key_event))
-    {
+    if let Some(action) = Action::in_context(context).find(|a| {
+        a.is_destructive() && app.offers(*a) && app.config.keybindings.matches(*a, key_event)
+    }) {
         crate::handlers::confirm::confirmation(app, action);
         return true;
     }
@@ -4598,10 +4598,47 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn github_has_no_runner_cache_to_clear() {
+    async fn github_takes_the_runner_cache_key_and_clears_nothing() {
         let mut app = app_with_caches(true);
-        press_char(&mut app, 'C');
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let press = KeyPress::from(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
+
+        assert!(handle_active_tab_key(
+            &mut app,
+            &press,
+            &tx,
+            &mut Effects::default()
+        ));
+
         assert!(app.submit_dialog().is_none());
+    }
+
+    #[tokio::test]
+    async fn github_cycles_the_sort_on_a_key_shared_with_the_gitlab_clear() {
+        let mut app = app_with_caches(true);
+        app.config.keybindings.set(Action::CacheCycleSort, &["C"]);
+        assert_eq!(app.sort_for(Tab::Cache), Some(("Size", false)));
+
+        press_char(&mut app, 'C');
+
+        assert_eq!(app.sort_for(Tab::Cache), Some(("Used", false)));
+        assert!(app.submit_dialog().is_none());
+    }
+
+    #[tokio::test]
+    async fn gitlab_clears_on_a_key_shared_with_the_github_delete() {
+        let mut app = app_with_caches(false);
+        app.config
+            .keybindings
+            .set(Action::CacheClearRunnerCaches, &["d"]);
+
+        press_char(&mut app, 'd');
+
+        let dialog = app.submit_dialog().expect("the clear confirmation opens");
+        assert!(matches!(
+            dialog.action,
+            crate::app::ConfirmAction::ClearRunnerCaches
+        ));
     }
 
     #[tokio::test]
@@ -5068,12 +5105,14 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// An app on `tab` with a GitLab client and no rows.
+    /// An app on `tab` with no rows and a GitLab client, or a GitHub one for
+    /// the Cache tab, which lists rows only there.
     pub(crate) fn app_with_empty_list(tab: Tab) -> App {
+        let is_github = tab == Tab::Cache;
         let mut app = App::default();
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
-            is_github: false,
-            backend: crate::backend::create_backend(false),
+            is_github,
+            backend: crate::backend::create_backend(is_github),
             tx: None,
             page_size: 100,
             api_per_page: 100,

@@ -7270,6 +7270,18 @@ impl App {
         capabilities.contains(Self::capability_for(action))
     }
 
+    /// The first action of `context`, in registry order, that `press`
+    /// triggers and the current scope offers. Actions of different hosts can
+    /// share a key, so one that is not offered never takes it from one that is.
+    pub fn resolve_offered(
+        &self,
+        context: crate::keymap::KeyContext,
+        press: &crate::keybinding::KeyPress,
+    ) -> Option<crate::keymap::Action> {
+        crate::keymap::Action::in_context(context)
+            .find(|action| self.config.keybindings.matches(*action, press) && self.offers(*action))
+    }
+
     /// What `action` needs beyond its tab being listable.
     fn capability_for(action: crate::keymap::Action) -> Capabilities {
         use crate::keymap::Action;

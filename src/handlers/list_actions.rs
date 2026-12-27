@@ -159,9 +159,7 @@ pub(crate) fn handle(
 ) -> bool {
     let tab = app.active_tab;
     let Some(shared) = app
-        .config
-        .keybindings
-        .resolve(KeyContext::Tab(tab), key_event)
+        .resolve_offered(KeyContext::Tab(tab), key_event)
         .and_then(shared_action)
     else {
         return false;

@@ -28,13 +28,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::ChildLevelFetched(request, level) => {
             // Drop a reply for a level the user left, or one a later refetch
-            // of the level superseded. A failed refetch leaves the level as it
-            // was.
-            if app.pipeline_descent.settle(request)
-                && let Some(level) = level
-            {
-                app.drop_jobs_of_changed_children(&level.children);
-                app.pipeline_descent.set_on_screen(level);
+            // of the level superseded.
+            if app.pipeline_descent.settle(request) {
+                match level {
+                    Some(level) => {
+                        app.drop_jobs_of_changed_children(&level.children);
+                        app.pipeline_descent.set_on_screen(level);
+                    }
+                    None => app.pipeline_descent.mark_refresh_failed(),
+                }
             }
         }
         Event::PipelineJobs {

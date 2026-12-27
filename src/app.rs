@@ -4729,7 +4729,8 @@ fn key_sequences(keybindings: &crate::keymap::Keymap) -> crate::keybinding::KeyS
 }
 
 /// Why a tab shows rows that may be out of date. Kept per tab in
-/// `TabFetches::stale` until that tab's own fetch succeeds.
+/// `TabFetches::stale` until that tab's own fetch succeeds. A child list on
+/// the Pipelines tab has its own record, `Descent::refresh_failed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaleData {
     /// Loaded from the offline cache; the tab's refresh has not landed yet.
@@ -7791,6 +7792,18 @@ impl App {
         self.shown_tab() == Tab::Pipelines && self.nav_depth() > 0
     }
 
+    /// Why the list on screen may be out of date, for the header badge: child
+    /// pipelines have their own record, every other list its tab's.
+    pub fn shown_stale(&self) -> Option<StaleData> {
+        if self.shows_child_pipelines() {
+            return self
+                .pipeline_descent
+                .refresh_failed()
+                .then_some(StaleData::RefreshFailed);
+        }
+        self.tab_fetches.stale(self.shown_tab())
+    }
+
     /// The top-level pipelines, wherever a descent into a child level put
     /// them.
     pub fn root_pipelines(&self) -> &[crate::domain::pipelines::Pipeline] {
@@ -8594,20 +8607,15 @@ impl App {
     /// and the zoomed preview behind, and restores `tab`'s own preview.
     pub fn switch_to_tab(&mut self, tab: Tab) {
         self.set_active_tab(tab);
-        self.selected_pipelines.clear();
-        self.selected_jobs.clear();
-        self.selected_issues.clear();
-        self.selected_mrs.clear();
-        self.selected_branches.clear();
-        self.selected_todos.clear();
-        self.select_mode = false;
+        self.clear_selections();
         self.details_zoomed = false;
         self.update_filter_selection();
     }
 
     /// Makes `tab` active, keeping each tab's preview visibility apart:
-    /// the one being left is remembered and `tab`'s is restored. Any jump,
-    /// to the tab already active included, closes an open queue table.
+    /// the one being left is remembered and `tab`'s is restored. Leaving a
+    /// tab ends select mode and clears the selections. Any jump, to the tab
+    /// already active included, closes an open queue table.
     pub fn set_active_tab(&mut self, tab: Tab) {
         if self.dashboard.queue_table.is_some() {
             self.dashboard.leave();
@@ -8625,6 +8633,7 @@ impl App {
             .get(&tab)
             .copied()
             .unwrap_or(false);
+        self.clear_selections();
         self.active_tab = tab;
     }
 

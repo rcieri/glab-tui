@@ -1004,6 +1004,79 @@ mod tests {
         );
     }
 
+    fn answer_child_refetch(app: &mut App, level: Option<crate::domain::pipelines::ChildLevel>) {
+        let request = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        update(app, Event::ChildLevelFetched(request, level));
+    }
+
+    #[test]
+    fn a_failed_refetch_marks_the_child_list() {
+        let mut app = descended_app();
+
+        answer_child_refetch(&mut app, None);
+
+        assert_eq!(
+            app.shown_stale(),
+            Some(crate::app::StaleData::RefreshFailed)
+        );
+    }
+
+    #[test]
+    fn a_later_successful_refetch_clears_the_mark_of_the_child_list() {
+        let mut app = descended_app();
+        answer_child_refetch(&mut app, None);
+
+        answer_child_refetch(&mut app, Some(child_level("running")));
+
+        assert_eq!(app.shown_stale(), None);
+    }
+
+    #[test]
+    fn a_failed_top_level_fetch_leaves_the_child_list_unmarked() {
+        let mut app = descended_app();
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+
+        assert_eq!(app.shown_stale(), None);
+        app.ascend();
+        assert_eq!(
+            app.shown_stale(),
+            Some(crate::app::StaleData::RefreshFailed),
+            "the top-level list keeps its own mark"
+        );
+    }
+
+    #[test]
+    fn a_marked_child_list_leaves_other_tabs_unmarked() {
+        let mut app = descended_app();
+        answer_child_refetch(&mut app, None);
+
+        app.active_tab = Tab::Issues;
+
+        assert_eq!(app.shown_stale(), None);
+    }
+
+    #[test]
+    fn a_child_list_esc_puts_back_starts_unmarked() {
+        let _home = crate::config::isolate_home();
+        let mut app = descended_app();
+        app.detail_visible = false;
+        answer_child_refetch(&mut app, None);
+        app.descend_into(2001, child_level("running"));
+
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.nav_depth(), 1);
+        assert!(app.pipeline_descent.is_refetching());
+        assert_eq!(app.shown_stale(), None);
+    }
+
     #[test]
     fn a_failed_mutation_inside_a_descent_reverts_the_saved_top_level_row() {
         let mut app = descended_app();
@@ -2022,6 +2095,37 @@ mod tests {
         assert!(opened.is_none());
         assert_eq!(app.active_pipeline_id, Some(7));
         assert_eq!(app.selected_job().map(|job| job.id), Some(71));
+    }
+
+    #[test]
+    fn jumping_from_an_mr_to_its_pipelines_ends_select_mode() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items((1..=4).map(|id| pipeline(id, "failed")).collect::<Vec<_>>());
+        app.mrs.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "iid": 3, "title": "MR 3", "state": "opened",
+                "updated_at": "2026-01-01T00:00:00Z", "author": { "username": "alice" },
+                "target_branch": "main", "draft": false, "project_path": "acme/app",
+            }))
+            .expect("merge request fixture"),
+        ]);
+        app.sync_list_views();
+        update(&mut app, press(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.selected_pipelines.len(), 1);
+        app.switch_to_tab(Tab::MergeRequests);
+
+        update(&mut app, press(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.selected_mrs.len(), 1);
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Char('j'), KeyModifiers::NONE));
+
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        assert!(!app.select_mode);
+        assert!(app.selected_mrs.is_empty());
+        assert!(app.selected_pipelines.is_empty());
     }
 
     fn opened_pipeline_id(app: &App) -> Option<u64> {

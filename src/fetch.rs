@@ -460,8 +460,9 @@ pub fn dispatch_pending_mr_related_issues_fetch(
 }
 
 /// Refetches the child level on screen, in the project of its parent. A
-/// failed fetch leaves the level as it was: stale data is honest here, where an
-/// emptied list would not be. Does nothing at the top level.
+/// failed fetch keeps the rows, since an emptied list would be wrong, and marks
+/// the level (`Descent::refresh_failed`). Does nothing at the top level. The
+/// Terminal tab logs the call unless `client` is muted.
 pub fn spawn_refresh_child_level(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
@@ -474,7 +475,7 @@ pub fn spawn_refresh_child_level(
     let Some(request) = app.pipeline_descent.begin_refetch() else {
         return;
     };
-    let client = client.clone().muted();
+    let client = client.clone();
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         let level =
@@ -497,7 +498,7 @@ pub fn spawn_refresh_pipelines_level(
         return;
     };
     if app.nav_depth() > 0 {
-        spawn_refresh_child_level(fx, &client, app, tx);
+        spawn_refresh_child_level(fx, &client.muted(), app, tx);
     } else if !app.tab_fetches.is_loading(Tab::Pipelines) {
         spawn_tab_refresh(fx, &client.muted(), app, Tab::Pipelines, tx);
     }

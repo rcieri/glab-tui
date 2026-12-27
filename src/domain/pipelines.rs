@@ -174,6 +174,9 @@ pub struct Downstream {
     pub sha: String,
     pub created_at: Option<String>,
     pub updated_at: String,
+    /// Names the child's project, which a `trigger: project:` job puts in
+    /// another project than the parent's.
+    pub web_url: Option<String>,
 }
 
 /// One level of the descent: the child pipelines reached through a parent's
@@ -235,10 +238,12 @@ pub fn bridges_to_level(bridges: Vec<Bridge>) -> ChildLevel {
                 duration_seconds: None,
                 created_at: downstream.created_at,
                 source: Some(CHILD_SOURCE.to_string()),
-                // GitLab's downstream_pipeline embed carries neither, so the
-                // drill-down falls back to the parent's scope, as before.
-                project_path: String::new(),
-                web_url: None,
+                project_path: downstream
+                    .web_url
+                    .as_deref()
+                    .and_then(crate::git_helpers::parse_project_path_from_web_url)
+                    .unwrap_or_default(),
+                web_url: downstream.web_url,
                 commit: None,
             }),
             None => level.pending.push(PendingTrigger {
@@ -634,6 +639,27 @@ mod tests {
     }
 
     #[test]
+    fn a_child_is_in_the_project_its_web_url_names() {
+        let bridges: Vec<Bridge> = serde_json::from_value(serde_json::json!([{
+            "id": 91, "status": "success", "name": "trigger:deploy",
+            "downstream_pipeline": {
+                "id": 2001, "status": "running", "ref": "main", "sha": "f62a4b2",
+                "created_at": null, "updated_at": "2026-09-05T10:05:00.000Z",
+                "web_url": "https://gitlab.example.com/ops/deploy/-/pipelines/2001"
+            }
+        }]))
+        .expect("bridges fixture");
+
+        let child = &bridges_to_level(bridges).children[0];
+
+        assert_eq!(child.project_path, "ops/deploy");
+        assert_eq!(
+            child.web_url.as_deref(),
+            Some("https://gitlab.example.com/ops/deploy/-/pipelines/2001")
+        );
+    }
+
+    #[test]
     fn test_bridges_split_into_children_and_pending_triggers() {
         let bridges = vec![
             Bridge {
@@ -647,6 +673,7 @@ mod tests {
                     sha: "f62a4b2".into(),
                     created_at: Some("2026-09-05T10:00:00.000Z".into()),
                     updated_at: "2026-09-05T10:05:00.000Z".into(),
+                    web_url: None,
                 }),
             },
             Bridge {

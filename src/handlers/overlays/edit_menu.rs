@@ -1878,7 +1878,7 @@ pub fn handle_key(
                             known.push(m.project_path.clone());
                         }
                     }
-                    for p in app.pipelines.items() {
+                    for p in app.pipeline_descent.on_screen().items() {
                         if !p.project_path.is_empty() {
                             known.push(p.project_path.clone());
                         }

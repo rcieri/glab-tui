@@ -20,15 +20,18 @@ pub enum Event {
     KeyPress(crate::keybinding::KeyPress),
     Mouse(MouseEvent),
     Resize(u16, u16),
-    /// The jobs of `pipeline_id`, listed by the fetch `App::begin_jobs_request`
-    /// numbered `request`.
-    PipelineJobs {
-        pipeline_id: u64,
-        request: crate::app::JobsRequest,
-        jobs: Vec<crate::domain::pipelines::Job>,
-    },
-    /// The children of the pipeline currently descended into, re-fetched.
-    ChildLevelFetched(u64, crate::domain::pipelines::ChildLevel),
+    /// The reply to a request of `App::pipeline_jobs`, `None` when the fetch
+    /// failed. The rows of the Jobs tab arrive as `JobsTabFetched`.
+    PipelineJobs(
+        crate::pipeline_jobs::JobsRequest,
+        Option<Vec<crate::domain::pipelines::Job>>,
+    ),
+    /// The children of the pipeline currently descended into, re-fetched:
+    /// `None` when the fetch failed.
+    ChildLevelFetched(
+        crate::pipeline_descent::LevelRequest,
+        Option<crate::domain::pipelines::ChildLevel>,
+    ),
     /// What lies below a pipeline opened from the Pipelines tab.
     PipelineOpened {
         pipeline_id: u64,
@@ -117,6 +120,13 @@ pub enum Event {
         result: Result<crate::domain::notifications::NotificationDetail, String>,
     },
     JobsTabFetched(u64, Vec<crate::domain::pipelines::Job>),
+    /// The people picker's calls ran for the rows `sent`. `failed` holds the
+    /// ones whose call failed.
+    AssigneesSent {
+        target: crate::people_picker::Assignable,
+        sent: Vec<(String, u64)>,
+        failed: Vec<crate::handlers::assign::FailedRow>,
+    },
     CommandStarted(String),
     CommandCompleted(crate::tab::Tab, Result<CommandOutcome, String>),
     /// Non-error feedback from a background task, shown in the header bar.
@@ -215,7 +225,12 @@ pub enum Event {
         project: String,
         result: Result<crate::domain::mr::MergeMethods, String>,
     },
-    /// A pipeline mutation on `Tab` is done: refetch its list.
+    /// A mutation that changed the jobs of these pipelines is done: forget
+    /// their cached jobs.
+    JobsChanged {
+        pipeline_ids: Vec<u64>,
+    },
+    /// A mutation on `Tab` is done: refetch its list.
     RefreshAfterMutation(crate::tab::Tab),
     /// An optimistic pipeline retry/cancel failed; restore the row's prior status.
     PipelineStatusRevert {

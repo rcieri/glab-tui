@@ -145,6 +145,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort,
         });
         list.view_rows().map(|cache| cache.id).collect()
@@ -190,6 +191,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: Some(&filters),
+            column_exclusions: None,
             sort: Some(("Size", false)),
         });
         let ids: Vec<u64> = list.view_rows().map(|cache| cache.id).collect();

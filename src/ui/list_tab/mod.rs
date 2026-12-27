@@ -4,7 +4,7 @@
 //! `ListTab` owns the rows, the filtered and sorted view over them, and a
 //! cursor holding the selected row's natural key. The view is rebuilt only
 //! when the rows or the view inputs (search query, visible columns, column
-//! filters, sort, scope, the key of a `RowFilter` passed to
+//! filters and exclusions, sort, scope, the key of a `RowFilter` passed to
 //! `refresh_filtered` or of the tab state `refresh_with_extra` searches and
 //! sorts by, the ages a search, filter or sort reads) change, so renderers
 //! and handlers read it instead of re-running the pipeline.
@@ -228,6 +228,24 @@ pub trait ColumnDef: Copy + Eq + 'static {
         crate::app::column_filter_matches(self.label(), &self.filter_values(row, kind), selected)
     }
 
+    /// Whether the column exclusion `excluded` hides `row`.
+    fn matches_exclusion(
+        self,
+        row: &Self::Row,
+        excluded: &HashSet<String>,
+        kind: BackendKind,
+    ) -> bool {
+        if crate::app::is_text_column(self.label()) {
+            crate::app::column_filter_excludes(
+                self.label(),
+                &self.filter_values(row, kind),
+                excluded,
+            )
+        } else {
+            self.matches_filter(row, excluded, kind)
+        }
+    }
+
     fn from_label(label: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|c| c.label() == label)
     }
@@ -256,6 +274,7 @@ pub struct ViewInputs<'a> {
     /// The user's column order; `None` keeps `ColumnDef::ALL` order.
     pub column_order: Option<&'a [String]>,
     pub column_filters: Option<&'a HashMap<String, HashSet<String>>>,
+    pub column_exclusions: Option<&'a HashMap<String, HashSet<String>>>,
     /// Column label to sort by, and whether ascending.
     pub sort: Option<(&'a str, bool)>,
 }
@@ -303,6 +322,7 @@ struct ViewSpec {
     enabled_columns: Option<HashSet<String>>,
     column_order: Option<Vec<String>>,
     column_filters: HashMap<String, HashSet<String>>,
+    column_exclusions: HashMap<String, HashSet<String>>,
     sort: Option<(String, bool)>,
     /// What `age_texts` returned when the view was built.
     ages: Vec<String>,
@@ -327,6 +347,7 @@ impl ViewSpec {
             enabled_columns: inputs.enabled_columns.cloned(),
             column_order: inputs.column_order.map(<[String]>::to_vec),
             column_filters: inputs.column_filters.cloned().unwrap_or_default(),
+            column_exclusions: inputs.column_exclusions.cloned().unwrap_or_default(),
             sort: inputs.sort.map(|(col, asc)| (col.to_string(), asc)),
             ages,
             row_filter,
@@ -345,6 +366,10 @@ impl ViewSpec {
             && match inputs.column_filters {
                 Some(filters) => self.column_filters == *filters,
                 None => self.column_filters.is_empty(),
+            }
+            && match inputs.column_exclusions {
+                Some(exclusions) => self.column_exclusions == *exclusions,
+                None => self.column_exclusions.is_empty(),
             }
             && self.sort.as_ref().map(|(col, asc)| (col.as_str(), *asc)) == inputs.sort
     }
@@ -778,6 +803,9 @@ fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> 
         || inputs
             .column_filters
             .is_some_and(|filters| filters.values().any(|selected| !selected.is_empty()))
+        || inputs
+            .column_exclusions
+            .is_some_and(|exclusions| exclusions.values().any(|excluded| !excluded.is_empty()))
         || inputs.sort.is_some();
     if !reads_text {
         return Vec::new();
@@ -800,6 +828,20 @@ fn age_texts<C: ColumnDef>(items: &[C::Row], inputs: ViewInputs) -> Vec<String> 
         .collect()
 }
 
+/// The non-empty value sets of `by_label` with the columns they are for,
+/// leaving out columns the host or scope lacks.
+fn values_by_column<'a, C: ColumnDef>(
+    by_label: &'a HashMap<String, HashSet<String>>,
+    spec: &ViewSpec,
+) -> Vec<(C, &'a HashSet<String>)> {
+    by_label
+        .iter()
+        .filter(|(_, values)| !values.is_empty())
+        .filter_map(|(label, values)| C::named_on(label, spec.kind).map(|col| (col, values)))
+        .filter(|(col, _)| col.is_available(spec.kind, spec.is_group))
+        .collect()
+}
+
 fn build_view<C: ColumnDef>(
     items: &[C::Row],
     spec: &ViewSpec,
@@ -812,13 +854,8 @@ fn build_view<C: ColumnDef>(
         .copied()
         .filter(|&col| col.searchable() && spec.is_column_visible(col))
         .collect();
-    let filters: Vec<(C, &HashSet<String>)> = spec
-        .column_filters
-        .iter()
-        .filter(|(_, selected)| !selected.is_empty())
-        .filter_map(|(label, selected)| C::named_on(label, spec.kind).map(|col| (col, selected)))
-        .filter(|(col, _)| col.is_available(spec.kind, spec.is_group))
-        .collect();
+    let filters = values_by_column::<C>(&spec.column_filters, spec);
+    let exclusions = values_by_column::<C>(&spec.column_exclusions, spec);
     let matcher = &*crate::app::FUZZY_MATCHER;
     let mut scored: Vec<(usize, Option<i64>)> = items
         .iter()
@@ -852,6 +889,9 @@ fn build_view<C: ColumnDef>(
             filters
                 .iter()
                 .all(|(col, selected)| col.matches_filter(row, selected, spec.kind))
+                && !exclusions
+                    .iter()
+                    .any(|(col, excluded)| col.matches_exclusion(row, excluded, spec.kind))
         })
         .collect();
     if !query.is_empty() {
@@ -1021,6 +1061,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         };
         list.refresh(inputs);
@@ -1051,6 +1092,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: None,
         });
         assert!(list.spec.as_ref().expect("built").ages.is_empty());
@@ -1085,6 +1127,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: filters,
+            column_exclusions: None,
             sort,
         }
     }
@@ -1803,6 +1846,17 @@ mod tests {
         );
         let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
         assert_eq!(shown, [1], "the Project filter did not apply in a group");
+
+        let excluding = |is_group| ViewInputs {
+            is_group,
+            column_exclusions: Some(&filters),
+            ..inputs("", None, None)
+        };
+        list.refresh(excluding(false));
+        assert_eq!(list.view_rows().count(), 2, "a Project exclusion applied");
+        list.refresh(excluding(true));
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [2], "the Project exclusion did not apply in a group");
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1872,5 +1926,12 @@ mod tests {
         list.refresh(on_github(Some(&filters), None));
         let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
         assert_eq!(shown, [2], "the MRs filter did not apply to PRs");
+
+        list.refresh(ViewInputs {
+            column_exclusions: Some(&filters),
+            ..on_github(None, None)
+        });
+        let shown: Vec<u64> = list.view_rows().map(|row| row.0).collect();
+        assert_eq!(shown, [1], "the MRs exclusion did not apply to PRs");
     }
 }

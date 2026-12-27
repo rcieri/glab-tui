@@ -1,7 +1,10 @@
 use crate::app::App;
+use crate::domain::mr::head_pipelines;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
 use crate::handlers;
+use crate::handlers::tabs::PipelineContents;
+use crate::pipeline_jobs::StatusList;
 use crate::tab::Tab;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -14,55 +17,50 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             result,
         } => {
             let waiting = app.opening_pipeline.take();
+            if let (Some(waiting), Ok(PipelineContents::Jobs(jobs))) = (&waiting, &result) {
+                app.pipeline_jobs
+                    .settle(waiting.jobs_request, Some(jobs.clone()));
+                app.sync_cached_jobs();
+            }
             let shows_jobs =
                 handlers::tabs::apply_opened_pipeline(app, pipeline_id, opening, result);
-            if waiting.is_some_and(|waiting| {
-                waiting.refetch_jobs || (waiting.superseded_jobs_fetch && !shows_jobs)
-            }) && let Some(client) = app.gitlab_client.clone()
-            {
-                refetch_tab(app, &client.muted(), Tab::Jobs, tx, fx);
+            if let (Some(waiting), Some(client)) = (waiting, app.gitlab_client.clone()) {
+                if waiting.refetch_jobs {
+                    refetch_tab(app, &client.muted(), Tab::Jobs, tx, fx);
+                } else if waiting.superseded_jobs_fetch && !shows_jobs {
+                    crate::fetch::spawn_tab_refresh(fx, &client.muted(), app, Tab::Jobs, tx);
+                }
             }
         }
         Event::ClientReady { scope, result } => {
             handlers::scope::apply_client_ready(app, scope, result, tx, fx);
         }
-        Event::ChildLevelFetched(parent_id, level) => {
-            // Drop a reply that arrives after the user has already
-            // moved to another level.
-            if app.current_parent_id() == Some(parent_id) {
-                app.drop_jobs_of_changed_children(&level.children);
-                app.pipelines.set_items(level.children);
-                app.pending_triggers = level.pending;
+        Event::ChildLevelFetched(request, level) => {
+            // Drop a reply for a level the user left, or one a later refetch
+            // of the level superseded.
+            if app.pipeline_descent.settle(request) {
+                match level {
+                    Some(level) => {
+                        app.pipeline_jobs
+                            .see(StatusList::Pipelines, &level.children);
+                        app.pipeline_descent.set_on_screen(level);
+                        app.sync_cached_jobs();
+                    }
+                    None => app.pipeline_descent.mark_refresh_failed(),
+                }
             }
         }
-        Event::PipelineJobs {
-            pipeline_id,
-            request,
-            ..
-        } if app.predates_forgotten_jobs(pipeline_id, request) => {
-            // A Jobs-tab mutation numbers its refresh before the mutation runs,
-            // so its reply can be read after the jobs were forgotten. Nothing
-            // else replaces the optimistic rows it was meant to settle.
-            if app.active_tab == Tab::Jobs
-                && app.active_pipeline_id == Some(pipeline_id)
-                && let Some(client) = app.gitlab_client.clone()
-            {
-                refetch_tab(app, &client.muted(), Tab::Jobs, tx, fx);
+        Event::PipelineJobs(request, jobs) => {
+            if app.pipeline_jobs.settle(request, jobs) {
+                app.sync_cached_jobs();
+                crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }
-        Event::PipelineJobs {
-            pipeline_id: id,
-            jobs,
-            ..
-        } => {
-            app.fetching_pipelines.remove(&id);
-            app.pipeline_jobs.insert(id, jobs.clone());
-
-            if app.active_tab == Tab::Jobs && app.active_pipeline_id == Some(id) {
-                app.jobs.set_items(jobs);
+        Event::JobsChanged { pipeline_ids } => {
+            for pipeline_id in pipeline_ids {
+                app.pipeline_jobs.forget(pipeline_id);
             }
-
-            app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
+            app.sync_cached_jobs();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::JobsTabFetched(pipeline_id, jobs) => {
@@ -180,7 +178,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::MrsFetched(listed, mrs) => {
             app.tab_fetches.succeed(Tab::MergeRequests);
+            app.pipeline_jobs
+                .see(StatusList::MergeRequests, head_pipelines(&mrs));
             app.mrs.set_items(mrs);
+            app.sync_cached_jobs();
             app.apply_pr_stacks();
             app.sync_linked_references();
             if let Some(target_iid) = app.pending_mr_select.take() {
@@ -230,7 +231,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 .iter()
                 .any(|m| m.iid == iid && app.is_listed_in(&m.project_path, Some(&project)));
             if !is_listed {
+                app.pipeline_jobs
+                    .see(StatusList::MergeRequests, &mr.head_pipeline);
                 app.mrs.push(*mr);
+                app.sync_cached_jobs();
                 app.apply_pr_stacks();
                 app.update_filter_selection();
             }
@@ -288,26 +292,20 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::PipelinesFetched(pipelines) => {
             app.tab_fetches.succeed(Tab::Pipelines);
-            app.drop_jobs_of_changed_pipelines(&pipelines);
+            app.pipeline_jobs.see(StatusList::Pipelines, &pipelines);
             if app.nav_depth() > 0 {
-                // Inside a descent the visible list belongs to a child
-                // level. A freshly fetched top-level list belongs to
-                // the outermost frame, so it lands there and shows up
-                // when the user ascends back out.
-                app.replace_root_level(pipelines);
+                // Inside a descent the list on screen is a child level;
+                // the top-level list goes into the saved top level.
+                app.pipeline_descent.set_top(pipelines);
             } else {
-                app.pipelines.set_items(pipelines);
+                app.pipeline_descent.on_screen_mut().set_items(pipelines);
                 if let Some(pipe_id) = app.pending_pipeline_select.take() {
-                    app.pipelines.select(&pipe_id);
+                    app.pipeline_descent.on_screen_mut().select(&pipe_id);
                 }
             }
             app.update_filter_selection();
-            let new_ids: std::collections::HashSet<u64> =
-                app.pipelines.items().iter().map(|p| p.id()).collect();
-            app.pipeline_jobs.retain(|id, _| new_ids.contains(id));
-            app.fetching_pipelines.clear();
-            app.project_cache.data.pipelines = app.pipelines.items().to_vec();
-            app.project_cache.data.set_pipeline_jobs(&app.pipeline_jobs);
+            app.sync_cached_jobs();
+            app.project_cache.data.pipelines = app.root_pipelines().to_vec();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
         Event::TodosFetched { notifications } => {
@@ -563,6 +561,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                         created_at: String::new(),
                         project_path: project.clone(),
                         web_url: None,
+                        group_milestone: false,
                     })
                     .collect();
                 cache_updated = true;
@@ -695,6 +694,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::FetchFailed(tab, err_msg) => {
             // Read before `fail` replaces the previous failure.
             let is_on_a_card = app.dashboard_card_shows_failure(tab, &err_msg);
+            if tab == Tab::Pipelines {
+                app.pending_pipeline_select = None;
+            }
             if app.has_rows(tab) {
                 app.tab_fetches
                     .fail(tab, crate::tab_fetches::Kept::Rows, app.last_tick);
@@ -901,6 +903,13 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         } => {
             app.finish_rerun(row, status, *execution);
         }
+        Event::AssigneesSent {
+            target,
+            sent,
+            failed,
+        } => {
+            crate::handlers::assign::finish(app, target, sent, failed);
+        }
         Event::CommandStarted(msg) => {
             app.show_notice(msg.clone());
             app.start_command(msg);
@@ -937,7 +946,14 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             pipeline_id,
             status,
         } => {
-            app.pipelines
+            // The row may sit in a list saved above the child pipelines on
+            // screen.
+            app.pipeline_descent
+                .saved_rows_mut()
+                .filter(|pipeline| pipeline.id() == pipeline_id)
+                .for_each(|pipeline| pipeline.status.clone_from(&status));
+            app.pipeline_descent
+                .on_screen_mut()
                 .update(&pipeline_id, |pipeline| pipeline.status = status);
         }
         Event::JobStatusRevert { job_id, status } => {
@@ -979,7 +995,11 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
 
 /// Refetches `tab` after a mutation. A Jobs refetch that waits for the
 /// pipeline opening in flight is marked in `App::opening_pipeline`
-/// instead, and begins once the opening's reply is applied.
+/// instead, and comes back here once the opening's reply is applied. While
+/// another tab is active, Jobs is fetched when it is next entered: leaving it
+/// may have closed the pipeline the mutation was on.
+/// A mutation of jobs changes the status of their pipeline, so the pipelines
+/// are refetched too, or when next shown if none are loaded.
 fn refetch_tab(
     app: &mut App,
     client: &crate::domain::client::GitlabClient,
@@ -987,10 +1007,31 @@ fn refetch_tab(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    if tab == Tab::Jobs {
+        if app.active_tab == Tab::Pipelines || app.has_rows(Tab::Pipelines) {
+            refetch_tab(app, &client.clone().muted(), Tab::Pipelines, tx, fx);
+        } else {
+            app.tab_fetches.forget(Tab::Pipelines);
+        }
+    }
     if app.waits_for_pipeline_opening(tab) {
         if let Some(opening) = app.opening_pipeline.as_mut() {
             opening.refetch_jobs = true;
         }
+        return;
+    }
+    if tab == Tab::Jobs && app.active_tab != Tab::Jobs {
+        app.tab_fetches.forget(Tab::Jobs);
+        return;
+    }
+    if tab == Tab::Pipelines && app.nav_depth() > 0 {
+        // A mutation may change the child list on screen (a retry) or the
+        // top-level list (a new pipeline), so both are refetched. The
+        // top-level reply goes into the saved list. A top-level request
+        // already in flight may have read the list before the mutation, so
+        // the new request supersedes it and its reply is dropped.
+        crate::fetch::spawn_refresh_pipelines_level(fx, app, tx);
+        crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);
         return;
     }
     crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);

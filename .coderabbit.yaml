@@ -1,14 +1,23 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 language: "en-US"
+tone_instructions: "Be terse and direct. Focus only on bugs, security, and logic flaws. Skip praise and minor style nits."
 reviews:
-  profile: "chill"
-  high_level_summary: true
+  profile: "quiet"
+  poem: false
+  sequence_diagrams: false
+  high_level_summary: false
+  changed_files_summary: false
+  suggested_labels: false
+  suggested_reviewers: false
+  review_status: false
   collapse_walkthrough: true
   auto_review:
     enabled: true
     drafts: false
+    auto_pause_after_reviewed_commits: 2
   path_filters:
     - "!tests/api-descriptions/**"
+    - "!**/*.lock"
   path_instructions:
     - path: "src/{update,handlers}/**/*.rs"
       instructions: |

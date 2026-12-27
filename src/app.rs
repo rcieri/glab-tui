@@ -5189,7 +5189,7 @@ pub struct App {
     pub milestone_progress_cache: std::collections::HashMap<u64, (usize, usize)>,
     pub milestone_drill: Option<MilestoneDrillDown>,
     pub milestone_desc_cache: Option<RenderedMarkdownCache>,
-    pub milestone_issue_gen: std::collections::HashMap<u64, u64>,
+    pub milestone_issue_gen: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, u64>>>,
     pub milestone_issue_in_flight: std::collections::HashMap<u64, u64>,
     /// Repo-wide issues saved while `milestone_drill` temporarily swaps
     /// `issues` to a milestone's cached issues.
@@ -5237,6 +5237,17 @@ pub struct App {
     pub pending_delete_milestone: Option<(String, u64)>,
     /// (project path, tag) of the release whose deletion is in flight.
     pub pending_delete_release: Option<(String, String)>,
+}
+
+/// Increments and returns the generation counter for `iid` in `gens`.
+pub fn bump_milestone_issue_gen_in(
+    gens: &std::sync::Mutex<std::collections::HashMap<u64, u64>>,
+    iid: u64,
+) -> u64 {
+    let mut map = gens.lock().unwrap_or_else(|e| e.into_inner());
+    let next = map.get(&iid).copied().unwrap_or(0) + 1;
+    map.insert(iid, next);
+    next
 }
 
 impl Default for App {
@@ -5379,7 +5390,9 @@ impl App {
             milestone_progress_cache: std::collections::HashMap::new(),
             milestone_drill: None,
             milestone_desc_cache: None,
-            milestone_issue_gen: std::collections::HashMap::new(),
+            milestone_issue_gen: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
             milestone_issue_in_flight: std::collections::HashMap::new(),
             saved_repo_issues: None,
             terminal_scroll: 0,
@@ -5914,7 +5927,8 @@ impl App {
         self.selected_milestone_iid = None;
         self.milestone_prefetch = None;
         self.milestone_desc_cache = None;
-        self.milestone_issue_gen.clear();
+        self.milestone_issue_gen =
+            std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
         self.milestone_issue_in_flight.clear();
         self.issues.reset_cursor();
         self.mrs.reset_cursor();
@@ -6012,13 +6026,16 @@ impl App {
     }
 
     pub fn bump_milestone_issue_gen(&mut self, iid: u64) -> u64 {
-        let next = self.milestone_issue_gen.get(&iid).copied().unwrap_or(0) + 1;
-        self.milestone_issue_gen.insert(iid, next);
-        next
+        bump_milestone_issue_gen_in(&self.milestone_issue_gen, iid)
     }
 
     pub fn current_milestone_issue_gen(&self, iid: u64) -> u64 {
-        self.milestone_issue_gen.get(&iid).copied().unwrap_or(0)
+        self.milestone_issue_gen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&iid)
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn mark_milestone_issue_in_flight(&mut self, iid: u64, req_gen: u64) {
@@ -6045,23 +6062,21 @@ impl App {
         theme: &crate::config::Theme,
         width: u16,
     ) -> &[ratatui::text::Line<'static>] {
-        let hit = self
+        let stale = !self
             .milestone_desc_cache
             .as_ref()
             .is_some_and(|c| c.markdown == md && c.width == width && c.theme == *theme);
-        if !hit {
-            let lines = crate::utils::markdown::render_markdown(md, theme, width);
-            self.milestone_desc_cache = Some(RenderedMarkdownCache {
-                markdown: md.to_string(),
-                width,
-                theme: *theme,
-                lines,
-            });
+        if stale {
+            self.milestone_desc_cache = None;
         }
         &self
             .milestone_desc_cache
-            .as_ref()
-            .expect("populated above")
+            .get_or_insert_with(|| RenderedMarkdownCache {
+                markdown: md.to_string(),
+                width,
+                theme: *theme,
+                lines: crate::utils::markdown::render_markdown(md, theme, width),
+            })
             .lines
     }
 

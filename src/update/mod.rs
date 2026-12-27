@@ -3835,4 +3835,104 @@ mod tests {
             Some("This tab has no filters to save as a preset")
         );
     }
+
+    fn sample_issue(iid: u64, state: &str) -> crate::domain::issues::Issue {
+        crate::domain::issues::Issue {
+            iid,
+            title: format!("Issue #{iid}"),
+            state: state.to_string(),
+            labels: vec![],
+            updated_at: String::new(),
+            created_at: None,
+            closed_at: None,
+            author: crate::domain::issues::Author {
+                username: "alice".to_string(),
+            },
+            milestone: None,
+            assignees: vec![],
+            description: None,
+            due_date: None,
+            web_url: String::new(),
+            project_path: String::new(),
+            related_mrs: None,
+        }
+    }
+
+    #[test]
+    fn milestone_issues_fetched_drops_stale_generation_and_clears_in_flight() {
+        let mut app = app_with_client();
+        let gen1 = app.bump_milestone_issue_gen(7);
+        app.mark_milestone_issue_in_flight(7, gen1);
+        let gen2 = app.bump_milestone_issue_gen(7);
+        app.mark_milestone_issue_in_flight(7, gen2);
+
+        update(
+            &mut app,
+            Event::MilestoneIssuesFetched(7, gen1, Ok(vec![sample_issue(1, "opened")])),
+        );
+        assert!(app.milestone_issues(7).is_none());
+        assert!(app.is_milestone_issue_in_flight(7));
+
+        update(
+            &mut app,
+            Event::MilestoneIssuesFetched(7, gen2, Ok(vec![sample_issue(2, "closed")])),
+        );
+        assert_eq!(app.milestone_issues(7).map(<[_]>::len), Some(1));
+        assert_eq!(app.milestone_progress_cache.get(&7), Some(&(1, 1)));
+        assert!(!app.is_milestone_issue_in_flight(7));
+    }
+
+    #[test]
+    fn milestones_fetched_does_not_invalidate_in_flight_drill_down_generation() {
+        let mut app = app_with_client();
+        let gen1 = app.bump_milestone_issue_gen(7);
+        app.mark_milestone_issue_in_flight(7, gen1);
+
+        update(
+            &mut app,
+            Event::MilestonesFetched(vec![crate::domain::milestones::Milestone {
+                id: 1,
+                iid: 7,
+                title: "v1.0".to_string(),
+                description: None,
+                state: "active".to_string(),
+                start_date: None,
+                due_date: None,
+                created_at: String::new(),
+                project_path: String::new(),
+                group_milestone: false,
+                web_url: None,
+            }]),
+        );
+
+        assert_eq!(app.current_milestone_issue_gen(7), gen1);
+        update(
+            &mut app,
+            Event::MilestoneIssuesFetched(7, gen1, Ok(vec![sample_issue(1, "closed")])),
+        );
+        assert_eq!(app.milestone_issues(7).map(<[_]>::len), Some(1));
+        assert!(!app.is_milestone_issue_in_flight(7));
+    }
+
+    #[test]
+    fn milestone_issues_fetched_error_uses_show_cli_error() {
+        let mut app = app_with_client();
+        let gen1 = app.bump_milestone_issue_gen(7);
+        app.mark_milestone_issue_in_flight(7, gen1);
+
+        update(
+            &mut app,
+            Event::MilestoneIssuesFetched(7, gen1, Err("boom".to_string())),
+        );
+
+        assert!(!app.is_milestone_issue_in_flight(7));
+        assert_eq!(
+            app.toast_notice().map(crate::notice::Notice::text),
+            Some("boom")
+        );
+        assert_eq!(
+            app.toast_notice().and_then(crate::notice::Notice::detail),
+            Some(crate::notice::CLI_LOG_HINT)
+        );
+    }
 }

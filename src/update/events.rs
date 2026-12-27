@@ -406,11 +406,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 let tx = app.scoped_sender(tx.clone());
                 let repo_path = app.scope.as_str().to_string();
                 let milestones = app.milestones.items().to_vec();
-                let gens: std::collections::HashMap<u64, u64> = milestones
-                    .iter()
-                    .filter(|m| m.iid > 0)
-                    .map(|m| (m.iid, app.bump_milestone_issue_gen(m.iid)))
-                    .collect();
+                let gens = std::sync::Arc::clone(&app.milestone_issue_gen);
                 if let Some(client) = client {
                     let prefetch = fx.spawn_cancellable(async move {
                         for (i, m) in milestones.iter().filter(|m| m.iid > 0).enumerate() {
@@ -422,7 +418,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                             } else {
                                 &repo_path
                             };
-                            let req_gen = gens.get(&m.iid).copied().unwrap_or(0);
+                            let req_gen = crate::app::bump_milestone_issue_gen_in(&gens, m.iid);
                             match crate::domain::milestones::list_milestone_issues(
                                 &client,
                                 project_context,
@@ -451,7 +447,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                                             m.title
                                         )),
                                     ));
-                                    continue;
+                                    break;
                                 }
                             }
                         }
@@ -468,7 +464,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             let issues = match result {
                 Ok(issues) => issues,
                 Err(msg) => {
-                    app.show_error(msg);
+                    app.show_cli_error(msg);
                     return;
                 }
             };

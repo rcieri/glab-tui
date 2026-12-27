@@ -475,6 +475,28 @@ pub(crate) fn build_field_list_items(
     field_list: &FieldList,
     pane_width: u16,
 ) -> Vec<ListItem<'static>> {
+    build_field_list_entries(ctx, field_list, pane_width)
+        .into_iter()
+        .map(|(lines, bg)| ListItem::new(lines).style(Style::default().bg(bg)))
+        .collect()
+}
+
+pub(crate) fn build_field_list_lines(
+    ctx: &RenderCtx<'_>,
+    field_list: &FieldList,
+    pane_width: u16,
+) -> Vec<Line<'static>> {
+    build_field_list_entries(ctx, field_list, pane_width)
+        .into_iter()
+        .flat_map(|(lines, _)| lines)
+        .collect()
+}
+
+fn build_field_list_entries(
+    ctx: &RenderCtx<'_>,
+    field_list: &FieldList,
+    pane_width: u16,
+) -> Vec<(Vec<Line<'static>>, Color)> {
     let FieldList {
         fields,
         selected_idx,
@@ -535,8 +557,7 @@ pub(crate) fn build_field_list_items(
             if f.kind == FieldType::Section {
                 // Whitespace divider between field groups — no text, just a
                 // blank row that provides visual separation.
-                return ListItem::new(Line::from(vec![Span::raw(" ")]))
-                    .style(Style::default().bg(theme.bg));
+                return (vec![Line::from(vec![Span::raw(" ")])], theme.bg);
             }
 
             let item_bg = if is_selected {
@@ -668,7 +689,7 @@ pub(crate) fn build_field_list_items(
                 );
 
                 if wrapped_lines.len() > 1 || (is_selected && editing) {
-                    return ListItem::new(wrapped_lines).style(Style::default().bg(item_bg));
+                    return (wrapped_lines, item_bg);
                 }
             }
 
@@ -1064,7 +1085,7 @@ pub(crate) fn build_field_list_items(
                 }
             }
             line_spans.extend(val_spans);
-            ListItem::new(Line::from(line_spans)).style(Style::default().bg(item_bg))
+            (vec![Line::from(line_spans)], item_bg)
         })
         .collect()
 }

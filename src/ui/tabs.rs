@@ -910,6 +910,7 @@ fn milestone_stat_line(
 fn milestone_focus_hint(
     on_milestone: bool,
     focus: super::cards::CardFocus,
+    show_items: bool,
     show_mrs: bool,
 ) -> &'static str {
     if focus.is_list() {
@@ -917,8 +918,10 @@ fn milestone_focus_hint(
     } else if on_milestone {
         if show_mrs {
             " e edit · c/r/d · o open · J/K scroll · l cards · Esc back "
-        } else {
+        } else if show_items {
             " e edit · c/r/d · o open · J/K scroll · l issues · Esc back "
+        } else {
+            " e edit · c/r/d · o open · J/K scroll · Esc back "
         }
     } else if focus.is_rows() {
         " j/k pick · Enter list · Esc cards "
@@ -1011,7 +1014,7 @@ pub(crate) fn render_milestone_drill_down(
         card_count,
         selected_card,
         MILESTONE_CARD_HEIGHT,
-        in_pane,
+        in_pane || drill.on_milestone,
     );
     let probe_inner_width = probe_layout
         .card_areas
@@ -1224,8 +1227,8 @@ pub(crate) fn render_milestone_drill_down(
             app,
             milestone.as_ref(),
             list_area,
-            drill.focus,
-            show_mrs,
+            milestone_focus_hint(true, drill.focus, show_items, show_mrs),
+            header_area.is_none(),
         );
         return;
     }
@@ -1256,7 +1259,7 @@ pub(crate) fn render_milestone_drill_down(
     };
     let table_block = super::cards::pane_block(
         table_title,
-        milestone_focus_hint(false, drill.focus, show_mrs),
+        milestone_focus_hint(false, drill.focus, show_items, show_mrs),
         in_pane && !app.focus_column_checklist(),
         theme,
     );
@@ -1290,19 +1293,37 @@ fn render_milestone_description(
     app: &mut App,
     milestone: Option<&crate::domain::milestones::Milestone>,
     area: Rect,
-    focus: super::cards::CardFocus,
-    show_mrs: bool,
+    hint: &'static str,
+    include_fields: bool,
 ) {
     let theme = &ctx.theme;
     let icons = ctx.icons;
     let desc_block = super::cards::pane_block(
         format!(" {} Description ", icons.label_details),
-        milestone_focus_hint(true, focus, show_mrs),
+        hint,
         false,
         theme,
     );
     let desc_inner = desc_block.inner(area);
     let mut lines: Vec<Line<'static>> = Vec::new();
+    if include_fields && let Some(m) = milestone {
+        let issues_ref = app.milestone_issues(m.iid);
+        let progress = app.milestone_progress_cache.get(&m.iid).copied();
+        let doc = crate::entity_editor::build_milestone_document(
+            m,
+            issues_ref,
+            progress,
+            ctx.kind.is_github(),
+        );
+        let field_list = super::inspector::FieldList::read_only(&doc.fields, &app.label_colors)
+            .with_due_urgency();
+        lines.extend(super::inspector::build_field_list_lines(
+            ctx,
+            &field_list,
+            desc_inner.width,
+        ));
+        lines.push(Line::default());
+    }
     if let Some(url) = milestone
         .and_then(|m| m.web_url.as_deref())
         .map(str::trim)
@@ -2315,6 +2336,7 @@ mod tests {
                 due_date: Some("2020-01-01".to_string()),
                 created_at: String::new(),
                 project_path: String::new(),
+                group_milestone: false,
                 web_url: None,
             },
             Milestone {
@@ -2327,6 +2349,7 @@ mod tests {
                 due_date: Some("2020-01-01".to_string()),
                 created_at: String::new(),
                 project_path: String::new(),
+                group_milestone: false,
                 web_url: None,
             },
         ]);
@@ -2386,6 +2409,7 @@ mod tests {
             group_milestone: false,
             web_url: None,
         }]);
+        app.milestone_progress_cache.insert(7, (2, 4));
         app.open_milestone_drill(
             7,
             String::new(),
@@ -2413,8 +2437,73 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
-        assert!(content.contains("Description"));
-        assert!(content.contains("Compact terminal description"));
+        assert!(content.contains("Description"), "buffer:\n{content}");
+        assert!(content.contains("v1.0"), "buffer:\n{content}");
+        assert!(content.contains("Progress"), "buffer:\n{content}");
+        assert!(content.contains("50%"), "buffer:\n{content}");
+        assert!(content.contains("2/4"), "buffer:\n{content}");
+        assert!(
+            content.contains("Compact terminal description"),
+            "buffer:\n{content}"
+        );
+    }
+
+    #[test]
+    fn render_milestone_drill_down_keeps_fields_when_long_title_drops_cards() {
+        use crate::app::MilestoneItemsKind;
+        use crate::domain::milestones::Milestone;
+        let backend = TestBackend::new(120, 36);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        let title = "LongMilestoneTitle ".repeat(12);
+        app.milestones.set_items(vec![Milestone {
+            id: 1,
+            iid: 7,
+            title: title.clone(),
+            description: Some("Long title description".to_string()),
+            state: "active".to_string(),
+            start_date: None,
+            due_date: None,
+            created_at: String::new(),
+            project_path: "group/project".to_string(),
+            group_milestone: false,
+            web_url: None,
+        }]);
+        app.milestone_progress_cache.insert(7, (1, 4));
+        app.open_milestone_drill(
+            7,
+            "group/project".to_string(),
+            title,
+            MilestoneItemsKind::Issues,
+        );
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                let content_area = Rect::new(0, 0, area.width, 24);
+                let detail_rect = Rect::new(0, 24, area.width, 12);
+                render_milestone_drill_down(
+                    f,
+                    ctx,
+                    &mut app,
+                    content_area,
+                    detail_rect,
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
+        assert!(content.contains("LongMilestoneTitle"), "buffer:\n{content}");
+        assert!(content.contains("Progress"), "buffer:\n{content}");
+        assert!(content.contains("25%"), "buffer:\n{content}");
+        assert!(
+            content.contains("Long title description"),
+            "buffer:\n{content}"
+        );
     }
 
     #[test]

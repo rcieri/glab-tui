@@ -6,8 +6,10 @@ use std::time::{Duration, Instant};
 mod api_graphql;
 mod api_lists;
 mod api_requests;
+mod assign_people;
 mod branch_selector;
 mod cli_contract;
+mod column_exclusion;
 mod comments_panel;
 mod config;
 mod custom_keybindings;
@@ -29,6 +31,7 @@ mod pagination;
 mod pipelines;
 mod pr_diff_fallback;
 mod pr_review_state;
+mod pty;
 mod rest_mutations;
 mod review_cli;
 mod review_threads;
@@ -217,6 +220,9 @@ impl Drop for Pty {
             // never return.
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
+                // Unread terminal output can keep a killed child from exiting
+                // on macOS.
+                self.read_output();
                 let mut status = 0;
                 let res = libc::waitpid(self.child_pid, &mut status, libc::WNOHANG);
                 if res != 0 || Instant::now() >= deadline {
@@ -847,6 +853,36 @@ impl TestSession {
             "Timeout waiting for '{gone}' to leave the screen and the output to settle. Current screen:\n{}",
             self.emulator.get_text()
         ))
+    }
+}
+
+/// The screen above the Terminal pane, whose command log echoes arguments such
+/// as milestone titles back onto the screen.
+pub(crate) fn list_pane(session: &TestSession) -> String {
+    session
+        .emulator
+        .get_text()
+        .lines()
+        .take_while(|row| !row.contains(" Terminal "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Polls the list pane until `ready` holds: one row reaching the screen does
+/// not mean the rest of the frame has, since a redraw can span several reads.
+pub(crate) fn wait_for_list_pane(
+    session: &mut TestSession,
+    what: &str,
+    ready: impl Fn(&str) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let pane = list_pane(session);
+        if ready(&pane) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}:\n{pane}");
+        session.settle(100);
     }
 }
 

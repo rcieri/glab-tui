@@ -1,3 +1,4 @@
+pub mod assign;
 pub mod comments;
 pub mod confirm;
 pub mod custom_commands;

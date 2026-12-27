@@ -195,6 +195,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: filters,
+            column_exclusions: None,
             sort: None,
         });
         list.view_rows().map(|row| row.key.clone()).collect()
@@ -211,6 +212,7 @@ mod tests {
                 enabled_columns: None,
                 column_order: None,
                 column_filters: None,
+                column_exclusions: None,
                 sort: None,
             });
         };
@@ -255,6 +257,7 @@ mod tests {
             enabled_columns: None,
             column_order: None,
             column_filters: None,
+            column_exclusions: None,
             sort: Some(("Updated", true)),
         });
         let keys: Vec<&str> = list.view_rows().map(|row| row.key.as_str()).collect();

@@ -459,29 +459,49 @@ pub fn dispatch_pending_mr_related_issues_fetch(
     true
 }
 
-/// Re-fetch the child level currently on screen, so refresh inside a descent
-/// updates what the user is looking at and not only the top-level list. A
-/// failed fetch leaves the level as it was: stale data is honest here, where an
-/// emptied list would not be.
+/// Refetches the child level on screen, in the project of its parent. A
+/// failed fetch keeps the rows, since an emptied list would be wrong, and marks
+/// the level (`Descent::refresh_failed`). Does nothing at the top level. The
+/// Terminal tab logs the call unless `client` is muted.
 pub fn spawn_refresh_child_level(
     fx: &mut Effects,
     client: &domain::client::GitlabClient,
-    project_context: &str,
-    parent_id: u64,
-    tx: ScopedSender,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
 ) {
-    let client = client.clone().muted();
-    let project_context = project_context.to_string();
+    let Some(project) = app.pipeline_descent.project().map(str::to_owned) else {
+        return;
+    };
+    let Some(request) = app.pipeline_descent.begin_refetch() else {
+        return;
+    };
+    let client = client.clone();
+    let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
-        if let Ok(bridges) =
-            domain::pipelines::list_pipeline_bridges(&client, &project_context, parent_id).await
-        {
-            let _ = tx.send(Event::ChildLevelFetched(
-                parent_id,
-                domain::pipelines::bridges_to_level(bridges),
-            ));
-        }
+        let level =
+            domain::pipelines::list_pipeline_bridges(&client, &project, request.parent_id())
+                .await
+                .ok()
+                .map(domain::pipelines::bridges_to_level);
+        let _ = tx.send(Event::ChildLevelFetched(request, level));
     });
+}
+
+/// Refetches the Pipelines level on screen: the child level inside a descent,
+/// the top-level list at the top level.
+pub fn spawn_refresh_pipelines_level(
+    fx: &mut Effects,
+    app: &mut app::App,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    if app.nav_depth() > 0 {
+        spawn_refresh_child_level(fx, &client.muted(), app, tx);
+    } else if !app.tab_fetches.is_loading(Tab::Pipelines) {
+        spawn_tab_refresh(fx, &client.muted(), app, Tab::Pipelines, tx);
+    }
 }
 
 /// Jobs of the pipeline opened from the Pipelines tab, else of the newest
@@ -899,27 +919,30 @@ pub fn spawn_fetch_issue(
     });
 }
 
-/// Whether MRs/PRs listed in `scope` get their approval and mergeability
-/// state. GitHub org listings carry none.
+/// Whether MRs/PRs listed in `scope` get their approval, mergeability and
+/// check state. GitHub org listings carry none.
 fn fetches_mr_state(client: &domain::client::GitlabClient, scope: &crate::scope::Scope) -> bool {
     !client.is_github || scope.is_repository()
 }
 
-/// Puts the fetched approval, mergeability and head pipeline on `mr`. A
-/// head pipeline the state query did not report leaves the listed one. On
-/// GitHub a review requested again from the signed-in user is owed, whatever
-/// they reviewed before (`reopen_requested_review`).
+/// Puts the fetched approval, mergeability, head pipeline and check status on
+/// `mr`. A head pipeline the state query did not report leaves the listed one,
+/// a missing check status clears an older one. On GitHub a review requested
+/// again from the signed-in user is owed, whatever they reviewed before
+/// (`reopen_requested_review`).
 fn apply_mr_state(
     is_github: bool,
     mr: &mut domain::mr::MergeRequest,
-    (approval, mergeability, head_pipeline): &(
+    (approval, mergeability, head_pipeline, check_status): &(
         Option<domain::mr_state::ApprovalState>,
         Option<domain::mr_state::MergeabilityState>,
         Option<domain::pipelines::Pipeline>,
+        Option<domain::mr_state::CheckStatus>,
     ),
 ) {
     mr.approval = approval.clone();
     mr.mergeability = mergeability.clone();
+    mr.check_status = *check_status;
     if head_pipeline.is_some() {
         mr.head_pipeline = head_pipeline.clone();
     }
@@ -1266,94 +1289,62 @@ fn prefetch_pipeline_jobs(
     fx: &mut Effects,
 ) {
     app.refresh_list_view(Tab::Pipelines);
-    if let Some(client) = &app.gitlab_client {
-        if !Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)) {
-            return;
-        }
-        let pipe_id = app.pipelines.cursor_row().map(|p| p.id());
-        if let Some(pipe_id) = pipe_id
-            && !app.pipeline_jobs.contains_key(&pipe_id)
-            && !app.fetching_pipelines.contains(&pipe_id)
-        {
-            app.fetching_pipelines.insert(pipe_id);
-            let client_clone = client.clone();
-            let request = app.begin_jobs_request();
-            let project_context = app.project_path_for_pipeline(pipe_id);
-            let tx = app.scoped_sender(tx.clone());
-            fx.spawn(async move {
-                let jobs =
-                    domain::pipelines::list_pipeline_jobs(&client_clone, &project_context, pipe_id)
-                        .await
-                        .unwrap_or_default();
-                let _ = tx.send(Event::PipelineJobs {
-                    pipeline_id: pipe_id,
-                    request,
-                    jobs,
-                });
-            });
-        }
+    let can_list = app
+        .gitlab_client
+        .as_ref()
+        .is_some_and(|client| Tab::Pipelines.is_listable_with(client.capabilities(&app.scope)));
+    let highlighted = app.pipeline_descent.on_screen().cursor_row();
+    if let Some(pipeline_id) = highlighted.map(|pipeline| pipeline.id())
+        && can_list
+    {
+        let project = app.project_path_for_pipeline(pipeline_id);
+        prefetch_missing_jobs(app, pipeline_id, project, tx, fx);
     }
 }
 
-/// The jobs of the highlighted MR's head pipeline, or on GitHub of the
-/// first listed run of its source branch.
+/// The jobs of the highlighted MR's head pipeline.
 fn prefetch_mr_head_jobs(
     app: &mut app::App,
     tx: &tokio::sync::mpsc::UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
     app.refresh_list_view(Tab::MergeRequests);
-    if let Some(client) = &app.gitlab_client {
-        let mr_info = app.mrs.cursor_row().map(|m| {
-            (
-                m.source_branch.clone(),
-                m.head_pipeline.as_ref().map(|p| p.id()),
-                m.project_path.clone(),
-            )
-        });
-        if let Some((source_branch, head_pipeline_id, mr_project_path)) = mr_info {
-            let is_github = client.is_github;
-            let resolved_pipe = head_pipeline_id.or_else(|| {
-                if is_github {
-                    app.pipelines
-                        .items()
-                        .iter()
-                        .find(|p| p.ref_branch() == source_branch)
-                        .map(|p| p.id())
-                } else {
-                    None
-                }
-            });
-            if let Some(pipe_id) = resolved_pipe
-                && !app.pipeline_jobs.contains_key(&pipe_id)
-                && !app.fetching_pipelines.contains(&pipe_id)
-            {
-                app.fetching_pipelines.insert(pipe_id);
-                let client_clone = client.clone();
-                let request = app.begin_jobs_request();
-                let project_context = if !mr_project_path.is_empty() {
-                    mr_project_path
-                } else {
-                    app.project_path_for_pipeline(pipe_id)
-                };
-                let tx = app.scoped_sender(tx.clone());
-                fx.spawn(async move {
-                    let jobs = domain::pipelines::list_pipeline_jobs(
-                        &client_clone,
-                        &project_context,
-                        pipe_id,
-                    )
-                    .await
-                    .unwrap_or_default();
-                    let _ = tx.send(Event::PipelineJobs {
-                        pipeline_id: pipe_id,
-                        request,
-                        jobs,
-                    });
-                });
-            }
-        }
+    let highlighted = app.mrs.cursor_row().and_then(|mr| {
+        let head = mr.head_pipeline.as_ref()?;
+        Some((head.id(), mr.project_path.clone()))
+    });
+    if let Some((pipeline_id, mr_project)) = highlighted {
+        let project = if mr_project.is_empty() {
+            app.project_path_for_pipeline(pipeline_id)
+        } else {
+            mr_project
+        };
+        prefetch_missing_jobs(app, pipeline_id, project, tx, fx);
     }
+}
+
+/// Fetches the jobs of `pipeline_id` unless they are held, on their way or
+/// failed. A failure is not raised: `PipelineJobs` keeps it for the previews.
+fn prefetch_missing_jobs(
+    app: &mut app::App,
+    pipeline_id: u64,
+    project: String,
+    tx: &tokio::sync::mpsc::UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    let Some(client) = app.gitlab_client.clone() else {
+        return;
+    };
+    let Some(request) = app.pipeline_jobs.request_missing(pipeline_id) else {
+        return;
+    };
+    let tx = app.scoped_sender(tx.clone());
+    fx.spawn(async move {
+        let jobs = domain::pipelines::list_pipeline_jobs(&client, &project, pipeline_id)
+            .await
+            .ok();
+        let _ = tx.send(Event::PipelineJobs(request, jobs));
+    });
 }
 
 /// Shows the issues of the highlighted milestone, from the cache or, on a
@@ -1433,7 +1424,8 @@ fn select_milestone_issues(
 mod tests {
     use super::*;
     use crate::domain::mr::{Author, MergeRequest};
-    use crate::domain::mr_state::{ApprovalState, WorkflowStatus};
+    use crate::domain::mr_state::{ApprovalState, CheckStatus, WorkflowStatus};
+    use rstest::rstest;
 
     fn mr_fixture(iid: u64, author: &str, approval: Option<ApprovalState>) -> MergeRequest {
         MergeRequest {
@@ -1458,6 +1450,7 @@ mod tests {
             blocking_discussions_resolved: None,
             approval,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: None,
@@ -1527,13 +1520,60 @@ mod tests {
         app.mrs
             .set_items(vec![mr(1, "alpha", 10), mr(2, "beta", 20)]);
         app.refresh_list_view(Tab::MergeRequests);
-        app.pipeline_jobs.insert(10, vec![]);
+        app.pipeline_jobs.hold(10, vec![]);
         app.search_query = "beta".to_string();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
 
         prefetch_highlighted(&mut app, &tx, &mut crate::effect::Effects::default());
 
-        assert!(app.fetching_pipelines.contains(&20));
+        assert!(app.pipeline_jobs.is_requested(20));
+    }
+
+    /// An app on the merge requests tab that highlights an MR from branch
+    /// `feature`, with run 10 of that branch in the Pipelines list.
+    fn app_highlighting_mr_with_a_listed_run(
+        client: domain::client::GitlabClient,
+        head: Option<domain::pipelines::Pipeline>,
+    ) -> app::App {
+        let mut app = app::App::default();
+        app.gitlab_client = Some(client);
+        app.active_tab = Tab::MergeRequests;
+        let mut listed_run = head_pipeline(10);
+        listed_run.r#ref = "feature".to_string();
+        app.pipeline_descent.set_top(vec![listed_run]);
+        let mut mr = mr_fixture(1, "author", None);
+        mr.head_pipeline = head;
+        app.mrs.set_items(vec![mr]);
+        app
+    }
+
+    #[test]
+    fn highlighting_a_github_pr_fetches_no_jobs_of_a_run_on_its_branch() {
+        let client = domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            ..dummy_client()
+        };
+        let mut app = app_highlighting_mr_with_a_listed_run(client, None);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = crate::effect::Effects::default();
+
+        prefetch_highlighted(&mut app, &tx, &mut fx);
+
+        assert!(fx.into_vec().is_empty());
+    }
+
+    #[test]
+    fn highlighting_a_gitlab_mr_fetches_its_head_pipelines_jobs() {
+        let mut app =
+            app_highlighting_mr_with_a_listed_run(dummy_client(), Some(head_pipeline(20)));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = crate::effect::Effects::default();
+
+        prefetch_highlighted(&mut app, &tx, &mut fx);
+
+        assert!(app.pipeline_jobs.is_requested(20));
+        assert_eq!(fx.into_vec().len(), 1);
     }
 
     #[test]
@@ -1737,24 +1777,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_fetches_no_stack_the_session_already_settled() {
-        for known in [None, Some(pr_stack_of_11())] {
-            let mut app = app_inspecting_pr_11();
-            let client = app.gitlab_client.clone().unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-            app.record_pr_stack("owner/repo", 11, known);
-            app.pr_stack_candidate =
-                Some((pr_11(), std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
+    #[rstest]
+    #[case::no_stack(None)]
+    #[case::a_stack(Some(pr_stack_of_11()))]
+    fn inspector_fetches_no_stack_the_session_already_settled(
+        #[case] known: Option<crate::domain::mr::PrStack>,
+    ) {
+        let mut app = app_inspecting_pr_11();
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.record_pr_stack("owner/repo", 11, known);
+        app.pr_stack_candidate = Some((pr_11(), std::time::Instant::now() - RELATED_MRS_DEBOUNCE));
 
-            assert!(!dispatch_inspected_pr_stack_fetch(
-                &mut crate::effect::Effects::default(),
-                &client,
-                &mut app,
-                &tx
-            ));
-            assert_eq!(app.pr_stack_candidate, None);
-        }
+        assert!(!dispatch_inspected_pr_stack_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx
+        ));
+        assert_eq!(app.pr_stack_candidate, None);
     }
 
     #[test]
@@ -1830,36 +1871,37 @@ mod tests {
         );
     }
 
-    #[test]
-    fn inspector_fetches_no_notification_body_already_known_or_failed() {
-        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
-        let mut known = app_inspecting_notification_1();
-        known
-            .todos
+    #[rstest]
+    #[case::known(|app: &mut app::App| {
+        app.todos
             .update(&"1".to_string(), |t| t.body = Some("Hello".to_string()));
-        let mut failed = app_inspecting_notification_1();
-        failed
-            .failed_todo_details
+    })]
+    #[case::failed(|app: &mut app::App| {
+        app.failed_todo_details
             .insert("1".to_string(), "HTTP 404".to_string());
-        let mut gitlab = app_inspecting_notification_1();
-        gitlab
-            .todos
+    })]
+    #[case::gitlab(|app: &mut app::App| {
+        app.todos
             .update(&"1".to_string(), |t| t.detail_api_path = None);
+    })]
+    fn inspector_fetches_no_notification_body_already_known_or_failed(
+        #[case] prepare: fn(&mut app::App),
+    ) {
+        let rested = std::time::Instant::now() - RELATED_MRS_DEBOUNCE;
+        let mut app = app_inspecting_notification_1();
+        prepare(&mut app);
+        let client = app.gitlab_client.clone().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        app.todo_detail_candidate = Some(("1".to_string(), rested));
 
-        for mut app in [known, failed, gitlab] {
-            let client = app.gitlab_client.clone().unwrap();
-            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-            app.todo_detail_candidate = Some(("1".to_string(), rested));
-
-            assert!(!dispatch_inspected_todo_detail_fetch(
-                &mut crate::effect::Effects::default(),
-                &client,
-                &mut app,
-                &tx
-            ));
-            assert!(app.fetching_todo_details.is_empty());
-            assert_eq!(app.todo_detail_candidate, None);
-        }
+        assert!(!dispatch_inspected_todo_detail_fetch(
+            &mut crate::effect::Effects::default(),
+            &client,
+            &mut app,
+            &tx
+        ));
+        assert!(app.fetching_todo_details.is_empty());
+        assert_eq!(app.todo_detail_candidate, None);
     }
 
     #[tokio::test]
@@ -2022,13 +2064,14 @@ mod tests {
         Option<ApprovalState>,
         Option<domain::mr_state::MergeabilityState>,
         Option<domain::pipelines::Pipeline>,
+        Option<domain::mr_state::CheckStatus>,
     ) {
         let approval = ApprovalState {
             you_reviewed: true,
             current_user: Some("octocat".to_string()),
             ..ApprovalState::default()
         };
-        (Some(approval), None, None)
+        (Some(approval), None, None, None)
     }
 
     fn head_pipeline(id: u64) -> domain::pipelines::Pipeline {
@@ -2045,7 +2088,11 @@ mod tests {
     fn a_head_pipeline_from_the_state_query_lands_on_the_mr() {
         let mut mr = mr_fixture(1, "author", None);
 
-        apply_mr_state(false, &mut mr, &(None, None, Some(head_pipeline(12345))));
+        apply_mr_state(
+            false,
+            &mut mr,
+            &(None, None, Some(head_pipeline(12345)), None),
+        );
 
         assert_eq!(mr.head_pipeline.map(|p| p.id), Some(12345));
     }
@@ -2055,9 +2102,32 @@ mod tests {
         let mut mr = mr_fixture(1, "author", None);
         mr.head_pipeline = Some(head_pipeline(777));
 
-        apply_mr_state(true, &mut mr, &(None, None, None));
+        apply_mr_state(true, &mut mr, &(None, None, None, None));
 
         assert_eq!(mr.head_pipeline.map(|p| p.id), Some(777));
+    }
+
+    #[test]
+    fn a_check_status_from_the_state_query_lands_on_the_pr() {
+        let mut mr = mr_fixture(1, "author", None);
+
+        apply_mr_state(
+            true,
+            &mut mr,
+            &(None, None, None, Some(CheckStatus::Failed)),
+        );
+
+        assert_eq!(mr.check_status, Some(CheckStatus::Failed));
+    }
+
+    #[test]
+    fn a_state_without_checks_clears_an_older_check_status() {
+        let mut mr = mr_fixture(1, "author", None);
+        mr.check_status = Some(CheckStatus::Success);
+
+        apply_mr_state(true, &mut mr, &(None, None, None, None));
+
+        assert_eq!(mr.check_status, None);
     }
 
     #[test]

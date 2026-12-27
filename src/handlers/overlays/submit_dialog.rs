@@ -3,8 +3,8 @@ use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
 use crate::form::FormAction;
 use crate::handlers::tabs::{
-    OptimisticTable, flip_job_statuses, flip_pipeline_statuses, run_optimistic_mutation,
-    spawn_cancel_jobs,
+    JobAction, OptimisticTable, flip_job_statuses, flip_pipeline_statuses, run_optimistic_mutation,
+    spawn_job_action,
 };
 use crate::keybinding::KeyPress;
 use tokio::sync::mpsc::UnboundedSender;
@@ -690,19 +690,18 @@ fn run_submit_action(
             pipeline_id,
             job_ids,
         } => {
-            let Some(client) = app.gitlab_client.clone() else {
+            if app.gitlab_client.is_none() {
                 return;
-            };
+            }
             let rows = flip_job_statuses(app, &job_ids, "canceled");
             app.selected_jobs.clear();
             app.clear_info_notices();
-            let request = app.begin_jobs_request();
-            spawn_cancel_jobs(
-                client,
-                app.scoped_sender(tx.clone()),
+            spawn_job_action(
+                app,
+                &tx,
+                JobAction::Cancel,
                 project_path,
                 pipeline_id,
-                request,
                 rows,
                 fx,
             );

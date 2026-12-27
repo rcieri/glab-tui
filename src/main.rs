@@ -168,9 +168,14 @@ async fn main() -> Result<()> {
         .config
         .group
         .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            if app.config.groups.contains_key(s) {
+                s.to_owned()
+            } else {
+                s.trim().to_owned()
+            }
+        })
     {
         app.scope = crate::scope::Scope::resolve_group(&group, &app.config);
         crate::utils::cache::add_recent_group(&group);

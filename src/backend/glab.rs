@@ -1398,6 +1398,10 @@ impl IssueOps for GlabBackend {
                             "json".to_string(),
                             "-R".to_string(),
                             repo.clone(),
+                            "--order".to_string(),
+                            "updated_at".to_string(),
+                            "--sort".to_string(),
+                            "desc".to_string(),
                         ];
                         if show_closed {
                             args.push("--all".to_string());
@@ -1838,6 +1842,10 @@ impl MrOps for GlabBackend {
                             "json".to_string(),
                             "-R".to_string(),
                             repo.clone(),
+                            "--order".to_string(),
+                            "updated_at".to_string(),
+                            "--sort".to_string(),
+                            "desc".to_string(),
                         ];
                         if show_closed {
                             args.push("--all".to_string());
@@ -2781,7 +2789,7 @@ impl CiOps for GlabBackend {
                         requests.push(vec![
                             "api".to_string(),
                             format!(
-                                "/projects/{encoded}/pipelines?per_page={per_page}&page={page}"
+                                "/projects/{encoded}/pipelines?per_page={per_page}&page={page}&order_by=updated_at&sort=desc"
                             ),
                         ]);
                     }
@@ -4234,8 +4242,13 @@ impl Backend for GlabBackend {
         capabilities(scope)
     }
 
-    fn max_listed_rows(&self, _scope: &Scope, page_size: usize, per_request: usize) -> usize {
-        page_count(page_size, per_request) * per_request.max(1)
+    fn max_listed_rows(&self, scope: &Scope, page_size: usize, per_request: usize) -> usize {
+        match scope {
+            Scope::RepoGroup { .. } => page_size,
+            Scope::Repository(_) | Scope::Group(_) => {
+                page_count(page_size, per_request) * per_request.max(1)
+            }
+        }
     }
 
     async fn open_in_browser(&self, target: WebTarget<'_>) -> Result<()> {

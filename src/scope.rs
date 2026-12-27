@@ -11,11 +11,12 @@ impl Scope {
     /// `Group` otherwise.
     pub fn resolve_group(name: &str, config: &crate::config::Config) -> Self {
         if let Some(group) = config.groups.get(name) {
+            let mut seen = std::collections::HashSet::new();
             let repos = group
                 .repos
                 .iter()
                 .map(|r| r.trim().to_string())
-                .filter(|r| !r.is_empty())
+                .filter(|r| !r.is_empty() && seen.insert(r.to_ascii_lowercase()))
                 .collect();
             Scope::RepoGroup {
                 name: name.to_string(),
@@ -55,7 +56,7 @@ impl Scope {
                 }
                 let digest = hasher.finalize();
                 let hex: String = digest[..6].iter().map(|b| format!("{b:02x}")).collect();
-                format!("repo-group:{name}:{hex}")
+                format!("repo-group-{name}-{hex}")
             }
         }
     }
@@ -225,5 +226,44 @@ mod tests {
             Scope::resolve_group("other-org", &config),
             Scope::Group("other-org".to_string())
         );
+    }
+
+    #[test]
+    fn resolve_group_deduplicates_repos_case_insensitively() {
+        let mut config = crate::config::Config::default();
+        config.groups.insert(
+            "mine".to_string(),
+            crate::config::GroupConfig {
+                repos: vec![
+                    " Owner/A ".to_string(),
+                    "owner/a".to_string(),
+                    "owner/b".to_string(),
+                ],
+            },
+        );
+        assert_eq!(
+            Scope::resolve_group("mine", &config),
+            Scope::RepoGroup {
+                name: "mine".to_string(),
+                repos: vec!["Owner/A".to_string(), "owner/b".to_string()],
+            }
+        );
+    }
+
+    #[test]
+    fn repo_group_cache_key_is_portable_and_membership_sensitive() {
+        let a = Scope::RepoGroup {
+            name: "mine".to_string(),
+            repos: vec!["owner/a".to_string()],
+        }
+        .cache_key();
+        let b = Scope::RepoGroup {
+            name: "mine".to_string(),
+            repos: vec!["owner/b".to_string()],
+        }
+        .cache_key();
+        assert_ne!(a, b);
+        assert!(!a.contains(':'));
+        assert!(a.starts_with("repo-group-mine-"));
     }
 }

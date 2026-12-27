@@ -8941,15 +8941,21 @@ impl App {
             std::collections::HashMap::new();
         let mut from_issues_cache: std::collections::HashSet<(String, u64)> =
             std::collections::HashSet::new();
+        let milestone_project = |issue_project_path: &str| -> String {
+            if matches!(self.scope, crate::scope::Scope::RepoGroup { .. }) {
+                self.scope.project_of(issue_project_path).to_string()
+            } else {
+                self.scope.as_str().to_string()
+            }
+        };
         for (&iid, issues) in &self.milestone_issues_cache {
             if iid == 0 {
                 continue;
             }
             let project = issues
                 .first()
-                .map(|i| self.scope.project_of(&i.project_path))
-                .unwrap_or_else(|| self.scope.as_str())
-                .to_string();
+                .map(|i| milestone_project(&i.project_path))
+                .unwrap_or_else(|| self.scope.as_str().to_string());
             let total = issues.len();
             let closed = issues.iter().filter(|i| i.state == "closed").count();
             from_issues_cache.insert((project.clone(), iid));
@@ -8959,7 +8965,7 @@ impl App {
             let Some(m) = issue.milestone.as_ref() else {
                 continue;
             };
-            let project = self.scope.project_of(&issue.project_path).to_string();
+            let project = milestone_project(&issue.project_path);
             let key = (project, m.iid);
             if m.iid == 0 || from_issues_cache.contains(&key) {
                 continue;
@@ -10686,6 +10692,50 @@ mod tests {
         assert_eq!(
             app.milestone_progress_cache.get(&(String::new(), 7)),
             Some(&(1, 1))
+        );
+    }
+
+    #[test]
+    fn rebuild_milestone_progress_cache_distinguishes_group_and_repo_group() {
+        let mut group_app = App {
+            scope: crate::scope::Scope::Group("acme".to_string()),
+            ..Default::default()
+        };
+        let mut issue_a = issue_with_milestone(1, "closed", 5);
+        issue_a.project_path = "acme/api".to_string();
+        let mut issue_b = issue_with_milestone(2, "opened", 5);
+        issue_b.project_path = "acme/web".to_string();
+        group_app
+            .issues
+            .set_items(vec![issue_a.clone(), issue_b.clone()]);
+        group_app.rebuild_milestone_progress_cache();
+        assert_eq!(
+            group_app
+                .milestone_progress_cache
+                .get(&("acme".to_string(), 5)),
+            Some(&(1, 2))
+        );
+
+        let mut repo_group_app = App {
+            scope: crate::scope::Scope::RepoGroup {
+                name: "mine".to_string(),
+                repos: vec!["acme/api".to_string(), "acme/web".to_string()],
+            },
+            ..Default::default()
+        };
+        repo_group_app.issues.set_items(vec![issue_a, issue_b]);
+        repo_group_app.rebuild_milestone_progress_cache();
+        assert_eq!(
+            repo_group_app
+                .milestone_progress_cache
+                .get(&("acme/api".to_string(), 5)),
+            Some(&(1, 1))
+        );
+        assert_eq!(
+            repo_group_app
+                .milestone_progress_cache
+                .get(&("acme/web".to_string(), 5)),
+            Some(&(0, 1))
         );
     }
 

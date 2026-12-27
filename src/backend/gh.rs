@@ -2255,9 +2255,7 @@ impl GhBackend {
             }
             let count = fetched.len();
             for mut run in fetched {
-                if run.project_path.is_empty() {
-                    run.project_path = project.to_string();
-                }
+                run.project_path = project.to_string();
                 runs.push(run);
             }
             if count < per_page {
@@ -2279,12 +2277,10 @@ impl GhBackend {
         }
         let limit = page_size.max(1);
         let mut all_pipelines: Vec<Pipeline> = Vec::new();
-        let mut any_ok = false;
         let mut last_err: Option<anyhow::Error> = None;
         for repo in repos {
             match self.fetch_repo_actions_runs(repo, limit).await {
                 Ok(runs) => {
-                    any_ok = true;
                     all_pipelines.extend(runs);
                 }
                 Err(err) => {
@@ -2292,10 +2288,8 @@ impl GhBackend {
                 }
             }
         }
-        if !any_ok {
-            return Err(
-                last_err.unwrap_or_else(|| anyhow::anyhow!("All repository requests failed"))
-            );
+        if let Some(err) = last_err {
+            return Err(err);
         }
         all_pipelines.sort_by(|a, b| b.created_at().cmp(&a.created_at()));
         all_pipelines.truncate(limit);

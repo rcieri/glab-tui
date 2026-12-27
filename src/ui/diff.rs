@@ -265,6 +265,7 @@ pub fn count_wrapped_lines(text: &str, width: usize) -> usize {
                 } else if current_line_len + 1 > width {
                     total_lines += 1;
                     current_line_len = 1;
+                    has_placed_word = false;
                 } else {
                     current_line_len += 1;
                 }
@@ -312,6 +313,12 @@ mod tests {
     #[test]
     fn count_wrapped_lines_starts_a_word_longer_than_the_width_on_a_new_row() {
         let text = format!("{} {}", "a".repeat(42), "b".repeat(47));
+        assert_eq!(count_wrapped_lines(&text, 46), 3);
+    }
+
+    #[test]
+    fn count_wrapped_lines_keeps_a_wrapped_gap_on_the_row_of_a_word_longer_than_the_width() {
+        let text = format!("a{}{}", " ".repeat(47), "b".repeat(47));
         assert_eq!(count_wrapped_lines(&text, 46), 3);
     }
 

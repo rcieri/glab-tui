@@ -551,9 +551,9 @@ pub trait IssueOps: Send + Sync {
         )
         .await
     }
-    /// The conversation of an issue as notes, oldest first. GitLab notes keep
-    /// their discussion id and take replies, GitHub's are flat
-    /// `NoteKind::Conversation` comments.
+    /// The conversation of an issue as notes, in the order the host lists
+    /// them: `group_threads` sorts them. GitLab notes keep their discussion id
+    /// and take replies, GitHub's are flat `NoteKind::Conversation` comments.
     async fn list_issue_notes(&self, project: &str, iid: u64) -> Result<Vec<DiscussionNote>>;
     /// Posts a new comment on an issue.
     async fn add_issue_comment(&self, project: &str, iid: u64, body: &str) -> Result<()>;

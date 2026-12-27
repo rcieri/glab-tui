@@ -2249,7 +2249,7 @@ impl Config {
         }
         layout::remove_legacy_keys(table);
 
-        fn pane_to_value(pane: &PaneConfig) -> toml::Value {
+        fn pane_to_value(pane: &PaneConfig, base_pane: &PaneConfig) -> toml::Value {
             let mut table = toml::Table::new();
             if let Some(cols) = &pane.columns {
                 table.insert(
@@ -2287,8 +2287,11 @@ impl Config {
                     toml::Value::String(col.clone()),
                 );
             }
-            if !pane.group_ascending {
-                table.insert("group_ascending".to_string(), toml::Value::Boolean(false));
+            if pane.group_ascending != base_pane.group_ascending {
+                table.insert(
+                    "group_ascending".to_string(),
+                    toml::Value::Boolean(pane.group_ascending),
+                );
             }
             toml::Value::Table(table)
         }
@@ -2319,7 +2322,7 @@ impl Config {
                 for column in base_pane.column_filters.keys() {
                     pane.column_filters.entry(column.clone()).or_default();
                 }
-                let val = pane_to_value(&pane);
+                let val = pane_to_value(&pane, base_pane);
                 if val.as_table().is_some_and(|t| !t.is_empty()) {
                     table.insert(tab_name.to_string(), val);
                 } else {
@@ -2833,6 +2836,41 @@ page_size = 250
             ("Labels".to_string(), vec!["bug".to_string()]),
         ];
         assert_eq!(Config::load().issues.column_filters, expected.into());
+    }
+
+    #[test]
+    fn a_local_save_keeps_an_ascending_order_over_a_global_descending_one() {
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[files]\ngroup_by_column = \"Expires\"\ngroup_ascending = false\n",
+            "",
+        );
+
+        let mut config = Config::load();
+        assert!(!config.files.group_ascending);
+        config.files.group_ascending = true;
+        config.save_layout(SaveMenu::Local).unwrap();
+        assert!(Config::load().files.group_ascending);
+
+        config.files.group_ascending = false;
+        config.save_layout(SaveMenu::Local).unwrap();
+        assert!(!Config::load().files.group_ascending);
+    }
+
+    #[test]
+    fn a_global_save_writes_only_a_descending_order() {
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs("", "");
+        let written = || std::fs::read_to_string(Config::config_path()).unwrap();
+
+        let mut config = Config::load();
+        config.files.group_ascending = false;
+        config.save_layout(SaveMenu::Global).unwrap();
+        assert!(written().contains("group_ascending = false"));
+
+        config.files.group_ascending = true;
+        config.save_layout(SaveMenu::Global).unwrap();
+        assert!(!written().contains("group_ascending"));
     }
 
     #[test]

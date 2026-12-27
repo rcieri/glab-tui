@@ -677,13 +677,18 @@ diff --git a/src/auth.rs b/src/auth.rs
         press(&mut app, KeyCode::Char('n'));
         press(&mut app, KeyCode::Char('o'));
         press(&mut app, KeyCode::Char('k'));
+        app.open_diff_view(DiffView::new(
+            42,
+            "group/repo".to_string(),
+            AUTH_DIFF.to_string(),
+        ));
 
         land_in_diff(&mut app, "group/repo", 42);
 
         assert_eq!(typed_text(&app).as_deref(), Some("ok"));
-        assert!(
-            app.comments_panel()
-                .is_some_and(|p| p.awaiting_diff.is_none())
+        assert_eq!(
+            app.diff_view().and_then(DiffView::cursor_file_position),
+            Some(("src/auth.rs".to_string(), Some(41)))
         );
     }
 

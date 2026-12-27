@@ -8,7 +8,7 @@ pub use layout::{
 
 use crate::utils::private_fs;
 use ratatui::style::Color;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::LazyLock as Lazy;
@@ -1480,9 +1480,18 @@ pub struct PaneConfig {
     pub columns: Option<Vec<String>>,
     pub column_filters: HashMap<String, Vec<String>>,
     pub column_exclusions: HashMap<String, Vec<String>>,
+    #[serde(deserialize_with = "column_unless_empty")]
     pub group_by_column: Option<String>,
     pub group_ascending: bool,
     pub page_size: Option<usize>,
+}
+
+/// Reads `""`, by which a local config clears a global grouping, as none.
+fn column_unless_empty<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let column = Option::<String>::deserialize(deserializer)?;
+    Ok(column.filter(|column| !column.is_empty()))
 }
 
 impl Default for PaneConfig {
@@ -2283,10 +2292,10 @@ impl Config {
                 }
                 table.insert(key.to_string(), toml::Value::Table(filters));
             }
-            if let Some(col) = &pane.group_by_column {
+            if pane.group_by_column.is_some() || base.group_by_column.is_some() {
                 table.insert(
                     "group_by_column".to_string(),
-                    toml::Value::String(col.clone()),
+                    toml::Value::String(pane.group_by_column.clone().unwrap_or_default()),
                 );
             }
             if !pane.group_ascending {
@@ -2981,6 +2990,29 @@ page_size = 250
         config.save_layout(SaveMenu::Global).unwrap();
 
         assert_eq!(Config::load().cache, config.cache);
+    }
+
+    #[test]
+    fn a_grouping_cleared_locally_stays_cleared_over_a_global_one() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[issues]\ngroup_by_column = \"State\"\n[cache]\ngroup_by_column = \"Size\"\n",
+            "",
+        );
+
+        let mut app = App::new();
+        app.group_by_column.insert(Tab::Cache, None);
+        app.save_layout(SaveMenu::Local);
+
+        let restarted = App::new();
+        assert_eq!(restarted.sort_for(Tab::Cache), None);
+        assert_eq!(restarted.sort_for(Tab::Issues), Some(("State", true)));
+        assert_eq!(
+            Config::load_global_only().cache.group_by_column.as_deref(),
+            Some("Size"),
+            "a local save leaves the global grouping alone"
+        );
     }
 
     #[test]

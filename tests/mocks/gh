@@ -158,9 +158,10 @@ if [[ "$*" == "api graphql"*"latestStatus"* ]]; then
     exit 0
 fi
 
-# Review and merge state of the PRs in tests/fixtures/gh_prs.json: #10 is
+# Review, merge and check state of the PRs in tests/fixtures/gh_prs.json: #10 is
 # approved, #11 has a change request outweighing an approval, #12 conflicts,
-# #1 has no review, #13 (served by `pr view` only) is approved. Answers
+# #1 has no review, #13 (served by `pr view` only) is approved. The checks of
+# #10 passed, of #11 failed, of #12 are pending, the others have none. Answers
 # exactly the `pr_<n>` aliases sent; any other number is a PR GitHub could
 # not resolve (null).
 if [[ "$*" == "api graphql"*"latestOpinionatedReviews"* ]]; then
@@ -168,21 +169,23 @@ if [[ "$*" == "api graphql"*"latestOpinionatedReviews"* ]]; then
     for alias in $(grep -oE 'pr_[0-9]+:' <<<"$*"); do
         number=${alias#pr_}
         number=${number%:}
+        rollup=null
         case "$number" in
             10) decision='"APPROVED"' mergeable=MERGEABLE status=CLEAN
                 opinionated='{"author":{"login":"alice"},"state":"APPROVED"}'
-                latest='{"author":{"login":"alice"}}' ;;
+                latest='{"author":{"login":"alice"}}' rollup='{"state":"SUCCESS"}' ;;
             11) decision=null mergeable=MERGEABLE status=CLEAN
                 opinionated='{"author":{"login":"alice"},"state":"APPROVED"},{"author":{"login":"bob"},"state":"CHANGES_REQUESTED"}'
-                latest='{"author":{"login":"alice"}},{"author":{"login":"bob"}}' ;;
-            12) decision=null mergeable=CONFLICTING status=DIRTY opinionated='' latest='' ;;
+                latest='{"author":{"login":"alice"}},{"author":{"login":"bob"}}' rollup='{"state":"FAILURE"}' ;;
+            12) decision=null mergeable=CONFLICTING status=DIRTY opinionated='' latest=''
+                rollup='{"state":"PENDING"}' ;;
             1) decision=null mergeable=MERGEABLE status=CLEAN opinionated='' latest='' ;;
             13) decision='"APPROVED"' mergeable=MERGEABLE status=CLEAN
                 opinionated='{"author":{"login":"alice"},"state":"APPROVED"}'
                 latest='{"author":{"login":"alice"}}' ;;
             *) entries+=("\"pr_$number\":null"); continue ;;
         esac
-        entries+=("\"pr_$number\":{\"number\":$number,\"reviewDecision\":$decision,\"mergeable\":\"$mergeable\",\"mergeStateStatus\":\"$status\",\"latestOpinionatedReviews\":{\"nodes\":[$opinionated]},\"latestReviews\":{\"nodes\":[$latest]}}")
+        entries+=("\"pr_$number\":{\"number\":$number,\"reviewDecision\":$decision,\"mergeable\":\"$mergeable\",\"mergeStateStatus\":\"$status\",\"latestOpinionatedReviews\":{\"nodes\":[$opinionated]},\"latestReviews\":{\"nodes\":[$latest]},\"commits\":{\"nodes\":[{\"commit\":{\"statusCheckRollup\":$rollup}}]}}")
     done
     (IFS=,; echo "{\"data\":{\"repository\":{${entries[*]}}}}")
     exit 0

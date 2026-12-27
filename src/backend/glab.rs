@@ -528,7 +528,10 @@ pub fn parse_mr_state_response(json: &str) -> anyhow::Result<MrStateMap> {
 
         let head_pipeline = node.get("headPipeline").and_then(parse_head_pipeline);
 
-        out.insert(iid, (Some(approval), Some(mergeability), head_pipeline));
+        out.insert(
+            iid,
+            (Some(approval), Some(mergeability), head_pipeline, None),
+        );
     }
     Ok(out)
 }
@@ -1715,6 +1718,7 @@ impl MrOps for GlabBackend {
                             blocking_discussions_resolved: m.blocking_discussions_resolved,
                             approval: None,
                             mergeability: None,
+                            check_status: None,
                             workflow: None,
                             project_path: String::new(),
                             web_url: m.web_url,
@@ -1898,6 +1902,7 @@ impl MrOps for GlabBackend {
             blocking_discussions_resolved: m.blocking_discussions_resolved,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: m.web_url,
@@ -4847,7 +4852,7 @@ mod tests {
     #[test]
     fn parses_approval_counts_and_approvers() {
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
-        let (approval, _, _) = map.get(&1448).unwrap();
+        let (approval, ..) = map.get(&1448).unwrap();
         let a = approval.as_ref().unwrap();
         assert!(a.approved);
         assert_eq!(a.approvals_required, Some(1));
@@ -4895,7 +4900,7 @@ mod tests {
     fn conflicts_are_read_from_the_boolean_not_the_merge_status() {
         // !1448 is approved AND conflicted — the two axes must not interfere.
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
-        let (approval, merge, _) = map.get(&1448).unwrap();
+        let (approval, merge, ..) = map.get(&1448).unwrap();
         assert!(merge.as_ref().unwrap().conflicts);
         assert!(approval.as_ref().unwrap().approved);
     }
@@ -4905,7 +4910,7 @@ mod tests {
         // !402 is approved AND needs rebase — detailedMergeStatus: NEED_REBASE
         // must not suppress the approval, mirroring the conflicts case above.
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
-        let (approval, merge, _) = map.get(&402).unwrap();
+        let (approval, merge, ..) = map.get(&402).unwrap();
         assert!(merge.as_ref().unwrap().needs_rebase);
         assert!(approval.as_ref().unwrap().approved);
     }
@@ -5059,7 +5064,7 @@ mod tests {
     #[test]
     fn parses_current_user_onto_every_state() {
         let map = parse_mr_state_response(GRAPHQL_OK).unwrap();
-        let (approval, _, _) = map.get(&1448).unwrap();
+        let (approval, ..) = map.get(&1448).unwrap();
         assert_eq!(
             approval.as_ref().unwrap().current_user.as_deref(),
             Some("chandler.anderson")

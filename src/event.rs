@@ -99,9 +99,17 @@ pub enum Event {
         result: Result<Vec<crate::domain::mr::DiscussionNote>, String>,
     },
     /// A comment the comments panel posted on `target` was accepted or
-    /// refused.
+    /// refused. `log_row` is the entry logged when it started.
     CommentPosted {
         target: crate::domain::comments::CommentTarget,
+        log_row: crate::command_log::LogRow,
+        result: Result<(), String>,
+    },
+    /// The comments panel's resolve or reopen of a thread on an `entity`
+    /// finished. `log_row` is the entry logged when it started.
+    ThreadResolved {
+        entity: crate::domain::comments::CommentEntity,
+        log_row: crate::command_log::LogRow,
         result: Result<(), String>,
     },
     /// The debounce window of the GitHub "Viewed" sync of this pull request,

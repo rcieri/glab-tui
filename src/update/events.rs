@@ -1,9 +1,12 @@
 use crate::app::App;
+use crate::command_log::LogRow;
+use crate::domain::comments::CommentEntity;
 use crate::domain::mr::head_pipelines;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
 use crate::handlers;
 use crate::handlers::tabs::PipelineContents;
+use crate::notice::{CLI_LOG_HINT, Notice};
 use crate::pipeline_jobs::StatusList;
 use crate::tab::Tab;
 use tokio::sync::mpsc::UnboundedSender;
@@ -839,19 +842,19 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::CommentsFetched { request, result } => {
             handlers::comments::apply_fetched(app, request, result);
         }
-        Event::CommentPosted { target, result } => {
+        Event::CommentPosted {
+            target,
+            log_row,
+            result,
+        } => {
             handlers::comments::settle_post(app, &target, &result);
-            match result {
-                Ok(()) => {
-                    if let Some(row) = app.latest_running_cli_command() {
-                        app.terminal_commands.set_status(row, "Success".to_string());
-                    }
-                    let tab = handlers::comments::tab_of(target.entity);
-                    refetch_after_mutation(app, tab, tx, fx);
-                }
-                Err(err) => app.show_cli_error(err),
-            }
+            settle_panel_mutation(app, target.entity, log_row, result, tx, fx);
         }
+        Event::ThreadResolved {
+            entity,
+            log_row,
+            result,
+        } => settle_panel_mutation(app, entity, log_row, result, tx, fx),
         Event::ViewedSyncFlush(pull_request_id) => {
             let Some(entry) = app.viewed_syncs.get_mut(&pull_request_id) else {
                 return;
@@ -1040,6 +1043,24 @@ fn refetch_tab(
         return;
     }
     crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);
+}
+
+/// Ends a mutation of the comments panel on the log entry it started. A
+/// failure raises its toast without `show_cli_error`, which would mark
+/// whichever command still runs as failed too.
+fn settle_panel_mutation(
+    app: &mut App,
+    entity: CommentEntity,
+    log_row: LogRow,
+    result: Result<(), String>,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    app.settle_command(log_row, &result, None);
+    match result {
+        Ok(()) => refetch_after_mutation(app, handlers::comments::tab_of(entity), tx, fx),
+        Err(error) => app.push_notice(Notice::error(error).with_detail(CLI_LOG_HINT)),
+    }
 }
 
 /// Refetches `tab`, and the open diff, which a successful mutation may have

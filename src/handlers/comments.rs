@@ -6,20 +6,22 @@
 //! outlives a scope switch is dropped. Each fetch stores a new request tag
 //! on the panel and only the reply carrying the latest one is listed, so an
 //! older read finishing last cannot bring back notes a newer one replaced.
-//! A resolve runs as one task that
-//! reports `Event::CommandCompleted`. A post reports `Event::CommentPosted`
-//! for its conversation instead, and the input row keeps the text, taking
-//! no keys, until then: an accepted post clears it, a failed one leaves it
-//! to retry. `update::events` refetches the open panel after every
+//! A resolve reports `Event::ThreadResolved` and a post
+//! `Event::CommentPosted`. Both carry the Terminal-tab entry they started,
+//! because the two can overlap, and the panel's own reads too, so the latest
+//! running entry need not be theirs. The input row keeps a post's text,
+//! taking no keys, until its event: an accepted post clears it, a failed one
+//! leaves it to retry. `update::events` refetches the open panel after every
 //! successful mutation, so what the forge accepted is what the panel then
 //! lists.
 
 use crate::app::{App, Modal};
+use crate::command_log::LogRow;
 use crate::comments_panel::{CommentsPanel, DiffHandoff};
 use crate::domain::client::GitlabClient;
 use crate::domain::comments::{self, CommentEntity, CommentTarget, Posting, is_settled};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};
-use crate::event::{CommandOutcome, Event};
+use crate::event::Event;
 use crate::keybinding::{KeyPress, is_shortcut};
 use crate::keymap::{Action, KeyContext};
 use crate::notice::RequestTag;
@@ -285,10 +287,9 @@ pub fn post_from_editor(
 }
 
 /// Posts `body` in the background. Its outcome comes back as
-/// `Event::CommentPosted` for `target`, since `CommandCompleted` names only a
-/// tab and could not tell this post from the panel's other mutations.
+/// `Event::CommentPosted` for `target`.
 fn spawn_post(
-    app: &App,
+    app: &mut App,
     client: GitlabClient,
     target: CommentTarget,
     posting: Posting,
@@ -301,14 +302,25 @@ fn spawn_post(
         Posting::Reply { .. } => format!("Replying to a thread on {label}"),
         Posting::NewComment => format!("Commenting on {label}"),
     };
+    let log_row = start_mutation(app, description);
     let tx = tx.clone();
-    let _ = tx.send(Event::CommandStarted(description));
     fx.spawn(async move {
         let result = comments::post(&client, &target, &posting, &body)
             .await
             .map_err(|error| format!("{error:#}"));
-        let _ = tx.send(Event::CommentPosted { target, result });
+        let _ = tx.send(Event::CommentPosted {
+            target,
+            log_row,
+            result,
+        });
     });
+}
+
+/// Announces a mutation and logs it as running. Its event settles the
+/// returned entry.
+fn start_mutation(app: &mut App, description: String) -> LogRow {
+    app.show_notice(description.clone());
+    app.start_command(description)
 }
 
 /// Ends the post in flight in the panel it was sent from: an accepted post
@@ -353,8 +365,17 @@ fn toggle_resolved(
     let resolve = !is_settled(thread);
     let verb = if resolve { "Resolving" } else { "Reopening" };
     let description = format!("{verb} a thread on {}", entity_label(app, &target));
-    spawn_mutation(target.entity, description, tx, fx, async move {
-        comments::set_resolved(&client, &target, &thread_id, resolve).await
+    let log_row = start_mutation(app, description);
+    let tx = tx.clone();
+    fx.spawn(async move {
+        let result = comments::set_resolved(&client, &target, &thread_id, resolve)
+            .await
+            .map_err(|error| format!("{error:#}"));
+        let _ = tx.send(Event::ThreadResolved {
+            entity: target.entity,
+            log_row,
+            result,
+        });
     });
 }
 
@@ -388,27 +409,6 @@ fn open_diff(
         crate::fetch::DiffScope::Whole,
         fx,
     );
-}
-
-/// Runs `task` in the background and reports its outcome on the tab of the
-/// conversation, which refetches that tab and the open panel.
-fn spawn_mutation(
-    entity: CommentEntity,
-    description: String,
-    tx: &UnboundedSender<Event>,
-    fx: &mut Effects,
-    task: impl Future<Output = anyhow::Result<()>> + Send + 'static,
-) {
-    let tab = tab_of(entity);
-    let tx = tx.clone();
-    let _ = tx.send(Event::CommandStarted(description));
-    fx.spawn(async move {
-        let result = task
-            .await
-            .map(|()| CommandOutcome::Mutated)
-            .map_err(|error| format!("{error:#}"));
-        let _ = tx.send(Event::CommandCompleted(tab, result));
-    });
 }
 
 pub fn tab_of(entity: CommentEntity) -> Tab {

@@ -787,7 +787,7 @@ Press `C` on an issue or an MR/PR to read and answer its conversation without lo
 | `Enter` | Open the diff at the selected thread's line (MR/PR threads anchored to a file) | `open_diff` |
 | `u` | Hide / show resolved threads | `toggle_resolved_visible` |
 | `c` / `Esc` | Close the panel | `close` |
-| `Enter` / `Esc` / `Ctrl+e` (in the input row) | Post / discard / continue in `$EDITOR` | — |
+| `Enter` / `Esc` / `Ctrl+e` (in the input row) | Post / discard / continue in `$EDITOR`, which posts the saved text when the editor exits. Quitting without saving a change returns to the input row and posts nothing | — |
 
 `F5` reads the conversation again. A post, a reply or a resolve refetches the panel when it succeeds.
 

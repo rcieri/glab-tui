@@ -249,8 +249,8 @@ fn handle_compose_key(
 }
 
 /// Posts what the editor saved for the open panel, holding it in the input
-/// row until the forge answers. Saving nothing leaves the panel, and any text
-/// still in its input row, as it was.
+/// row until the forge answers. Saving nothing, or the input row's text
+/// unchanged, leaves the panel and that row as they were.
 pub fn post_from_editor(
     app: &mut App,
     posting: Posting,
@@ -265,6 +265,13 @@ pub fn post_from_editor(
     let Some(panel) = app.comments_panel_mut() else {
         return;
     };
+    let is_unchanged = panel
+        .compose
+        .as_ref()
+        .is_some_and(|compose| compose.buffer.value().trim() == text);
+    if is_unchanged {
+        return;
+    }
     panel.hold_post(posting.clone(), text.clone());
     let Some(client) = client else {
         app.show_error(NO_CLIENT_TO_POST.to_string());
@@ -711,6 +718,40 @@ diff --git a/src/auth.rs b/src/auth.rs
 
         assert!(fx.into_vec().is_empty());
         assert_eq!(typed_text(&app).as_deref(), Some("ok"));
+        assert_eq!(toast(&app), Some(NO_CLIENT_TO_POST));
+    }
+
+    fn type_ok_and_close_editor_with(app: &mut App, saved: &str) {
+        press(app, KeyCode::Char('n'));
+        press(app, KeyCode::Char('o'));
+        press(app, KeyCode::Char('k'));
+        let tx = app.tx.clone();
+        post_from_editor(
+            app,
+            Posting::NewComment,
+            saved.to_string(),
+            &tx,
+            &mut Effects::default(),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_draft_the_editor_left_unchanged_returns_to_the_input_row() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+
+        type_ok_and_close_editor_with(&mut app, "ok");
+
+        assert_eq!(typed_text(&app).as_deref(), Some("ok"));
+        assert_eq!(toast(&app), None, "nothing tried to post");
+    }
+
+    #[tokio::test]
+    async fn a_draft_changed_in_the_editor_is_posted() {
+        let mut app = app_with_panel(CommentEntity::MergeRequest);
+
+        type_ok_and_close_editor_with(&mut app, "ok, done");
+
+        assert_eq!(typed_text(&app).as_deref(), Some("ok, done"));
         assert_eq!(toast(&app), Some(NO_CLIENT_TO_POST));
     }
 

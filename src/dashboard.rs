@@ -581,6 +581,13 @@ impl DashboardState {
         }
     }
 
+    /// Fixes the selected card to what `selected_card(rows)` currently
+    /// resolves to, so reordering cards does not silently move the selection
+    /// to whichever card lands first.
+    pub fn pin_selected_card(&mut self, rows: &[DashboardRow]) {
+        self.card = self.selected_card(rows);
+    }
+
     /// Move to the neighbouring card on a grid `grid_columns` wide. A step
     /// off the grid stays put; down from a line whose card below is missing
     /// lands on the last card.
@@ -1191,7 +1198,7 @@ impl App {
         self.dashboard.selected_row(&rows).cloned()
     }
 
-    fn dashboard_selected_card(&self, now: Now) -> Option<DashboardCard> {
+    pub(crate) fn dashboard_selected_card(&self, now: Now) -> Option<DashboardCard> {
         let rows = self.dashboard_rows(now);
         self.dashboard.selected_card(&rows)
     }

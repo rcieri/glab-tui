@@ -197,7 +197,8 @@ pub(crate) fn render_tab_dashboard(
             Paragraph::new(Line::styled(
                 message,
                 Style::default().fg(ctx.theme.text_muted),
-            )),
+            ))
+            .wrap(Wrap { trim: true }),
             inner,
         );
         return None;
@@ -1841,5 +1842,36 @@ mod tests {
             "Releases should appear before Pipelines"
         );
         assert!(!subset_text.contains("Milestones"));
+    }
+
+    #[test]
+    fn empty_dashboard_tiles_message_wraps_in_narrow_pane() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut app = dashboard_app(repository());
+        app.config.dashboard.cards = Some(vec![]);
+        let icons = Icons::ascii();
+        let render = RenderCtx {
+            kind: BackendKind::GitLab,
+            icons: &icons,
+            theme: Theme::default(),
+        };
+        // At 80x24 with the sidebar, the dashboard pane is ~58 cells wide.
+        let mut terminal = Terminal::new(TestBackend::new(56, 10)).unwrap();
+        terminal
+            .draw(|f| {
+                let slot = render_tab_dashboard(f, &render, &app, f.area(), Block::bordered());
+                assert!(slot.is_none());
+            })
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("No Dashboard tiles enabled."), "{text}");
+        assert!(text.contains("tiles."), "{text}");
     }
 }

@@ -104,7 +104,7 @@ fn refresh_periodically(
                 && !app.pipeline_descent.is_refetching()
                 && let Some(client) = app.gitlab_client.clone()
             {
-                fetch::spawn_refresh_child_level(fx, &client, app, tx);
+                fetch::spawn_refresh_child_level(fx, &client.muted(), app, tx);
             }
             app.last_list_refresh = now;
         }

@@ -4729,7 +4729,8 @@ fn key_sequences(keybindings: &crate::keymap::Keymap) -> crate::keybinding::KeyS
 }
 
 /// Why a tab shows rows that may be out of date. Kept per tab in
-/// `TabFetches::stale` until that tab's own fetch succeeds.
+/// `TabFetches::stale` until that tab's own fetch succeeds. A child list on
+/// the Pipelines tab has its own record, `Descent::refresh_failed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaleData {
     /// Loaded from the offline cache; the tab's refresh has not landed yet.
@@ -7789,6 +7790,18 @@ impl App {
     /// True while the shown tab is Pipelines with a child level on screen.
     pub fn shows_child_pipelines(&self) -> bool {
         self.shown_tab() == Tab::Pipelines && self.nav_depth() > 0
+    }
+
+    /// Why the list on screen may be out of date, for the header badge: child
+    /// pipelines have their own record, every other list its tab's.
+    pub fn shown_stale(&self) -> Option<StaleData> {
+        if self.shows_child_pipelines() {
+            return self
+                .pipeline_descent
+                .refresh_failed()
+                .then_some(StaleData::RefreshFailed);
+        }
+        self.tab_fetches.stale(self.shown_tab())
     }
 
     /// The top-level pipelines, wherever a descent into a child level put

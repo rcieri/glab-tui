@@ -2225,6 +2225,7 @@ impl GhBackend {
                     blocking_discussions_resolved: None,
                     approval: None,
                     mergeability: None,
+                    check_status: None,
                     workflow: None,
                     project_path,
                     web_url: item.html_url.clone(),

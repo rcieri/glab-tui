@@ -3460,6 +3460,82 @@ mod tests {
     }
 
     #[rstest]
+    #[case::the_top_level(false)]
+    #[case::a_child_level(true)]
+    fn esc_from_the_jobs_tab_refetches_the_pipelines_on_screen(#[case] in_descent: bool) {
+        let mut app = descended_app();
+        if !in_descent {
+            app.ascend();
+        }
+        app.tab_fetches.succeed(Tab::Pipelines);
+        app.active_tab = Tab::Jobs;
+
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        assert_eq!(app.pipeline_descent.is_refetching(), in_descent);
+        assert_eq!(app.tab_fetches.is_loading(Tab::Pipelines), !in_descent);
+    }
+
+    /// A job action changes the status of its pipeline and of the parent, so
+    /// both levels are read again wherever the user is by then. Replies to
+    /// requests from before it landed are dropped.
+    #[rstest]
+    fn a_job_action_refetches_the_pipelines_of_every_level(
+        #[values(Tab::Jobs, Tab::Pipelines, Tab::Issues)] active: Tab,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = descended_app();
+        app.active_tab = active;
+        let top_before = app
+            .start_tab_fetch(Tab::Pipelines, app.tx.clone())
+            .request();
+        let child_before = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+
+        update(&mut app, Event::RefreshAfterMutation(Tab::Jobs));
+        update(
+            &mut app,
+            Event::ChildLevelFetched(child_before, Some(child_level("failed"))),
+        );
+
+        assert_eq!(shown_status(&app), "running", "read before the action");
+        assert!(app.pipeline_descent.is_refetching());
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
+        assert_ne!(
+            app.tab_fetches.current_request(Tab::Pipelines),
+            Some(top_before)
+        );
+    }
+
+    /// A failed fetch of a list without rows raises a toast, which would be
+    /// about a tab the user never opened.
+    #[test]
+    fn a_job_action_leaves_pipelines_never_loaded_to_the_next_visit() {
+        let mut app = jobs_tab_showing_pipeline_7();
+
+        update(&mut app, Event::RefreshAfterMutation(Tab::Jobs));
+
+        assert!(app.tab_fetches.is_loading(Tab::Jobs));
+        assert!(!app.tab_fetches.is_loading(Tab::Pipelines));
+    }
+
+    /// The opening's reply can still be dropped, and the refetch with it.
+    #[test]
+    fn a_job_action_refetches_the_pipelines_while_a_pipeline_is_opening() {
+        let _home = crate::config::isolate_home();
+        let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.opening_pipeline.is_some());
+
+        update(&mut app, Event::RefreshAfterMutation(Tab::Jobs));
+
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
+    }
+
+    #[rstest]
     #[case::command_completed(Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)))]
     #[case::refresh_after_mutation(Event::RefreshAfterMutation(Tab::Jobs))]
     fn a_mutation_refetch_of_jobs_after_esc_waits_until_the_jobs_tab_is_entered(
@@ -3476,9 +3552,8 @@ mod tests {
         // landed.
         app.start_tab_fetch(Tab::Jobs, app.tx.clone());
 
-        let effects = update(&mut app, refetch);
+        update(&mut app, refetch);
 
-        assert_eq!(spawned(&effects), 0);
         assert_eq!(app.tab_fetches.current_request(Tab::Jobs), None);
         assert!(!app.tab_fetches.is_loading(Tab::Jobs));
         assert!(app.toast_notice().is_none());

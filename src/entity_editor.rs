@@ -2297,6 +2297,7 @@ mod tests {
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: None,
@@ -2447,6 +2448,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".to_string(),
             project_path: "owner/repo".to_string(),
             web_url: None,
+            group_milestone: false,
         };
 
         // Case 1: with progress tuple (3 closed, 5 total)
@@ -2572,6 +2574,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".to_string(),
             project_path: "owner/repo".to_string(),
             web_url: None,
+            group_milestone: false,
         };
         let issue = crate::domain::issues::Issue {
             iid: 12,
@@ -2641,6 +2644,7 @@ mod tests {
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: "rcieri/glab-tui".to_string(),
             web_url: None,

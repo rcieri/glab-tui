@@ -293,9 +293,7 @@ pub(crate) fn render_tab_merge_requests(
                 show_cursor,
                 extra: MrCells {
                     label_colors: &app.label_colors,
-                    pipelines: app.pipelines.items(),
                     pipeline_jobs: &app.pipeline_jobs,
-                    fetching_pipelines: &app.fetching_pipelines,
                     fetching_related_issues: &app.fetching_mr_related_issues,
                     issues: app.issues.items(),
                 },
@@ -347,7 +345,9 @@ pub(crate) fn render_tab_pipelines(
         f.render_widget(preview, detail_rect);
         return;
     }
-    if app.pipelines.items().is_empty() && app.tab_fetches.is_loading(app.active_tab) {
+    if app.pipeline_descent.on_screen().items().is_empty()
+        && app.tab_fetches.is_loading(app.active_tab)
+    {
         f.render_widget(
             Paragraph::new(if is_github {
                 format!("\n\n {} Loading actions...", icons.label_loading)
@@ -379,7 +379,8 @@ pub(crate) fn render_tab_pipelines(
         // view. They never enter the list, so nothing keyed by pipeline id
         // can see them and the cursor cannot land on them.
         let pending_rows: Vec<crate::domain::pipelines::Pipeline> = app
-            .pending_triggers
+            .pipeline_descent
+            .pending()
             .iter()
             .map(|trigger| crate::domain::pipelines::Pipeline {
                 id: 0,
@@ -399,29 +400,39 @@ pub(crate) fn render_tab_pipelines(
                 commit: None,
             })
             .collect();
-        app.pipelines.render_with_trailing_rows(
-            f,
-            content_area,
-            TableContext {
-                kind: ctx.kind,
-                block: main_block,
-                header_style,
-                highlight_style: ctx.highlight_style(),
-                theme,
-                icons,
-                query: &app.search_query,
-                is_checked: Some(&|p| app.selected_pipelines.contains(&p.id())),
-                show_cursor: true,
-                extra: PipelineCells {
-                    pipeline_jobs: &app.pipeline_jobs,
-                    watches: &app.pipeline_watches,
+        app.pipeline_descent
+            .on_screen_mut()
+            .render_with_trailing_rows(
+                f,
+                content_area,
+                TableContext {
+                    kind: ctx.kind,
+                    block: main_block,
+                    header_style,
+                    highlight_style: ctx.highlight_style(),
+                    theme,
+                    icons,
+                    query: &app.search_query,
+                    is_checked: Some(&|p| app.selected_pipelines.contains(&p.id())),
+                    show_cursor: true,
+                    extra: PipelineCells {
+                        pipeline_jobs: &app.pipeline_jobs,
+                        watches: &app.pipeline_watches,
+                    },
                 },
-            },
-            &pending_rows,
-        );
-        let doc = app.pipelines.cursor_row().map(|p| {
-            let jobs = app.pipeline_jobs.get(&p.id()).cloned().unwrap_or_default();
-            crate::entity_editor::build_pipeline_document(p, &jobs, is_github)
+                &pending_rows,
+            );
+        let doc = app.pipeline_descent.on_screen().cursor_row().map(|p| {
+            let jobs = app.pipeline_jobs.get(p.id()).unwrap_or_default();
+            let mut doc = crate::entity_editor::build_pipeline_document(p, jobs, is_github);
+            if app.pipeline_jobs.has_failed(p.id()) {
+                doc.fields.push(crate::app::Field::read_only_toned(
+                    "Jobs",
+                    "could not be loaded".to_string(),
+                    crate::app::FieldTone::Red,
+                ));
+            }
+            doc
         });
         render_list_preview(f, ctx, app, detail_rect, doc, &icons.label_details);
     }
@@ -1512,6 +1523,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         // 3 closed of 5 total — the case that triggered the panic.
         app.milestone_progress_cache.insert(7, (3, 5));
@@ -1556,6 +1568,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.milestone_progress_cache.insert(9, (4, 4));
         app.refresh_list_view(Tab::Milestones);
@@ -1597,6 +1610,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(5);
@@ -1644,6 +1658,7 @@ mod tests {
             created_at: String::new(),
             project_path: String::new(),
             web_url: None,
+            group_milestone: false,
         }]);
         app.refresh_list_view(Tab::Milestones);
         app.selected_milestone_iid = Some(6);
@@ -1710,7 +1725,7 @@ mod tests {
             ]))
             .unwrap(),
         );
-        app.fetching_pipelines.insert(10);
+        app.pipeline_jobs.request_missing(10);
         app.sync_list_views();
 
         let icons = std::sync::Arc::clone(&app.icons);
@@ -1740,6 +1755,135 @@ mod tests {
         assert!(row("idle").contains("SUCCESS"));
         assert!(row("manual").contains("MANUAL"));
         assert!(row("scheduled").contains("PENDING"));
+    }
+
+    #[test]
+    fn jobs_that_failed_to_load_are_not_shown_as_no_jobs() {
+        let mut app = App::default();
+        app.active_tab = Tab::Pipelines;
+        app.enabled_columns
+            .insert(Tab::Pipelines, ["ID", "Stages"].map(String::from).into());
+        app.detail_visible = true;
+        app.pipeline_descent.on_screen_mut().set_items(
+            serde_json::from_value(serde_json::json!([
+                { "id": 10, "status": "failed", "ref": "main", "updated_at": "" }
+            ]))
+            .unwrap(),
+        );
+        let request = app.pipeline_jobs.request_missing(10).expect("not loaded");
+        app.pipeline_jobs.settle(request, None);
+        app.sync_list_views();
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_tab_pipelines(
+                    f,
+                    ctx,
+                    &mut app,
+                    Rect::new(0, 0, area.width, 10),
+                    Rect::new(0, 10, area.width, 30),
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rows = buffer_rows(&terminal);
+        let row = rows.iter().find(|row| row.contains("#10")).unwrap();
+        assert!(row.contains('?'), "{row}");
+        assert!(!row.contains(icons.label_loading.as_str()), "{row}");
+        assert!(
+            rows.iter().any(|row| row.contains("could not be loaded")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn mr_action_cell_shows_the_check_status_whatever_runs_are_listed() {
+        let backend = TestBackend::new(160, 20);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.active_tab = Tab::MergeRequests;
+        app.enabled_columns.insert(
+            Tab::MergeRequests,
+            ["ID", "Title", "Action"].map(String::from).into(),
+        );
+        let pr = |iid: u64, title: &str, branch: &str, check_status: Option<&str>| {
+            serde_json::json!({
+                "iid": iid, "title": title, "state": "opened", "updated_at": "",
+                "author": { "username": "u1" }, "target_branch": "main", "draft": false,
+                "source_branch": branch, "check_status": check_status
+            })
+        };
+        app.mrs.set_items(
+            serde_json::from_value(serde_json::json!([
+                pr(1, "behind a green run", "listed", Some("Failed")),
+                pr(2, "no listed run", "unlisted", Some("Success")),
+                pr(3, "still going", "unlisted", Some("Pending")),
+                pr(4, "without checks", "listed", None),
+                pr(5, "jobs loading", "fetching", None)
+            ]))
+            .unwrap(),
+        );
+        app.pipeline_descent.on_screen_mut().set_items(
+            serde_json::from_value(serde_json::json!([
+                { "id": 10, "status": "success", "ref": "listed", "updated_at": "" },
+                { "id": 20, "status": "running", "ref": "fetching", "updated_at": "" }
+            ]))
+            .unwrap(),
+        );
+        app.pipeline_jobs.hold(
+            10,
+            serde_json::from_value(serde_json::json!([
+                { "id": 100, "name": "build", "stage": "build", "status": "success" }
+            ]))
+            .unwrap(),
+        );
+        app.pipeline_jobs.request_missing(20);
+        app.sync_list_views();
+
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+        terminal
+            .draw(|f| {
+                let area = f.area();
+                render_tab_merge_requests(
+                    f,
+                    ctx,
+                    &mut app,
+                    Rect::new(0, 0, area.width, 10),
+                    Rect::new(0, 10, area.width, 10),
+                    Block::default(),
+                );
+            })
+            .unwrap();
+
+        let rows = buffer_rows(&terminal);
+        for (title, shown) in [
+            ("behind a green run", "FAILED"),
+            ("no listed run", "SUCCESS"),
+            ("still going", "PENDING"),
+            ("without checks", "—"),
+            ("jobs loading", "—"),
+        ] {
+            let row = rows
+                .iter()
+                .find(|row| row.contains(title))
+                .unwrap_or_else(|| panic!("no row for {title} in {rows:#?}"));
+            assert!(row.contains(shown), "{title}: {row}");
+        }
     }
 
     #[test]
@@ -1804,7 +1948,7 @@ mod tests {
                 }]))
                 .unwrap(),
             );
-            app.pipelines.set_items(
+            app.pipeline_descent.on_screen_mut().set_items(
                 serde_json::from_value(serde_json::json!([
                     { "id": 10, "status": status, "ref": title, "updated_at": "" }
                 ]))
@@ -2451,7 +2595,7 @@ mod tests {
                         );
                     }
                     Tab::Pipelines => {
-                        app.pipelines.set_items(
+                        app.pipeline_descent.on_screen_mut().set_items(
                             serde_json::from_value(serde_json::json!([
                                 { "id": 1, "status": "success", "ref": CELL, "updated_at": "" }
                             ]))

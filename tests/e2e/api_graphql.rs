@@ -752,6 +752,7 @@ pub fn problems(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn a_table_with_an_unknown_kind_does_not_load() {
@@ -1393,13 +1394,17 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::non_null_list_of_non_null("[Deployment!]!", "Deployment")]
+    #[case::list_of_lists("[[String!]]", "String")]
+    fn a_type_notation_reads_its_wrappers(#[case] notation: &str, #[case] named: &str) {
+        let read = TypeRef::try_from(notation.to_string()).unwrap();
+        assert_eq!(read.named(), named);
+        assert_eq!(read.to_string(), notation);
+    }
+
     #[test]
-    fn a_type_notation_reads_its_wrappers() {
-        for (notation, named) in [("[Deployment!]!", "Deployment"), ("[[String!]]", "String")] {
-            let read = TypeRef::try_from(notation.to_string()).unwrap();
-            assert_eq!(read.named(), named);
-            assert_eq!(read.to_string(), notation);
-        }
+    fn a_malformed_type_notation_is_refused() {
         for wrong in ["Deployment!!", "[Deployment", "", "Deploy ment"] {
             assert!(TypeRef::try_from(wrong.to_string()).is_err(), "{wrong}");
         }

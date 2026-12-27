@@ -23,6 +23,14 @@
     "Boolean": {
       "kind": "scalar"
     },
+    "Commit": {
+      "fields": {
+        "statusCheckRollup": {
+          "type": "StatusCheckRollup"
+        }
+      },
+      "kind": "object"
+    },
     "Deployment": {
       "fields": {
         "databaseId": {
@@ -172,6 +180,15 @@
           ],
           "type": "IssueConnection"
         },
+        "commits": {
+          "args": [
+            "after",
+            "before",
+            "first",
+            "last"
+          ],
+          "type": "PullRequestCommitConnection!"
+        },
         "files": {
           "args": [
             "after",
@@ -260,6 +277,22 @@
         },
         "pageInfo": {
           "type": "PageInfo!"
+        }
+      },
+      "kind": "object"
+    },
+    "PullRequestCommit": {
+      "fields": {
+        "commit": {
+          "type": "Commit!"
+        }
+      },
+      "kind": "object"
+    },
+    "PullRequestCommitConnection": {
+      "fields": {
+        "nodes": {
+          "type": "[PullRequestCommit]"
         }
       },
       "kind": "object"
@@ -434,6 +467,17 @@
         }
       },
       "kind": "object"
+    },
+    "StatusCheckRollup": {
+      "fields": {
+        "state": {
+          "type": "StatusState!"
+        }
+      },
+      "kind": "object"
+    },
+    "StatusState": {
+      "kind": "enum"
     },
     "String": {
       "kind": "scalar"

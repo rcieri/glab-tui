@@ -689,6 +689,24 @@ fn open_stack_selector(app: &mut App, project: &str, pr_number: u64) {
     app.open_selector(selector);
 }
 
+/// Scrolls the detail pane by one line for the `scroll_down`/`scroll_up`
+/// bindings. Returns true if one of them matched and was applied.
+fn scroll_preview_by_line(app: &mut App, key_event: &KeyPress) -> bool {
+    if !app.detail_visible {
+        return false;
+    }
+    let keybindings = &app.config.keybindings;
+    if keybindings.matches(Action::GlobalScrollDown, key_event) {
+        app.detail_scroll = app.detail_scroll.saturating_add(1);
+        true
+    } else if keybindings.matches(Action::GlobalScrollUp, key_event) {
+        app.detail_scroll = app.detail_scroll.saturating_sub(1);
+        true
+    } else {
+        false
+    }
+}
+
 /// Scrolls the detail pane by a full or half page for the
 /// `scroll_page_down`/`scroll_page_up`/`scroll_half_page_down`/
 /// `scroll_half_page_up` bindings, against the usable height of
@@ -750,15 +768,12 @@ pub fn handle_active_tab_key(
     fx: &mut Effects,
 ) -> bool {
     // An action the host lacks still takes its key, so the custom-command
-    // shadow report stays true. A key the preview scroll also claims is
-    // the exception: swallowing it would leave the preview unscrollable.
-    let scrolls_preview = [Action::GlobalScrollDown, Action::GlobalScrollUp]
-        .into_iter()
-        .any(|action| app.config.keybindings.matches(action, key_event));
-    if !scrolls_preview
-        && Action::in_context(KeyContext::Tab(app.active_tab))
-            .any(|a| !app.offers(a) && app.config.keybindings.matches(a, key_event))
+    // shadow report stays true. It never reaches the tab's handler, only the
+    // preview scroll that may share the key.
+    if Action::in_context(KeyContext::Tab(app.active_tab))
+        .any(|a| !app.offers(a) && app.config.keybindings.matches(a, key_event))
     {
+        scroll_preview_by_line(app, key_event);
         return true;
     }
     if let Some(action) = Action::in_context(KeyContext::Tab(app.active_tab))
@@ -2281,20 +2296,6 @@ pub fn handle_active_tab_key(
             && app
                 .config
                 .keybindings
-                .matches(Action::GlobalScrollDown, key_event)
-        {
-            app.detail_scroll = app.detail_scroll.saturating_add(1);
-        } else if app.detail_visible
-            && app
-                .config
-                .keybindings
-                .matches(Action::GlobalScrollUp, key_event)
-        {
-            app.detail_scroll = app.detail_scroll.saturating_sub(1);
-        } else if app.detail_visible
-            && app
-                .config
-                .keybindings
                 .matches(Action::GlobalScrollToEnd, key_event)
         {
             // Only the flag — the last line's index is the render pass's
@@ -2310,7 +2311,8 @@ pub fn handle_active_tab_key(
             // `scroll_top` jumps to the first line directly: 0 is a known
             // index, no flag round-trip needed.
             app.detail_scroll = 0;
-        } else if !apply_page_scroll(app, key_event)
+        } else if !scroll_preview_by_line(app, key_event)
+            && !apply_page_scroll(app, key_event)
             && !list_actions::move_half_page(app, key_event, tx)
         {
             detail_scrolled = false;
@@ -3177,7 +3179,7 @@ pub(crate) mod tests {
         assert_eq!(app.detail_scroll, 6, "the old default no longer fires");
     }
 
-    fn files_tab_app(is_github: bool) -> App {
+    fn repository_app(is_github: bool) -> App {
         let mut app = App::default();
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
             is_github,
@@ -3188,8 +3190,38 @@ pub(crate) mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.active_tab = crate::tab::Tab::Files;
         app.scope = crate::scope::Scope::Repository("group/project".to_string());
+        app
+    }
+
+    #[tokio::test]
+    async fn a_scroll_key_shared_with_an_unavailable_runner_action_only_scrolls() {
+        let mut app = repository_app(true);
+        app.active_tab = crate::tab::Tab::Runners;
+        app.runners.set_items(vec![crate::domain::runners::Runner {
+            id: 1,
+            ..Default::default()
+        }]);
+        app.sync_list_views();
+        assert!(app.runners.cursor_row().is_some());
+        app.detail_visible = true;
+        app.detail_scroll = 5;
+        app.config.keybindings.set(Action::GlobalScrollDown, &["p"]);
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+        let p = KeyPress::from(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+
+        assert!(handle_active_tab_key(&mut app, &p, &tx, &mut fx));
+        assert_eq!(app.detail_scroll, 6);
+        app.detail_visible = false;
+        assert!(handle_active_tab_key(&mut app, &p, &tx, &mut fx));
+        assert_eq!(app.detail_scroll, 6);
+        assert!(fx.into_vec().is_empty(), "no pause call on GitHub");
+    }
+
+    fn files_tab_app(is_github: bool) -> App {
+        let mut app = repository_app(is_github);
+        app.active_tab = crate::tab::Tab::Files;
         app.files
             .set_artifacts(crate::domain::files::PipelineArtifacts {
                 pipeline: None,

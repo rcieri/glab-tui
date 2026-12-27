@@ -36,11 +36,10 @@ pub fn handle_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) -> bool {
-    if app.offers(Action::FilesSwitchSection)
-        && app
-            .config
-            .keybindings
-            .matches(Action::FilesSwitchSection, key_event)
+    if app
+        .config
+        .keybindings
+        .matches(Action::FilesSwitchSection, key_event)
     {
         let has_secure_files = app
             .capabilities()
@@ -52,11 +51,10 @@ pub fn handle_key(
         .matches(Action::FilesDownload, key_event)
     {
         queue_download(app, tx, fx);
-    } else if app.offers(Action::FilesKeepArtifact)
-        && app
-            .config
-            .keybindings
-            .matches(Action::FilesKeepArtifact, key_event)
+    } else if app
+        .config
+        .keybindings
+        .matches(Action::FilesKeepArtifact, key_event)
     {
         keep_artifact(app, tx, fx);
     } else if app

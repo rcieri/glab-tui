@@ -372,8 +372,8 @@ impl ColumnDef for MrColumn {
         }
     }
 
-    /// The Pipeline and Action columns neither filter nor sort: the Pipeline
-    /// cell reads the pipeline's jobs, which the row lacks.
+    /// The Pipeline and Action columns neither filter nor sort: Pipeline reads
+    /// the pipeline's jobs (which the row lacks), and Action keeps the same rule.
     fn text(self, row: &MergeRequest, _kind: BackendKind) -> Cow<'_, str> {
         match self {
             Self::Project => Cow::Borrowed(&row.project_path),

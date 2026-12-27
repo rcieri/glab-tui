@@ -1,7 +1,7 @@
 //! The on-disk layout of a project cache file:
 //!
 //! ```json
-//! { "schema_version": 1, "prefs": { ... }, "data": { ... } }
+//! { "schema_version": 2, "prefs": { ... }, "data": { ... } }
 //! ```
 //!
 //! `prefs` holds what the user made and the hosts cannot give back (reviewed
@@ -15,17 +15,18 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 use crate::domain::deployments::{Deployment, Environment};
-use crate::domain::pipelines::Job;
+use crate::pipeline_jobs::{PipelineJobs, SavedJobs};
 
 /// Bumped whenever a change to `CachePrefs` or `CacheData` needs more than
 /// `#[serde(default)]` to read files written before it. Each bump appends the
 /// step that rewrites the previous version's file to `MIGRATIONS`.
-pub const SCHEMA_VERSION: u64 = 1;
+pub const SCHEMA_VERSION: u64 = 2;
 
 type Migration = fn(Map<String, Value>) -> Map<String, Value>;
 
 /// `MIGRATIONS[n]` rewrites a version `n` file into version `n + 1`.
-const MIGRATIONS: [Migration; SCHEMA_VERSION as usize] = [split_prefs_from_data];
+const MIGRATIONS: [Migration; SCHEMA_VERSION as usize] =
+    [split_prefs_from_data, drop_jobs_without_status];
 
 /// Pipelines whose jobs the cache keeps. Jobs of every highlighted MR's head
 /// pipeline and of every child pipeline opened land here between two pipeline
@@ -75,7 +76,7 @@ pub struct CacheData {
     pub milestones: Vec<crate::domain::milestones::Milestone>,
     /// At most `MAX_CACHED_PIPELINE_JOBS` pipelines, written through
     /// `set_pipeline_jobs`.
-    pub pipeline_jobs: HashMap<u64, Vec<Job>>,
+    pub pipeline_jobs: HashMap<u64, SavedJobs>,
     pub branches: Vec<crate::domain::branches::Branch>,
     pub environments: Vec<Environment>,
     pub packages: Vec<crate::domain::packages::Package>,
@@ -89,21 +90,10 @@ pub struct CacheData {
 }
 
 impl CacheData {
-    /// Keeps the jobs of the newest `MAX_CACHED_PIPELINE_JOBS` pipelines of
-    /// `jobs`. Pipeline ids only grow, so the highest ids are the newest.
-    pub fn set_pipeline_jobs(&mut self, jobs: &HashMap<u64, Vec<Job>>) {
-        let mut ids: Vec<u64> = jobs.keys().copied().collect();
-        if ids.len() > MAX_CACHED_PIPELINE_JOBS {
-            ids.select_nth_unstable_by(MAX_CACHED_PIPELINE_JOBS - 1, |a, b| b.cmp(a));
-            ids.truncate(MAX_CACHED_PIPELINE_JOBS);
-        }
-        self.pipeline_jobs = ids
-            .into_iter()
-            .filter_map(|id| {
-                jobs.get(&id)
-                    .map(|pipeline_jobs| (id, pipeline_jobs.clone()))
-            })
-            .collect();
+    /// Keeps the jobs held for the newest `MAX_CACHED_PIPELINE_JOBS`
+    /// pipelines of `jobs`.
+    pub fn set_pipeline_jobs(&mut self, jobs: &PipelineJobs) {
+        self.pipeline_jobs = jobs.saved(MAX_CACHED_PIPELINE_JOBS);
     }
 
     /// Replaces the listed environments and forgets the deployments of every
@@ -197,6 +187,15 @@ fn split_prefs_from_data(mut file: Map<String, Value>) -> Map<String, Value> {
         ("prefs".to_string(), Value::Object(prefs)),
         ("data".to_string(), Value::Object(file)),
     ])
+}
+
+/// Version 1 kept a pipeline's jobs without the status they belong to, so they
+/// count as not loaded.
+fn drop_jobs_without_status(mut file: Map<String, Value>) -> Map<String, Value> {
+    if let Some(Value::Object(data)) = file.get_mut("data") {
+        data.remove("pipeline_jobs");
+    }
+    file
 }
 
 #[cfg(test)]
@@ -340,10 +339,29 @@ mod tests {
     }
 
     #[test]
+    fn a_version_1_file_loses_only_its_jobs_without_a_status() {
+        let file = format!(
+            r#"{{"schema_version":1,
+            "prefs":{{"review_marks":{MARKS}}},
+            "data":{{"labels":["bug"],
+            "pipelines":[{{"id":7,"status":"failed","ref":"main","updated_at":""}}],
+            "pipeline_jobs":{{"7":[{{"id":70,"status":"failed","stage":"test","name":"unit"}}]}}}}}}"#
+        );
+
+        let cache = ProjectCache::from_json(&file);
+
+        assert_eq!(marked_files(&cache), [("src/lib.rs", "fp")]);
+        assert_eq!(cache.data.labels, ["bug"]);
+        assert_eq!(cache.data.pipelines.len(), 1);
+        assert!(cache.data.pipeline_jobs.is_empty());
+    }
+
+    #[test]
     fn only_the_newest_pipelines_keep_their_jobs() {
-        let jobs: HashMap<u64, Vec<Job>> = (1..=MAX_CACHED_PIPELINE_JOBS as u64 + 5)
-            .map(|id| (id, Vec::new()))
-            .collect();
+        let mut jobs = PipelineJobs::default();
+        for id in 1..=MAX_CACHED_PIPELINE_JOBS as u64 + 5 {
+            jobs.hold(id, Vec::new());
+        }
         let mut data = CacheData::default();
 
         data.set_pipeline_jobs(&jobs);

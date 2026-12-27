@@ -226,6 +226,7 @@ registry! {
 
     IssuesCreateIssue => ActionSpec::new(ISSUES, "create_issue", &["n"], "Create new Issue");
     IssuesEditEntity => ActionSpec::new(ISSUES, "edit_entity", &["e"], "Open parameter edit menu (bulk edit with a selection)");
+    IssuesAssign => ActionSpec::new(ISSUES, "assign", &["Alt+a"], "Assign or unassign people (all selected issues with a selection)");
     IssuesCloseEntity => ActionSpec::new(ISSUES, "close_entity", &["c"], "Close selected Issue").destructive();
     IssuesReopenEntity => ActionSpec::new(ISSUES, "reopen_entity", &["r"], "Reopen selected Issue").destructive();
     IssuesDeleteEntity => ActionSpec::new(ISSUES, "delete_entity", &["d"], "Delete selected Issue").destructive();
@@ -248,6 +249,7 @@ registry! {
     MrsViewDiffSinceReview => ActionSpec::new(MRS, "view_diff_since_review", &["Alt+d"], "View the changes since your last review of the selected {mr}");
     MrsViewRelatedPipelines => ActionSpec::new(MRS, "view_related_pipelines", &["P"], "View related {pipelines} for selected {mr}");
     MrsEditEntity => ActionSpec::new(MRS, "edit_entity", &["e"], "Open parameter edit menu (bulk edit with a selection)");
+    MrsAssign => ActionSpec::new(MRS, "assign", &["Alt+a"], "Assign or unassign people (all selected {mr}s with a selection)");
     MrsCloseEntity => ActionSpec::new(MRS, "close_entity", &["c"], "Close selected {mr}").destructive();
     MrsReopenEntity => ActionSpec::new(MRS, "reopen_entity", &["r"], "Reopen selected {mr}").destructive();
     MrsDeleteEntity => ActionSpec::new(MRS, "delete_entity", &["d"], "Delete selected {mr}").destructive().only(Support::GitLab);
@@ -406,6 +408,7 @@ registry! {
     SelectorNext => ActionSpec::new(Selector, "next", &["j", "Down"], "Next option");
     SelectorPrevious => ActionSpec::new(Selector, "previous", &["k", "Up"], "Previous option");
     SelectorToggle => ActionSpec::new(Selector, "toggle", &["Space"], "Toggle item (multi-select)");
+    SelectorExclude => ActionSpec::new(Selector, "exclude", &["x"], "Exclude a value (column filter)");
     SelectorConfirm => ActionSpec::new(Selector, "confirm", &["Enter"], "Confirm selection");
     SelectorFilter => ActionSpec::new(Selector, "filter", &["f", "/", "i"], "Type to fuzzy filter the options");
     SelectorClose => ActionSpec::new(Selector, "close", &["Esc"], "Clear the filter, then close the selector");

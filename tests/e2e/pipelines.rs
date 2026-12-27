@@ -1,4 +1,5 @@
-use crate::TestSession;
+use crate::{Sandbox, TestSession};
+use rstest::rstest;
 
 /// Opens the GitLab Pipelines tab (Issues -> Merge Requests -> Pipelines)
 /// and waits for the fixture pipeline.
@@ -209,6 +210,65 @@ fn a_jobs_tab_refresh_reads_the_opened_pipelines_state_again() {
     }
 }
 
+/// Retrying, starting or cancelling a job ends in a refresh of the Jobs tab,
+/// so a refresh that fails is reported like any other.
+#[rstest]
+#[case::retry(b"r", b"", "ci retry 54321")]
+#[case::start(b"S", b"", "/jobs/54321/play")]
+#[case::cancel(b"c", b"\x1b[D\r", "ci cancel job 54321")]
+fn a_job_action_refetches_the_jobs_tab_and_reports_a_failed_refetch(
+    #[case] key: &[u8],
+    #[case] confirm: &[u8],
+    #[case] action_call: &str,
+) {
+    const JOBS_CALL: &str = "/pipelines/12345/jobs";
+    // The highlighted pipeline's preview and the opened Jobs tab list the
+    // jobs first.
+    let mut session = session_on_pipelines(&[
+        ("TEST_GLAB_FAIL_MATCH", JOBS_CALL),
+        ("TEST_GLAB_FAIL_NTH", "3"),
+    ]);
+    session
+        .wait_for_cli_call_count(JOBS_CALL, 1, 5000)
+        .expect("the highlighted pipeline's jobs are fetched");
+    session.send_input(b"\x1bj");
+    session
+        .wait_for_screen_contains("rspec", 5000)
+        .expect("the Jobs tab shows the pipeline's job");
+
+    session.send_input(key);
+    if !confirm.is_empty() {
+        session.settle(300);
+        session.send_input(confirm);
+    }
+
+    session
+        .wait_for_cli_call(action_call, 5000)
+        .expect("the action reaches GitLab");
+    session
+        .wait_for_screen_contains("Failed to fetch jobs for pipeline 12345", 8000)
+        .expect("the failed refresh is reported");
+}
+
+/// A job action changes the status of its pipeline, so the list `Esc` leads
+/// back to is fetched again once the action has landed.
+#[test]
+fn a_job_action_refetches_the_pipelines() {
+    const LIST_CALL: &str = "/pipelines?per_page";
+    let mut session = session_on_pipelines(&[]);
+    session.send_input(b"\x1bj");
+    session
+        .wait_for_screen_contains("rspec", 5000)
+        .expect("the Jobs tab shows the pipeline's job");
+    let before = session.get_cli_calls().matches(LIST_CALL).count();
+
+    session.send_input(b"r");
+
+    session
+        .wait_for_cli_call_count(LIST_CALL, before + 1, 5000)
+        .expect("the pipelines are fetched again");
+}
+
 /// `Esc` back to the Pipelines tab closes the opened pipeline: the next visit
 /// to the Jobs tab fetches the checked-out branch's pipeline instead of
 /// showing the jobs that were open. The title names the opened pipeline
@@ -322,4 +382,64 @@ fn a_watched_github_run_is_announced_once_it_stops_running() {
     session
         .wait_for_cli_call("Action #12345 on main failed test-owner/test-repo", 5000)
         .expect("the desktop notifier announces the outcome");
+}
+
+/// The first bridges call lists the children on `Enter`, the second is the
+/// refresh.
+#[test]
+fn a_failed_refresh_of_a_child_list_is_marked_and_logged() {
+    let mut session = session_on_pipelines(&[
+        ("TEST_GLAB_FAIL_MATCH", "/bridges"),
+        ("TEST_GLAB_FAIL_NTH", "2"),
+    ]);
+    session.send_input(b"\r");
+    session
+        .wait_for_screen_contains("#2001", 5000)
+        .expect("the child pipeline is listed");
+
+    session.send_input(b"\x12"); // Ctrl+r
+
+    session
+        .wait_for_screen_contains("Offline: refresh failed", 5000)
+        .expect("the header marks the child list");
+    session
+        .wait_for_screen_contains("mock: 404 Not Found", 5000)
+        .expect("the failure is logged in the Terminal tab");
+    let text = session.emulator.get_text();
+    assert!(text.contains("#2001"), "the rows stay:\n{text}");
+}
+
+/// `Enter` logs the one bridges call the Terminal pane shows. A periodic
+/// refresh starts only once the one before it was answered, so at the third
+/// call the first refresh is done.
+#[test]
+fn a_periodic_refresh_of_a_child_list_logs_nothing() {
+    let sandbox = Sandbox::new(false).unwrap();
+    let conf_dir = sandbox.config_dir.join("glab-tui");
+    std::fs::create_dir_all(&conf_dir).unwrap();
+    std::fs::write(
+        conf_dir.join("config.toml"),
+        "refresh_interval_seconds = 1\n",
+    )
+    .unwrap();
+    let mut session = TestSession::launch(sandbox, 40, 200, &[]);
+    session
+        .wait_for_screen_contains("Issues", 5000)
+        .expect("app starts");
+    session.press_keys(b"ll");
+    session
+        .wait_for_screen_contains(PIPELINE_ROW, 5000)
+        .expect("the pipeline is listed");
+    session.send_input(b"\r");
+    session
+        .wait_for_screen_contains("#2001", 5000)
+        .expect("the child pipeline is listed");
+
+    session
+        .wait_for_cli_call_count("/bridges", 3, 10000)
+        .expect("the child list refreshes periodically");
+    session.settle(500);
+
+    let text = session.emulator.get_text();
+    assert_eq!(text.matches("FETCHING BRIDGES").count(), 1, "{text}");
 }

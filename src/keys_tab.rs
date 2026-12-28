@@ -27,6 +27,9 @@
 //!   SSH choice asks for its title next, prefilled from the key comment
 //!   (`TextInputAction::KeyTitle`), a GPG one is added at once. `A` reads the
 //!   clipboard (`Event::ClipboardKeyRead`) and takes whichever kind it holds.
+//!   One read runs at a time, and an SSH key that arrives while a modal is
+//!   open or another tab is shown is dropped, never put over what the user is
+//!   typing.
 //!   Both end in `GitlabClient::add_key`, which passes key material to the CLI
 //!   by file path only.
 //! * Delete is `Action::KeysDelete`, a destructive row, so its dialog
@@ -80,6 +83,8 @@ pub struct KeysTabState {
     pub local_gpg: Vec<LocalGpgKey>,
     pub ssh_error: Option<String>,
     pub gpg_error: Option<String>,
+    /// A clipboard read is in flight, so another `A` starts none.
+    pub is_reading_clipboard: bool,
     /// Where the last draw put each section's table, header row first, for
     /// the mouse handler.
     pub ssh_rect: Rect,
@@ -562,6 +567,79 @@ mod tests {
             app.toast_notice().map(|notice| notice.text()),
             Some("That key is already on the account (work-laptop)")
         );
+    }
+
+    #[tokio::test]
+    async fn a_late_clipboard_key_keeps_the_title_being_typed() {
+        let mut app = keys_app();
+        let mut fx = Effects::default();
+        let tx = app.tx.clone();
+        let picked = KeyAddition::SshFile {
+            path: "/h/.ssh/id_new.pub".into(),
+            title: String::new(),
+        };
+        app.open_text_input(crate::app::TextInput::new(
+            " SSH key title ",
+            "typed".to_string(),
+            TextInputAction::KeyTitle(picked.clone()),
+        ));
+
+        crate::handlers::keys::apply_clipboard_key(
+            &mut app,
+            KeyMaterial::detect(NEW_KEY),
+            &tx,
+            &mut fx,
+        );
+
+        let input = app.text_input().expect("the prompt stays open");
+        assert_eq!(input.value(), "typed");
+        assert!(matches!(&input.action, TextInputAction::KeyTitle(kept) if *kept == picked));
+    }
+
+    fn started_clipboard_reads(app: &mut App, presses: usize) -> usize {
+        let mut fx = Effects::default();
+        let tx = app.tx.clone();
+        let paste = crate::keybinding::KeyPress::from(KeyEvent::new(
+            KeyCode::Char('A'),
+            KeyModifiers::SHIFT,
+        ));
+        for _ in 0..presses {
+            assert!(crate::handlers::keys::handle_key(app, &paste, &tx, &mut fx));
+        }
+        fx.into_vec().len()
+    }
+
+    #[tokio::test]
+    async fn a_second_paste_during_a_read_starts_no_second_read() {
+        let mut app = keys_app();
+
+        assert_eq!(started_clipboard_reads(&mut app, 2), 1);
+    }
+
+    #[tokio::test]
+    async fn a_paste_reads_again_after_a_failed_read() {
+        let mut app = keys_app();
+        started_clipboard_reads(&mut app, 1);
+        let tx = app.tx.clone();
+
+        crate::handlers::keys::apply_clipboard_key(
+            &mut app,
+            Err("the clipboard is unavailable".to_string()),
+            &tx,
+            &mut Effects::default(),
+        );
+
+        assert_eq!(started_clipboard_reads(&mut app, 1), 1);
+    }
+
+    #[tokio::test]
+    async fn a_paste_reads_again_after_a_scope_switch_dropped_the_last_read() {
+        let mut app = keys_app();
+        started_clipboard_reads(&mut app, 1);
+
+        app.reset_on_scope_change();
+
+        assert_eq!(started_clipboard_reads(&mut app, 1), 1);
     }
 
     #[tokio::test]

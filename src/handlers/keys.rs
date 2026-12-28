@@ -7,7 +7,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::app::{App, Selector, SelectorPurpose, TextInput, TextInputAction};
 use crate::domain::keys::{KeyAddition, KeyMaterial, KeyTarget};
 use crate::effect::Effects;
-use crate::event::{CommandOutcome, Event, ScopedSender};
+use crate::event::{CommandOutcome, Event};
 use crate::keybinding::KeyPress;
 use crate::keymap::Action;
 use crate::keys_tab::{KeysSection, LocalKey};
@@ -34,7 +34,7 @@ pub fn handle_key(
     } else if keybindings.matches(Action::KeysAddFromFile, key_event) {
         offer_local_keys(app);
     } else if keybindings.matches(Action::KeysAddFromClipboard, key_event) {
-        read_clipboard(app.scoped_sender(tx.clone()), fx);
+        read_clipboard(app, tx, fx);
     } else {
         return false;
     }
@@ -131,10 +131,15 @@ pub fn submit_title(
     spawn_add(app, addition.with_title(title), tx, fx);
 }
 
-/// The read reports on `tx`, the scoped sender of the moment `A` was pressed:
+/// The read reports through the scoped sender of the moment `A` was pressed:
 /// a result that arrives after a repository switch would otherwise add the
 /// key to the next account.
-fn read_clipboard(tx: ScopedSender, fx: &mut Effects) {
+fn read_clipboard(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    if std::mem::replace(&mut app.keys.is_reading_clipboard, true) {
+        app.show_notice("Still reading the clipboard");
+        return;
+    }
+    let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         let result = tokio::task::spawn_blocking(|| {
             arboard::Clipboard::new()
@@ -156,6 +161,7 @@ pub fn apply_clipboard_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    app.keys.is_reading_clipboard = false;
     let material = match result {
         Ok(material) => material,
         Err(reason) => {
@@ -175,6 +181,9 @@ pub fn apply_clipboard_key(
                     "That key is already on the account ({})",
                     listed.title
                 ));
+                return;
+            }
+            if app.active_tab != Tab::Keys || app.has_modal() {
                 return;
             }
             let suggested = if public_key.comment.is_empty() {

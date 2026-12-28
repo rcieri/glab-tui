@@ -1,3 +1,5 @@
+//! The releases of a project.
+
 use crate::domain::client::GitlabClient;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

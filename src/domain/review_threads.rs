@@ -1,3 +1,6 @@
+//! Groups the notes of an MR/PR into threads and tells where each one points: at
+//! no line, at a line of the loaded diff, or at one that left it.
+
 use crate::domain::mr::{DiscussionNote, NoteKind, NotePosition, ReviewState};
 use std::collections::HashMap;
 

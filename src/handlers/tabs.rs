@@ -1,3 +1,6 @@
+//! The keys of the active tab (`handle_active_tab_key`) and the fetches,
+//! mutations and jumps they start.
+
 use crate::app::App;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event, ScopedSender};

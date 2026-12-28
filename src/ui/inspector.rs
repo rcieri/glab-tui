@@ -1,3 +1,6 @@
+//! The entity inspector. One `EntityDocument` is drawn either as a read-only
+//! preview or as an edit or creation form, which `InspectorMode` decides.
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 

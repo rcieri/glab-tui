@@ -1,3 +1,14 @@
+//! `Event`, everything the main loop reacts to: terminal input, ticks and the
+//! results of background tasks.
+//!
+//! What a task sends its result through decides when the result is dropped:
+//!
+//! - [`ScopedSender`], for a fetch of the current repository or group: once the
+//!   scope changed.
+//! - [`TabSender`], for a tab's list fetch: also once the tab began a newer
+//!   request.
+//! - [`ScopedSender::send_unscoped`], for the outcome of a mutation: never.
+
 use crossterm::event::{self, Event as CrosstermEvent, KeyEvent, MouseEvent};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};

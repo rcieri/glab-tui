@@ -1,3 +1,5 @@
+//! Environments and their deployments.
+
 use crate::domain::client::GitlabClient;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

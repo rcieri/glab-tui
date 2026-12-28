@@ -1,3 +1,5 @@
+//! Lists and tables that carry the selection ratatui draws them with.
+
 use ratatui::widgets::{ListState, TableState};
 
 pub struct StatefulList<T> {

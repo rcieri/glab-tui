@@ -1,3 +1,6 @@
+//! Draws the review threads overlay: the thread list above the highlighted
+//! thread.
+
 use super::form::{Backdrop, Extent, FormFrame, FormSize, render_form};
 use super::helpers::rendered_line_count;
 use crate::app::{App, OverlayKind, ReviewThreadsOverview};

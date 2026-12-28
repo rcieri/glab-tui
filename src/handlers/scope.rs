@@ -1,3 +1,6 @@
+//! Switching the repository or group: the cache of the new scope is loaded at
+//! once, its backend client is built in the background.
+
 use crate::app::App;
 use crate::domain::client::GitlabClient;
 use crate::effect::Effects;

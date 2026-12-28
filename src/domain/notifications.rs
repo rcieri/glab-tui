@@ -1,3 +1,5 @@
+//! GitLab todos and GitHub notifications, the rows of the Todos tab.
+
 use crate::backend::BackendKind;
 use crate::domain::client::GitlabClient;
 use anyhow::Result;

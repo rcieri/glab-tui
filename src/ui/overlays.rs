@@ -1,3 +1,7 @@
+//! Draws the open overlays in stacking order (`render_overlays`), and those
+//! without a module of their own: the selector, text input, date picker,
+//! confirmation dialog, Configure View and help.
+
 use super::form::{Backdrop, Extent, FormFrame, FormSize, render_form};
 use super::helpers::highlight_fuzzy_match;
 use crate::app::App;

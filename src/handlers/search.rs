@@ -1,3 +1,5 @@
+//! Keys while the search bar or the job log search is being typed in.
+
 use crate::app::App;
 use crate::keybinding::KeyPress;
 use crossterm::event::{KeyCode, KeyModifiers};

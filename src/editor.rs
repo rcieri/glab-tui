@@ -1,3 +1,9 @@
+//! `$EDITOR` and the terminal handoff.
+//!
+//! Every child process that needs the terminal runs through `suspend_and_run`, or
+//! `suspend_while` for several in one handoff: they pause glab-tui's own input,
+//! restore the screen afterwards and make Ctrl+C stop only the child.
+
 use crate::AppTerminal;
 use std::ffi::OsString;
 use std::io::Write;

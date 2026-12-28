@@ -1,3 +1,5 @@
+//! The frame, background and button style shared by the overlays.
+
 use crate::config::Theme;
 use crate::ui::render_ctx::RenderCtx;
 use ratatui::{

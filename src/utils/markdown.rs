@@ -1,3 +1,5 @@
+//! Renders Markdown, GitHub's extensions included, as styled lines.
+
 use pulldown_cmark::{
     Alignment as MarkdownAlignment, BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag,
     TagEnd,

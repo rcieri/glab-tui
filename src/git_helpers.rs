@@ -1,3 +1,7 @@
+//! Reads of the local git checkout and of remote URLs, and the backend detection
+//! built on them. A function that is safe to call on the UI thread says so in its
+//! doc.
+
 use crate::backend::BackendKind;
 
 /// A local read, safe on the UI thread: `git symbolic-ref --short HEAD`

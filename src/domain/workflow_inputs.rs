@@ -1,3 +1,6 @@
+//! The inputs of a GitHub workflow's `workflow_dispatch` trigger, read from its
+//! YAML file.
+
 use serde::Deserialize;
 use std::collections::HashMap;
 

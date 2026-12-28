@@ -1,3 +1,5 @@
+//! CI runners and the status shown for them.
+
 use crate::domain::client::GitlabClient;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

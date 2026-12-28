@@ -1,3 +1,16 @@
+//! Background fetches, each reporting its result as an `Event`.
+//!
+//! - `spawn_refresh_active_tab` fetches one tab's list, `refresh_tab` is the same
+//!   fetch as a future, for code already running inside a task.
+//! - `spawn_refresh_shown_tab` refreshes the tab on screen, the Dashboard
+//!   included.
+//! - `spawn_refresh_all_tabs` fetches the other tabs ahead of time when
+//!   `prefetch_tabs` is set.
+//! - `prefetch_highlighted` fetches what the highlighted row's preview needs and
+//!   is not cached.
+//! - `derive_workflow` has to run on every MR/PR list that was fetched or read
+//!   from the cache, which does not hold the `workflow` column.
+
 use crate::app;
 use crate::domain;
 use crate::domain::state_query::StateQueries;

@@ -46,12 +46,11 @@ Group/org-level browsing is supported via the `Scope` enum ([src/scope.rs](src/s
 
 A file whose name already says what it holds is not listed. The details are in the file's `//!` doc: read it before changing the file or calling into it.
 
-* [src/lib.rs](src/lib.rs): Library crate root (`glab_tui_crate`). Declares every module and the crate-root re-exports (`AppTerminal`, `keybinding_matches`, `spawn_refresh_active_tab`, the `git_helpers`/`templates`/`editor`/`entity_editor` globs). The binary and the fuzz targets both link it, so anything `main.rs` calls must be `pub`. Module unit tests run with `cargo test --lib`.
-* [src/main.rs](src/main.rs): Binary entry point (`use glab_tui_crate::*`). Sets up the terminal and the `App`, then runs the event loop: draw, read one event, hand it to `update::update`, and execute the `Effect`s it returns (`run_effects`: `tokio::spawn` the tasks, start the threads, hand the terminal to foreground jobs and feed their outcome back through `update`, quit). Nothing else in the loop body spawns or awaits.
+* [src/main.rs](src/main.rs): the entry point: subcommands, terminal setup and the event loop.
 * [src/update/](src/update/): `update(app, event) -> Vec<Effect>`, the one place events change `App`. It never awaits or spawns.
 * [src/effect.rs](src/effect.rs): `Effect`, what `update` asks the event loop to do, and `Effects`, the list handlers push onto.
 * [src/app.rs](src/app.rs): the global `App` state and the models the overlays and the diff view are drawn from.
-* [src/config.rs](src/config.rs): Config, theme, and icons system. Defines `Config`, `Theme`, `ThemeOverrides`, `Icons`. `Config::keybindings` is a `keymap::Keymap`.
+* [src/config.rs](src/config.rs): the config file, the themes and the icon sets.
     * [config/layout.rs](src/config/layout.rs): the `[layout]` section: tabs, navigation, preview and terminal pane.
     * [config/filter_presets.rs](src/config/filter_presets.rs): the `F` picker's saved views.
 * [src/keymap.rs](src/keymap.rs): the action registry and `Keymap`, the keys bound to each action. See Keybinding System below.
@@ -60,7 +59,7 @@ A file whose name already says what it holds is not listed. The details are in t
 * [src/event.rs](src/event.rs): Defines the `Event` enum and the async `EventHandler` using `tokio::sync::mpsc`.
 * [src/backend/](src/backend/): CLI backend layer.
     * [bounded_output.rs](src/backend/bounded_output.rs): `output_bounded`, the subprocess reader behind the command runners. Keeps at most a given number of stdout bytes and kills a child that writes more.
-    * [subprocess.rs](src/backend/subprocess.rs): `subprocess::output(&mut Command, input)` (used by `CliRunner::raw_api`) pipes stdout/stderr, writes `input` to stdin, and kills the child once it outlives `command_timeout_seconds` (`config::command_timeout()`). `output_capped` caps each stream and drains the rest.
+    * [subprocess.rs](src/backend/subprocess.rs): runs a child process under `command_timeout_seconds`.
     * [logged_command.rs](src/backend/logged_command.rs): how a finished `glab`/`gh`/`git` call reaches the Terminal tab. Every runner logs through it.
     * [mod.rs](src/backend/mod.rs): the `Backend` trait and its area sub-traits (see Dual-Engine Architecture).
     * [cli_runner.rs](src/backend/cli_runner.rs): `CliRunner`, the shared `glab`/`gh`/`git` command runner with Terminal logging and rate-limit retry; see its module doc.
@@ -70,25 +69,20 @@ A file whose name already says what it holds is not listed. The details are in t
     * [glab.rs](src/backend/glab.rs): `GlabBackend` — shells out to `glab` CLI.
     * [gh.rs](src/backend/gh.rs): `GhBackend` — shells out to `gh` CLI.
 * [src/domain/](src/domain/): Domain models and top-level API functions.
-    * [client.rs](src/domain/client.rs): `GitlabClient` wrapper holding the backend, page_size, api_per_page, and event tx.
+    * [client.rs](src/domain/client.rs): `GitlabClient`, how the domain modules and handlers reach the backend.
     * [contributions.rs](src/domain/contributions.rs): commits, comments and reviews read from a project's activity feed.
     * [dashboard.rs](src/domain/dashboard.rs): the summaries the Dashboard tab draws.
     * [issues.rs](src/domain/issues.rs): Issue structures and `list_issues`/`get_issue`.
     * [job_trace.rs](src/domain/job_trace.rs): `JobTrace`, a job log read in bounded pieces; see its module doc.
-    * [labels.rs](src/domain/labels.rs): `Label` structure carrying the API-provided color used for the Labels column.
-    * [mr.rs](src/domain/mr.rs): MergeRequest, DiscussionNote, NotePosition structures.
+    * [mr.rs](src/domain/mr.rs): merge requests and pull requests, their merge methods and their discussion notes.
     * [mr_state.rs](src/domain/mr_state.rs): review state behind the Approval, Mergeable and Workflow columns.
-    * [review_threads.rs](src/domain/review_threads.rs): `ReviewThread` / `ThreadAnchor` and `group_threads()` — groups MR/PR notes into discussion threads and classifies each as general, in-diff, or outdated.
-    * [pipelines.rs](src/domain/pipelines.rs): Pipeline, Job and `CommitSummary` structures, job deduplication logic, and `triggering_commit()` (GitHub lists a run's commit with the run, GitLab only with each job, so the inspector reads it from the pipeline's jobs on GitLab).
-    * [runners.rs](src/domain/runners.rs): Runner structures.
-    * [releases.rs](src/domain/releases.rs): Release structures.
-    * [notifications.rs](src/domain/notifications.rs): Notification structures (GitLab todos + GitHub notifications).
+    * [review_threads.rs](src/domain/review_threads.rs): groups MR/PR notes into threads.
+    * [pipelines.rs](src/domain/pipelines.rs): pipelines, their jobs and child pipelines.
+    * [notifications.rs](src/domain/notifications.rs): GitLab todos and GitHub notifications.
     * [milestones.rs](src/domain/milestones.rs): Milestone structures.
-    * [branches.rs](src/domain/branches.rs): Branch structures.
-    * [deployments.rs](src/domain/deployments.rs): Environment and Deployment structures.
-    * [workflow_inputs.rs](src/domain/workflow_inputs.rs): `WorkflowInput` / `WorkflowInputType` for `workflow_dispatch` prompt fields.
-* [src/fetch.rs](src/fetch.rs): Per-tab data fetches, routed through `&Scope`. `spawn_refresh_active_tab()` queues one onto `Effects`, and `refresh_tab()` is the same fetch as a future, for code already running inside a task. `spawn_refresh_all_tabs()` is the background tab prefetcher used when `config.prefetch_tabs` is enabled. `prefetch_highlighted()` fetches the highlighted pipeline's jobs, MR head pipeline's jobs or milestone's issues on a cache miss. `derive_workflow()` recomputes the derived MR `workflow` column after live fetches and cache loads.
-* [src/git_helpers.rs](src/git_helpers.rs): Git helpers — `detect_backend` (remote host + CLI auth → `BackendKind`), `parse_project_path` (remote-URL → `namespace/project`), `parse_project_path_from_web_url`, `parse_group`, `parse_remote_host`, `get_current_branch`, `repo_root`, `slugify`, `get_workflow_files`.
+    * [workflow_inputs.rs](src/domain/workflow_inputs.rs): the inputs of a GitHub workflow's `workflow_dispatch` trigger.
+* [src/fetch.rs](src/fetch.rs): the background fetches.
+* [src/git_helpers.rs](src/git_helpers.rs): reads of the checkout and of remote URLs, and the backend detection.
 * [src/custom_commands.rs](src/custom_commands.rs): the `[[custom_keybindings.<pane>]]` commands. See Custom Keybindings below.
 * [src/command_log.rs](src/command_log.rs): `CommandLog`, the Terminal tab's history.
 * [src/dashboard.rs](src/dashboard.rs): Dashboard state, refresh plan, and queue-table routing; see its module doc.
@@ -103,45 +97,34 @@ A file whose name already says what it holds is not listed. The details are in t
 * [src/people_picker.rs](src/people_picker.rs): the picker behind the `assign` keys.
 * [src/handlers/](src/handlers/): Keypress handlers split by concern, called from `update`. Each takes `tx: &UnboundedSender<Event>` (where its tasks report) and `fx: &mut Effects` (where it queues them): handlers never call `tokio::spawn`, `std::thread::spawn` or `.await`.
     * [mod.rs](src/handlers/mod.rs): Module declarations.
-    * [tabs.rs](src/handlers/tabs.rs): Per-tab keybindings (create/edit/delete/approve/merge/view-diff etc.).
+    * [tabs.rs](src/handlers/tabs.rs): the keys of the active tab.
     * [overlays/](src/handlers/overlays/): one module per overlay.
     * [diff_view.rs](src/handlers/diff_view.rs): Diff view keys, `spawn_mr_review_task` / `post_review_comment` and `add_diff_comment` (draft in review mode, else posted at once).
-    * [editor_result.rs](src/handlers/editor_result.rs): Applies `Event::EditorClosed`, the text an editor saved for its `EditPurpose` (text input value, edit-menu description, draft body, pushed comment, new diff comment or suggestion).
-    * [search.rs](src/handlers/search.rs): Keys while the search bar or the job log search is being typed in.
-    * [refresh.rs](src/handlers/refresh.rs): The refresh key (`F5`, `Ctrl+r`, `global.refresh`), which also restarts `App::last_list_refresh`.
-    * [scope.rs](src/handlers/scope.rs): Scope switching: `sync_after_scope_change`, `spawn_client_for_scope` and `apply_client_ready`.
-    * [mouse.rs](src/handlers/mouse.rs): Mouse scroll and clicks over overlays and tables.
-    * [custom_commands.rs](src/handlers/custom_commands.rs): `run_bound_command` resolves the highlighted row's template values and queues the custom command: a terminal run as `ForegroundJob::RunCommands` (`TerminalRuns`, run through `editor::suspend_while`), a background run on its own thread. `report_runs` logs the outcome.
+    * [scope.rs](src/handlers/scope.rs): switching the repository or group.
     * [list_actions.rs](src/handlers/list_actions.rs): the actions every list tab shares.
 * [src/utils/](src/utils/):
-    * [cache.rs](src/utils/cache.rs): Offline caching at `~/.cache/glab-tui/<repo>.json` plus recent-groups state (`recent_groups.json`). `cache/schema.rs` is the versioned file layout (`ProjectCache` = `CachePrefs` + `CacheData`, migrations), `cache/writer.rs` the thread that writes saves off the event loop. See Cache & State Persistence below.
+    * [cache.rs](src/utils/cache.rs): the offline cache and the recent repositories and groups. See Cache & State Persistence below.
     * [format.rs](src/utils/format.rs): time parsing and text wrapping, truncation and sanitizing.
-    * [markdown.rs](src/utils/markdown.rs): CommonMark + GFM Markdown rendering via `pulldown-cmark`.
-    * [ui.rs](src/utils/ui.rs): Wrappers for `ratatui` stateful lists and tables.
+    * [ui.rs](src/utils/ui.rs): lists and tables that carry their selection.
     * [private_fs.rs](src/utils/private_fs.rs): owner-only file writes. Everything glab-tui persists goes through it.
-    * [update.rs](src/utils/update.rs): GitHub releases self-updater with multi-target Linux asset selection. Talks to GitHub through `curl` (never `gh`, so GitLab-only installs can update) and verifies the archive against the release's `<asset>.sha256` before extracting or replacing the running binary.
+    * [update.rs](src/utils/update.rs): the self-updater.
 * [src/cli.rs](src/cli.rs): CLI subcommands (`doctor`, `clean-cache`, `cache`, `open`, `repos`, `review`), flags (`--config` sets `config::use_config_file`, which `Config::config_path()` honours before `GLAB_TUI_CONFIG`/XDG; `-r/--repo` and `-d/--dir` are global, and `--dir` is applied before any subcommand runs) and ANSI-styled diagnostic output.
     * [cli/review.rs](src/cli/review.rs): `glab-tui review threads|comment|submit|reply|resolve|export` — non-interactive review for scripts and agents. JSON on stdout (`export`: Markdown of the cached drafts and open threads), errors on stderr with a non-zero exit. `--input` is a JSON array of `{ file, line, end_line?, side?: "old"|"new", body }`; anchors are checked against the diff (`DiffView::new` + `DiffView::contains_anchor`, same classification as the review threads overlay) before anything is posted. `threads` prints `ReviewThread::id` as the thread id. On GitHub it also prints the PR's conversation comments and review summaries as `general` threads keyed by their node id (`IC_…` / `PRR_…`), with `"resolvable": false`. A review summary adds `review_state` (`ReviewState`, e.g. `CHANGES_REQUESTED`) and its note `id` is `null`. Plain comments, inline threads and GitLab output carry no `review_state`. `reply` and `resolve` given one of those node ids fail in `GhBackend::reply_to_thread` / `set_thread_resolved` before any call. E2E coverage in `tests/e2e/review_cli.rs`; the `gh`/`glab` mocks record each call's `--input -` request body (`Sandbox::request_bodies`) and its output beside its argument record and fail any call matching `TEST_GH_FAIL_MATCH` / `TEST_GLAB_FAIL_MATCH`. The `glab` mock also takes `TEST_GLAB_FAIL_NTH` (fail only the Nth matching call, counted in `<TEST_LOG_PATH>.fail_count`, for calls with identical arguments) and `TEST_GLAB_FAIL_MATCH_2` (a second pattern failing in the same run, with `TEST_GLAB_FAIL_DETAIL_2` as a second stderr line). `TEST_GLAB_ISSUES` names the fixture `issue list` serves.
 * [src/templates.rs](src/templates.rs): Default issue/MR description templates.
-* [src/terminal_appearance.rs](src/terminal_appearance.rs): `detect()` reads whether the terminal is dark or light, from `COLORFGBG`, else from its reply to an OSC 11 background-color query (followed by DA1, which every terminal answers, so a terminal ignoring OSC 11 ends the wait at once). It reads `/dev/tty` directly, so it must run in raw mode before `EventHandler::new` starts reading input. `main` calls it once at startup, only when `Config::follows_terminal_appearance()`.
-* [src/editor.rs](src/editor.rs): External editor integration (`$EDITOR`/`$VISUAL`) and `suspend_and_run` / `suspend_while`, the shared terminal handoff for any foreground child process (or several in one handoff).
-* [src/entity_editor.rs](src/entity_editor.rs): Edit-menu field change logic and creation form helpers.
+* [src/terminal_appearance.rs](src/terminal_appearance.rs): whether the terminal is dark or light.
+* [src/editor.rs](src/editor.rs): `$EDITOR` and the terminal handoff for foreground child processes.
+* [src/entity_editor.rs](src/entity_editor.rs): the documents and form fields the inspector shows per entity.
 * [src/ui/](src/ui/): Ratatui render functions.
     * [mod.rs](src/ui/mod.rs): Re-exports and shared render helpers.
-    * [layout.rs](src/ui/layout.rs): `LayoutPlan::compute` pure geometry engine for top-level regions (header, sidebar, content, detail preview, compact terminal pane).
+    * [layout.rs](src/ui/layout.rs): `LayoutPlan::compute`, which splits the screen into its panes.
     * [compaction.rs](src/ui/compaction.rs): `compact`, how a screen gives up layout on small terminals.
-    * [render_ctx.rs](src/ui/render_ctx.rs): `RenderCtx`, the theme, icons and backend kind `render` resolves once per frame and passes to every render function.
-    * [inspector.rs](src/ui/inspector.rs): Unified entity inspector component (`render_entity_inspector`, `EntityDocument`, `InspectorMode`). Drives both read-only detail previews and interactive edit/create forms in a single-column layout.
+    * [render_ctx.rs](src/ui/render_ctx.rs): `RenderCtx`, the colors, glyphs and host every render function reads.
+    * [inspector.rs](src/ui/inspector.rs): the entity inspector, both preview and form.
     * [job_trace.rs](src/ui/job_trace.rs): `JobTraceView`, the Jobs pane's job log parsed for display; see its module doc.
     * [tabs.rs](src/ui/tabs.rs): Tab-specific render functions.
-    * [overlays.rs](src/ui/overlays.rs): Overlay render functions (`SubmitDialog`, the one `render_selector` shared by every selector including the column-filter picker, text input, date picker, Configure View and its save submenu, help), all drawn through `ui::form::render_form`.
-    * [review_threads.rs](src/ui/review_threads.rs): Review threads overlay (thread list + full-thread preview) opened with `T` from the diff view.
-    * [review_submit.rs](src/ui/review_submit.rs): Submit-review overlay: draft count note, verdict radio group, summary box, the running or failed submission, and Submit / Cancel buttons.
-    * [terminal_inspector.rs](src/ui/terminal_inspector.rs): The Terminal tab's command inspector (`App::terminal_inspector`, opened with `Enter`/`P`): status, exit code, full command, start time, duration, error, stderr and stdout. It follows its `LogRow` and closes once that entry leaves the log.
-    * [helpers.rs](src/ui/helpers.rs): Shared UI rendering helpers (`badge_style_for`, `render_fuzzy_cell`).
-    * [diff.rs](src/ui/diff.rs): Diff view render functions.
+    * [overlays.rs](src/ui/overlays.rs): the overlays without a module of their own.
+    * [diff.rs](src/ui/diff.rs): comments and suggestions in the diff view.
     * [form.rs](src/ui/form.rs): `render_form`, the only way a `Form` is drawn.
-    * [modal.rs](src/ui/modal.rs): Unified modal component.
     * [list_tab/](src/ui/list_tab/): `ListTab<C: ColumnDef>` — rows, a cached filtered/sorted view, and a cursor keyed by `Row::key()`. Each tab's `ColumnDef` enum defines label, width, cell, search text, filter values and sort key once; `Tab::columns()` reads its labels. `ColumnDef::only_on` and `only_in_group` hide a column by host and scope. `App::sync_list_views()` rebuilds the active tab's view only when its rows or view inputs (module doc) change; it runs before each draw and in `update_filter_selection`. Hidden tabs are not rebuilt (the shared search query would move their cursor), except Jobs on a refetch, so a kept log never sits under another job, and the tab of the Dashboard queue preview (module doc). Mutate rows only through `set_items` / `update` / `retain` so the view invalidates; navigate through `App::list_navigation_mut`. Every list tab uses it.
 * [src/themes/](src/themes/): the bundled theme TOML files.
 * [fuzz/](fuzz/): `cargo-fuzz` targets for the parsers of untrusted input. Run one with `just fuzz <target>`.

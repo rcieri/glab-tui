@@ -722,7 +722,7 @@ With several rows selected, a person assigned to only some of them has a third m
 | Weight | Inline text input (integer, empty or `--` removes it) *(GitLab only)* |
 | Type | Single-select: the project's types (GitLab: issue, incident, task, test_case; GitHub: the repository's Issue Types, else issue, incident and task kept as `type::` labels) |
 | Severity | Single-select: S1 to S4 or none (GitLab sets it on incidents only; GitHub keeps it in a `severity::S1` to `severity::S4` label, created when the repository lacks it) |
-| Epic | Searchable single-select over the epics of the project's group and the groups above (GitLab, Premium), or over the open issues (GitHub, the parent issue). `--` removes it |
+| Epic | Searchable single-select over the epics of the project's group and the groups above (GitLab, Premium), or over the open issues (GitHub, the parent issue). Lists at most 100 open ones, plus the issue's current one, and the search only looks through those. `--` removes it |
 | Description | Opens `$EDITOR` (or press `Ctrl+E`) |
 
 **Type, severity, weight and epic**

@@ -1715,6 +1715,15 @@ pub fn handle_active_tab_key(
                 if !app.detail_visible {
                     app.close_job_trace();
                 }
+            } else if app
+                .config
+                .keybindings
+                .resolve(KeyContext::Tab(Tab::Jobs), key_event)
+                == Some(Action::JobsRetryPipeline)
+            {
+                if let Some(pipe_id) = app.active_pipeline_id {
+                    spawn_retry_of_pipelines(app, tx, vec![pipe_id], PipelineRetry::Pipeline, fx);
+                }
             } else if let Some((job_id, job_name)) =
                 app.selected_job().map(|j| (j.id(), j.name().to_string()))
             {
@@ -1748,21 +1757,6 @@ pub fn handle_active_tab_key(
                                 project_context,
                                 pipe_id,
                                 rows,
-                                fx,
-                            );
-                        }
-                    }
-                    _ if app
-                        .config
-                        .keybindings
-                        .matches(Action::JobsRetryPipeline, key_event) =>
-                    {
-                        if let Some(pipe_id) = app.active_pipeline_id {
-                            spawn_retry_of_pipelines(
-                                app,
-                                tx,
-                                vec![pipe_id],
-                                PipelineRetry::Pipeline,
                                 fx,
                             );
                         }
@@ -3521,6 +3515,29 @@ pub(crate) mod tests {
 
         assert_eq!(app.selected_pipelines, std::collections::HashSet::from([7]));
         assert!(fx.into_vec().is_empty(), "no retry starts without a client");
+    }
+
+    #[test]
+    fn the_jobs_tab_retries_its_pipeline_while_a_search_hides_every_job() {
+        let mut app = app_with_actionable_row(Tab::Jobs);
+        app.search_query = "no such job".to_string();
+        app.sync_list_views();
+        assert!(app.selected_job().is_none(), "the search hides every job");
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+
+        handle_active_tab_key(
+            &mut app,
+            &KeyPress::from(key(KeyCode::Char('R'))),
+            &tx,
+            &mut fx,
+        );
+
+        assert_eq!(fx.into_vec().len(), 1, "the retry starts");
+        assert_eq!(
+            app.pipeline_descent.on_screen().items()[0].status,
+            "running"
+        );
     }
 
     #[tokio::test]

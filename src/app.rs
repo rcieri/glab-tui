@@ -5797,6 +5797,7 @@ impl App {
         self.pending_job_trace_editor = None;
         self.pending_deployment_log = None;
         self.pending_job_trace_failure = None;
+        self.active_pipeline_id = None;
         self.active_pipeline_project = None;
         self.selected_milestone_issues = None;
         self.selected_milestone_iid = None;
@@ -10802,7 +10803,10 @@ mod tests {
 
     #[test]
     fn reset_on_scope_change_drops_the_previous_repositorys_jobs() {
-        let mut app = App::default();
+        let mut app = App {
+            active_pipeline_id: Some(7),
+            ..App::default()
+        };
         app.jobs.set_items(vec![staged_job(1, "test", "running")]);
         app.jobs.select(&1);
         app.selected_jobs.insert(1);
@@ -10812,6 +10816,10 @@ mod tests {
         assert!(app.jobs.items().is_empty());
         assert!(app.jobs.cursor_row().is_none());
         assert!(app.selected_jobs.is_empty());
+        assert_eq!(
+            app.active_pipeline_id, None,
+            "a pipeline key must not reach the previous repository's pipeline"
+        );
     }
 
     fn staged_job(id: u64, stage: &str, status: &str) -> crate::domain::pipelines::Job {

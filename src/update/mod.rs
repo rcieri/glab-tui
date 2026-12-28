@@ -1,5 +1,12 @@
 //! The state transition at the heart of the event loop: `update` applies one
 //! event to `App` and returns what the loop has to do about it.
+//!
+//! `keys` routes a resolved keypress, `events` applies background results and
+//! mouse events, and `tick` runs what waits for time to pass, such as the
+//! debounced preview fetches (related MRs and issues, PR stack, todo detail).
+//! After every event that can move the highlight or change what is cached for it,
+//! `fetch::prefetch_highlighted` fetches the missing jobs of a pipeline or of an
+//! MR's head pipeline, or the issues of a milestone.
 
 mod events;
 mod keys;

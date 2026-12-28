@@ -1,3 +1,10 @@
+//! The local git checkout, remote URLs, and the backend detection built on them.
+//!
+//! Most functions only read. `ensure_source_branch_pushed` reaches `origin` and
+//! may create and push the branch, and `checkout_branch` switches the branch: run
+//! both in `spawn_blocking`. A function whose doc calls it safe on the UI thread
+//! may run inline there.
+
 use crate::backend::BackendKind;
 
 /// A local read, safe on the UI thread: `git symbolic-ref --short HEAD`

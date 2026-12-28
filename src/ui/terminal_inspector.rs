@@ -1,3 +1,6 @@
+//! Draws the Terminal tab's command inspector. It follows its log entry and
+//! closes once the log no longer holds it.
+
 use super::helpers::{log_status_badge, rendered_line_count};
 use super::modal::modal_area;
 use crate::app::{App, OverlayKind, TerminalInspector};

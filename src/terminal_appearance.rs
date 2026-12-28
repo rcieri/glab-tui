@@ -1,3 +1,6 @@
+//! Finds out at startup whether the terminal is dark or light, for the `auto`
+//! theme.
+
 use crate::config::Appearance;
 
 // crossterm waits this long for the same DA1 reply in its keyboard

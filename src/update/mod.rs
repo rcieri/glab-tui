@@ -2543,6 +2543,39 @@ mod tests {
     }
 
     #[test]
+    fn the_jobs_header_completes_a_listed_pipeline_from_an_equally_recent_read() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(7, "success")]);
+        let mut read = pipeline(7, "success");
+        read.actor_login = "ana".to_string();
+        read.duration_seconds = Some(252);
+
+        update(&mut app, Event::JobsPipelineFetched(Box::new(read)));
+
+        let shown = app.active_pipeline().expect("pipeline 7 is known");
+        assert_eq!(shown.actor_login(), "ana");
+        assert_eq!(shown.duration_seconds(), Some(252));
+    }
+
+    #[test]
+    fn the_jobs_header_leaves_out_the_duration_an_equally_recent_read_had_in_another_status() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(7, "running")]);
+        let mut read = pipeline(7, "success");
+        read.duration_seconds = Some(252);
+
+        update(&mut app, Event::JobsPipelineFetched(Box::new(read)));
+
+        let shown = app.active_pipeline().expect("pipeline 7 is known");
+        assert_eq!(shown.status(), "running");
+        assert_eq!(shown.duration_seconds(), None);
+    }
+
+    #[test]
     fn the_jobs_header_keeps_a_listed_pipeline_newer_than_the_branch_lookup() {
         let mut app = jobs_tab_showing_pipeline_7();
         let mut listed = pipeline(7, "success");

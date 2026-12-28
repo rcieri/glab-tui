@@ -94,15 +94,19 @@ impl Pipeline {
             (None, _) => false,
         }
     }
-    /// Fills what a lookup by branch leaves out from `listed`, the same
-    /// pipeline as the Pipelines listing read it: the actor, and the
-    /// duration while the status is still the one listed.
-    pub fn fill_from_listing(&mut self, listed: &Pipeline) {
+    /// Whether this read of the pipeline left out its actor or duration.
+    pub fn lacks_actor_or_duration(&self) -> bool {
+        self.actor_login.is_empty() || self.duration_seconds.is_none()
+    }
+    /// Fills what this read of the pipeline left out from `other`, another
+    /// read of it: the actor, and the duration while both have the same
+    /// status.
+    pub fn fill_missing_from(&mut self, other: &Pipeline) {
         if self.actor_login.is_empty() {
-            self.actor_login = listed.actor_login.clone();
+            self.actor_login = other.actor_login.clone();
         }
-        if self.duration_seconds.is_none() && self.status == listed.status {
-            self.duration_seconds = listed.duration_seconds;
+        if self.duration_seconds.is_none() && self.status == other.status {
+            self.duration_seconds = other.duration_seconds;
         }
     }
 }

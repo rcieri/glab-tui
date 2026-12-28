@@ -6619,17 +6619,28 @@ impl App {
 
     /// The pipeline the Jobs tab shows the jobs of: the record the Pipelines
     /// tab listed, or the Jobs tab's own read of it when no level lists it or
-    /// that read is later. Only the Jobs tab's read is refreshed while the
-    /// Jobs tab is shown.
-    pub fn active_pipeline(&self) -> Option<&crate::domain::pipelines::Pipeline> {
+    /// that read is later. A listed record as recent as that read takes the
+    /// actor and duration it lacks from it: a child pipeline is listed with
+    /// neither. Only the Jobs tab's read is refreshed while the Jobs tab is
+    /// shown.
+    pub fn active_pipeline(&self) -> Option<Cow<'_, crate::domain::pipelines::Pipeline>> {
         let id = self.active_pipeline_id?;
         let read = self
             .jobs_pipeline
             .as_ref()
             .filter(|pipeline| pipeline.id() == id);
         match (self.listed_pipeline(id), read) {
-            (Some(listed), Some(read)) if read.is_updated_after(listed) => Some(read),
-            (listed, read) => listed.or(read),
+            (Some(listed), Some(read)) if read.is_updated_after(listed) => {
+                Some(Cow::Borrowed(read))
+            }
+            (Some(listed), Some(read))
+                if listed.lacks_actor_or_duration() && !listed.is_updated_after(read) =>
+            {
+                let mut completed = listed.clone();
+                completed.fill_missing_from(read);
+                Some(Cow::Owned(completed))
+            }
+            (listed, read) => listed.or(read).map(Cow::Borrowed),
         }
     }
 

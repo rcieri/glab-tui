@@ -424,7 +424,7 @@ pub(crate) fn render_tab_jobs(
                 header_over_preview(content_area, header_area, detail_rect);
             let header = jobs_header_line(
                 ctx,
-                app.active_pipeline(),
+                app.active_pipeline().as_deref(),
                 app.active_pipeline_id,
                 app.jobs.items(),
             );

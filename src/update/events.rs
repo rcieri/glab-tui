@@ -65,7 +65,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::JobsPipelineFetched(mut pipeline) => {
             if let Some(listed) = app.listed_pipeline(pipeline.id()) {
-                pipeline.fill_from_listing(listed);
+                pipeline.fill_missing_from(listed);
             }
             app.jobs_pipeline = Some(*pipeline);
         }

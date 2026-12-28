@@ -12,7 +12,7 @@ use crate::domain::contributions::FeedPage;
 use crate::domain::deployments::{Deployment, Environment};
 use crate::domain::issues::{
     EpicRef, Issue, IssueType, RelatedMrRef, SEVERITY_LABEL_PREFIX, Severity, TYPE_LABEL_PREFIX,
-    label_scope_value, scoped_label_value,
+    label_scope_value, scoped_label_values,
 };
 use crate::domain::job_trace::{JOB_TRACE_MAX_BYTES, JobTrace, TraceCursor, TraceUpdate};
 use crate::domain::labels::Label;
@@ -200,8 +200,11 @@ fn issue_from_gh_json(issue: GhIssueJson) -> Issue {
 /// The repository's Issue Type, else the `type::` label standing in for it.
 fn classify_gh_issue_type(issue_type_name: Option<String>, labels: &[String]) -> Option<IssueType> {
     issue_type_name
-        .or_else(|| scoped_label_value(labels, TYPE_LABEL_PREFIX).map(String::from))
-        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            scoped_label_values(labels, TYPE_LABEL_PREFIX)
+                .find(|value| !value.is_empty())
+                .map(String::from)
+        })
         .map(IssueType::from)
 }
 
@@ -7243,6 +7246,14 @@ mod tests {
 
         assert_eq!(issues[0].issue_type, Some(IssueType::Task));
         assert_eq!(issues[0].epic, None);
+    }
+
+    #[test]
+    fn an_empty_type_label_does_not_hide_the_one_after_it() {
+        let labels = ["type::", "type::task"].map(String::from);
+
+        assert_eq!(classify_gh_issue_type(None, &labels), Some(IssueType::Task));
+        assert_eq!(classify_gh_issue_type(None, &labels[..1]), None);
     }
 
     #[test]

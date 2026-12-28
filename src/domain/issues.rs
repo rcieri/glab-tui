@@ -171,11 +171,6 @@ pub fn label_scope_value<'a>(label: &'a str, prefix: &str) -> Option<&'a str> {
         .then(|| label[prefix.len()..].trim())
 }
 
-/// The value of the first label starting with `prefix`, in any case.
-pub fn scoped_label_value<'a>(labels: &'a [String], prefix: &str) -> Option<&'a str> {
-    scoped_label_values(labels, prefix).next()
-}
-
 impl From<String> for IssueType {
     fn from(raw: String) -> Self {
         match raw.trim() {
@@ -584,14 +579,12 @@ mod tests {
     }
 
     #[test]
-    fn scoped_label_value_reads_the_first_label_with_the_prefix_in_any_case() {
-        let labels = vec!["bug".to_string(), "Severity::S2".to_string()];
+    fn scoped_label_values_reads_the_labels_with_the_prefix_in_any_case() {
+        let labels = ["bug", "Severity::S2", "severity::S1"].map(String::from);
+        let values = |prefix| scoped_label_values(&labels, prefix).collect::<Vec<_>>();
 
-        assert_eq!(
-            scoped_label_value(&labels, SEVERITY_LABEL_PREFIX),
-            Some("S2")
-        );
-        assert_eq!(scoped_label_value(&labels, TYPE_LABEL_PREFIX), None);
+        assert_eq!(values(SEVERITY_LABEL_PREFIX), ["S2", "S1"]);
+        assert!(values(TYPE_LABEL_PREFIX).is_empty());
     }
 
     #[test]

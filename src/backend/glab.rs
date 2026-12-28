@@ -3129,9 +3129,8 @@ fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a
 
 #[async_trait]
 impl VariableOps for GlabBackend {
-    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<VariableListing> {
-        let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
-        let per_page_arg = per_page.to_string();
+    async fn list_variables(&self, scope: &Scope) -> Result<VariableListing> {
+        let per_page = GITLAB_MAX_PER_PAGE.to_string();
         let mut variables = Vec::new();
         for page in 1.. {
             let page_arg = page.to_string();
@@ -3144,14 +3143,14 @@ impl VariableOps for GlabBackend {
                 VARIABLE_LIST_WITHOUT_VALUES,
             ];
             args.extend(variable_target(scope));
-            args.extend(["--per-page", &per_page_arg, "--page", &page_arg]);
+            args.extend(["--per-page", &per_page, "--page", &page_arg]);
             // `glab api` has no --jq to drop the values, and the Terminal tab
             // logs the reply it would print.
             let raw = self.cli.run(&args, "Fetching Variables").await?;
             let listed = parse_gitlab_variables(&raw)?;
-            let is_last_page = listed.len() < per_page;
+            let is_last_page = listed.len() < GITLAB_MAX_PER_PAGE;
             variables.extend(listed);
-            if is_last_page || variables.len() >= page_size {
+            if is_last_page {
                 break;
             }
         }

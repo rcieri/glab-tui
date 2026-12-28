@@ -43,12 +43,16 @@ fn session_with_env(is_github: bool, env: &[(&str, &str)]) -> TestSession {
 }
 
 fn session_in_group(is_github: bool, group: &str) -> TestSession {
+    session_in_group_with_env(is_github, group, &[])
+}
+
+fn session_in_group_with_env(is_github: bool, group: &str, env: &[(&str, &str)]) -> TestSession {
     let mut session = TestSession::launch_with_args(
         Sandbox::new(is_github).unwrap(),
         40,
         160,
         &["-g", group, "--tab", "variables"],
-        &[],
+        env,
     );
     session
         .wait_for_screen_contains("Variables", 30000)
@@ -461,6 +465,30 @@ fn gitlab_group_lists_group_variables_and_refuses_to_pick_between_scopes() {
         !has_call(&session, &read),
         "the value of a refused variable was read:\n{}",
         session.get_cli_calls()
+    );
+}
+
+/// GitLab returns at most 100 variables per page, so the second scope of a
+/// key can be on a later page than the first.
+#[test]
+fn gitlab_group_refuses_to_delete_a_key_whose_other_scope_is_on_the_second_page() {
+    let mut session = session_in_group_with_env(
+        false,
+        "test-group",
+        &[("TEST_GLAB_GROUP_VARIABLES_PAGES", "1")],
+    );
+    session
+        .wait_for_screen_contains("GROUP_KEY_001", 15000)
+        .expect("the tab lists the group's variables");
+
+    press(&mut session, b"d");
+    session
+        .wait_for_screen_contains("takes no --scope for a group variable", 5000)
+        .expect("a key held by two scopes cannot be deleted");
+    assert!(
+        !session.emulator.get_text().contains("Delete variable"),
+        "a delete was offered for a variable glab cannot pick:\n{}",
+        session.emulator.get_text()
     );
 }
 

@@ -919,8 +919,10 @@ pub trait VariableOps: Send + Sync {
     /// Every variable and secret of the scope, values left out: a project or
     /// group on GitLab, a repository with each of its environments or an
     /// organization on GitHub. A place that cannot be listed is named in
-    /// the listing as long as another one was listed.
-    async fn list_variables(&self, scope: &Scope, page_size: usize) -> Result<VariableListing>;
+    /// the listing as long as another one was listed. Takes no `page_size`:
+    /// whether a key is held by several environment scopes, which decides if
+    /// it can be edited or deleted, cannot be told from a cut list.
+    async fn list_variables(&self, scope: &Scope) -> Result<VariableListing>;
     /// The current value of a variable the host returns one for.
     async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText>;
     /// Creates or updates a variable, passing its value on stdin. The call

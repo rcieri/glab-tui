@@ -4016,7 +4016,7 @@ fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a
 
 #[async_trait]
 impl VariableOps for GhBackend {
-    async fn list_variables(&self, scope: &Scope, _page_size: usize) -> Result<VariableListing> {
+    async fn list_variables(&self, scope: &Scope) -> Result<VariableListing> {
         let mut places: Vec<(String, Result<Vec<Variable>>)> = Vec::new();
         let environments: Vec<String> = match scope {
             Scope::Repository(project) => {

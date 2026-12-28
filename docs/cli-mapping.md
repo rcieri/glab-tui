@@ -23,7 +23,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | List todos | `glab todo list --output=json` | Single call (done todos are added from the raw API only while the Todos tab shows read items) |
 | List labels | `glab label list --output json -R <repo> --per-page <api_per_page>` | Single call (label colors feed the Labels column) |
 | Merge settings (merge dialog) | `glab repo view --output json -- <repo>` (reads `merge_method` and `squash_option`) | Single call per project, once per session |
-| List variables | `glab variable list --output json --jq 'map(del(.value))' -R <repo>\|--group <group> --per-page <N> --page <P>` (the `--jq` drops every value, so none reaches the Terminal tab or the cache) | Pages of `min(page_size, 100)` until a short page or `page_size` variables. A subcommand because `glab api` has no `--jq` to drop the values |
+| List variables | `glab variable list --output json --jq 'map(del(.value))' -R <repo>\|--group <group> --per-page 100 --page <P>` (the `--jq` drops every value, so none reaches the Terminal tab or the cache) | Every page, whatever `page_size` is, since a cut list could hide that a group key is held by several environment scopes. A subcommand because `glab api` has no `--jq` to drop the values |
 
 ### Mutations — Native Subcommands
 

@@ -451,7 +451,7 @@ impl VariableListing {
 }
 
 pub async fn list_variables(client: &GitlabClient, scope: &Scope) -> Result<VariableListing> {
-    client.backend.list_variables(scope, client.page_size).await
+    client.backend.list_variables(scope).await
 }
 
 pub async fn fetch_variable_value(

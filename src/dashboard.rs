@@ -703,7 +703,8 @@ impl App {
     }
 
     /// Where the active tab's table was last drawn: below the cards while a
-    /// queue table is open, else the whole content area.
+    /// queue table is open, below the pipeline header on the Jobs tab, else
+    /// the whole content area.
     pub fn table_area(&self) -> Option<Rect> {
         self.dashboard
             .queue_table_area

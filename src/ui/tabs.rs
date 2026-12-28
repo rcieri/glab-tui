@@ -433,6 +433,7 @@ pub(crate) fn render_tab_jobs(
         } else {
             (content_area, detail_rect)
         };
+        app.content_rect = Some(table_area);
         app.jobs.render(
             f,
             table_area,

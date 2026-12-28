@@ -1281,7 +1281,8 @@ pub fn handle_key(
 
                     app.close_edit_menu();
                     if let Some(key) = &issue_key {
-                        app.issues.update(key, |item| update.apply_to(item));
+                        let kind = app.kind();
+                        app.issues.update(key, |item| update.apply_to(item, kind));
                     }
 
                     let client = app.gitlab_client.clone().unwrap();

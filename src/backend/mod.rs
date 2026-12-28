@@ -199,9 +199,10 @@ impl IssueUpdate {
             && self.severity.is_none()
             && self.epic.is_none()
     }
-    /// Writes this update into `issue` the way the host applies it, so the
-    /// listed row shows the edit before the refetch replaces it.
-    pub fn apply_to(&self, issue: &mut Issue) {
+    /// Writes this update into `issue` the way a `kind` host applies it, so
+    /// the listed row shows the edit before the refetch replaces it. The
+    /// weight and the confidentiality wait for that refetch.
+    pub fn apply_to(&self, issue: &mut Issue, kind: BackendKind) {
         if let Some(title) = &self.title {
             issue.title = title.clone();
         }
@@ -235,6 +236,16 @@ impl IssueUpdate {
         }
         if let Some(due_date) = &self.due_date {
             issue.due_date = Some(due_date.clone());
+        }
+        if let Some(change) = &self.issue_type {
+            let cleared = kind.is_gitlab().then_some(IssueType::Issue);
+            issue.issue_type = change.to.clone().or(cleared);
+        }
+        if let Some(change) = &self.severity {
+            issue.severity = change.to;
+        }
+        if let Some(change) = &self.epic {
+            issue.epic = change.to.clone();
         }
     }
 }
@@ -1188,7 +1199,7 @@ mod tests {
             ..IssueUpdate::default()
         };
 
-        update.apply_to(&mut issue);
+        update.apply_to(&mut issue, BackendKind::GitLab);
 
         assert_eq!(issue.title, "New");
         assert_eq!(issue.description.as_deref(), Some("new text"));
@@ -1201,6 +1212,63 @@ mod tests {
         assert_eq!(assignees, ["bob"]);
         assert!(issue.milestone.is_none());
         assert_eq!(issue.due_date.as_deref(), Some("2026-12-24"));
+    }
+
+    #[test]
+    fn an_issue_update_shows_its_classification_as_the_host_keeps_it() {
+        let epic = |iid| EpicRef {
+            id: iid,
+            iid,
+            title: "Auth".to_string(),
+            url: String::new(),
+        };
+        let classified = |issue_type, severity, epic| {
+            let mut issue: Issue = serde_json::from_value(serde_json::json!({
+                "iid": 7,
+                "title": "t",
+                "state": "opened",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "author": {"username": "ann"}
+            }))
+            .unwrap();
+            issue.issue_type = issue_type;
+            issue.severity = severity;
+            issue.epic = epic;
+            issue
+        };
+        let shown_after = |to: Issue, kind| {
+            let mut issue = classified(Some(IssueType::Task), Some(Severity::S2), Some(epic(12)));
+            let update = IssueUpdate {
+                issue_type: Reassign::between(issue.issue_type.clone(), to.issue_type),
+                severity: Reassign::between(issue.severity, to.severity),
+                epic: Reassign::between(issue.epic.clone(), to.epic),
+                ..IssueUpdate::default()
+            };
+            update.apply_to(&mut issue, kind);
+            (issue.issue_type, issue.severity, issue.epic)
+        };
+
+        let changed = classified(
+            Some(IssueType::Incident),
+            Some(Severity::S1),
+            Some(epic(15)),
+        );
+        assert_eq!(
+            shown_after(changed, BackendKind::GitLab),
+            (
+                Some(IssueType::Incident),
+                Some(Severity::S1),
+                Some(epic(15))
+            )
+        );
+        assert_eq!(
+            shown_after(classified(None, None, None), BackendKind::GitLab),
+            (Some(IssueType::Issue), None, None)
+        );
+        assert_eq!(
+            shown_after(classified(None, None, None), BackendKind::GitHub),
+            (None, None, None)
+        );
     }
 
     #[test]

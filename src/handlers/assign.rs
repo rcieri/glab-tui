@@ -316,8 +316,9 @@ fn show_change(app: &mut App, target: Assignable, change: &AssigneeChange) {
                 remove_assignees: change.remove.clone(),
                 ..Default::default()
             };
+            let kind = app.kind();
             app.issues
-                .update(&change.key, |issue| update.apply_to(issue));
+                .update(&change.key, |issue| update.apply_to(issue, kind));
         }
         Assignable::Mr => {
             let update = MrUpdate {

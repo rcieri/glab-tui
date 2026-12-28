@@ -12,10 +12,6 @@ use crate::utils::format::{sanitize_untrusted, time_ago};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-const SEPARATOR: &str = " · ";
-const FRAME_TOP: &str = "┌ ";
-const FRAME_SIDE: &str = "│ ";
-const FRAME_BOTTOM: &str = "└ ";
 const HINT_GAP: &str = "  ";
 /// Cells before a thread's frame: the cursor column and the status glyph.
 const GLYPH_INDENT: &str = "   ";
@@ -107,19 +103,26 @@ pub(crate) fn thread_rows(
         style,
     };
 
+    let separator = format!(" {} ", ctx.icons.inline_separator);
+    let frame_side = format!("{} ", ctx.icons.thread_frame_side);
+    let frame_top = if view.expanded {
+        format!("{} ", ctx.icons.thread_frame_top)
+    } else {
+        String::new()
+    };
     let root = view.thread.root();
     let mut header = vec![
-        Span::styled(if view.expanded { FRAME_TOP } else { "" }, frame),
+        Span::styled(frame_top, frame),
         Span::styled(format!("@{}", author_of(root)), author_style),
-        Span::styled(format!("{SEPARATOR}{}", time_ago(&root.created_at)), muted),
+        Span::styled(format!("{separator}{}", time_ago(&root.created_at)), muted),
     ];
     match state {
         ResolutionState::Unresolved => header.push(Span::styled(
-            format!("{SEPARATOR}unresolved"),
+            format!("{separator}unresolved"),
             Style::default().fg(ctx.theme.yellow),
         )),
         ResolutionState::Resolved => header.push(Span::styled(
-            format!("{SEPARATOR}resolved"),
+            format!("{separator}resolved"),
             Style::default().fg(ctx.theme.green),
         )),
         ResolutionState::NotResolvable => {}
@@ -129,16 +132,12 @@ pub(crate) fn thread_rows(
         let notes = view.thread.notes.len();
         header.push(Span::styled(
             format!(
-                "{SEPARATOR}{notes} note{}",
+                "{separator}{notes} note{}",
                 if notes == 1 { "" } else { "s" }
             ),
             muted,
         ));
-        header.extend(hint_spans(
-            ctx,
-            &hints(state, false, keys),
-            SEPARATOR.to_string(),
-        ));
+        header.extend(hint_spans(ctx, &hints(state, false, keys), separator));
         return vec![row(true, header)];
     }
 
@@ -148,12 +147,12 @@ pub(crate) fn thread_rows(
             String::new()
         } else {
             format!(
-                "@{}{SEPARATOR}{}  ",
+                "@{}{separator}{}  ",
                 author_of(note),
                 time_ago(&note.created_at)
             )
         };
-        let prefix = format!("{FRAME_SIDE}{author_prefix}");
+        let prefix = format!("{frame_side}{author_prefix}");
         for (line_index, (line_prefix, prefix_style, content)) in
             note_rows(ctx, note, all_lines, &prefix)
                 .into_iter()
@@ -162,7 +161,7 @@ pub(crate) fn thread_rows(
             let line_prefix = if line_index == 0 {
                 line_prefix
             } else {
-                continuation_prefix(&line_prefix)
+                continuation_prefix(&frame_side, &line_prefix)
             };
             let mut spans = vec![Span::styled(line_prefix, prefix_style)];
             spans.extend(
@@ -173,7 +172,10 @@ pub(crate) fn thread_rows(
             rows.push(row(false, spans));
         }
     }
-    let mut footer = vec![Span::styled(FRAME_BOTTOM, frame)];
+    let mut footer = vec![Span::styled(
+        format!("{} ", ctx.icons.thread_frame_bottom),
+        frame,
+    )];
     footer.extend(hint_spans(ctx, &hints(state, true, keys), String::new()));
     rows.push(row(false, footer));
     rows
@@ -220,12 +222,12 @@ fn note_rows(
 
 /// The prefix of a body row after the first: the frame's side, then blanks
 /// as wide as the rest of the first row's prefix.
-fn continuation_prefix(blank_prefix: &str) -> String {
+fn continuation_prefix(frame_side: &str, blank_prefix: &str) -> String {
     let rest: String = blank_prefix
         .chars()
-        .skip(FRAME_SIDE.chars().count())
+        .skip(frame_side.chars().count())
         .collect();
-    format!("{FRAME_SIDE}{rest}")
+    format!("{frame_side}{rest}")
 }
 
 /// What each key does on a thread in `state`, in display order.
@@ -275,6 +277,7 @@ fn hint_spans(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Icons;
     use crate::domain::review_threads::group_threads;
 
     /// Two notes made just now, so both read "just now" whenever the test runs.
@@ -297,14 +300,17 @@ mod tests {
     }
 
     fn render(thread: &ReviewThread, expanded: bool) -> Vec<String> {
-        let ctx = RenderCtx::for_tests();
+        render_with(&RenderCtx::for_tests(), thread, expanded)
+    }
+
+    fn render_with(ctx: &RenderCtx<'_>, thread: &ReviewThread, expanded: bool) -> Vec<String> {
         let keys = ThreadKeys::new(&Keymap::default());
         let view = ThreadView {
             thread,
             expanded,
             focused: false,
         };
-        thread_rows(&ctx, &view, &keys, &[])
+        thread_rows(ctx, &view, &keys, &[])
             .iter()
             .map(|row| {
                 row.unified()
@@ -329,6 +335,30 @@ mod tests {
                 "    │                  Returns EmptyToken now.".to_string(),
                 "    └ x resolve  R reply  t collapse".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn the_ascii_icon_set_draws_threads_in_ascii_only() {
+        let icons = Icons::ascii();
+        let ctx = RenderCtx {
+            icons: &icons,
+            ..RenderCtx::for_tests()
+        };
+
+        assert_eq!(
+            render_with(&ctx, &thread(false), true),
+            [
+                "   o + @sam - just now - unresolved",
+                "    | Can this fail open?",
+                "    | @ana - just now  Fixed in 38.",
+                "    |                  Returns EmptyToken now.",
+                "    + x resolve  R reply  t collapse",
+            ]
+        );
+        assert_eq!(
+            render_with(&ctx, &thread(true), false),
+            ["   * @sam - just now - resolved - 2 notes - u reopen  t expand"]
         );
     }
 

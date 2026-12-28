@@ -12,6 +12,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::ops::Range;
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Rect};
@@ -618,11 +619,16 @@ impl PackageList {
             ..
         } = self;
         let is_expanded = |package: &Package| expanded.iter().any(|key| package.has_key(key));
-        let lines = |package: &Package, columns: &[PackageColumn], ctx: &CellContext| {
-            let shows_every = shows_every_version.iter().any(|key| package.has_key(key));
-            child_lines(package, shows_every)
-                .into_iter()
-                .map(|line| child_cells(line, columns, ctx))
+        let shows_every =
+            |package: &Package| shows_every_version.iter().any(|key| package.has_key(key));
+        let line_count = |package: &Package| child_lines(package, shows_every(package)).len();
+        let lines = |package: &Package,
+                     on_screen: Range<usize>,
+                     columns: &[PackageColumn],
+                     ctx: &CellContext| {
+            child_lines(package, shows_every(package))[on_screen]
+                .iter()
+                .map(|line| child_cells(*line, columns, ctx))
                 .collect()
         };
         rows.render_expanded(
@@ -631,6 +637,7 @@ impl PackageList {
             table,
             &Expansion {
                 is_expanded: &is_expanded,
+                line_count: &line_count,
                 lines: &lines,
                 selected_line,
             },
@@ -1006,6 +1013,46 @@ mod tests {
         assert_eq!(describe(&list), "more alpha");
         list.select_visible_row(6);
         assert_eq!(describe(&list), "package beta");
+    }
+
+    #[test]
+    fn a_click_after_scrolling_an_open_package_selects_the_file_drawn_there() {
+        let names: Vec<String> = (0..100).map(|n| format!("file-{n}.tgz")).collect();
+        let files: Vec<(&str, u64)> = names.iter().map(|name| (name.as_str(), 1)).collect();
+        let mut list = list(vec![package("alpha", vec![version("1.0", &files)])]);
+        list.toggle_expanded();
+        list.last();
+        let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 11)).expect("terminal");
+        terminal
+            .draw(|f| {
+                list.render(
+                    f,
+                    f.area(),
+                    TableContext {
+                        kind: BackendKind::GitLab,
+                        block: ratatui::widgets::Block::default(),
+                        header_style: Style::default(),
+                        highlight_style: Style::default(),
+                        theme: &ctx.theme,
+                        icons: ctx.icons,
+                        query: "",
+                        is_checked: None,
+                        show_cursor: true,
+                        extra: (),
+                    },
+                );
+            })
+            .expect("draw");
+        let third_row: String = (0..100)
+            .map(|x| terminal.backend().buffer()[(x, 3)].symbol())
+            .collect();
+        assert!(third_row.contains("file-92.tgz"), "{third_row}");
+
+        list.select_visible_row(2);
+
+        assert_eq!(describe(&list), "version 1.0 file-92.tgz");
     }
 
     #[test]

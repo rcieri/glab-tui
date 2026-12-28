@@ -31,6 +31,7 @@ pub mod todos;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Rect};
@@ -79,10 +80,11 @@ pub struct CellContext<'a, X = ()> {
 /// The cells of each line drawn under a row, one `Vec` per line.
 pub type ExpansionLines = Vec<Vec<Cell<'static>>>;
 
-/// What gives the lines under a row, from the row, the columns drawn and the
-/// row's cell context.
+/// What gives the lines under a row that are on screen, from the row, their
+/// range among the row's lines, the columns drawn and the row's cell context.
 pub type ExpansionLinesFn<'a, C> = dyn Fn(
         &<C as ColumnDef>::Row,
+        Range<usize>,
         &[C],
         &CellContext<'_, <C as ColumnDef>::Extra<'_>>,
     ) -> ExpansionLines
@@ -91,11 +93,31 @@ pub type ExpansionLinesFn<'a, C> = dyn Fn(
 /// Lines a tab draws under a row it expands, one table row each.
 pub struct Expansion<'a, C: ColumnDef> {
     pub is_expanded: &'a dyn Fn(&C::Row) -> bool,
-    /// The cells of each line under an expanded row, one per column drawn.
+    /// How many lines an expanded row has.
+    pub line_count: &'a dyn Fn(&C::Row) -> usize,
+    /// The cells of the lines in a range under an expanded row, one per
+    /// column drawn. Only asked for lines on screen.
     pub lines: &'a ExpansionLinesFn<'a, C>,
     /// The line of the cursor row that is selected, counted from 1 under the
     /// row. 0 selects the row itself.
     pub selected_line: usize,
+}
+
+/// The table rows, each one line high, that ratatui draws in `height` lines:
+/// it scrolls from `offset` only as far as it takes to show `selected`.
+fn visible_rows(
+    offset: usize,
+    selected: Option<usize>,
+    total: usize,
+    height: usize,
+) -> Range<usize> {
+    let mut start = offset.min(total.saturating_sub(1));
+    if let Some(selected) = selected {
+        start = start
+            .min(selected)
+            .max((selected + 1).saturating_sub(height));
+    }
+    start..(start + height).min(total)
 }
 
 /// `value` as the pill `badge_style_for` gives `label`, or plain text for
@@ -757,6 +779,30 @@ impl<C: ColumnDef> ListTab<C> {
         self.render_rows(f, area, table, trailing, None);
     }
 
+    /// The table rows on screen once every expanded row has its lines under
+    /// it, drawn in `height` lines.
+    fn visible_expanded_rows(
+        &self,
+        expansion: &Expansion<'_, C>,
+        cursor_pos: Option<usize>,
+        height: usize,
+    ) -> Range<usize> {
+        let mut total = 0;
+        let mut selected = None;
+        for (pos, row) in self.view_rows().enumerate() {
+            if cursor_pos == Some(pos) {
+                selected = Some(total + expansion.selected_line);
+            }
+            total += 1;
+            if (expansion.is_expanded)(row) {
+                total += (expansion.line_count)(row);
+            }
+        }
+        // Without a selection ratatui draws from the first row.
+        let offset = selected.map_or(0, |_| self.table_state.offset());
+        visible_rows(offset, selected, total, height)
+    }
+
     fn render_rows(
         &mut self,
         f: &mut Frame,
@@ -768,6 +814,11 @@ impl<C: ColumnDef> ListTab<C> {
         let columns = self.visible_columns();
         let show_checked_column = table.is_checked.is_some();
         let cursor_pos = self.cursor_pos.filter(|_| table.show_cursor);
+        let visible = expansion.map_or(0..0, |expansion| {
+            const HEADER_HEIGHT: u16 = 1;
+            let height = table.block.inner(area).height.saturating_sub(HEADER_HEIGHT);
+            self.visible_expanded_rows(expansion, cursor_pos, usize::from(height))
+        });
         let mut selected_line_index = None;
         let mut rows: Vec<TableRow> = Vec::with_capacity(self.view.len() + trailing.len());
         let view_rows = self.view.iter().map(|&idx| &self.items[idx]);
@@ -813,10 +864,16 @@ impl<C: ColumnDef> ListTab<C> {
             let Some(expansion) = expansion.filter(|_| ctx.is_expanded == Some(true)) else {
                 continue;
             };
-            for (line, mut cells) in (expansion.lines)(row, &columns, &ctx)
-                .into_iter()
-                .enumerate()
-            {
+            let line_count = (expansion.line_count)(row);
+            let first_line_index = rows.len();
+            let line_at = |index: usize| index.saturating_sub(first_line_index).min(line_count);
+            let on_screen = line_at(visible.start)..line_at(visible.end);
+            // Lines off screen stay as empty rows, so the selection and the
+            // scroll offset still count every line.
+            let blank_rows = |count: usize| (0..count).map(|_| TableRow::default().height(1));
+            rows.extend(blank_rows(on_screen.start));
+            let lines = (expansion.lines)(row, on_screen.clone(), &columns, &ctx);
+            for (line, mut cells) in on_screen.clone().zip(lines) {
                 if show_checked_column {
                     cells.insert(0, Cell::from(""));
                 }
@@ -827,6 +884,7 @@ impl<C: ColumnDef> ListTab<C> {
                 };
                 rows.push(TableRow::new(cells).style(line_style).height(1));
             }
+            rows.extend(blank_rows(line_count - on_screen.end));
         }
         let sort = self
             .spec
@@ -1697,6 +1755,72 @@ mod tests {
 
         assert_eq!(list.cursor_row().map(|row| row.0), Some(9));
         assert_eq!(drawn(&mut list, 12, ()), with_cursor);
+    }
+
+    #[test]
+    fn only_the_lines_on_screen_are_built_for_an_expanded_row() {
+        const LINE_COUNT: usize = 100;
+        const VISIBLE_ROWS: usize = 4;
+        let mut list: ListTab<CountingColumn> = ListTab::default();
+        list.set_items(vec![Numbered(1), Numbered(2)]);
+        list.refresh(inputs("", None, None));
+        let ctx = crate::ui::render_ctx::RenderCtx::for_tests();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(20, 5)).expect("terminal");
+        let mut draw = |list: &mut ListTab<CountingColumn>, selected_line: usize| {
+            let built = CallCount::new(0);
+            terminal
+                .draw(|f| {
+                    list.render_expanded(
+                        f,
+                        f.area(),
+                        TableContext {
+                            kind: BackendKind::GitLab,
+                            block: Block::default(),
+                            header_style: Style::default(),
+                            highlight_style: Style::default(),
+                            theme: &ctx.theme,
+                            icons: ctx.icons,
+                            query: "",
+                            is_checked: None,
+                            show_cursor: true,
+                            extra: (),
+                        },
+                        &Expansion {
+                            is_expanded: &|_| true,
+                            line_count: &|_| LINE_COUNT,
+                            lines: &|row, range, _, _| {
+                                built.set(built.get() + range.len());
+                                range
+                                    .map(|line| vec![Cell::from(format!("{}-{line}", row.0))])
+                                    .collect()
+                            },
+                            selected_line,
+                        },
+                    );
+                })
+                .expect("draw");
+            assert!(built.get() <= VISIBLE_ROWS, "built {} lines", built.get());
+            (1..=VISIBLE_ROWS as u16)
+                .map(|y| {
+                    let line: String = (0..20)
+                        .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                        .collect();
+                    line.split_whitespace()
+                        .last()
+                        .unwrap_or_default()
+                        .to_string()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(draw(&mut list, 0), ["1", "1-0", "1-1", "1-2"]);
+        assert_eq!(draw(&mut list, 50), ["1-46", "1-47", "1-48", "1-49"]);
+        assert_eq!(draw(&mut list, 48), ["1-46", "1-47", "1-48", "1-49"]);
+        assert_eq!(draw(&mut list, 40), ["1-39", "1-40", "1-41", "1-42"]);
+        list.next();
+        assert_eq!(draw(&mut list, 0), ["1-97", "1-98", "1-99", "2"]);
+        assert_eq!(draw(&mut list, 100), ["2-96", "2-97", "2-98", "2-99"]);
     }
 
     #[test]

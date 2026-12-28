@@ -682,7 +682,8 @@ fn github_edit_menu_clearing_a_native_type_takes_off_the_type_label_too() {
     session
         .wait_for_screen_contains("Feature", 5000)
         .expect("the selector lists the repository's Issue Types");
-    session.press_keys(b"jjj\r");
+    // The `task` read from the label is listed above the Issue Types.
+    session.press_keys(b"jjjj\r");
     session
         .wait_for_screen_without("Select Type", 5000)
         .expect("Enter picks no type");

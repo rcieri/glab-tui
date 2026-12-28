@@ -8861,6 +8861,11 @@ impl App {
             }
             _ => {}
         }
+        let opened_type = self
+            .edit_menu()
+            .filter(|_| purpose == SelectorPurpose::Field(SelectorField::IssueType))
+            .and_then(|menu| menu.initial_fields.get("Type"))
+            .cloned();
         let Some(selector) = self.selector_mut() else {
             return false;
         };
@@ -8873,6 +8878,11 @@ impl App {
             selector.all_items.dedup();
         } else {
             selector.all_items = items;
+        }
+        if let Some(opened_type) = opened_type
+            && !selector.all_items.contains(&opened_type)
+        {
+            selector.all_items.insert(0, opened_type);
         }
         if matches!(
             purpose,
@@ -12342,6 +12352,52 @@ diff --git a/VERSION b/VERSION
             selector.get_filtered_items().get(selector.cursor_idx),
             Some(&"task".to_string())
         );
+    }
+
+    #[rstest]
+    #[case::listed("task", &["issue", "task", "--"], "task")]
+    #[case::left_out("Bug", &["Bug", "issue", "task", "--"], "Bug")]
+    #[case::untyped("--", &["issue", "task", "--"], "issue")]
+    fn the_type_an_issue_opened_with_is_always_an_option(
+        #[case] opened_type: &str,
+        #[case] options: &[&str],
+        #[case] highlighted: &str,
+    ) {
+        let mut app = App::default();
+        app.open_edit_menu(EditMenu {
+            title: "Edit Issue #7".to_string(),
+            entity_project: String::new(),
+            fields: vec![Field::multi_select("Type", opened_type.to_string())],
+            initial_fields: std::collections::HashMap::new(),
+            selected_idx: 0,
+            entity_iid: 7,
+            entity_kind: EditEntityKind::EditIssue,
+            state: ListState::default(),
+            workflow_inputs: vec![],
+            cursor_pos: 0,
+            editing: false,
+            desc_scroll: 0,
+            source_on_forge: false,
+        });
+        let request = app.next_request_tag();
+        app.open_selector(Selector {
+            purpose: SelectorPurpose::Field(SelectorField::IssueType),
+            multi_select: false,
+            selected_items: Some(opened_type.to_string())
+                .filter(|opened_type| opened_type != "--")
+                .into_iter()
+                .collect(),
+            ..loading_labels_selector(request)
+        });
+
+        app.apply_selector_items(
+            request,
+            Ok(["issue", "task", "--"].map(String::from).to_vec()),
+        );
+
+        let selector = app.selector().expect("selector stays open");
+        assert_eq!(selector.all_items, options);
+        assert_eq!(selector.all_items[selector.cursor_idx], highlighted);
     }
 
     #[test]

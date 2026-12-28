@@ -288,24 +288,30 @@ impl EpicRef {
         }
     }
 
-    /// The path of the GitLab group the epic belongs to, read from its URL.
-    fn group_path(&self) -> Option<&str> {
-        let (_, rest) = self.url.split_once("/groups/")?;
-        rest.split_once("/-/epics/").map(|(path, _)| path)
+    /// The path of the GitLab group the epic belongs to, or of the GitHub
+    /// repository the parent issue is in, read from its URL.
+    fn container_path(&self) -> Option<&str> {
+        if let Some((_, rest)) = self.url.split_once("/groups/") {
+            return rest.split_once("/-/epics/").map(|(path, _)| path);
+        }
+        let (_, address) = self.url.split_once("://")?;
+        let (_, path) = address.split_once('/')?;
+        path.split_once("/issues/")
+            .map(|(repository, _)| repository)
     }
 }
 
-/// The Epic selector's line for each of `epics`, in order. Epic numbers are
-/// only unique within a group, so a line two epics would share starts with
-/// the epic's group path, the way GitLab writes a full reference.
+/// The Epic selector's line for each of `epics`, in order. Numbers are only
+/// unique within a GitLab group or a GitHub repository, so a line two epics
+/// would share starts with that path, the way the host writes a full reference.
 pub fn epic_choice_labels(epics: &[EpicRef], prefix: char) -> Vec<String> {
     let labels: Vec<String> = epics.iter().map(|epic| epic.label(prefix)).collect();
     let is_shared = |label: &String| labels.iter().filter(|other| *other == label).count() > 1;
     labels
         .iter()
         .zip(epics)
-        .map(|(label, epic)| match epic.group_path() {
-            Some(group) if is_shared(label) => format!("{group}{label}"),
+        .map(|(label, epic)| match epic.container_path() {
+            Some(path) if is_shared(label) => format!("{path}{label}"),
             _ => label.clone(),
         })
         .collect()

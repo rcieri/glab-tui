@@ -350,14 +350,14 @@ pub fn classification_edit(
                 .zip(epic_choices)
                 .find_map(|(label, epic)| (*label == value).then_some(epic))
                 .ok_or_else(|| format!("{value} is not among the epics listed"))?;
-            if kind.is_github() && epic.iid == issue.iid {
-                return Err("an issue cannot be its own parent".to_string());
-            }
             Some(epic.clone())
         };
         let keeps_current = to.as_ref().map(crate::domain::issues::EpicRef::key)
             == issue.epic.as_ref().map(crate::domain::issues::EpicRef::key);
         if !keeps_current {
+            if kind.is_github() && to.as_ref().is_some_and(|epic| epic.iid == issue.iid) {
+                return Err("an issue cannot be its own parent".to_string());
+            }
             edit.epic = Reassign::between(issue.epic.clone(), to);
         }
     }
@@ -3080,6 +3080,33 @@ mod tests {
             result,
             Err("&99 Ghost is not among the epics listed".to_string())
         );
+    }
+
+    #[test]
+    fn github_parents_of_two_repositories_sharing_a_number_and_a_title_are_told_apart() {
+        let parent = |repo: &str, iid| crate::domain::issues::EpicRef {
+            url: format!("https://github.com/acme/{repo}/issues/{iid}"),
+            ..epic(0, iid, "Plan")
+        };
+        let picked = |iid: u64, line: &str| {
+            let mut issue = mk_issue();
+            issue.epic = Some(parent("roadmap", iid));
+            classification_edit(
+                &issue,
+                &edit_rows(&[("Epic", line)]),
+                &opened_with(&[("Epic", &format!("#{iid} Plan"))]),
+                &[parent("roadmap", iid), parent("app", iid)],
+                BackendKind::GitHub,
+            )
+            .map(|edit| edit.epic.map(|change| change.to))
+        };
+
+        assert_eq!(
+            picked(3, "acme/app#3 Plan"),
+            Ok(Some(Some(parent("app", 3))))
+        );
+        assert_eq!(picked(3, "acme/roadmap#3 Plan"), Ok(None));
+        assert_eq!(picked(7, "acme/roadmap#7 Plan"), Ok(None));
     }
 
     #[test]

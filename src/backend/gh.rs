@@ -240,6 +240,18 @@ fn scoped_label_description(name: &str) -> &'static str {
     }
 }
 
+/// The labels to take off an issue whose value was `from`: every one it is
+/// listed with, and `from` itself when none of them reads as it, which is a
+/// value saved after the labels were listed.
+fn outdated_labels<'a>(from: Option<&'a str>, on_issue: &[&'a str], prefix: &str) -> Vec<&'a str> {
+    let value = |label: &str| label_scope_value(label, prefix).map(str::to_lowercase);
+    let unlisted = from.filter(|from| !on_issue.iter().any(|label| value(label) == value(from)));
+    unlisted
+        .into_iter()
+        .chain(on_issue.iter().copied())
+        .collect()
+}
+
 /// `--remove-label` for each of `on_issue` but `to`, then `--add-label to`,
 /// for the labels that stand in for a classification the host has no field
 /// for. An issue can carry several, and each one left on would be read back.
@@ -2605,11 +2617,12 @@ impl IssueOps for GhBackend {
         }
         let mut scoped_labels = Vec::new();
         if let Some(change) = &update.issue_type {
-            let on_issue = update
+            let on_issue: Vec<&str> = update
                 .current_labels
                 .iter()
                 .map(String::as_str)
-                .filter(|label| is_type_label(label));
+                .filter(|label| is_type_label(label))
+                .collect();
             if self.repository_has_issue_types(project).await? {
                 match &change.to {
                     Some(issue_type) => args.extend(["--type".into(), issue_type.name().into()]),
@@ -2620,7 +2633,7 @@ impl IssueOps for GhBackend {
                 scoped_labels.extend(change.to.iter().map(IssueType::label_name));
                 let from = change.from.as_ref().map(IssueType::label_name);
                 args.extend(label_swap_args(
-                    from.as_deref().into_iter().chain(on_issue),
+                    outdated_labels(from.as_deref(), &on_issue, TYPE_LABEL_PREFIX),
                     change.to.as_ref().map(IssueType::label_name),
                 ));
             }
@@ -2628,13 +2641,14 @@ impl IssueOps for GhBackend {
         if let Some(change) = &update.severity {
             scoped_labels.extend(change.to.map(Severity::label_name));
             let from = change.from.map(Severity::label_name);
-            let on_issue = update
+            let on_issue: Vec<&str> = update
                 .current_labels
                 .iter()
                 .map(String::as_str)
-                .filter(|label| severity_of_label(label).is_some());
+                .filter(|label| severity_of_label(label).is_some())
+                .collect();
             args.extend(label_swap_args(
-                from.as_deref().into_iter().chain(on_issue),
+                outdated_labels(from.as_deref(), &on_issue, SEVERITY_LABEL_PREFIX),
                 change.to.map(Severity::label_name),
             ));
         }
@@ -7330,6 +7344,33 @@ mod tests {
                 "--add-label",
                 "severity::S2"
             ]
+        );
+    }
+
+    #[test]
+    fn a_label_is_taken_off_in_the_spelling_the_issue_has() {
+        let outdated =
+            |from, on_issue: &[&'static str], prefix| outdated_labels(Some(from), on_issue, prefix);
+
+        assert_eq!(
+            outdated("severity::S2", &["severity:: S2"], SEVERITY_LABEL_PREFIX),
+            ["severity:: S2"]
+        );
+        assert_eq!(
+            outdated("type::bug", &["Type::Bug"], TYPE_LABEL_PREFIX),
+            ["Type::Bug"]
+        );
+    }
+
+    #[test]
+    fn a_label_saved_after_the_labels_were_listed_is_taken_off_too() {
+        assert_eq!(
+            outdated_labels(
+                Some("severity::S3"),
+                &["severity::S2"],
+                SEVERITY_LABEL_PREFIX
+            ),
+            ["severity::S3", "severity::S2"]
         );
     }
 

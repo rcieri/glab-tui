@@ -37,6 +37,19 @@ fn wait_for_all(session: &mut TestSession, needles: &[&str]) {
     }
 }
 
+/// The key file the mock was given, once its add ran.
+fn uploaded_key(session: &mut TestSession, kind: &str) -> String {
+    let added = session
+        .sandbox
+        .log_path
+        .with_extension(format!("log.added.{kind}"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !added.exists() && std::time::Instant::now() < deadline {
+        session.settle(20);
+    }
+    std::fs::read_to_string(&added).expect("the mock kept the uploaded file")
+}
+
 fn keys_session(is_github: bool) -> TestSession {
     keys_session_with_env(is_github, &[])
 }
@@ -200,6 +213,43 @@ fn gitlab_adds_a_key_of_ssh_dir_with_the_comment_as_title() {
     adds_a_key_of_ssh_dir_with_the_comment_as_title(false, "glab");
 }
 
+/// Linux only: macOS refuses such file names.
+#[cfg(target_os = "linux")]
+fn adds_a_key_whose_file_name_is_not_utf8(is_github: bool) {
+    use std::os::unix::ffi::OsStrExt;
+
+    let sandbox = Sandbox::new(is_github).unwrap();
+    let ssh_dir = sandbox.home_dir.join(".ssh");
+    std::fs::create_dir_all(&ssh_dir).unwrap();
+    std::fs::write(
+        ssh_dir.join(std::ffi::OsStr::from_bytes(b"id_\xff.pub")),
+        NEW_KEY,
+    )
+    .unwrap();
+    let mut session = TestSession::launch_with_args(sandbox, 44, 200, &["--tab", "keys"], &[]);
+    wait_for_all(&mut session, &[".pub missing", "Enter show key"]);
+
+    session.press_keys(b"a");
+    wait_for_all(&mut session, &["Add SSH key from file"]);
+    session.press_keys(b"\r");
+    wait_for_all(&mut session, &["SSH key title"]);
+    session.press_keys(b"\r");
+
+    assert_eq!(uploaded_key(&mut session, "ssh"), NEW_KEY);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn github_adds_a_key_whose_file_name_is_not_utf8() {
+    adds_a_key_whose_file_name_is_not_utf8(true);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn gitlab_adds_a_key_whose_file_name_is_not_utf8() {
+    adds_a_key_whose_file_name_is_not_utf8(false);
+}
+
 #[test]
 fn a_key_the_account_already_has_is_not_added_again() {
     let mut session = keys_session(false);
@@ -303,12 +353,7 @@ fn adds_a_key_of_the_keyring_through_a_file(is_github: bool) {
     session
         .wait_for_cli_call("gpg-key add ", 10_000)
         .expect("the exported key is added");
-    let added = session.sandbox.log_path.with_extension("log.added.gpg");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !added.exists() && std::time::Instant::now() < deadline {
-        session.settle(20);
-    }
-    let content = std::fs::read_to_string(&added).expect("the mock kept the uploaded file");
+    let content = uploaded_key(&mut session, "gpg");
     assert!(
         content.contains("exported-1234567890ABCDEF12340F0F0F0F0F0F0F0F"),
         "{content}"

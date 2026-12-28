@@ -2,11 +2,11 @@
 //! keys in `~/.ssh` and the local GPG keyring (`gpg` runs through the
 //! backend's `CliRunner`, so every call lands in the Terminal tab).
 //!
-//! A key held in memory (a pasted one, a key exported from the keyring, or a
-//! GitLab GPG key `gpg` has to describe) is written to an owner-only
-//! temporary file that lives as long as the `tempfile::NamedTempFile`
-//! returned by `write_temp_key`: the CLIs take key material by path, and the
-//! path is all the command log records.
+//! A key held in memory (a pasted one, a key exported from the keyring, one
+//! read from a file whose path is not UTF-8, or a GitLab GPG key `gpg` has to
+//! describe) is written to an owner-only temporary file that lives as long as
+//! the `tempfile::NamedTempFile` returned by `write_temp_key`: the CLIs take
+//! key material by path, and the path is all the command log records.
 
 use std::io::Write;
 use std::path::Path;

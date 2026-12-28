@@ -622,6 +622,11 @@ impl GitlabClient {
 
     pub async fn add_key(&self, addition: &KeyAddition) -> Result<()> {
         match addition {
+            // `CliRunner` takes and logs its arguments as UTF-8.
+            KeyAddition::SshFile { path, title } if path.to_str().is_none() => {
+                let text = tokio::fs::read_to_string(path).await?;
+                self.add_key_text(&text, Some(title)).await
+            }
             KeyAddition::SshFile { path, title } => self.backend.add_ssh_key(path, title).await,
             KeyAddition::LocalGpg { fingerprint } => {
                 let armored = self.backend.export_local_gpg_key(fingerprint).await?;

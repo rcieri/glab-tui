@@ -62,9 +62,9 @@ impl Fingerprint {
 /// caps a command line at 32 KiB.
 pub const VIEWED_SYNC_BATCH: usize = 50;
 
-/// Counts the viewed-state requests settled in the session. A diff fetch
-/// takes the count when it starts: a request settled later may have landed
-/// on GitHub after the fetch read the state.
+/// Counts the viewed-state and thread resolution requests settled in the
+/// session. A diff fetch takes the count when it starts: a request settled
+/// later may have landed on the forge after the fetch read the state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SettleCount(u64);
 

@@ -782,7 +782,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             };
             let mut failures = Vec::new();
             match comments {
-                Ok(comments) => app.current_comments = comments,
+                Ok(mut comments) => {
+                    app.thread_resolutions.lay_over(&mut comments, fetched_at);
+                    app.current_comments = comments;
+                }
                 Err(err) => {
                     app.current_comments.clear();
                     failures.push(format!("Failed to load review comments: {err}"));
@@ -847,8 +850,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 Ok(refused) => refused.iter().map(|r| r.path.as_str()).collect(),
                 Err(_) => changes.iter().map(|(path, _)| path.as_str()).collect(),
             };
-            app.viewed_settles = app.viewed_settles.next();
-            let settled_at = app.viewed_settles;
+            app.settles = app.settles.next();
+            let settled_at = app.settles;
             let mut settled = None;
             if let Some(entry) = app.viewed_syncs.get_mut(&pull_request_id) {
                 let corrections = entry.sync.settle(&changes, &rejected, settled_at);
@@ -964,15 +967,21 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             was_resolved,
             result,
         } => {
-            app.resolving_threads.remove(&thread_id);
             match result {
-                Ok(()) => apply(
-                    app,
-                    Event::CommandCompleted(Tab::MergeRequests, Ok(CommandOutcome::Mutated)),
-                    tx,
-                    fx,
-                ),
+                Ok(()) => {
+                    // Before the refetch below takes the count, so that what
+                    // it reads wins over this request.
+                    app.settles = app.settles.next();
+                    app.thread_resolutions.accept(&thread_id, app.settles);
+                    apply(
+                        app,
+                        Event::CommandCompleted(Tab::MergeRequests, Ok(CommandOutcome::Mutated)),
+                        tx,
+                        fx,
+                    );
+                }
                 Err(error) => {
+                    app.thread_resolutions.refuse(&thread_id);
                     crate::domain::diff_threads::set_resolved(
                         &mut app.current_comments,
                         &thread_id,
@@ -1056,7 +1065,7 @@ fn refetch_after_mutation(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, 
         return;
     };
     let sync_viewed = app.syncs_viewed_files();
-    let fetched_at = app.viewed_settles;
+    let fetched_at = app.settles;
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         if let Ok((diff_view, comments, viewed_files)) =

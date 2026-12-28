@@ -3,6 +3,8 @@
 //! before the forge confirmed it.
 
 use crate::domain::mr::DiscussionNote;
+use crate::domain::viewed_files::SettleCount;
+use std::collections::HashMap;
 
 /// Where a thread is anchored in the whole diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +56,52 @@ pub fn set_resolved(notes: &mut [DiscussionNote], discussion_id: &str, resolved:
         note.resolved = Some(resolved);
     }
     changed
+}
+
+/// The resolves and reopens of the session that fetched notes may predate, by
+/// discussion id.
+#[derive(Debug, Default)]
+pub struct ThreadResolutions {
+    /// The state asked for. A thread takes one request at a time: a second
+    /// one could reach the forge first and leave the thread opposite to the
+    /// last key pressed.
+    in_flight: HashMap<String, bool>,
+    /// The state each accepted request left on the forge and the count it
+    /// settled at.
+    settled: HashMap<String, (SettleCount, bool)>,
+}
+
+impl ThreadResolutions {
+    pub fn is_in_flight(&self, discussion_id: &str) -> bool {
+        self.in_flight.contains_key(discussion_id)
+    }
+
+    pub fn start(&mut self, discussion_id: String, resolved: bool) {
+        self.in_flight.insert(discussion_id, resolved);
+    }
+
+    pub fn accept(&mut self, discussion_id: &str, settled_at: SettleCount) {
+        if let Some((discussion_id, resolved)) = self.in_flight.remove_entry(discussion_id) {
+            self.settled.insert(discussion_id, (settled_at, resolved));
+        }
+    }
+
+    pub fn refuse(&mut self, discussion_id: &str) {
+        self.in_flight.remove(discussion_id);
+    }
+
+    /// Lays over `notes`, fetched when the count was `fetched_at`, what they
+    /// may predate: requests accepted since, then those in flight.
+    pub fn lay_over(&self, notes: &mut [DiscussionNote], fetched_at: SettleCount) {
+        for (discussion_id, (settled_at, resolved)) in &self.settled {
+            if *settled_at > fetched_at {
+                set_resolved(notes, discussion_id, *resolved);
+            }
+        }
+        for (discussion_id, resolved) in &self.in_flight {
+            set_resolved(notes, discussion_id, *resolved);
+        }
+    }
 }
 
 #[cfg(test)]

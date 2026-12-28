@@ -5173,10 +5173,7 @@ pub struct App {
     pub fetching_merge_methods: HashSet<String>,
     /// Worktree paths an MR/PR head is being checked out in.
     pub checking_out_worktrees: HashSet<String>,
-    /// Discussion ids of the threads a resolve or reopen is in flight for:
-    /// a second one could reach the forge first and leave the thread
-    /// opposite to the last key pressed.
-    pub resolving_threads: HashSet<String>,
+    pub thread_resolutions: crate::domain::diff_threads::ThreadResolutions,
     /// PR open in the inspector and when it got there. Its stack is fetched
     /// only once it has stayed selected for the debounce window.
     pub pr_stack_candidate: Option<((String, u64), std::time::Instant)>,
@@ -5308,9 +5305,10 @@ pub struct App {
     pub viewed_syncs: HashMap<String, PullRequestViewedSync>,
     /// Pipelines watched with `w`, for the session: a scope switch keeps them.
     pub pipeline_watches: crate::pipeline_watch::PipelineWatches,
-    /// Viewed-sync requests settled this session, across pull requests. A
-    /// diff fetch carries the count it started at back on `DiffFetched`.
-    pub viewed_settles: SettleCount,
+    /// Viewed-sync requests settled and thread resolutions accepted this
+    /// session, across pull requests. A diff fetch carries the count it
+    /// started at back on `DiffFetched`.
+    pub settles: SettleCount,
     pub draft_comments: Vec<DraftComment>,
     /// Saved drafts of the open diff whose lines are no longer in it. They
     /// are never shown or submitted, and are written back with
@@ -5429,7 +5427,7 @@ impl App {
             merge_methods: HashMap::new(),
             fetching_merge_methods: HashSet::new(),
             checking_out_worktrees: HashSet::new(),
-            resolving_threads: HashSet::new(),
+            thread_resolutions: Default::default(),
             pr_stack_candidate: None,
             tab_fetches: crate::tab_fetches::TabFetches::default(),
             observed_state_queries: None,
@@ -5499,7 +5497,7 @@ impl App {
             diff_layout: DiffLayout::Auto,
             viewed_syncs: HashMap::new(),
             pipeline_watches: crate::pipeline_watch::PipelineWatches::default(),
-            viewed_settles: SettleCount::default(),
+            settles: SettleCount::default(),
             draft_comments: Vec::new(),
             stale_draft_comments: Vec::new(),
             page_size: config.page_size,

@@ -3,7 +3,8 @@
 //! row (`DiffView::focused_thread`). Resolving is optimistic: the thread
 //! flips in `App::current_comments` at once, and a failed call puts it back
 //! through `Event::ThreadResolutionFinished`. A thread takes one resolve or
-//! reopen at a time (`App::resolving_threads`).
+//! reopen at a time, and `App::thread_resolutions` keeps its state over a
+//! refetch that read the forge before the request landed.
 
 use crate::app::{App, DiffView, TextInput, TextInputAction};
 use crate::domain::diff_threads::{Direction, set_resolved};
@@ -102,7 +103,7 @@ pub(crate) fn request_resolution(
         resolution_id,
         resolved,
     } = request;
-    if app.resolving_threads.contains(&discussion_id) {
+    if app.thread_resolutions.is_in_flight(&discussion_id) {
         app.show_notice("Thread is still being updated.");
         return;
     }
@@ -114,7 +115,8 @@ pub(crate) fn request_resolution(
         });
         return;
     }
-    app.resolving_threads.insert(discussion_id.clone());
+    app.thread_resolutions
+        .start(discussion_id.clone(), resolved);
     app.refresh_diff_threads();
     let verb = if resolved { "Resolving" } else { "Reopening" };
     let _ = tx.send(Event::CommandStarted(format!("{verb} thread MR #{mr_iid}")));
@@ -479,11 +481,97 @@ diff --git a/a.rs b/a.rs
         );
 
         assert!(fx.into_vec().is_empty(), "no call goes to the forge");
-        assert!(app.resolving_threads.is_empty());
+        assert!(!app.thread_resolutions.is_in_flight("b"));
         assert_eq!(
             app.header_notice().map(|n| n.text().to_string()).as_deref(),
             Some("Thread is already resolved.")
         );
+    }
+
+    fn resolve_thread_a(app: &mut App) {
+        let tx = app.tx.clone();
+        request_resolution(
+            app,
+            ResolutionRequest {
+                project: "acme/widget".to_string(),
+                mr_iid: 7,
+                discussion_id: "a".to_string(),
+                resolution_id: "a".to_string(),
+                resolved: true,
+            },
+            &tx,
+            &mut Effects::default(),
+        );
+    }
+
+    fn accept_thread_a(app: &mut App) {
+        crate::update::update(
+            app,
+            Event::ThreadResolutionFinished {
+                thread_id: "a".to_string(),
+                was_resolved: false,
+                result: Ok(()),
+            },
+        );
+    }
+
+    fn fetch_with_thread_a_unresolved(app: &App) -> Event {
+        Event::DiffFetched {
+            diff_view: Box::new(DiffView::new(
+                7,
+                "acme/widget".to_string(),
+                DIFF.to_string(),
+            )),
+            comments: Ok(vec![note(1, "a", "a.rs", 2, false)]),
+            viewed_files: None,
+            fetched_at: app.settles,
+        }
+    }
+
+    fn state_of_thread_a(app: &App) -> Option<ResolutionState> {
+        app.diff_view()?
+            .threads
+            .iter()
+            .find(|thread| thread.id == "a")
+            .map(ReviewThread::resolution_state)
+    }
+
+    #[test]
+    fn a_refetch_keeps_a_thread_resolved_while_its_request_is_in_flight() {
+        let _home = crate::config::isolate_home();
+        let mut app = app_with_threads_and_client();
+        resolve_thread_a(&mut app);
+
+        let fetched = fetch_with_thread_a_unresolved(&app);
+        crate::update::update(&mut app, fetched);
+
+        assert_eq!(state_of_thread_a(&app), Some(ResolutionState::Resolved));
+    }
+
+    #[test]
+    fn a_refetch_started_before_a_resolve_settled_does_not_reopen_the_thread() {
+        let _home = crate::config::isolate_home();
+        let mut app = app_with_threads_and_client();
+        resolve_thread_a(&mut app);
+        let fetched_before_the_resolve = fetch_with_thread_a_unresolved(&app);
+        accept_thread_a(&mut app);
+
+        crate::update::update(&mut app, fetched_before_the_resolve);
+
+        assert_eq!(state_of_thread_a(&app), Some(ResolutionState::Resolved));
+    }
+
+    #[test]
+    fn a_refetch_started_after_a_resolve_settled_shows_a_thread_reopened_since() {
+        let _home = crate::config::isolate_home();
+        let mut app = app_with_threads_and_client();
+        resolve_thread_a(&mut app);
+        accept_thread_a(&mut app);
+
+        let fetched = fetch_with_thread_a_unresolved(&app);
+        crate::update::update(&mut app, fetched);
+
+        assert_eq!(state_of_thread_a(&app), Some(ResolutionState::Unresolved));
     }
 
     #[test]

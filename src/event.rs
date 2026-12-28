@@ -86,8 +86,8 @@ pub enum Event {
         /// GitHub's viewed state of the PR's files; `None` when sync is off or
         /// on GitLab, `Err` when the fetch failed (local marks apply instead).
         viewed_files: Option<Result<Box<crate::domain::viewed_files::PrViewedFiles>, String>>,
-        /// `App::viewed_settles` when the fetch started. A viewed-sync request
-        /// settled since is newer than `viewed_files`, however late it arrives.
+        /// `App::settles` when the fetch started. A request settled since is
+        /// newer than `viewed_files` and `comments`, however late they arrive.
         fetched_at: crate::domain::viewed_files::SettleCount,
     },
     DiffFetchFailed(String),

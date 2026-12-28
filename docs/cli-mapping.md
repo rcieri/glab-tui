@@ -165,7 +165,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete milestone | `DELETE repos/{}/milestones/{}` | No `gh milestone` command |
 | Submit review | `POST /repos/{}/pulls/{}/reviews` (`body`, `event`, `comments[]` with `side`/`start_line`) | `gh pr review` has no inline comments; one call carries the whole review |
 | Reply to review thread | `POST /repos/{}/pulls/{}/comments` with `in_reply_to` | `gh pr comment` cannot reply to a review comment |
-| List packages | `GET /orgs/{}/packages?package_type=<t>&per_page=100&page=<P>` for each of `npm`, `maven`, `rubygems`, `docker`, `nuget` and `container`, up to 5 pages each, switching to `GET /users/{}/packages?…` once the organization endpoint answers 404. Packages of other repositories are left out | No `gh package` command |
+| List packages | `GET /orgs/{}/packages?package_type=<t>&per_page=100&page=<P>` for each of `npm`, `maven`, `rubygems`, `docker`, `nuget` and `container`, until a short page or `page_size` packages of this repository, and at most 100 pages each since GitHub serves no more than 10,000 packages, switching to `GET /users/{}/packages?…` once the organization endpoint answers 404. Packages of other repositories are left out | No `gh package` command |
 | List package versions | `GET /{orgs\|users}/{}/packages/{type}/{name}/versions?per_page=100`, one call per listed package, run concurrently. Only that first page is read: an open package's last line counts the versions it left out | No native command |
 | Delete package version | `DELETE /{orgs\|users}/{}/packages/{type}/{name}/versions/{}` | No native command |
 

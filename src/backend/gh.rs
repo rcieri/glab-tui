@@ -4756,9 +4756,10 @@ const GITHUB_PACKAGE_TYPES: [&str; 6] =
 /// Packages one page of GitHub's package list holds, the most one call returns.
 const GITHUB_PACKAGES_PER_PAGE: usize = 100;
 
-/// How many pages of packages one type reads: the list spans everything the
-/// owner publishes, not only this repository's packages.
-const GITHUB_PACKAGE_PAGE_LIMIT: usize = 5;
+/// The last page GitHub's package list serves: it answers 400 past 10,000
+/// packages. The list spans everything the owner publishes, so this
+/// repository's packages can be on any page.
+const GITHUB_PACKAGE_PAGE_LIMIT: usize = 10_000 / GITHUB_PACKAGES_PER_PAGE;
 
 /// Versions a package's row holds. GitHub's page is the most one call returns.
 const GITHUB_PACKAGE_VERSIONS_PER_PAGE: usize = 100;
@@ -4810,7 +4811,9 @@ impl GhBackend {
 
 #[async_trait]
 impl PackageOps for GhBackend {
-    async fn list_packages(&self, scope: &Scope, _page_size: usize) -> Result<Vec<Package>> {
+    /// Stops reading a type once it holds `page_size` packages of this
+    /// repository, since each of them takes a versions call of its own.
+    async fn list_packages(&self, scope: &Scope, page_size: usize) -> Result<Vec<Package>> {
         let project = match scope {
             Scope::Repository(p) => p,
             Scope::Group(_) => {
@@ -4823,13 +4826,15 @@ impl PackageOps for GhBackend {
         let mut owner_path = format!("orgs/{owner}");
         let mut packages = Vec::new();
         for kind in GITHUB_PACKAGE_TYPES {
+            let mut linked = 0;
             for page in 1..=GITHUB_PACKAGE_PAGE_LIMIT {
                 let raw = self
                     .list_owner_package_page(&mut owner_path, owner, kind, page)
                     .await?;
                 let listed = parse_github_packages(&raw, project, &owner_path)?;
+                linked += listed.packages.len();
                 packages.extend(listed.packages);
-                if listed.listed < GITHUB_PACKAGES_PER_PAGE {
+                if listed.listed < GITHUB_PACKAGES_PER_PAGE || linked >= page_size {
                     break;
                 }
             }

@@ -23,12 +23,21 @@ const GITLAB_CONTAINER_CALL: &str = "glab api /projects/test-owner%2Ftest-repo/r
 /// The Packages tab opened first, with the mocks steered by `envs`, before
 /// anything is listed.
 fn launch_packages_tab(is_github: bool, envs: &[(&str, &str)]) -> TestSession {
+    launch_packages_tab_with_config(is_github, "", envs)
+}
+
+/// `launch_packages_tab` with `config` added to the config file.
+fn launch_packages_tab_with_config(
+    is_github: bool,
+    config: &str,
+    envs: &[(&str, &str)],
+) -> TestSession {
     let sandbox = Sandbox::new(is_github).expect("sandbox");
     let config_dir = sandbox.config_dir.join("glab-tui");
     std::fs::create_dir_all(&config_dir).expect("config dir");
     std::fs::write(
         config_dir.join("config.toml"),
-        "active_tab = \"packages\"\n",
+        format!("active_tab = \"packages\"\n{config}"),
     )
     .expect("config");
     TestSession::launch(sandbox, 40, 160, envs)
@@ -432,6 +441,43 @@ fn github_lists_the_packages_linked_to_the_repository_with_their_versions() {
     ] {
         assert!(calls.contains(call), "missing {call}:\n{calls}");
     }
+}
+
+#[test]
+fn github_finds_a_package_behind_pages_of_another_repository() {
+    let session = packages_session_with_envs(true, &[("TEST_GH_TOOL_PAGE", "6")]);
+
+    let screen = session.emulator.get_text();
+    assert!(
+        !screen.contains("other-repo-tool"),
+        "a package of another repository is listed:\n{screen}"
+    );
+    let npm_page = |page: usize| {
+        format!("gh api /orgs/test-owner/packages?package_type=npm&per_page=100&page={page}")
+    };
+    let calls = session.get_cli_calls();
+    assert!(
+        calls.contains(&npm_page(7)) && !calls.contains(&npm_page(8)),
+        "the first page that is not full ends the list:\n{calls}"
+    );
+}
+
+#[test]
+fn github_stops_listing_a_type_at_page_size_packages_of_the_repository() {
+    let mut session =
+        launch_packages_tab_with_config(true, "page_size = 1\n", &[("TEST_GH_TOOL_PAGE", "1")]);
+
+    session
+        .wait_for_screen_contains("tool", 30000)
+        .expect("the package of the first page is listed");
+    session
+        .wait_for_screen_contains("image", 5000)
+        .expect("a type that reached the limit leaves the others their own");
+    let calls = session.get_cli_calls();
+    assert!(
+        !calls.contains("package_type=npm&per_page=100&page=2"),
+        "a full page is not followed by the next once page_size packages are found:\n{calls}"
+    );
 }
 
 #[test]

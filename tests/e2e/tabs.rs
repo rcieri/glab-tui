@@ -1,9 +1,5 @@
 use crate::{Sandbox, TestSession};
 
-/// The `--json` fields of the Jobs tab's lookup of the branch's newest run.
-const BRANCH_RUN_FIELDS: &str = "databaseId,status,conclusion,headBranch,headSha,event,name,\
-     displayTitle,createdAt,startedAt,updatedAt,url";
-
 /// Enter on a parent pipeline asks GitLab for its bridges and lists the
 /// downstream pipelines they spawned, named after the trigger job that made
 /// them. Without this the Jobs tab is the only way down, and it is empty for a
@@ -464,7 +460,7 @@ fn test_select_stage_shows_confirmation_until_the_selection_is_cleared() {
 }
 
 /// GitHub has no way to start a manual job, so the help does not offer the
-/// key there. GitHub finds the branch run with one `gh run list --branch`.
+/// key there. GitHub finds the branch run with one listing of its runs.
 #[test]
 fn test_github_jobs_tab_does_not_offer_start_job() {
     let mut session = TestSession::new(true, 60, 100);
@@ -474,7 +470,7 @@ fn test_github_jobs_tab_does_not_offer_start_job() {
     let calls = session.get_cli_calls()[calls_before..].to_string();
     assert!(
         calls.contains(&format!(
-            "gh run list -R test-owner/test-repo --branch {branch} --limit 1 --json {BRANCH_RUN_FIELDS}"
+            "gh api repos/test-owner/test-repo/actions/runs?branch={branch}&per_page=1"
         )),
         "the branch run is looked up by branch:\n{calls}"
     );

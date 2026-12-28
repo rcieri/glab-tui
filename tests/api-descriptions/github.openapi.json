@@ -3905,7 +3905,8 @@
           }
         },
         "x-read-at": [
-          "GhBackend::list_pipelines, parse_github_actions_runs"
+          "GhBackend::list_pipelines, parse_github_actions_runs",
+          "GhBackend::find_branch_pipeline, parse_github_actions_runs"
         ]
       }
     },

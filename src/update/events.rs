@@ -63,12 +63,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.sync_cached_jobs();
             crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
         }
-        Event::JobsPipelineFetched(mut pipeline) => {
-            if let Some(listed) = app.listed_pipeline(pipeline.id()) {
-                pipeline.fill_missing_from(listed);
-            }
-            app.jobs_pipeline = Some(*pipeline);
-        }
+        Event::JobsPipelineFetched(pipeline) => app.jobs_pipeline = Some(*pipeline),
         Event::JobsTabFetched(pipeline_id, jobs) => {
             app.tab_fetches.succeed(Tab::Jobs);
             if app

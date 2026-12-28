@@ -3576,75 +3576,26 @@ impl CiOps for GhBackend {
         }
     }
 
-    /// `gh run list` lists newest first. Pull-request runs carry the head
+    /// GitHub lists runs newest first. Pull-request runs carry the head
     /// branch too, so one query covers them.
     async fn find_branch_pipeline(&self, project: &str, branch: &str) -> Result<Option<Pipeline>> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct ListedRun {
-            database_id: u64,
-            #[serde(default)]
-            status: String,
-            #[serde(default)]
-            conclusion: Option<String>,
-            #[serde(default)]
-            head_branch: String,
-            #[serde(default)]
-            head_sha: String,
-            #[serde(default)]
-            event: String,
-            #[serde(default)]
-            name: String,
-            #[serde(default)]
-            display_title: String,
-            #[serde(default)]
-            created_at: Option<String>,
-            #[serde(default)]
-            started_at: Option<String>,
-            #[serde(default)]
-            updated_at: String,
-            #[serde(default)]
-            url: Option<String>,
-        }
+        let endpoint = format!(
+            "repos/{project}/actions/runs?branch={}&per_page=1",
+            super::encode_path_segment(branch)
+        );
         let raw = self
             .cli
-            .run(
-                &[
-                    "run",
-                    "list",
-                    "-R",
-                    project,
-                    "--branch",
-                    branch,
-                    "--limit",
-                    "1",
-                    "--json",
-                    "databaseId,status,conclusion,headBranch,headSha,event,name,displayTitle,createdAt,startedAt,updatedAt,url",
-                ],
-                "Finding Branch Run",
-            )
+            .run(&["api", &endpoint], "Finding Branch Run")
             .await?;
-        let runs: Vec<ListedRun> =
-            serde_json::from_str(raw.trim()).context("parsing `gh run list` output")?;
-        Ok(runs.into_iter().next().map(|run| Pipeline {
-            id: run.database_id,
-            status: github_run_status(&run.status, run.conclusion.as_deref()).to_string(),
-            r#ref: run.head_branch,
-            duration_seconds: run
-                .started_at
-                .as_deref()
-                .and_then(|started| chrono_duration(started, &run.updated_at)),
-            updated_at: run.updated_at,
-            name: run.name,
-            display_title: run.display_title,
-            source: Some(run.event.clone()),
-            event: run.event,
-            head_sha: run.head_sha,
-            actor_login: String::new(),
-            created_at: run.created_at,
-            project_path: project.to_string(),
-            web_url: run.url,
-            commit: None,
+        let newest = parse_github_actions_runs(&raw)
+            .context("parsing the runs GitHub listed")?
+            .into_iter()
+            .next();
+        Ok(newest.map(|mut run| {
+            if run.project_path.is_empty() {
+                run.project_path = project.to_string();
+            }
+            run
         }))
     }
 

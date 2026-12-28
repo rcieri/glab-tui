@@ -9,6 +9,8 @@
 
 use std::time::{Duration, Instant};
 
+use rstest::rstest;
+
 use crate::{Sandbox, TestSession};
 
 const COLUMNS_WITHOUT_STAGE: &str = "[jobs]\ncolumns = [\"ID\", \"Status\", \"Name\"]\n";
@@ -301,6 +303,23 @@ fn the_header_names_the_pipeline_its_trigger_and_how_many_jobs_failed() {
         ],
         15000,
     );
+}
+
+/// Opened straight on the Jobs tab, there is no Pipelines listing to take the
+/// actor and duration from.
+#[rstest]
+#[case::gitlab(false, "#99999", "2m 5s")]
+#[case::github(true, "#12345", "2m 0s")]
+fn the_header_names_the_branch_pipelines_actor_and_duration_without_a_listing(
+    #[case] is_github: bool,
+    #[case] pipeline: &str,
+    #[case] duration: &str,
+) {
+    let sandbox = Sandbox::new(is_github).unwrap();
+    write_config(&sandbox, "active_tab = \"jobs\"\n");
+    let mut session = TestSession::launch(sandbox, 40, 160, &[]);
+
+    wait_for_line_with_all(&mut session, &[pipeline, "@grace", duration], 30000);
 }
 
 #[test]

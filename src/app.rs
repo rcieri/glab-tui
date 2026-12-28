@@ -4878,10 +4878,9 @@ pub struct App {
     pub pending_issue_select: Option<u64>,
     pub job_trace: Option<crate::ui::job_trace::JobTraceView>,
     /// The pipeline the Jobs tab shows as its last refresh read it: the
-    /// pipeline opened from the Pipelines tab, read by id, else the
-    /// checked-out branch's newest, completed from the Pipelines listing on
-    /// arrival. The Jobs tab's header describes it unless a listed record of
-    /// it is newer.
+    /// pipeline opened from the Pipelines tab, else the checked-out branch's
+    /// newest. The Jobs tab's header describes it unless a listed record of
+    /// it is at least as recent.
     pub jobs_pipeline: Option<crate::domain::pipelines::Pipeline>,
     /// A pipeline was just opened on the Jobs tab, whose next list of jobs
     /// starts the tab over even when it is the pipeline it already showed.

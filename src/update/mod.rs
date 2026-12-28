@@ -2524,22 +2524,18 @@ mod tests {
     #[test]
     fn the_jobs_header_shows_a_listed_pipeline_as_a_later_branch_lookup_read_it() {
         let mut app = jobs_tab_showing_pipeline_7();
-        let mut listed = pipeline(7, "running");
-        listed.actor_login = "ana".to_string();
-        app.pipeline_descent.on_screen_mut().set_items(vec![listed]);
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(7, "running")]);
         let mut looked_up = pipeline(7, "success");
         looked_up.updated_at = "2026-01-01T00:05:00Z".to_string();
+        looked_up.duration_seconds = Some(300);
 
         update(&mut app, Event::JobsPipelineFetched(Box::new(looked_up)));
 
         let shown = app.active_pipeline().expect("pipeline 7 is known");
         assert_eq!(shown.status(), "success");
-        assert_eq!(shown.actor_login(), "ana");
-        assert_eq!(
-            shown.duration_seconds(),
-            None,
-            "the listed duration ended running"
-        );
+        assert_eq!(shown.duration_seconds(), Some(300));
     }
 
     #[test]

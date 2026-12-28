@@ -93,12 +93,6 @@ fi
 if [[ "$*" == "pr list"* && " $* " == *" --state merged "* ]]; then
     cat "$FIXTURES_DIR/gh_prs_merged.json"
     exit 0
-elif [[ "$*" == "run list"* ]]; then
-    echo '[{"databaseId": 12345, "status": "completed", "conclusion": "success",
-          "headBranch": "main", "headSha": "a1b2c3d4e5f67890123456789012345678901234",
-          "event": "push", "createdAt": "2026-07-06T11:58:00Z",
-          "startedAt": "2026-07-06T11:58:00Z", "updatedAt": "2026-07-06T12:00:00Z"}]'
-    exit 0
 elif [[ "$*" == "run view "*"--json jobs"* && -n "$TEST_GH_STEP_JOBS" ]]; then
     cat "$FIXTURES_DIR/gh_run_jobs_with_steps.json"
     exit 0

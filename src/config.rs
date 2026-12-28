@@ -8,7 +8,7 @@ pub use layout::{
 
 use crate::utils::private_fs;
 use ratatui::style::Color;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::LazyLock as Lazy;
@@ -1492,9 +1492,18 @@ pub struct PaneConfig {
     pub columns: Option<Vec<String>>,
     pub column_filters: HashMap<String, Vec<String>>,
     pub column_exclusions: HashMap<String, Vec<String>>,
+    #[serde(deserialize_with = "column_unless_empty")]
     pub group_by_column: Option<String>,
     pub group_ascending: bool,
     pub page_size: Option<usize>,
+}
+
+/// Reads `""`, by which a local config clears a global grouping, as none.
+fn column_unless_empty<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let column = Option::<String>::deserialize(deserializer)?;
+    Ok(column.filter(|column| !column.is_empty()))
 }
 
 impl Default for PaneConfig {
@@ -2258,7 +2267,7 @@ impl Config {
         }
         layout::remove_legacy_keys(table);
 
-        fn pane_to_value(pane: &PaneConfig) -> toml::Value {
+        fn pane_to_value(pane: &PaneConfig, base: &PaneConfig) -> toml::Value {
             let mut table = toml::Table::new();
             if let Some(cols) = &pane.columns {
                 table.insert(
@@ -2290,14 +2299,16 @@ impl Config {
                 }
                 table.insert(key.to_string(), toml::Value::Table(filters));
             }
-            if let Some(col) = &pane.group_by_column {
+            if pane.group_by_column.is_some() || base.group_by_column.is_some() {
                 table.insert(
                     "group_by_column".to_string(),
-                    toml::Value::String(col.clone()),
+                    toml::Value::String(pane.group_by_column.clone().unwrap_or_default()),
                 );
             }
             if !pane.group_ascending {
                 table.insert("group_ascending".to_string(), toml::Value::Boolean(false));
+            } else if !base.group_ascending {
+                table.insert("group_ascending".to_string(), toml::Value::Boolean(true));
             }
             toml::Value::Table(table)
         }
@@ -2328,7 +2339,7 @@ impl Config {
                 for column in base_pane.column_filters.keys() {
                     pane.column_filters.entry(column.clone()).or_default();
                 }
-                let val = pane_to_value(&pane);
+                let val = pane_to_value(&pane, base_pane);
                 if val.as_table().is_some_and(|t| !t.is_empty()) {
                     table.insert(tab_name.to_string(), val);
                 } else {
@@ -2909,6 +2920,47 @@ page_size = 250
         private_fs::write(&Config::config_path(), global).unwrap();
         private_fs::write(&repo.join(".glab-tui").join("config.toml"), repo_local).unwrap();
         CurrentDirGuard::enter(&repo)
+    }
+
+    #[test]
+    fn a_snippets_grouping_cleared_locally_stays_cleared_over_a_global_one() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[issues]\ngroup_by_column = \"State\"\n[snippets]\ngroup_by_column = \"Visibility\"\n",
+            "",
+        );
+
+        let mut app = App::new();
+        app.group_by_column.insert(Tab::Snippets, None);
+        app.save_layout(SaveMenu::Local);
+
+        let restarted = App::new();
+        assert_eq!(restarted.sort_for(Tab::Snippets), None);
+        assert_eq!(restarted.sort_for(Tab::Issues), Some(("State", true)));
+        assert_eq!(
+            Config::load_global_only()
+                .snippets
+                .group_by_column
+                .as_deref(),
+            Some("Visibility"),
+            "a local save leaves the global grouping alone"
+        );
+    }
+
+    #[test]
+    fn an_ascending_snippets_view_saved_locally_overrides_a_descending_global_one() {
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[snippets]\ngroup_by_column = \"Visibility\"\ngroup_ascending = false\n",
+            "",
+        );
+
+        let mut config = Config::load();
+        config.snippets.group_ascending = true;
+        config.save_layout(SaveMenu::Local).unwrap();
+
+        assert_eq!(Config::load().snippets, config.snippets);
     }
 
     #[test]

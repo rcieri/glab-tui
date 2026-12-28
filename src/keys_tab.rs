@@ -473,6 +473,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_filter_no_local_key_matches_offers_nothing_and_keeps_the_picker_open() {
+        let mut app = keys_app();
+        press(&mut app, 'a');
+        app.selector_mut().expect("the picker opens").search_query = "zzz".to_string();
+        let tx = app.tx.clone();
+
+        crate::handlers::overlays::selector::handle_key(
+            &mut app,
+            &crate::keybinding::KeyPress::from(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            &tx,
+            &mut Effects::default(),
+        );
+
+        let picker = app.selector().expect("the picker stays open");
+        assert_eq!(picker.get_filtered_items(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
     async fn pasted_ssh_key_asks_for_a_title_prefilled_from_its_comment() {
         let mut app = keys_app();
         let mut fx = Effects::default();

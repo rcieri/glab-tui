@@ -602,7 +602,7 @@ impl Selector {
                         items.push((format!("+ Fetch {label} from API"), None));
                     }
                 }
-            } else {
+            } else if !matches!(self.purpose, SelectorPurpose::LocalKey { .. }) {
                 items.push((format!("+ Create \"{query}\""), None));
             }
         }

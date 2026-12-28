@@ -2601,31 +2601,45 @@ impl DiffView {
         // The previous pane may have shown a whole directory while its
         // selection already named one file of it, so its cursor index counts
         // rows this view does not have: the line is found instead.
-        self.cursor_idx = previous
-            .layout_line(previous.cursor_idx)
-            .and_then(|line| self.active_row_of(line))
-            .unwrap_or(0);
+        self.cursor_idx = self.row_of_cursor_in(previous).unwrap_or(0);
         self.scroll_offset =
             (previous.scroll_offset + self.cursor_idx).saturating_sub(previous.cursor_idx);
         self.index_active_rows();
     }
 
-    /// The row of the active layout showing `line`, a line of another view
-    /// of the same diff.
-    fn active_row_of(&self, line: &DiffLine) -> Option<usize> {
-        if self.side_by_side {
-            let shows = |side: &Option<DiffLine>| {
-                side.as_ref()
-                    .is_some_and(|candidate| is_same_diff_line(candidate, line))
-            };
-            self.side_by_side_lines
-                .iter()
-                .position(|row| shows(&row.left) || shows(&row.right))
+    /// The row showing the line under the cursor of `previous`, a view of the
+    /// same diff in the same layout. A file can hold several identical lines
+    /// without a number, such as `\ No newline at end of file`, so the
+    /// cursor's occurrence is found again too.
+    fn row_of_cursor_in(&self, previous: &DiffView) -> Option<usize> {
+        let line = previous.layout_line(previous.cursor_idx)?;
+        let occurrence = previous
+            .rows_showing(line)
+            .take_while(|&row| row < previous.cursor_idx)
+            .count();
+        self.rows_showing(line).nth(occurrence)
+    }
+
+    /// The rows of the active layout showing `line`, a line of any view of
+    /// the same diff.
+    fn rows_showing(&self, line: &DiffLine) -> impl Iterator<Item = usize> {
+        let row_count = if self.side_by_side {
+            self.side_by_side_lines.len()
         } else {
-            self.lines
-                .iter()
-                .position(|candidate| is_same_diff_line(candidate, line))
-        }
+            self.lines.len()
+        };
+        let is_line = |side: &Option<DiffLine>| {
+            side.as_ref()
+                .is_some_and(|candidate| is_same_diff_line(candidate, line))
+        };
+        (0..row_count).filter(move |&row| {
+            if self.side_by_side {
+                let row = &self.side_by_side_lines[row];
+                is_line(&row.left) || is_line(&row.right)
+            } else {
+                is_same_diff_line(&self.lines[row], line)
+            }
+        })
     }
 
     /// Whether every line the draft is anchored to is still in the diff and,
@@ -3442,8 +3456,8 @@ fn nth_marker(types: impl Iterator<Item = DiffLineType>, nth: usize) -> Option<u
         .map(|(i, _)| i)
 }
 
-/// Whether `a` and `b` are the same line of one diff. Hunk headers and meta
-/// lines carry no line numbers, so their text tells them apart.
+/// Whether `a` and `b` read as the same line of one diff. Hunk headers and
+/// meta lines carry no line numbers, so two of a file with the same text do.
 fn is_same_diff_line(a: &DiffLine, b: &DiffLine) -> bool {
     a.file_path == b.file_path
         && a.old_line_num == b.old_line_num
@@ -13044,6 +13058,53 @@ diff --git a/src/main.rs b/src/main.rs
             assert_eq!(
                 (line.file_path.as_str(), line.new_line_num),
                 ("src/main.rs", Some(20)),
+                "side by side: {side_by_side}"
+            );
+        }
+    }
+
+    const REPEATED_NOTE_DIFF: &str = "\
+diff --git a/src/a.txt b/src/a.txt
+--- a/src/a.txt
++++ b/src/a.txt
+@@ -1 +1 @@
+-old a
+\\ No newline at end of file
++new a
+\\ No newline at end of file
+diff --git a/src/b.txt b/src/b.txt
+--- a/src/b.txt
++++ b/src/b.txt
+@@ -1 +1 @@
+-old b
+\\ No newline at end of file
++new b
+\\ No newline at end of file
+";
+
+    #[test]
+    fn a_refetch_keeps_the_cursor_on_the_second_of_two_identical_notes_of_a_file() {
+        for side_by_side in [false, true] {
+            let open =
+                || DiffView::new(42, "owner/repo".to_string(), REPEATED_NOTE_DIFF.to_string());
+            let mut before = open();
+            before.selected_visible_idx = before
+                .visible_nodes
+                .iter()
+                .position(|node| node.is_dir)
+                .expect("src/ in tree");
+            before.update_active_lines();
+            before.focus_on_files = false;
+            before.move_by(true, before.lines.len() - 1, false);
+            before.set_side_by_side(side_by_side);
+            assert_eq!(selected_tree_file(&before), Some("src/b.txt"));
+
+            let mut refetched = open();
+            refetched.resume_from(&before);
+
+            let last_row_of_b = 7;
+            assert_eq!(
+                refetched.cursor_idx, last_row_of_b,
                 "side by side: {side_by_side}"
             );
         }

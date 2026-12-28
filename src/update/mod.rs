@@ -1,5 +1,11 @@
 //! The state transition at the heart of the event loop: `update` applies one
 //! event to `App` and returns what the loop has to do about it.
+//!
+//! `keys` routes a resolved keypress, `events` applies background results and
+//! mouse events, and `tick` runs what waits for time to pass. After every event
+//! that can move the highlight or change what is cached for it,
+//! `fetch::prefetch_highlighted` fetches what the highlighted row's preview
+//! still lacks.
 
 mod events;
 mod keys;

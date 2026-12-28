@@ -1,5 +1,11 @@
 //! A CLI call as the Terminal tab records it: what ran, when, for how long,
 //! and what it printed.
+//!
+//! Every runner of a `glab`, `gh` or `git` call reports it through
+//! `LoggedCommand`: `start` right before the child is spawned, `finish` once it
+//! ended, with `failure_reason` as the text after `Failed: `. That gives the
+//! entry the output and the `Invocation` the Terminal tab needs to inspect the
+//! call and run it again (`rerun`).
 
 use std::time::Instant;
 

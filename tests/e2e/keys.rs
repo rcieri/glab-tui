@@ -363,6 +363,14 @@ fn adds_a_key_of_the_keyring_through_a_file(is_github: bool) {
         "key material in a call:\n{}",
         session.get_cli_calls()
     );
+
+    session.press_keys(b"l");
+    wait_for_all(&mut session, &["┌ Terminal ─", "gpg-key add"]);
+    let log = session.emulator.get_text();
+    assert!(
+        !log.contains("--export"),
+        "the export, whose output is the key, is logged:\n{log}"
+    );
 }
 
 #[test]

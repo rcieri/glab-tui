@@ -1,6 +1,7 @@
 //! Reads of the keys on this machine, shared by both backends: the public
 //! keys in `~/.ssh` and the local GPG keyring (`gpg` runs through the
-//! backend's `CliRunner`, so every call lands in the Terminal tab).
+//! backend's `CliRunner`, so its calls land in the Terminal tab, except the
+//! key export, which `GitlabClient::add_key` runs muted: it prints the key).
 //!
 //! A key held in memory (a pasted one, a key exported from the keyring, one
 //! read from a file whose path is not UTF-8, or a GitLab GPG key `gpg` has to

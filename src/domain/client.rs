@@ -629,7 +629,9 @@ impl GitlabClient {
             }
             KeyAddition::SshFile { path, title } => self.backend.add_ssh_key(path, title).await,
             KeyAddition::LocalGpg { fingerprint } => {
-                let armored = self.backend.export_local_gpg_key(fingerprint).await?;
+                // The Terminal log records what a command prints, here the key.
+                let unlogged = self.clone().muted();
+                let armored = unlogged.backend.export_local_gpg_key(fingerprint).await?;
                 self.add_key_text(&armored, None).await
             }
             KeyAddition::Pasted {

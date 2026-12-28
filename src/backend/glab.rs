@@ -4113,8 +4113,9 @@ impl PackageOps for GlabBackend {
         // A trailing separator makes `--path` a directory the file keeps its
         // name in.
         let directory = format!("{directory}{}", std::path::MAIN_SEPARATOR);
-        // The subcommand streams the file to disk, while `raw_api` collects
-        // the reply as text in memory.
+        // The subcommand checks the file against the registry's SHA-256 and
+        // writes it to disk, while `raw_api` returns the reply as UTF-8 text
+        // and fails on a binary file.
         self.cli
             .run(
                 &[

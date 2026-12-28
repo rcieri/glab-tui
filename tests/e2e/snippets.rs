@@ -29,6 +29,8 @@ const GITHUB_GIST_LISTING: &str = "api /gists?per_page=100&page=1";
 const EDITED_TEXT: &str = "fn changed() {}\n";
 /// Replaces the file the editor is opened on with `EDITED_TEXT`.
 const REWRITING_EDITOR: (&str, &str) = ("EDITOR", "printf 'fn changed() {}\\n' >");
+/// Leaves only a newline in the file the editor is opened on.
+const BLANKING_EDITOR: (&str, &str) = ("EDITOR", "printf '\\n' >");
 /// Hides the display server, so the clipboard cannot be reached.
 #[cfg(not(target_os = "macos"))]
 const NO_DISPLAY: [(&str, &str); 3] = [
@@ -222,6 +224,21 @@ fn gitlab_editor_that_saves_nothing_changes_nothing() {
     session.send_input(b"e");
     session.settle(EDITOR_HANDOFF_MS / 2);
     wait_for_preview(&mut session, FIRST_FILE_TEXT);
+
+    let calls = session.get_cli_calls();
+    assert!(!calls.contains("-X PUT"), "{calls}");
+    assert!(session.sandbox.request_bodies().is_empty());
+}
+
+#[test]
+fn gitlab_blank_save_reports_an_error_and_pushes_nothing() {
+    let mut session = session_with_envs(false, &[BLANKING_EDITOR]);
+    wait_for_preview(&mut session, FIRST_FILE_TEXT);
+
+    session.send_input(b"e");
+    session
+        .wait_for_screen_contains("merge_args.rs was not updated", EDITOR_HANDOFF_MS)
+        .expect("the refused save is reported");
 
     let calls = session.get_cli_calls();
     assert!(!calls.contains("-X PUT"), "{calls}");

@@ -10,6 +10,7 @@
 //! * `e` hands the previewed file, as the host holds it, to `$EDITOR` through
 //!   `EditPurpose::SnippetFile`. The editor keeps the text as saved, and
 //!   [`push_edit`] pushes it back only when it differs from what was opened.
+//!   A blank text is refused with an error, since GitLab takes no blank file.
 //!   A file that is still loading, failed to load or was cut at the preview's
 //!   size cap is refused, so the push can never overwrite more than was read.
 //! * `n` reads the clipboard, asks for the title in a text input
@@ -128,7 +129,7 @@ fn edit_file(app: &mut App, snippet: Snippet, fx: &mut Effects) {
 }
 
 /// Pushes `text`, what the editor saved for `file` of `snippet`, unless it is
-/// what the editor was opened on.
+/// blank or what the editor was opened on.
 pub fn push_edit(
     app: &mut App,
     snippet: Snippet,
@@ -140,6 +141,10 @@ pub fn push_edit(
 ) {
     if text == original {
         app.show_notice(format!("No changes to {file}"));
+        return;
+    }
+    if text.trim().is_empty() {
+        app.show_error(format!("{file} was not updated: it cannot be blank"));
         return;
     }
     let Some(client) = app.gitlab_client.clone() else {

@@ -172,13 +172,13 @@ pub fn edit_in_editor_with_suffix(
     terminal: &mut AppTerminal,
 ) -> Option<String> {
     let content = edit_text_in_editor(current_val, suffix, terminal)?;
-    Some(content.trim().to_string())
+    let trimmed = content.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 /// Edits `current_val` in the editor, keeping what it saved exactly as it is:
 /// indentation and the final newline stay, which matters for a file the text
-/// is pushed back to. `None` when the editor failed or saved nothing but
-/// whitespace.
+/// is pushed back to. `None` when the editor failed.
 pub fn edit_text_in_editor(
     current_val: &str,
     suffix: &str,
@@ -194,8 +194,7 @@ pub fn edit_text_in_editor(
         return None;
     }
 
-    let content = std::fs::read_to_string(&file_path).ok()?;
-    (!content.trim().is_empty()).then_some(content)
+    std::fs::read_to_string(&file_path).ok()
 }
 
 /// Shows `content` in the editor through a temp file named after `prefix`.

@@ -307,6 +307,77 @@ diff --git a/b.rs b/b.rs
         assert_eq!(second, (Some("second".to_string()), line));
     }
 
+    const PAIRED_LINES_DIFF: &str = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,2 +1,2 @@
+-old1
+-old2
++new1
++new2
+";
+
+    fn removed_line_note(id: u64, discussion: &str, old_line: u64) -> DiscussionNote {
+        let mut note = note(id, discussion, "a.rs", old_line, false);
+        let position = note.position.as_mut().unwrap();
+        position.new_line = None;
+        position.old_line = Some(old_line);
+        note
+    }
+
+    fn side_by_side_app(notes: Vec<DiscussionNote>, cursor_idx: usize) -> App {
+        let mut app = App::default();
+        let mut view = DiffView::new(7, "acme/widget".to_string(), PAIRED_LINES_DIFF.to_string());
+        view.focus_on_files = false;
+        view.set_side_by_side(true);
+        view.cursor_idx = cursor_idx;
+        app.open_diff_view(view);
+        app.current_comments = notes;
+        app.refresh_diff_threads();
+        app
+    }
+
+    fn focused_row(app: &App) -> (usize, Option<&str>) {
+        let view = app.diff_view().unwrap();
+        let focused = view.focused_thread().map(|thread| thread.id.as_str());
+        (view.cursor_idx, focused)
+    }
+
+    #[test]
+    fn side_by_side_a_thread_on_the_row_below_is_next_and_never_previous() {
+        let first_pair = 4;
+        let mut app = side_by_side_app(vec![removed_line_note(1, "old2", 2)], first_pair);
+
+        press(&mut app, '{');
+        assert_eq!(focused_row(&app), (first_pair, None));
+
+        press(&mut app, '}');
+        assert_eq!(focused_row(&app), (first_pair + 1, Some("old2")));
+    }
+
+    #[test]
+    fn side_by_side_the_thread_keys_visit_both_sides_of_a_row_before_the_next_row() {
+        let hunk_header = 3;
+        let mut app = side_by_side_app(
+            vec![
+                removed_line_note(1, "old1", 1),
+                removed_line_note(2, "old2", 2),
+                note(3, "new1", "a.rs", 1, false),
+            ],
+            hunk_header,
+        );
+
+        for expected in [(4, Some("old1")), (4, Some("new1")), (5, Some("old2"))] {
+            press(&mut app, '}');
+            assert_eq!(focused_row(&app), expected);
+        }
+        for expected in [(4, Some("new1")), (4, Some("old1"))] {
+            press(&mut app, '{');
+            assert_eq!(focused_row(&app), expected);
+        }
+    }
+
     #[test]
     fn a_resolved_thread_stays_collapsed_until_toggled_and_forgets_the_toggle_once_its_state_changes()
      {

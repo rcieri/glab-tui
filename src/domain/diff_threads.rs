@@ -4,12 +4,13 @@
 
 use crate::domain::mr::DiscussionNote;
 
-/// Where a thread is anchored, as a row of the whole diff.
+/// Where a thread is anchored in the whole diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadStop {
     pub thread_id: String,
-    /// Index of the thread's first anchor line among every line of the diff,
+    /// Place of the thread's first anchor line among every line of the diff,
     /// so a stop in another file orders after every line of the files before.
+    /// Stops on one displayed row share it.
     pub row: usize,
 }
 
@@ -20,7 +21,7 @@ pub enum Direction {
 }
 
 /// The stop one thread away from the cursor, or `None` past the last (or
-/// before the first) thread. `stops` is in diff order. A cursor on a thread
+/// before the first) thread. `stops` is in displayed order. A cursor on a thread
 /// (`current`) steps from that thread, so several threads on one line are
 /// visited one by one. Otherwise `cursor_row` picks the nearest stop on that
 /// side of the cursor.

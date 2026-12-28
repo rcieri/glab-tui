@@ -2494,8 +2494,9 @@ impl DiffView {
             .or_else(|| at_cursor.first().copied())
     }
 
-    /// Every thread's first anchor line in diff order, files included, so the
-    /// cursor can step between threads of different files.
+    /// Every thread's first anchor line in the order the active layout shows
+    /// them, files included, so the cursor can step between threads of
+    /// different files. Threads on one row keep the order they are drawn in.
     pub fn thread_stops(&self) -> Vec<ThreadStop> {
         let mut stops: Vec<ThreadStop> = self
             .threads
@@ -2508,7 +2509,7 @@ impl DiffView {
                     .position(|line| self.anchors_note(position, Some(line), Some(line)))?;
                 Some(ThreadStop {
                     thread_id: thread.id.clone(),
-                    row,
+                    row: self.displayed_order(row),
                 })
             })
             .collect();
@@ -2516,8 +2517,26 @@ impl DiffView {
         stops
     }
 
-    /// The cursor's line among every line of the diff, whichever file and
-    /// layout the pane shows.
+    /// Orders `line`, an index into `all_lines`, as the active layout shows
+    /// it: side by side, an addition takes the place of the removal it shares
+    /// a row with.
+    fn displayed_order(&self, line: usize) -> usize {
+        if !self.side_by_side || self.all_lines[line].line_type != DiffLineType::Addition {
+            return line;
+        }
+        let run_above = |end: usize, line_type: DiffLineType| {
+            self.all_lines[..end]
+                .iter()
+                .rev()
+                .take_while(|l| l.line_type == line_type)
+                .count()
+        };
+        let additions_above = run_above(line, DiffLineType::Addition);
+        line - run_above(line - additions_above, DiffLineType::Deletion)
+    }
+
+    /// The cursor's place among every line of the diff, comparable with
+    /// `ThreadStop::row`, whichever file the pane shows.
     fn cursor_diff_row(&self) -> Option<usize> {
         let line_index = if self.side_by_side {
             self.unified_line_of(self.cursor_idx)?
@@ -2530,7 +2549,7 @@ impl DiffView {
             .all_lines
             .iter()
             .position(|l| l.file_path == *file_path)?;
-        Some(first_in_diff + line_index - first_in_pane)
+        Some(self.displayed_order(first_in_diff + line_index - first_in_pane))
     }
 
     /// The thread one step from the cursor, in diff order across files.

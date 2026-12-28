@@ -267,12 +267,12 @@ EOF
         else
             listed="$FIXTURES_DIR/pipelines.json"
         fi
-        record=$(sed '1d;$d' "$listed" | sed "s/\"id\": [0-9]*/\"id\": $id/")
+        pipeline_json=$(sed '1d;$d' "$listed" | sed "s/\"id\": [0-9]*/\"id\": $id/")
         if [[ -n "$TEST_GLAB_PIPELINE_STATUS" ]]; then
-            record=$(sed -e "s/\"status\": \"[a-z_]*\"/\"status\": \"$TEST_GLAB_PIPELINE_STATUS\"/" \
-                -e 's/"updated_at": "[^"]*"/"updated_at": "2026-07-06T12:05:00Z"/' <<< "$record")
+            pipeline_json=$(sed -e "s/\"status\": \"[a-z_]*\"/\"status\": \"$TEST_GLAB_PIPELINE_STATUS\"/" \
+                -e 's/"updated_at": "[^"]*"/"updated_at": "2026-07-06T12:05:00Z"/' <<< "$pipeline_json")
         fi
-        echo "$record"
+        echo "$pipeline_json"
     elif [[ "$*" == *"/pipelines"* ]] || [[ "$*" == *"/actions/runs"* ]]; then
         # TEST_GLAB_PIPELINE_RUNNING lists the fixture pipeline as running,
         # for tests that watch it.

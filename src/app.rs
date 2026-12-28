@@ -2621,6 +2621,14 @@ impl DiffView {
         // selection already named one file of it, so its cursor index counts
         // rows this view does not have: the line is found instead.
         self.cursor_idx = self.row_of_cursor_in(previous).unwrap_or(0);
+        self.unified_cursor_before_split = previous
+            .unified_cursor_before_split
+            .and_then(|index| previous.lines.get(index))
+            .and_then(|line| {
+                self.lines
+                    .iter()
+                    .position(|candidate| is_same_diff_line(candidate, line))
+            });
         self.scroll_offset =
             (previous.scroll_offset + self.cursor_idx).saturating_sub(previous.cursor_idx);
         self.index_active_rows();
@@ -13078,6 +13086,40 @@ diff --git a/src/main.rs b/src/main.rs
                 "side by side: {side_by_side}"
             );
         }
+    }
+
+    #[test]
+    fn a_refetch_in_side_by_side_still_returns_to_the_removed_line_in_unified() {
+        let open = || {
+            DiffView::new(
+                42,
+                "owner/repo".to_string(),
+                DIRECTORY_BEFORE_REVIEWED_DIRECTORY_DIFF.to_string(),
+            )
+        };
+        let mut before = open();
+        before.selected_visible_idx = before
+            .visible_nodes
+            .iter()
+            .position(|node| node.path_id == "root/src")
+            .expect("src/ in tree");
+        before.update_active_lines();
+        before.focus_on_files = false;
+        let removed = diff_row(&before, "-    old();");
+        before.move_by(true, removed, false);
+        before.set_side_by_side(true);
+        assert_eq!(selected_tree_file(&before), Some("src/main.rs"));
+
+        let mut refetched = open();
+        refetched.resume_from(&before);
+        refetched.set_side_by_side(false);
+
+        assert_eq!(
+            refetched.cursor_idx,
+            diff_row(&refetched, "-    old();"),
+            "the cursor is on {:?}",
+            refetched.lines[refetched.cursor_idx].content
+        );
     }
 
     const REPEATED_NOTE_DIFF: &str = "\

@@ -7,9 +7,10 @@
 //! * `Event::KeysFetched` carries everything one refresh read
 //!   (`GitlabClient::fetch_account_keys`) and `App::apply_account_keys` sets
 //!   both lists, the local keys and the account. A section the host failed to
-//!   list keeps its rows and records its error for the section to show, and
-//!   the tab counts as failed (`TabFetches::fail`), so it is retried on its
-//!   backoff like any failed list. Rows are kept only within one scope:
+//!   list keeps its rows on screen with its error beside the section's title
+//!   (in place of the table when it has no rows), and the tab counts as
+//!   failed (`TabFetches::fail`), so it is retried on its backoff like any
+//!   failed list. Rows are kept only within one scope:
 //!   `reset_on_scope_change` calls `App::clear_account_keys`, because the
 //!   next scope's client may sign in to another account, where `d` would
 //!   delete whatever key carries the same id.

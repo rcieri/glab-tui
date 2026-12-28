@@ -84,9 +84,6 @@ pub(crate) fn render_tab_keys(
             "No GPG keys on the account",
         ),
     );
-    // A section showing a note in place of its table keeps its rows (a
-    // failed refresh), so its area must take no clicks: they would select
-    // a row that is not on screen.
     app.keys.ssh_rect = if ssh_note.is_none() {
         ssh_area
     } else {
@@ -98,16 +95,8 @@ pub(crate) fn render_tab_keys(
         Rect::default()
     };
     let section = app.keys.section;
-    let ssh_count = app.ssh_keys.items().len();
-    let gpg_count = app.gpg_keys.items().len();
-    f.render_widget(
-        section_title(ctx, KeysSection::Ssh, ssh_count, section),
-        ssh_title,
-    );
-    f.render_widget(
-        section_title(ctx, KeysSection::Gpg, gpg_count, section),
-        gpg_title,
-    );
+    f.render_widget(section_title(ctx, app, KeysSection::Ssh), ssh_title);
+    f.render_widget(section_title(ctx, app, KeysSection::Gpg), gpg_title);
 
     let query = app.search_query.clone();
     match ssh_note {
@@ -186,19 +175,20 @@ fn table_context<'a, R>(
     }
 }
 
-fn section_title(
-    ctx: &RenderCtx<'_>,
-    section: KeysSection,
-    count: usize,
-    active: KeysSection,
-) -> Paragraph<'static> {
+/// The section's name and row count, with its error when a failed refresh
+/// kept the rows below it.
+fn section_title(ctx: &RenderCtx<'_>, app: &App, section: KeysSection) -> Paragraph<'static> {
     let theme = &ctx.theme;
-    let title_color = if section == active {
+    let (count, error) = match section {
+        KeysSection::Ssh => (app.ssh_keys.items().len(), app.keys.ssh_error.as_deref()),
+        KeysSection::Gpg => (app.gpg_keys.items().len(), app.keys.gpg_error.as_deref()),
+    };
+    let title_color = if section == app.keys.section {
         theme.border_focused
     } else {
         theme.blue
     };
-    Paragraph::new(Line::from(vec![
+    let mut spans = vec![
         Span::styled(
             section.title(),
             Style::default()
@@ -206,19 +196,29 @@ fn section_title(
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!(" {count}"), Style::default().fg(theme.text_muted)),
-    ]))
+    ];
+    if count > 0
+        && let Some(error) = error
+    {
+        spans.push(Span::styled(
+            format!("  Could not list: {}", sanitize_untrusted(error)),
+            Style::default().fg(theme.red),
+        ));
+    }
+    Paragraph::new(Line::from(spans))
 }
 
-/// What replaces a section's table: its error, or that it is empty.
+/// What replaces the table of a section without rows: its error, or that it
+/// is empty.
 fn empty_note<C: crate::ui::list_tab::ColumnDef>(
     list: &ListTab<C>,
     error: Option<&str>,
     empty: &str,
 ) -> Option<String> {
-    match error {
-        Some(error) => Some(format!("Could not list: {error}")),
-        None => list.items().is_empty().then(|| empty.to_string()),
-    }
+    list.items().is_empty().then(|| match error {
+        Some(error) => format!("Could not list: {error}"),
+        None => empty.to_string(),
+    })
 }
 
 fn muted_note(ctx: &RenderCtx<'_>, note: &str, is_error: bool) -> Paragraph<'static> {
@@ -411,8 +411,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_section_the_host_failed_to_list_shows_the_error_instead_of_a_table() {
+    async fn a_failed_refresh_keeps_the_rows_on_screen_beside_the_error() {
         let mut app = app_with_keys();
+        app.keys.gpg_error = Some("HTTP 502".to_string());
+
+        let rows = rendered_rows(&mut app);
+
+        assert!(
+            rows.iter()
+                .any(|row| row.trim_end() == "GPG keys 1  Could not list: HTTP 502"),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter().any(|row| row.contains("3AA5C34371567BD2")),
+            "{rows:#?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_section_without_rows_the_host_failed_to_list_shows_the_error_instead_of_a_table() {
+        let mut app = app_with_keys();
+        app.gpg_keys.set_items(Vec::new());
         app.keys.gpg_error = Some("HTTP 404".to_string());
 
         let rows = rendered_rows(&mut app);
@@ -427,6 +446,7 @@ mod tests {
     #[tokio::test]
     async fn a_click_on_a_section_showing_its_error_selects_nothing() {
         let mut app = app_with_keys();
+        app.gpg_keys.set_items(Vec::new());
         app.keys.gpg_error = Some("HTTP 404".to_string());
         rendered_rows(&mut app);
         // Below the SSH table come the GPG title line and its header row.

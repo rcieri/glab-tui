@@ -353,7 +353,7 @@ registry! {
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
 
-    PackagesToggleVersions => ActionSpec::new(PACKAGES, "toggle_versions", &["Enter"], "Open the package's versions (a generic version's files), close it, or show every version");
+    PackagesToggleVersions => ActionSpec::new(PACKAGES, "toggle_versions", &["Enter"], "Open the package's versions (a generic version's files), close it, or show every loaded version");
     PackagesCopyInstallCommand => ActionSpec::new(PACKAGES, "copy_install_command", &["y"], "Copy the install command of the selected version");
     PackagesDownload => ActionSpec::new(PACKAGES, "download", &["D"], "Download the selected generic version's files to the working directory").only(Support::GitLab);
     PackagesDeleteVersion => ActionSpec::new(PACKAGES, "delete_version", &["d"], "Delete the selected version").destructive();

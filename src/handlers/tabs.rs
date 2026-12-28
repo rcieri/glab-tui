@@ -235,6 +235,9 @@ fn spawn_pipeline_retry(
     retry: PipelineRetry,
     fx: &mut Effects,
 ) {
+    if app.gitlab_client.is_none() {
+        return;
+    }
     let pipe_ids: Vec<u64> = if app.selected_pipelines.is_empty() {
         vec![pipe_id]
     } else {
@@ -3497,6 +3500,27 @@ pub(crate) mod tests {
             app.pipeline_descent.on_screen().items()[0].status,
             "running"
         );
+    }
+
+    #[rstest::rstest]
+    #[case::whole_pipeline('r')]
+    #[case::failed_jobs('R')]
+    fn pipeline_retry_without_a_client_keeps_the_selection(#[case] retry_key: char) {
+        let mut app = app_with_actionable_row(Tab::Pipelines);
+        app.gitlab_client = None;
+        app.selected_pipelines.insert(7);
+        let tx = app.tx.clone();
+        let mut fx = Effects::default();
+
+        handle_active_tab_key(
+            &mut app,
+            &KeyPress::from(key(KeyCode::Char(retry_key))),
+            &tx,
+            &mut fx,
+        );
+
+        assert_eq!(app.selected_pipelines, std::collections::HashSet::from([7]));
+        assert!(fx.into_vec().is_empty(), "no retry starts without a client");
     }
 
     #[tokio::test]

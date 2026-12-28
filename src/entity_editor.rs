@@ -345,10 +345,7 @@ pub fn classification_edit(
             None
         } else {
             let prefix = kind.epic_reference_prefix();
-            let epic = crate::domain::issues::epic_choice_labels(epic_choices, prefix)
-                .iter()
-                .zip(epic_choices)
-                .find_map(|(label, epic)| (*label == value).then_some(epic))
+            let epic = crate::domain::issues::find_epic_choice(epic_choices, prefix, &value)
                 .ok_or_else(|| format!("{value} is not among the epics listed"))?;
             Some(epic.clone())
         };

@@ -4443,6 +4443,75 @@ mod tests {
         assert_eq!(app.epic_choices, vec![current, epic(40, 15, "Docs")]);
     }
 
+    /// Picks `line` in the Epic row, which `choices` listed.
+    fn pick_epic(app: &mut App, choices: Vec<crate::domain::issues::EpicRef>, line: &str) {
+        app.epic_choices = choices;
+        app.edit_menu_mut().expect("the edit menu is open").fields[0].value = line.to_string();
+        app.selector_mut()
+            .expect("the selector is open")
+            .selected_items = [line.to_string()].into();
+    }
+
+    #[test]
+    fn a_picked_epic_is_listed_and_highlighted_when_the_next_fetch_left_it_out() {
+        let current = epic(33, 12, "Auth hardening");
+        let picked = epic(40, 15, "Docs");
+        let (mut app, request) = editing_the_epic_of(current.clone());
+        pick_epic(&mut app, vec![current.clone(), picked.clone()], "&15 Docs");
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request,
+                epics: Ok(vec![current.clone()]),
+            },
+        );
+
+        assert_eq!(highlighted_line(&app).as_deref(), Some("&15 Docs"));
+        assert_eq!(app.epic_choices, vec![picked, current]);
+    }
+
+    #[test]
+    fn a_picked_epic_stays_highlighted_when_its_line_loses_its_group() {
+        let in_group = |id, group: &str| crate::domain::issues::EpicRef {
+            url: format!("https://gitlab.com/groups/{group}/-/epics/15"),
+            ..epic(id, 15, "Docs")
+        };
+        let (mut app, request) = editing_the_epic_of(epic(33, 12, "Auth hardening"));
+        pick_epic(
+            &mut app,
+            vec![in_group(40, "acme"), in_group(41, "acme/sub")],
+            "acme/sub&15 Docs",
+        );
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request,
+                epics: Ok(vec![in_group(41, "acme/sub")]),
+            },
+        );
+
+        assert_eq!(highlighted_line(&app).as_deref(), Some("&15 Docs"));
+    }
+
+    #[test]
+    fn a_cleared_epic_row_keeps_the_cursor_on_no_epic() {
+        let current = epic(33, 12, "Auth hardening");
+        let (mut app, request) = editing_the_epic_of(current.clone());
+        pick_epic(&mut app, vec![current.clone()], "--");
+
+        update(
+            &mut app,
+            Event::EpicsFetched {
+                request,
+                epics: Ok(vec![current]),
+            },
+        );
+
+        assert_eq!(highlighted_line(&app).as_deref(), Some("--"));
+    }
+
     fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {
             update(app, press(KeyCode::Char(c), KeyModifiers::NONE));

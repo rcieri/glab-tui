@@ -317,6 +317,14 @@ pub fn epic_choice_labels(epics: &[EpicRef], prefix: char) -> Vec<String> {
         .collect()
 }
 
+/// The epic of `epics` that the Epic selector shows as `line`.
+pub fn find_epic_choice<'a>(epics: &'a [EpicRef], prefix: char, line: &str) -> Option<&'a EpicRef> {
+    epic_choice_labels(epics, prefix)
+        .iter()
+        .zip(epics)
+        .find_map(|(label, epic)| (label == line).then_some(epic))
+}
+
 /// GitLab describes epic ids as strings but sends numbers, so both parse.
 fn deserialize_flexible_id<'de, D>(deserializer: D) -> Result<u64, D::Error>
 where

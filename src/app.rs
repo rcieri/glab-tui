@@ -8900,10 +8900,11 @@ impl App {
     }
 
     /// Fills the open Epic selector with `epics`, plus the epic of the edited
-    /// issue when the fetch left it out (closed, or past the page fetched),
-    /// and keeps the cursor on that epic, so Enter does not remove it. The
-    /// line is found by the epic's key: a line two groups' epics share is
-    /// qualified with the group path and no longer reads like the issue's row.
+    /// issue and the one picked in the menu when the fetch left them out
+    /// (closed, or past the page fetched), and keeps the cursor on the epic
+    /// the menu shows, so Enter does not remove it. The line is found by the
+    /// epic's key: a line two epics share is qualified with the path of their
+    /// group or repository and no longer reads like the menu's row.
     pub fn apply_epic_choices(
         &mut self,
         request: crate::notice::RequestTag,
@@ -8911,11 +8912,12 @@ impl App {
     ) {
         let prefix = self.kind().epic_reference_prefix();
         let current = self.edited_issue_epic();
+        let shown = self.epic_in_edit_menu(current.as_ref());
         let epics = epics.map(|mut epics| {
-            if let Some(current) = &current
-                && !epics.iter().any(|epic| epic.key() == current.key())
-            {
-                epics.insert(0, current.clone());
+            for kept in [&current, &shown].into_iter().flatten() {
+                if !epics.iter().any(|epic| epic.key() == kept.key()) {
+                    epics.insert(0, kept.clone());
+                }
             }
             epics
         });
@@ -8923,16 +8925,15 @@ impl App {
             .as_ref()
             .map(|epics| crate::domain::issues::epic_choice_labels(epics, prefix))
             .map_err(Clone::clone);
-        if let (Some(current), Ok(epics), Ok(labels)) = (&current, &epics, &labels)
+        if let (Some(shown), Ok(epics), Ok(labels)) = (&shown, &epics, &labels)
             && self.selector().and_then(|s| s.request) == Some(request)
             && let Some(selector) = self.selector_mut()
-            && selector.selected_items.remove(&current.label(prefix))
             && let Some(line) = epics
                 .iter()
                 .zip(labels)
-                .find_map(|(epic, label)| (epic.key() == current.key()).then_some(label))
+                .find_map(|(epic, label)| (epic.key() == shown.key()).then_some(label))
         {
-            selector.selected_items.insert(line.clone());
+            selector.selected_items = [line.clone()].into();
         }
         let lines = labels.map(|labels| {
             std::iter::once(crate::entity_editor::NO_VALUE.to_string())
@@ -8944,6 +8945,26 @@ impl App {
         {
             self.epic_choices = epics;
         }
+    }
+
+    /// The epic the Epic row of the open edit menu names: `current`, the
+    /// edited issue's own, while the row is as it opened, else the one picked
+    /// from the choices listed last.
+    fn epic_in_edit_menu(
+        &self,
+        current: Option<&crate::domain::issues::EpicRef>,
+    ) -> Option<crate::domain::issues::EpicRef> {
+        let menu = self.edit_menu()?;
+        let row = &menu
+            .fields
+            .iter()
+            .find(|field| field.label == "Epic")?
+            .value;
+        if menu.initial_fields.get("Epic") == Some(row) {
+            return current.cloned();
+        }
+        let prefix = self.kind().epic_reference_prefix();
+        crate::domain::issues::find_epic_choice(&self.epic_choices, prefix, row).cloned()
     }
 
     /// The epic of the listed issue the open edit menu edits.

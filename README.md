@@ -1027,7 +1027,7 @@ One row per package of the repository, newest first: GitLab's package registry (
 | `Enter` | Open the package's versions, close them from a version line, or show every version from the `more versions` line | `toggle_versions` |
 | `y` | Copy the install command of the selected version | `copy_install_command` |
 | `D` | Download the selected generic version's files to the working directory. GitLab only: hidden on GitHub | `download` |
-| `d` | Delete the selected version (with confirmation). A container tag is deleted by name, a generic version with all its files | `delete_version` |
+| `d` | Delete the selected version (with confirmation). For a container image, GitLab deletes only the selected tag, GitHub the whole image version with every tag on it. A generic version goes with all its files | `delete_version` |
 | `t` | Cycle the type filter through the types listed, then back to all | `cycle_type` |
 
 ---

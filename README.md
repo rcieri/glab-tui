@@ -1018,7 +1018,7 @@ One row per package of the repository, newest first: GitLab's package registry (
 
 `y` copies the install command of the selected version (the package's latest on the package row): `npm install`, `mvn dependency:get`, `pip install`, `dotnet add package`, `gem install`, `composer require`, `conan install`, `apt-get install`, `go get`, `docker pull` for a container, and `glab packages download` for a generic file. Helm, Terraform modules and other types have no one-line install, and `y` says so.
 
-`D` saves the files of a generic version, or the one file selected, in the working directory with `glab packages download`, one file after the other, and the header bar shows which file it is on. GitHub has no package download in its API, so `D` says so there. `glab` downloads generic packages only.
+`D` saves the files of a generic version, or the one file selected, in the working directory with `glab packages download`, one file after the other, and the header bar shows which file it is on. GitHub has no package download in its API, so `D` says so there. `glab` downloads generic packages only, and `D` needs `glab` 1.111.0 or later.
 
 > Remappable via `[keybindings.packages]` in `config.toml`.
 

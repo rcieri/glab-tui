@@ -5,7 +5,7 @@ COPY . .
 RUN cargo build --release
 
 FROM alpine:latest AS glab-fetch
-ARG GLAB_VERSION=v1.106.0
+ARG GLAB_VERSION=v1.122.0
 ARG TARGETOS
 ARG TARGETARCH
 RUN apk add --no-cache curl tar

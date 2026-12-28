@@ -2834,6 +2834,24 @@ page_size = 250
     }
 
     #[test]
+    fn a_global_package_type_filter_cycled_to_all_types_stays_cleared_after_a_local_save() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs("[packages.column_filters]\nType = [\"npm\"]\n", "");
+        let mut app = App::new();
+        assert!(app.has_column_filter(Tab::Packages, "Type"));
+
+        app.cycle_package_type_filter();
+        assert!(!app.has_column_filter(Tab::Packages, "Type"));
+        app.save_layout(SaveMenu::Local);
+
+        assert!(
+            !App::new().has_column_filter(Tab::Packages, "Type"),
+            "the cleared global filter must not return after a restart"
+        );
+    }
+
+    #[test]
     fn a_cleared_global_filter_stays_cleared_after_restart_and_scope_change() {
         use crate::{app::App, tab::Tab};
         let _config = isolate_config();

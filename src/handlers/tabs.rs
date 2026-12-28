@@ -749,11 +749,7 @@ pub fn handle_active_tab_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) -> bool {
-    if Action::in_context(KeyContext::Tab(app.active_tab))
-        .any(|a| !app.offers(a) && app.config.keybindings.matches(a, key_event))
-    {
-        return true;
-    }
+    app.limit_keys_to_place();
     if let Some(action) = Action::in_context(KeyContext::Tab(app.active_tab))
         .find(|a| a.is_destructive() && app.config.keybindings.matches(*a, key_event))
     {
@@ -1002,8 +998,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::IssuesDrillIntoScope, key_event) =>
             {
-                if app.scope.is_group()
-                    && let Some(issue) = app.issues.cursor_row()
+                if let Some(issue) = app.issues.cursor_row()
                     && !issue.project_path.is_empty()
                 {
                     app.drill_into(issue.project_path.clone());
@@ -1111,8 +1106,7 @@ pub fn handle_active_tab_key(
                 .keybindings
                 .matches(Action::MrsDrillIntoScope, key_event)
             {
-                if app.scope.is_group()
-                    && let Some(mr) = app.mrs.cursor_row()
+                if let Some(mr) = app.mrs.cursor_row()
                     && !mr.project_path.is_empty()
                 {
                     app.drill_into(mr.project_path.clone());
@@ -1592,12 +1586,6 @@ pub fn handle_active_tab_key(
                         .keybindings
                         .matches(Action::PipelinesOpenWorkflow, key_event) =>
                     {
-                        if !app.is_github() {
-                            app.show_error(
-                                "Workflow browser is only available for GitHub Actions".to_string(),
-                            );
-                            return false;
-                        }
                         let workflow = app
                             .pipeline_descent
                             .on_screen()
@@ -1730,9 +1718,7 @@ pub fn handle_active_tab_key(
                         .keybindings
                         .matches(Action::JobsStartJob, key_event) =>
                     {
-                        // GitHub cannot start a manual job. The key is still
-                        // taken there, so it never reaches a custom binding.
-                        if !app.is_github() && app.gitlab_client.is_some() {
+                        if app.gitlab_client.is_some() {
                             let pipe_id = app.active_pipeline_id.unwrap_or(0);
                             let project_context = app.project_path_for_pipeline(pipe_id);
                             let mut previous = None;
@@ -1845,14 +1831,9 @@ pub fn handle_active_tab_key(
                         .keybindings
                         .matches(Action::JobsToggleTraceFollow, key_event) =>
                     {
-                        // GitHub serves only the logs of completed jobs, which
-                        // never grow. The key is still taken there, so it never
-                        // reaches a custom binding.
-                        if !app.is_github() {
-                            app.job_trace_follow = !app.job_trace_follow;
-                            if app.job_trace_follow {
-                                app.detail_scroll_to_bottom = true;
-                            }
+                        app.job_trace_follow = !app.job_trace_follow;
+                        if app.job_trace_follow {
+                            app.detail_scroll_to_bottom = true;
                         }
                     }
                     _ if app
@@ -2963,8 +2944,10 @@ pub fn jump_to_issue_tab_from_selector(
 pub(crate) mod tests {
     use super::*;
     use crate::app::App;
+    use crate::backend::BackendKind;
     use crate::event::ScopeGeneration;
     use crate::notice::Notice;
+    use crate::scope::Scope;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::collections::{HashMap, HashSet};
 
@@ -3519,9 +3502,9 @@ pub(crate) mod tests {
         let tx = app.tx.clone();
         let mut fx = crate::effect::Effects::default();
 
-        let consumed = handle_active_tab_key(&mut app, &press, &tx, &mut fx);
+        let handled = handle_active_tab_key(&mut app, &press, &tx, &mut fx);
 
-        assert!(consumed);
+        assert!(!handled);
         assert!(fx.into_vec().is_empty());
     }
 
@@ -3579,45 +3562,178 @@ pub(crate) mod tests {
         assert_eq!(app.selected_jobs.len(), 2);
     }
 
-    #[tokio::test]
-    async fn follow_key_on_github_jobs_tab_is_consumed_without_enabling_follow() {
-        use crate::domain::pipelines::Job;
-
+    /// An app on `tab` in `scope` of `kind`, with nothing listed.
+    fn app_in(kind: BackendKind, scope: Scope, tab: Tab) -> App {
         let mut app = App::default();
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
-            is_github: true,
-            backend: crate::backend::create_backend(true),
+            is_github: kind.is_github(),
+            backend: crate::backend::create_backend(kind.is_github()),
             tx: None,
             page_size: 30,
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
         });
-        app.active_tab = crate::tab::Tab::Jobs;
-        app.jobs.set_items(vec![Job {
-            id: 1,
-            status: "success".to_string(),
-            stage: "test".to_string(),
-            name: "build".to_string(),
-            ..Default::default()
-        }]);
-        app.jobs.select(&1);
-        app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(
-            1,
-            crate::domain::job_trace::JobTrace::from_read(b"done\n", false),
-        ));
+        app.scope = scope;
+        app.active_tab = tab;
+        app
+    }
+
+    fn repository() -> Scope {
+        Scope::Repository("acme/app".to_string())
+    }
+
+    fn group() -> Scope {
+        Scope::Group("acme".to_string())
+    }
+
+    fn bind_universal_command(app: &mut App, key: &str) {
+        app.config.custom_keybindings = toml::from_str(&format!(
+            "[[universal]]\nkey = \"{key}\"\ncommand = \"true\"\n"
+        ))
+        .unwrap();
+        app.load_keybindings();
+    }
+
+    /// Sends `key` through the key router and returns whether it started a
+    /// custom command.
+    fn runs_custom_command(app: &mut App, key: KeyEvent) -> bool {
+        crate::update::update(app, Event::KeyPress(KeyPress::from(key)))
+            .iter()
+            .any(|effect| {
+                matches!(effect, crate::effect::Effect::Suspend(job)
+                    if matches!(**job, ForegroundJob::RunCommands(_)))
+            })
+    }
+
+    /// Every tab action in every place, with nothing listed: an action
+    /// `Place::offers` leaves out never takes its key, and an offered one keeps
+    /// it from custom commands although it has no row to act on.
+    #[rstest::rstest]
+    #[case::gitlab_repository(BackendKind::GitLab, repository())]
+    #[case::gitlab_group(BackendKind::GitLab, group())]
+    #[case::github_repository(BackendKind::GitHub, repository())]
+    #[case::github_organization(BackendKind::GitHub, group())]
+    fn a_custom_command_gets_the_key_of_exactly_the_actions_not_offered(
+        #[case] kind: BackendKind,
+        #[case] scope: Scope,
+    ) {
+        let _home = crate::config::isolate_home();
+        for &action in Action::ALL {
+            let KeyContext::Tab(tab) = action.context() else {
+                continue;
+            };
+            let mut app = app_in(kind, scope.clone(), tab);
+            app.config.keybindings.set(action, &["F9"]);
+            bind_universal_command(&mut app, "F9");
+            let is_offered = app.place().offers(action);
+
+            assert_eq!(
+                runs_custom_command(&mut app, key(KeyCode::F(9))),
+                !is_offered,
+                "{action:?}"
+            );
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::view_stack('Y', Tab::MergeRequests)]
+    #[case::open_workflow('W', Tab::Pipelines)]
+    fn a_github_action_keeps_its_key_while_the_client_is_rebuilt_and_after_that_failed(
+        #[case] char: char,
+        #[case] tab: Tab,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = app_in(BackendKind::GitHub, group(), tab);
+        bind_universal_command(&mut app, &char.to_string());
         let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+        app.scope = repository();
+        crate::handlers::scope::sync_after_scope_change(&mut app, &group(), &tx, &mut fx);
+        assert!(app.gitlab_client.is_none());
+
+        assert!(!runs_custom_command(&mut app, key(KeyCode::Char(char))));
+
+        crate::handlers::scope::apply_client_ready(
+            &mut app,
+            repository(),
+            Err("no client".to_string()),
+            &tx,
+            &mut fx,
+        );
+
+        assert!(app.gitlab_client.is_none());
+        assert!(!runs_custom_command(&mut app, key(KeyCode::Char(char))));
+    }
+
+    #[test]
+    fn an_action_of_the_other_host_leaves_its_key_to_the_next_tab_action() {
+        for (kind, wraps) in [(BackendKind::GitLab, false), (BackendKind::GitHub, true)] {
+            let mut app = app_in(kind, repository(), Tab::Jobs);
+            app.jobs.set_items(vec![job(1)]);
+            app.jobs.select(&1);
+            app.config.keybindings.set(Action::JobsStartJob, &["x"]);
+            app.config
+                .keybindings
+                .set(Action::JobsToggleTraceWrap, &["x"]);
+            let wrap_before = app.job_trace_wrap;
+
+            dispatch(&mut app, &key(KeyCode::Char('x')));
+
+            assert_eq!(app.job_trace_wrap != wrap_before, wraps, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn follow_key_opens_the_search_on_a_github_job() {
+        let mut app = app_in(BackendKind::GitHub, repository(), Tab::Jobs);
+        app.jobs.set_items(vec![job(1)]);
+        app.jobs.select(&1);
+
+        dispatch(&mut app, &key(KeyCode::Char('f')));
+
+        assert!(app.is_typing_search);
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
+    fn enter_opens_the_preview_on_the_group_environments_placeholder() {
+        let mut app = app_in(BackendKind::GitLab, group(), Tab::Environments);
+
+        dispatch(&mut app, &key(KeyCode::Enter));
+
+        assert!(app.detail_visible);
+    }
+
+    #[rstest::rstest]
+    #[case::revoke_on_github(BackendKind::GitHub, Tab::MergeRequests, 'A')]
+    #[case::delete_mr_on_github(BackendKind::GitHub, Tab::MergeRequests, 'd')]
+    #[case::open_workflow_on_gitlab(BackendKind::GitLab, Tab::Pipelines, 'W')]
+    fn an_action_of_the_other_host_does_nothing(
+        #[case] kind: BackendKind,
+        #[case] tab: Tab,
+        #[case] char: char,
+    ) {
+        let mut app = app_in(kind, repository(), tab);
+        app.mrs.set_items(vec![mr_in("acme/app", 1, "bob")]);
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![listed_pipeline(1)]);
+        app.refresh_list_view(tab);
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
 
         let handled = handle_active_tab_key(
             &mut app,
-            &KeyPress::from(key(KeyCode::Char('f'))),
+            &KeyPress::from(key(KeyCode::Char(char))),
             &tx,
-            &mut crate::effect::Effects::default(),
+            &mut fx,
         );
 
-        assert!(handled, "the follow key is consumed on GitHub");
-        assert!(!app.job_trace_follow, "follow mode stays off on GitHub");
-        assert!(!app.detail_scroll_to_bottom);
+        assert!(!handled);
+        assert!(fx.into_vec().is_empty());
+        assert!(!app.has_modal());
+        assert_eq!(app.toast_notice(), None);
     }
 
     /// `Ctrl+u` must not start a self-update check.
@@ -3692,23 +3808,21 @@ pub(crate) mod tests {
         assert!(!app.detail_scroll_to_bottom);
     }
 
-    /// Remap `scroll_to_end` to a different key and confirm the new key fires
-    /// while the old default does not. `Issues` already binds `G` to
-    /// `drill_into_scope`, so the test moves the local key aside too —
-    /// without that, the per-tab arm claims `G` before the global fallback
-    /// runs.
+    /// `drill_into_scope` has nothing to do in a repository scope, so its key
+    /// reaches the global action bound to it there.
+    #[rstest::rstest]
+    #[case::issues(Tab::Issues)]
+    #[case::mrs(Tab::MergeRequests)]
     #[tokio::test]
-    async fn scroll_to_end_remap_to_a_custom_key_works() {
+    async fn drill_key_reaches_a_global_action_in_a_repository_scope(#[case] tab: Tab) {
         let mut app = App::default();
+        app.active_tab = tab;
         app.detail_visible = true;
         app.detail_scroll = 5;
         app.scope = crate::scope::Scope::Repository("group/project".to_string());
         app.config
             .keybindings
             .set(Action::GlobalScrollToEnd, &["G"]);
-        app.config
-            .keybindings
-            .set(Action::IssuesDrillIntoScope, &["P"]);
 
         dispatch(
             &mut app,
@@ -3717,6 +3831,39 @@ pub(crate) mod tests {
 
         assert!(app.detail_scroll_to_bottom);
         assert_eq!(app.detail_scroll, 5);
+    }
+
+    #[rstest::rstest]
+    #[case::issues(Tab::Issues)]
+    #[case::mrs(Tab::MergeRequests)]
+    #[tokio::test]
+    async fn drill_key_drills_in_a_group_scope(#[case] tab: Tab) {
+        use crate::scope::Scope;
+        let mut app = App::default();
+        app.active_tab = tab;
+        app.detail_visible = true;
+        app.scope = Scope::Group("group".to_string());
+        app.config
+            .keybindings
+            .set(Action::GlobalScrollToEnd, &["G"]);
+        app.issues.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "iid": 1, "title": "t", "state": "opened", "updated_at": "",
+                "author": { "username": "bob" }, "project_path": "group/project"
+            }))
+            .unwrap(),
+        ]);
+        app.mrs.set_items(vec![mr_in("group/project", 1, "bob")]);
+        app.refresh_list_view(tab);
+
+        dispatch(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT),
+        );
+
+        assert_eq!(app.scope, Scope::Repository("group/project".to_string()));
+        assert_eq!(app.prev_scope, Some(Scope::Group("group".to_string())));
+        assert!(!app.detail_scroll_to_bottom);
     }
 
     /// `scroll_top` writes the scroll directly: 0 is a known index, so

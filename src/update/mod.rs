@@ -2521,7 +2521,17 @@ mod tests {
         update(app, Event::Resize(80, 24));
     }
 
+    fn search_from_a_github_log(app: &mut App) {
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            ..app_with_client().gitlab_client.unwrap()
+        });
+        type_text(app, "fjob-70");
+    }
+
     #[rstest]
+    #[case::search_from_a_github_log(search_from_a_github_log)]
     #[case::log_received_while_typing(receive_the_log_while_typing_a_search)]
     #[case::column_filter(pick_a_column_filter)]
     #[case::retry_under_a_status_filter(retry_under_a_status_filter)]

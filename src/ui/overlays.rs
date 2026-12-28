@@ -930,15 +930,16 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
     let custom_commands: Vec<crate::custom_commands::CustomCommand> = if app.diff_view().is_some() {
         app.custom_commands.in_diff().cloned().collect()
     } else {
-        app.custom_commands
-            .reachable_on(app.active_tab)
+        crate::custom_commands::runnable_commands(app)
+            .into_iter()
             .cloned()
             .collect()
     };
 
+    let place = app.place();
     let mut shortcuts: Vec<Shortcut> = Action::ALL
         .iter()
-        .filter(|action| action.spec().support.includes(ctx.kind) && app.offers(**action))
+        .filter(|action| place.offers(**action))
         .map(|&action| {
             let spec = action.spec();
             Shortcut {
@@ -1427,6 +1428,15 @@ mod tests {
     }
 
     fn render_jobs_help(is_github: bool) -> String {
+        render_help_on(is_github, crate::scope::Scope::default(), Tab::Jobs, "")
+    }
+
+    fn render_help_on(
+        is_github: bool,
+        scope: crate::scope::Scope,
+        tab: Tab,
+        custom_keybindings: &str,
+    ) -> String {
         let mut terminal = Terminal::new(TestBackend::new(160, 80)).unwrap();
         let mut app = App::default();
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
@@ -1438,8 +1448,11 @@ mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
+        app.scope = scope;
+        app.config.custom_keybindings = toml::from_str(custom_keybindings).unwrap();
+        app.load_keybindings();
         app.open_help();
-        app.active_tab = Tab::Jobs;
+        app.active_tab = tab;
 
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -1497,6 +1510,42 @@ mod tests {
             text.contains("Create pipeline with interactive form"),
             "{text:?}"
         );
+    }
+
+    #[rstest::rstest]
+    #[case::repository(crate::scope::Scope::Repository("acme/app".to_string()), false)]
+    #[case::group(crate::scope::Scope::Group("acme".to_string()), true)]
+    fn help_lists_either_the_drill_key_or_the_custom_command_on_it(
+        #[case] scope: crate::scope::Scope,
+        #[case] drills: bool,
+    ) {
+        let text = render_help_on(
+            false,
+            scope,
+            Tab::Issues,
+            "[[issues]]\nkey = \"G\"\nname = \"my command\"\ncommand = \"true\"\n",
+        );
+
+        assert_eq!(
+            text.contains("Narrow a group scope to the selected issue's project"),
+            drills,
+            "{text:?}"
+        );
+        assert_eq!(text.contains("my command"), !drills, "{text:?}");
+    }
+
+    #[rstest::rstest]
+    #[case::github(true)]
+    #[case::gitlab(false)]
+    fn help_lists_a_custom_command_on_the_start_job_key_only_on_github(#[case] is_github: bool) {
+        let text = render_help_on(
+            is_github,
+            crate::scope::Scope::default(),
+            Tab::Jobs,
+            "[[universal]]\nkey = \"S\"\nname = \"my command\"\ncommand = \"true\"\n",
+        );
+
+        assert_eq!(text.contains("my command"), is_github, "{text:?}");
     }
 
     #[test]

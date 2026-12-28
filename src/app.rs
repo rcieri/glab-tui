@@ -4863,6 +4863,9 @@ pub struct App {
     pub group_repos: Vec<String>,
     pub project_cache: crate::utils::cache::ProjectCache,
     pub gitlab_client: Option<crate::domain::client::GitlabClient>,
+    /// The host `kind` names while there is no client: that of the last
+    /// client a scope switch dropped, or GitLab before the first one.
+    pub last_kind: BackendKind,
     pub terminal_commands: CommandLog,
     pub terminal_wrap: bool,
     pub terminal_status_filter: StatusFilter,
@@ -5144,6 +5147,7 @@ impl App {
             group_repos: vec![],
             project_cache: crate::utils::cache::ProjectCache::default(),
             gitlab_client: None,
+            last_kind: BackendKind::GitLab,
             terminal_commands: CommandLog::default(),
             terminal_wrap: false,
             terminal_status_filter: StatusFilter::default(),
@@ -7078,8 +7082,9 @@ impl App {
     }
 
     /// Rebuilds `custom_commands` from the current config. Returns every
-    /// `[keybindings]` entry that binds nothing and every ignored or
-    /// shadowed custom keybinding, for `report_config_problems`.
+    /// `[keybindings]` entry that binds nothing and every custom
+    /// keybinding that is invalid or can never run, for
+    /// `report_config_problems`.
     pub fn load_keybindings(&mut self) -> Vec<(&'static str, ConfigProblem)> {
         let (commands, custom_problems) =
             crate::custom_commands::CustomCommands::load(&self.config);
@@ -7136,8 +7141,7 @@ impl App {
     pub fn kind(&self) -> BackendKind {
         self.gitlab_client
             .as_ref()
-            .map(|c| c.backend.kind())
-            .unwrap_or(BackendKind::GitLab)
+            .map_or(self.last_kind, |client| client.backend.kind())
     }
 
     /// What the backend can do in the current scope.
@@ -7145,23 +7149,18 @@ impl App {
         self.kind().capabilities(&self.scope)
     }
 
-    /// Whether `action` can act in the current scope: a tab action needs its
-    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits need
-    /// `MANAGE_RUNNERS`.
-    pub fn offers(&self, action: crate::keymap::Action) -> bool {
-        use crate::keymap::{Action, KeyContext, UNLISTED_TAB_ACTIONS};
-        let capabilities = self.capabilities();
-        let KeyContext::Tab(tab) = action.context() else {
-            return true;
-        };
-        if !tab.is_listable_with(capabilities) {
-            return UNLISTED_TAB_ACTIONS.contains(&action);
+    pub fn place(&self) -> crate::keymap::Place {
+        crate::keymap::Place {
+            kind: self.kind(),
+            scope: self.scope.clone(),
         }
-        let edits_runner = matches!(
-            action,
-            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription
-        );
-        !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
+    }
+
+    /// Makes the keys match only the actions `Place::offers` accepts here. The
+    /// key router calls it before it asks which action a key triggers.
+    pub fn limit_keys_to_place(&mut self) {
+        let place = self.place();
+        self.config.keybindings.limit_to(&place);
     }
 
     /// The `ListTab` behind `tab`. Only the active tab's view is brought up

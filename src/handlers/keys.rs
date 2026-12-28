@@ -125,6 +125,7 @@ pub fn submit_title(
     let title = title.trim();
     if title.is_empty() {
         app.show_error("An SSH key needs a title".to_string());
+        ask_for_title(app, String::new(), addition);
         return;
     }
     spawn_add(app, addition.with_title(title), tx, fx);

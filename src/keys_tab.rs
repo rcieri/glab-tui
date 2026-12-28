@@ -513,6 +513,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_empty_title_is_asked_for_again_and_keeps_the_pasted_key() {
+        let mut app = keys_app();
+        let mut fx = Effects::default();
+        let tx = app.tx.clone();
+        let pasted = KeyAddition::Pasted {
+            material: KeyMaterial::detect(NEW_KEY).unwrap(),
+            title: String::new(),
+        };
+        app.open_text_input(crate::app::TextInput::new(
+            " SSH key title ",
+            "  ".to_string(),
+            TextInputAction::KeyTitle(pasted.clone()),
+        ));
+
+        crate::handlers::overlays::text_input::handle_key(
+            &mut app,
+            &crate::keybinding::KeyPress::from(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            &tx,
+            &mut fx,
+        );
+
+        let input = app.text_input().expect("the title is asked for again");
+        assert!(matches!(&input.action, TextInputAction::KeyTitle(kept) if *kept == pasted));
+        assert_eq!(
+            app.toast_notice().map(|notice| notice.text()),
+            Some("An SSH key needs a title")
+        );
+        assert!(fx.into_vec().is_empty());
+    }
+
+    #[tokio::test]
     async fn pasted_ssh_key_the_account_has_is_refused_without_asking_for_a_title() {
         let mut app = keys_app();
         let mut fx = Effects::default();

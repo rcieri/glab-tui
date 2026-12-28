@@ -25,6 +25,7 @@ use super::{
 };
 use crate::backend::BackendKind;
 use crate::domain::packages::{FilesStatus, Package, PackageFile, PackageKey, PackageVersion};
+use crate::effect::CancelHandle;
 use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::{format_size, sanitize_untrusted, time_ago};
 
@@ -304,6 +305,9 @@ pub struct PackageList {
     /// GitLab package ids whose files are being listed for the current
     /// package list.
     files_in_flight: HashSet<u64>,
+    /// The tasks listing `files_in_flight`, stopped when dropped. One pass
+    /// starts a task per open package.
+    files_listings: Vec<CancelHandle>,
     /// Counts the package lists set so far. A listing requested under an
     /// earlier one can predate files the current list holds, so its reply is
     /// dropped and the version listed again.
@@ -333,8 +337,19 @@ impl PackageList {
         self.expanded.retain(listed);
         self.shows_every_version.retain(listed);
         self.files_generation += 1;
-        self.files_in_flight.clear();
+        self.stop_files_listings();
         self.rows.set_items(packages);
+    }
+
+    /// Keeps the task of a `FilesRequest` running until its listings settle
+    /// or the package list it was taken under is replaced.
+    pub fn track_files_listing(&mut self, listing: CancelHandle) {
+        self.files_listings.push(listing);
+    }
+
+    fn stop_files_listings(&mut self) {
+        self.files_listings.clear();
+        self.files_in_flight.clear();
     }
 
     fn is_expanded(&self, package: &Package) -> bool {
@@ -536,16 +551,16 @@ impl PackageList {
         !self.files_in_flight.is_empty()
     }
 
-    /// Forgets which packages are open, where the cursor sat under them and
-    /// the listings still running, whose replies a scope change drops. A
-    /// package of another repository can share a key with one of this
-    /// repository, whose open state and cursor line do not carry over.
+    /// Forgets which packages are open and where the cursor sat under them,
+    /// and stops the listings still running. A package of another repository
+    /// can share a key with one of this repository, whose open state and
+    /// cursor line do not carry over.
     pub fn reset_for_scope(&mut self) {
         self.rows.reset_cursor();
         self.expanded.clear();
         self.shows_every_version.clear();
         self.cursor = None;
-        self.files_in_flight.clear();
+        self.stop_files_listings();
     }
 
     /// Records the files listed for versions of `package`, by GitLab package
@@ -564,6 +579,9 @@ impl PackageList {
         }
         for (id, _) in &listed {
             self.files_in_flight.remove(id);
+        }
+        if self.files_in_flight.is_empty() {
+            self.files_listings.clear();
         }
         self.rows.update(package, |package| {
             for (id, outcome) in listed {
@@ -1097,6 +1115,40 @@ mod tests {
         let alpha = list.rows.get(&key).expect("alpha is listed");
         assert_eq!(alpha.versions[0].files.len(), 2);
         assert_eq!(alpha.versions[0].files_status, FilesStatus::Listed);
+    }
+
+    #[rstest::rstest]
+    #[case::refresh(|list: &mut PackageList| list.set_items(Vec::new()))]
+    #[case::scope_reset(PackageList::reset_for_scope)]
+    #[tokio::test]
+    async fn every_running_files_listing_stops_once_its_package_list_is_replaced(
+        #[case] replace_list: fn(&mut PackageList),
+    ) {
+        use crate::effect::{Effect, Effects};
+        let mut list = two_packages();
+        let mut fx = Effects::default();
+        for _ in 0..2 {
+            list.track_files_listing(fx.spawn_cancellable(std::future::pending()));
+        }
+        let listings: Vec<_> = fx
+            .into_vec()
+            .into_iter()
+            .map(|effect| match effect {
+                Effect::Spawn(task) => tokio::spawn(task),
+                other => panic!("a listing is a spawned task, got {other:?}"),
+            })
+            .collect();
+        tokio::task::yield_now().await;
+        assert!(listings.iter().all(|listing| !listing.is_finished()));
+
+        replace_list(&mut list);
+
+        for listing in listings {
+            tokio::time::timeout(std::time::Duration::from_secs(5), listing)
+                .await
+                .expect("the listing ends once its package list is replaced")
+                .expect("the listing task does not panic");
+        }
     }
 
     #[test]

@@ -81,7 +81,7 @@ pub fn request_missing_files(app: &mut App, tx: &UnboundedSender<Event>, fx: &mu
         let client = client.clone().muted();
         let project = project.clone();
         let tx = app.scoped_sender(tx.clone());
-        fx.spawn(async move {
+        let listing = fx.spawn_cancellable(async move {
             let mut failure = None;
             for (position, package_id) in request.package_ids.into_iter().enumerate() {
                 if position > 0 {
@@ -106,6 +106,7 @@ pub fn request_missing_files(app: &mut App, tx: &UnboundedSender<Event>, fx: &mu
                 ));
             }
         });
+        app.packages.track_files_listing(listing);
     }
 }
 

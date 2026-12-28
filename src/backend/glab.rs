@@ -3993,6 +3993,7 @@ impl PackageOps for GlabBackend {
         };
         let encoded_project = Self::encode_path(project);
         let mut entries = Vec::new();
+        let mut is_cut = false;
         for page in 1..=PACKAGE_PAGE_LIMIT {
             let endpoint = format!(
                 "/projects/{encoded_project}/packages?order_by=created_at&sort=desc&per_page={GITLAB_MAX_PER_PAGE}&page={page}"
@@ -4012,11 +4013,15 @@ impl PackageOps for GlabBackend {
             if is_last_page {
                 break;
             }
+            is_cut = page == PACKAGE_PAGE_LIMIT;
         }
         let host = tokio::task::spawn_blocking(gitlab_host_or_default)
             .await
             .unwrap_or_else(|_| DEFAULT_GITLAB_HOST.to_string());
         let mut packages = group_gitlab_packages(entries, Some(&format!("https://{host}")));
+        for package in &mut packages {
+            package.may_have_older_versions = is_cut;
+        }
         let repositories = format!(
             "/projects/{encoded_project}/registry/repositories?tags=true&tags_count=true&per_page={}",
             page_size.clamp(1, GITLAB_MAX_PER_PAGE)

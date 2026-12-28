@@ -24,7 +24,9 @@ use super::{
     ViewInputs,
 };
 use crate::backend::BackendKind;
-use crate::domain::packages::{FilesStatus, Package, PackageFile, PackageKey, PackageVersion};
+use crate::domain::packages::{
+    FilesStatus, Package, PackageFile, PackageKey, PackageVersion, UnloadedVersions,
+};
 use crate::effect::CancelHandle;
 use crate::ui::helpers::render_fuzzy_cell;
 use crate::utils::format::{format_size, sanitize_untrusted, time_ago};
@@ -108,7 +110,7 @@ impl ColumnDef for PackageColumn {
             Self::Name => Cow::Borrowed(&row.name),
             Self::Type => Cow::Borrowed(row.kind.label()),
             Self::Latest => Cow::Borrowed(row.latest_version().map_or("", |v| v.name.as_str())),
-            Self::Versions => Cow::Owned(row.version_count.to_string()),
+            Self::Versions => Cow::Owned(row.version_count_label()),
             Self::Size => match row.total_size_bytes() {
                 0 => Cow::Borrowed(""),
                 bytes => Cow::Owned(format_size(bytes)),
@@ -179,8 +181,11 @@ enum ChildLine<'a> {
         file: Option<&'a PackageFile>,
     },
     /// Versions left out until every version is shown, and versions the host
-    /// counts but did not list, which no key brings up.
-    MoreVersions { hidden: usize, unloaded: usize },
+    /// did not list, which no key brings up.
+    MoreVersions {
+        hidden: usize,
+        unloaded: UnloadedVersions,
+    },
 }
 
 fn child_lines(package: &Package, shows_every_version: bool) -> Vec<ChildLine<'_>> {
@@ -205,19 +210,24 @@ fn child_lines(package: &Package, shows_every_version: bool) -> Vec<ChildLine<'_
         }
     }
     let hidden = package.versions.len() - shown;
-    let unloaded = package.version_count.saturating_sub(package.versions.len());
-    if hidden + unloaded > 0 {
+    let unloaded = package.unloaded_versions();
+    if hidden > 0 || unloaded != UnloadedVersions::Counted(0) {
         lines.push(ChildLine::MoreVersions { hidden, unloaded });
     }
     lines
 }
 
-fn more_versions_text(hidden: usize, unloaded: usize, more_icon: &str) -> String {
+fn more_versions_text(hidden: usize, unloaded: UnloadedVersions, more_icon: &str) -> String {
+    use UnloadedVersions::{Counted, Uncounted};
     match (hidden, unloaded) {
-        (0, unloaded) => format!("{INDENT}{unloaded} versions not loaded"),
-        (hidden, 0) => format!("{INDENT}{more_icon} {hidden} more versions"),
-        (hidden, unloaded) => {
+        (0, Counted(unloaded)) => format!("{INDENT}{unloaded} versions not loaded"),
+        (0, Uncounted) => format!("{INDENT}older versions may not be loaded"),
+        (hidden, Counted(0)) => format!("{INDENT}{more_icon} {hidden} more versions"),
+        (hidden, Counted(unloaded)) => {
             format!("{INDENT}{more_icon} {hidden} more versions, {unloaded} not loaded")
+        }
+        (hidden, Uncounted) => {
+            format!("{INDENT}{more_icon} {hidden} more versions, older ones may not be loaded")
         }
     }
 }
@@ -798,6 +808,7 @@ mod tests {
             name: name.to_string(),
             source: PackageSource::GitLabRegistry,
             version_count: versions.len(),
+            may_have_older_versions: false,
             versions,
             updated_at: "2026-11-01T10:00:00Z".to_string(),
             location: None,
@@ -923,10 +934,14 @@ mod tests {
         assert_eq!(describe(&list), "package beta");
     }
 
-    #[test]
-    fn versions_the_host_did_not_list_keep_the_more_line_once_every_version_shows() {
+    #[rstest::rstest]
+    #[case::counted(|package: &mut Package| package.version_count = 6)]
+    #[case::uncounted(|package: &mut Package| package.may_have_older_versions = true)]
+    fn versions_the_host_did_not_list_keep_the_more_line_once_every_version_shows(
+        #[case] leave_versions_unlisted: fn(&mut Package),
+    ) {
         let mut alpha = two_packages().rows.items()[0].clone();
-        alpha.version_count = 6;
+        leave_versions_unlisted(&mut alpha);
         let mut list = list(vec![alpha]);
         list.toggle_expanded();
         for _ in 0..5 {
@@ -943,12 +958,27 @@ mod tests {
 
     #[test]
     fn more_line_counts_hidden_and_unlisted_versions_apart() {
-        assert_eq!(more_versions_text(2, 0, "v"), "  v 2 more versions");
+        use UnloadedVersions::{Counted, Uncounted};
         assert_eq!(
-            more_versions_text(2, 3, "v"),
+            more_versions_text(2, Counted(0), "v"),
+            "  v 2 more versions"
+        );
+        assert_eq!(
+            more_versions_text(2, Counted(3), "v"),
             "  v 2 more versions, 3 not loaded"
         );
-        assert_eq!(more_versions_text(0, 3, "v"), "  3 versions not loaded");
+        assert_eq!(
+            more_versions_text(0, Counted(3), "v"),
+            "  3 versions not loaded"
+        );
+        assert_eq!(
+            more_versions_text(2, Uncounted, "v"),
+            "  v 2 more versions, older ones may not be loaded"
+        );
+        assert_eq!(
+            more_versions_text(0, Uncounted, "v"),
+            "  older versions may not be loaded"
+        );
     }
 
     #[test]

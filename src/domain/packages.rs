@@ -170,6 +170,14 @@ impl PackageVersion {
 /// also be called.
 pub type PackageKey = (PackageKind, String);
 
+/// How many versions of a package the host has but did not list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnloadedVersions {
+    Counted(usize),
+    /// The list was cut, so there may be some, and nothing says how many.
+    Uncounted,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Package {
     pub kind: PackageKind,
@@ -177,8 +185,13 @@ pub struct Package {
     pub source: PackageSource,
     /// Newest first, container tags in the order the registry lists them.
     pub versions: Vec<PackageVersion>,
-    /// Every version the host has, which may be more than `versions` holds.
+    /// The versions the host has, which may be more than `versions` holds. A
+    /// minimum when `may_have_older_versions` is set.
     pub version_count: usize,
+    /// The host's list was cut at its page limit, so this package can have
+    /// versions older than the listed ones that nothing counted.
+    #[serde(default)]
+    pub may_have_older_versions: bool,
     pub updated_at: String,
     /// A container image's registry path, without a tag.
     pub location: Option<String>,
@@ -211,6 +224,25 @@ impl Package {
             }
         }
         self.versions.first()
+    }
+
+    /// `version_count` as shown, with a `+` when it is a minimum.
+    pub fn version_count_label(&self) -> String {
+        let suffix = if self.may_have_older_versions {
+            "+"
+        } else {
+            ""
+        };
+        format!("{}{suffix}", self.version_count)
+    }
+
+    /// The versions the host has beyond the listed ones.
+    pub fn unloaded_versions(&self) -> UnloadedVersions {
+        if self.may_have_older_versions {
+            UnloadedVersions::Uncounted
+        } else {
+            UnloadedVersions::Counted(self.version_count.saturating_sub(self.versions.len()))
+        }
     }
 
     pub fn total_size_bytes(&self) -> u64 {
@@ -405,6 +437,7 @@ pub fn group_gitlab_packages(
                     source: PackageSource::GitLabRegistry,
                     versions: Vec::new(),
                     version_count: 0,
+                    may_have_older_versions: false,
                     updated_at: String::new(),
                     location: None,
                     web_url: None,
@@ -486,6 +519,7 @@ pub fn parse_gitlab_container_repositories(raw: &str) -> Result<Vec<Package>> {
                     repository_id: repository.id,
                 },
                 version_count: repository.tags_count.unwrap_or(versions.len()),
+                may_have_older_versions: false,
                 versions,
                 updated_at: repository.created_at,
                 location: Some(repository.location).filter(|location| !location.is_empty()),
@@ -567,6 +601,7 @@ pub fn parse_github_packages(
                 },
                 versions: Vec::new(),
                 version_count: package.version_count,
+                may_have_older_versions: false,
                 updated_at: package.updated_at,
                 location,
                 web_url: package.html_url,
@@ -916,6 +951,7 @@ mod tests {
             source: PackageSource::GitLabRegistry,
             versions: Vec::new(),
             version_count: 0,
+            may_have_older_versions: false,
             updated_at: String::new(),
             location: None,
             web_url: None,

@@ -222,6 +222,25 @@ fn gitlab_lists_the_files_of_a_version_past_its_first_page() {
 }
 
 #[test]
+fn gitlab_marks_the_version_count_of_a_cut_list_as_a_minimum() {
+    let mut session = launch_packages_tab(false, &[("TEST_GLAB_FULL_PACKAGE_PAGES", "1")]);
+
+    session
+        .wait_for_screen_contains("500+", 30000)
+        .expect("a list cut at its last page counts at least the versions read");
+    let calls = session.get_cli_calls();
+    assert!(
+        calls.contains("&per_page=100&page=5") && !calls.contains("&per_page=100&page=6"),
+        "the list is read up to its page limit:\n{calls}"
+    );
+
+    session.send_input(b"\r");
+    session
+        .wait_for_screen_contains("497 more versions, older ones may not be loaded", 5000)
+        .expect("the last line under the package says the list was cut");
+}
+
+#[test]
 fn gitlab_container_tags_are_the_versions_of_a_repository() {
     let mut session = packages_session(false);
 

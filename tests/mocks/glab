@@ -185,6 +185,17 @@ if [[ "$*" == *"api"* ]]; then
         # GitLab refuses the list of a project whose package registry is off.
         echo "glab: 403 Forbidden (HTTP 403)" >&2
         exit 1
+    elif [[ "$*" == *"/packages?"* && -n "$TEST_GLAB_FULL_PACKAGE_PAGES" ]]; then
+        # Every page is full, like a project with a long version history.
+        [[ "$*" =~ [?\&]page=([0-9]+) ]]
+        page=${BASH_REMATCH[1]}
+        printf '['
+        for n in $(seq 1 100); do
+            (( n > 1 )) && printf ','
+            printf '{"id": %d, "name": "app-frontend", "version": "1.%d.%d", "package_type": "npm", "status": "default", "_links": {"web_path": "/test-owner/test-repo/-/packages/12"}, "created_at": "2026-11-10T10:00:00Z"}' \
+                "$((page * 1000 + n))" "$page" "$n"
+        done
+        printf ']\n'
     elif [[ "$*" == *"/packages?"* ]]; then
         # One page, like a project whose packages fit in it.
         if [[ "$*" =~ [?\&]page=1([^0-9]|$) ]]; then

@@ -1093,7 +1093,7 @@ pub fn build_package_document(
                 .latest_version()
                 .map_or_else(|| "--".to_string(), |version| version.name.clone()),
         ),
-        crate::app::Field::read_only("Versions", package.version_count.to_string()),
+        crate::app::Field::read_only("Versions", package.version_count_label()),
         crate::app::Field::read_only(
             "Updated",
             crate::utils::format::time_ago(&package.updated_at),

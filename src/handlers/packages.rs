@@ -367,6 +367,7 @@ mod tests {
             source: PackageSource::GitLabRegistry,
             versions,
             version_count: 2,
+            may_have_older_versions: false,
             updated_at: "2026-11-20T10:00:00Z".to_string(),
             location: None,
             web_url: None,

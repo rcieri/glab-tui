@@ -137,11 +137,21 @@ fn open_edit_overlay(session: &mut TestSession, rows_down: usize, key: &str) {
         .expect("Enter opens the edit overlay");
 }
 
-fn confirm_delete(session: &mut TestSession, title: &str) {
+/// Accepts the dialog titled `title` and checks that `delete` ran because of
+/// it, not before.
+fn confirm_delete(session: &mut TestSession, title: &str, delete: &[&str]) {
     session
         .wait_for_screen_contains(title, 5000)
         .expect("d asks for confirmation");
+    session.settle(REDRAW_WINDOW_MS);
+    assert!(
+        !has_call(session, delete),
+        "the call ran before the confirmation"
+    );
+
     press(session, b"h\r");
+
+    wait_for_call(session, delete, false);
 }
 
 /// Opens the Terminal tab, which sits right after Variables, and returns its
@@ -406,19 +416,11 @@ fn gitlab_deletes_a_variable_only_after_the_confirmation() {
         .expect("the tab lists the fixture variables");
     press(&mut session, b"jj");
     press(&mut session, b"d");
-    session
-        .wait_for_screen_contains("Delete secret 'DEPLOY_TOKEN'", 5000)
-        .expect("d asks for confirmation");
-    session.settle(REDRAW_WINDOW_MS);
-    let delete = ["glab", "api", "-X", "DELETE", DEPLOY_TOKEN_IN_PRODUCTION];
-    assert!(
-        !has_call(&session, &delete),
-        "the call ran before the confirmation"
+    confirm_delete(
+        &mut session,
+        "Delete secret 'DEPLOY_TOKEN'",
+        &["glab", "api", "-X", "DELETE", DEPLOY_TOKEN_IN_PRODUCTION],
     );
-
-    press(&mut session, b"h\r");
-
-    wait_for_call(&mut session, &delete, false);
 }
 
 #[test]
@@ -842,10 +844,9 @@ fn github_deletes_an_environment_secret_after_the_confirmation() {
         .expect("the tab lists the fixture rows");
     press(&mut session, b"jjjj");
     press(&mut session, b"d");
-    confirm_delete(&mut session, "Delete secret 'DEPLOY_KEY'");
-
-    wait_for_call(
+    confirm_delete(
         &mut session,
+        "Delete secret 'DEPLOY_KEY'",
         &[
             "gh",
             "api",
@@ -853,7 +854,6 @@ fn github_deletes_an_environment_secret_after_the_confirmation() {
             "DELETE",
             "repos/test-owner/test-repo/environments/production/secrets/DEPLOY_KEY",
         ],
-        false,
     );
 }
 

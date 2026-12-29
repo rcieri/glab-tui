@@ -925,9 +925,10 @@ pub trait VariableOps: Send + Sync {
     async fn list_variables(&self, scope: &Scope) -> Result<VariableListing>;
     /// The current value of a variable the host returns one for.
     async fn fetch_variable_value(&self, scope: &Scope, variable: &Variable) -> Result<SecretText>;
-    /// Creates or updates a variable, passing its value on stdin. The call
-    /// is logged without the value and cannot be replayed from the Terminal
-    /// tab.
+    /// Creates or updates a variable, passing its value on stdin. Creating a
+    /// name its place already holds fails and keeps the current value. The
+    /// call is logged without the value and cannot be replayed from the
+    /// Terminal tab.
     async fn save_variable(&self, scope: &Scope, write: &VariableWrite) -> Result<()>;
     async fn delete_variable(&self, scope: &Scope, variable: &Variable) -> Result<()>;
 }

@@ -26,7 +26,7 @@ use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
 use crate::domain::runners::Runner;
 use crate::domain::state_query::StateQuery;
 use crate::domain::variables::{
-    Variable, VariableKind, VariableListing, VariableWrite, parse_github_variables,
+    Variable, VariableKind, VariableListing, VariableWrite, WriteMode, parse_github_variables,
     parse_variable_value,
 };
 use crate::scope::Scope;
@@ -3999,9 +3999,28 @@ fn variable_place(scope: &Scope, kind: VariableKind, environment: Option<&str>) 
     }
 }
 
+/// The arguments listing the `kind` rows of one place, values left out.
+fn variable_list_args(scope: &Scope, kind: VariableKind, environment: Option<&str>) -> Vec<String> {
+    let fields = if scope.is_group() {
+        ORG_VARIABLE_LIST_FIELDS
+    } else {
+        VARIABLE_LIST_FIELDS
+    };
+    vec![
+        "api".to_string(),
+        "--paginate".to_string(),
+        "--jq".to_string(),
+        format!(".{}[] | {fields}", variable_collection_name(kind)),
+        format!(
+            "{}?per_page=100",
+            variable_collection(scope, kind, environment)
+        ),
+    ]
+}
+
 /// The arguments of `gh variable set` or `gh secret set` for `write`,
-/// without its value, which goes on stdin. Setting an existing name updates
-/// it, so creating and updating are the same call.
+/// without its value, which goes on stdin. Setting an existing name replaces
+/// its value, so a create goes through `ensure_variable_is_new` first.
 fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a str> {
     let variable = &write.variable;
     let mut args = vec![variable_family(variable.kind), "set", variable.key.as_str()];
@@ -4012,6 +4031,31 @@ fn variable_save_args<'a>(scope: &'a Scope, write: &'a VariableWrite) -> Vec<&'a
         args.extend(["--visibility", visibility.flag_value()]);
     }
     args
+}
+
+impl GhBackend {
+    /// Fails when the place `variable` goes to already holds its name. Asks
+    /// GitHub rather than the listed rows, which can be stale or miss a place.
+    async fn ensure_variable_is_new(&self, scope: &Scope, variable: &Variable) -> Result<()> {
+        let environment = variable.environment.as_deref();
+        let args = variable_list_args(scope, variable.kind, environment);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let desc = format!("Checking {} {}", variable.kind.label(), variable.key);
+        let raw = self.cli.run(&args, &desc).await?;
+        let listed = parse_github_variables(&raw, variable.kind, environment)?;
+        // GitHub stores names in uppercase, however they are typed.
+        let taken = listed
+            .iter()
+            .find(|row| row.key.eq_ignore_ascii_case(&variable.key));
+        if let Some(taken) = taken {
+            anyhow::bail!(
+                "{} already exists in {}, edit it to replace its value",
+                taken.key,
+                variable_place(scope, variable.kind, environment)
+            );
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -4038,29 +4082,13 @@ impl VariableOps for GhBackend {
             }
             Scope::Group(_) => Vec::new(),
         };
-        let fields = if scope.is_group() {
-            ORG_VARIABLE_LIST_FIELDS
-        } else {
-            VARIABLE_LIST_FIELDS
-        };
         let environment_places =
             std::iter::once(None).chain(environments.iter().map(|name| Some(name.as_str())));
         let mut listed: Vec<(VariableKind, Option<&str>)> = Vec::new();
         let mut requests: Vec<Vec<String>> = Vec::new();
         for environment in environment_places {
             for kind in [VariableKind::Variable, VariableKind::Secret] {
-                let rows = format!(".{}[] | {fields}", variable_collection_name(kind));
-                let endpoint = format!(
-                    "{}?per_page=100",
-                    variable_collection(scope, kind, environment)
-                );
-                requests.push(vec![
-                    "api".to_string(),
-                    "--paginate".to_string(),
-                    "--jq".to_string(),
-                    rows,
-                    endpoint,
-                ]);
+                requests.push(variable_list_args(scope, kind, environment));
                 listed.push((kind, environment));
             }
         }
@@ -4091,6 +4119,9 @@ impl VariableOps for GhBackend {
     }
 
     async fn save_variable(&self, scope: &Scope, write: &VariableWrite) -> Result<()> {
+        if write.mode == WriteMode::Create {
+            self.ensure_variable_is_new(scope, &write.variable).await?;
+        }
         // `gh secret set` encrypts the value with the public key of the
         // repository, environment or organization. `gh variable set` creates
         // or updates in one call and resolves the repository id an

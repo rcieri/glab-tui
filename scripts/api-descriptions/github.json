@@ -61,7 +61,8 @@
       "method": "get",
       "path": "/orgs/{org}/actions/secrets",
       "code": [
-        "GhBackend::list_variables, domain::variables::parse_github_variables"
+        "GhBackend::list_variables, domain::variables::parse_github_variables",
+        "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
       ],
       "read": {
         "secrets": {
@@ -83,7 +84,8 @@
       "method": "get",
       "path": "/orgs/{org}/actions/variables",
       "code": [
-        "GhBackend::list_variables, domain::variables::parse_github_variables"
+        "GhBackend::list_variables, domain::variables::parse_github_variables",
+        "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
       ],
       "read": {
         "variables": {
@@ -212,7 +214,8 @@
       "method": "get",
       "path": "/repos/{owner}/{repo}/actions/secrets",
       "code": [
-        "GhBackend::list_variables, domain::variables::parse_github_variables"
+        "GhBackend::list_variables, domain::variables::parse_github_variables",
+        "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
       ],
       "read": {
         "secrets": {
@@ -233,7 +236,8 @@
       "method": "get",
       "path": "/repos/{owner}/{repo}/actions/variables",
       "code": [
-        "GhBackend::list_variables, domain::variables::parse_github_variables"
+        "GhBackend::list_variables, domain::variables::parse_github_variables",
+        "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
       ],
       "read": {
         "variables": {
@@ -401,7 +405,8 @@
       "method": "get",
       "path": "/repos/{owner}/{repo}/environments/{environment_name}/secrets",
       "code": [
-        "GhBackend::list_variables, domain::variables::parse_github_variables"
+        "GhBackend::list_variables, domain::variables::parse_github_variables",
+        "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
       ],
       "read": {
         "secrets": {
@@ -422,7 +427,8 @@
       "method": "get",
       "path": "/repos/{owner}/{repo}/environments/{environment_name}/variables",
       "code": [
-        "GhBackend::list_variables, domain::variables::parse_github_variables"
+        "GhBackend::list_variables, domain::variables::parse_github_variables",
+        "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
       ],
       "read": {
         "variables": {

@@ -3653,7 +3653,8 @@
           }
         },
         "x-read-at": [
-          "GhBackend::list_variables, domain::variables::parse_github_variables"
+          "GhBackend::list_variables, domain::variables::parse_github_variables",
+          "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
         ]
       }
     },
@@ -3744,7 +3745,8 @@
           }
         },
         "x-read-at": [
-          "GhBackend::list_variables, domain::variables::parse_github_variables"
+          "GhBackend::list_variables, domain::variables::parse_github_variables",
+          "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
         ]
       }
     },
@@ -4341,7 +4343,8 @@
           }
         },
         "x-read-at": [
-          "GhBackend::list_variables, domain::variables::parse_github_variables"
+          "GhBackend::list_variables, domain::variables::parse_github_variables",
+          "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
         ]
       }
     },
@@ -4448,7 +4451,8 @@
           }
         },
         "x-read-at": [
-          "GhBackend::list_variables, domain::variables::parse_github_variables"
+          "GhBackend::list_variables, domain::variables::parse_github_variables",
+          "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
         ]
       }
     },
@@ -5257,7 +5261,8 @@
           }
         },
         "x-read-at": [
-          "GhBackend::list_variables, domain::variables::parse_github_variables"
+          "GhBackend::list_variables, domain::variables::parse_github_variables",
+          "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
         ]
       }
     },
@@ -5380,7 +5385,8 @@
           }
         },
         "x-read-at": [
-          "GhBackend::list_variables, domain::variables::parse_github_variables"
+          "GhBackend::list_variables, domain::variables::parse_github_variables",
+          "GhBackend::ensure_variable_is_new, domain::variables::parse_github_variables"
         ]
       }
     },

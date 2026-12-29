@@ -124,7 +124,7 @@ Every interaction with GitLab/GitHub goes through `glab` or `gh` CLI. This file 
 | Delete release | `gh release delete <tag> -R <repo> -y` |
 | Rebase PR | `gh pr update-branch <iid> -R <repo> --rebase` |
 | Resolve review thread | not supported — `Backend::set_thread_resolved` errors on GitHub |
-| Create/update variable or secret | `gh variable\|secret set <name> -R <repo> [--env <env>]` or `--org <org> [--visibility <v>]`, the value on stdin through `CliRunner::run_secret`. Setting an existing name updates it. A subcommand because `gh secret set` encrypts the value with the public key of the repository, environment or organization, and `gh variable set` creates or updates in one call and resolves the repository id an environment variable needs |
+| Create/update variable or secret | `gh variable\|secret set <name> -R <repo> [--env <env>]` or `--org <org> [--visibility <v>]`, the value on stdin through `CliRunner::run_secret`. Setting an existing name replaces its value, so a create first lists the variables or secrets of that place (the list call below) and fails when the name is taken. A subcommand because `gh secret set` encrypts the value with the public key of the repository, environment or organization, and `gh variable set` creates or updates in one call and resolves the repository id an environment variable needs |
 
 ### Data Fetching — Raw API
 

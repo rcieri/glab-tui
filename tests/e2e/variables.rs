@@ -14,6 +14,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use glab_tui_crate::domain::variables::VariableKind;
+use rstest::rstest;
+
 use crate::cli_contract::{RecordedCall, recorded_calls};
 use crate::{Sandbox, TestSession};
 
@@ -641,6 +644,80 @@ fn github_creates_a_secret_passing_the_value_on_stdin_only() {
         !terminal.contains("sh-12345"),
         "the Terminal tab shows the value:\n{terminal}"
     );
+}
+
+/// `gh variable set` and `gh secret set` replace the value of a name that is
+/// taken, and GitHub stores names in uppercase however they are typed.
+#[rstest]
+#[case::secret_typed_in_lowercase("npm_token", VariableKind::Secret, None, "NPM_TOKEN")]
+#[case::variable("LOG_LEVEL", VariableKind::Variable, None, "LOG_LEVEL")]
+#[case::environment_variable(
+    "DEPLOY_URL",
+    VariableKind::Variable,
+    Some("production"),
+    "DEPLOY_URL"
+)]
+fn github_refuses_to_create_a_name_its_place_already_holds(
+    #[case] typed: &str,
+    #[case] kind: VariableKind,
+    #[case] environment: Option<&str>,
+    #[case] taken: &str,
+) {
+    let mut session = session(true);
+    session
+        .wait_for_screen_contains("DEPLOY_KEY", 15000)
+        .expect("the tab lists the fixture rows");
+    open_new_overlay(&mut session);
+
+    type_text(&mut session, typed);
+    press(&mut session, TAB);
+    if kind == VariableKind::Secret {
+        press(&mut session, b"l");
+        press(&mut session, b" ");
+    }
+    press(&mut session, TAB);
+    type_text(&mut session, "replacement");
+    if let Some(environment) = environment {
+        press(&mut session, TAB);
+        type_text(&mut session, environment);
+    }
+    press(&mut session, ENTER);
+
+    session
+        .wait_for_screen_contains(&format!("{taken} already exists in"), 5000)
+        .expect("the refusal names the taken name");
+    session.settle(REDRAW_WINDOW_MS);
+    assert!(
+        !recorded(&session)
+            .iter()
+            .any(|call| call.argv.get(2).is_some_and(|arg| arg == "set")),
+        "the existing value was replaced:\n{}",
+        session.get_cli_calls()
+    );
+}
+
+#[test]
+fn github_creates_a_secret_whose_name_only_an_environment_holds() {
+    let mut session = session(true);
+    session
+        .wait_for_screen_contains("DEPLOY_KEY", 15000)
+        .expect("the tab lists the fixture rows");
+    open_new_overlay(&mut session);
+
+    type_text(&mut session, "DEPLOY_KEY");
+    press(&mut session, TAB);
+    press(&mut session, b"l");
+    press(&mut session, b" ");
+    press(&mut session, TAB);
+    type_text(&mut session, "sh-12345");
+    press(&mut session, ENTER);
+
+    let call = wait_for_call(
+        &mut session,
+        &["gh", "secret", "set", "DEPLOY_KEY", "-R", PROJECT],
+        true,
+    );
+    assert_eq!(call.stdin.as_deref(), Some("sh-12345"));
 }
 
 #[test]

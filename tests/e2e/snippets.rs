@@ -29,6 +29,9 @@ const GITHUB_GIST_LISTING: &str = "api /gists?per_page=100&page=1";
 const EDITED_TEXT: &str = "fn changed() {}\n";
 /// Replaces the file the editor is opened on with `EDITED_TEXT`.
 const REWRITING_EDITOR: (&str, &str) = ("EDITOR", "printf 'fn changed() {}\\n' >");
+/// Adds `APPENDED_LINE` to the file the editor is opened on.
+const APPENDING_EDITOR: (&str, &str) = ("EDITOR", "echo '// appended' >>");
+const APPENDED_LINE: &str = "// appended\n";
 /// Leaves only a newline in the file the editor is opened on.
 const BLANKING_EDITOR: (&str, &str) = ("EDITOR", "printf '\\n' >");
 /// Hides the display server, so the clipboard cannot be reached.
@@ -214,6 +217,39 @@ fn gitlab_edit_pushes_the_saved_file_back_as_an_update_and_lists_again() {
     session
         .wait_for_cli_call_count("api /snippets?per_page=100&page=1", 2, 15_000)
         .expect("the list is read again after the push");
+}
+
+#[test]
+fn gitlab_edit_whose_push_failed_opens_again_with_the_saved_text() {
+    let mut session = session_with_envs(
+        false,
+        &[
+            APPENDING_EDITOR,
+            ("TEST_GLAB_FAIL_MATCH", "-X PUT"),
+            ("TEST_GLAB_FAIL_NTH", "1"),
+        ],
+    );
+    wait_for_preview(&mut session, FIRST_FILE_TEXT);
+
+    session.send_input(b"e");
+    session
+        .wait_for_screen_contains("e reopens your edit", EDITOR_HANDOFF_MS)
+        .expect("the failed push names the key that reopens the edit");
+    session.send_input(b"e");
+    session
+        .wait_for_cli_call_count("-X PUT --input - /snippets/2231", 2, EDITOR_HANDOFF_MS)
+        .expect("the reopened edit is pushed");
+
+    let contents: Vec<String> = request_bodies(&mut session, 2)
+        .iter()
+        .map(|body| {
+            let body: serde_json::Value = serde_json::from_str(body).unwrap();
+            body["files"][0]["content"].as_str().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(contents.len(), 2, "{contents:?}");
+    assert!(contents[0].ends_with(APPENDED_LINE), "{contents:?}");
+    assert_eq!(contents[1], format!("{}{APPENDED_LINE}", contents[0]));
 }
 
 #[test]

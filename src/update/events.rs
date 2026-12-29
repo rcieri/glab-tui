@@ -513,6 +513,10 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 viewer.apply(request, &snippet_id, file_index, result.map(|read| *read));
             }
         }
+        Event::SnippetFilePushed { file, text, result } => {
+            let result = handlers::snippets::settle_push(app, &file, &text, result);
+            apply(app, Event::CommandCompleted(Tab::Snippets, result), tx, fx);
+        }
         Event::DashboardRefreshed => {
             app.tab_fetches.complete(Tab::Dashboard);
         }

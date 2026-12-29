@@ -72,6 +72,12 @@ pub enum Event {
         file_index: usize,
         result: Result<Box<crate::snippet_viewer::ReadFile>, String>,
     },
+    /// The push of the edited `text` to `file` ended.
+    SnippetFilePushed {
+        file: crate::snippet_drafts::SnippetFileKey,
+        text: String,
+        result: Result<CommandOutcome, String>,
+    },
     /// The options a selector asked for, tagged with the request it started
     /// so a reply for a selector that has since closed is dropped.
     SelectorItemsFetched {

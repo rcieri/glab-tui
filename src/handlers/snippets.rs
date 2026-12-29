@@ -11,6 +11,8 @@
 //!   `EditPurpose::SnippetFile`. The editor keeps the text as saved, and
 //!   [`push_edit`] pushes it back only when it differs from what was opened.
 //!   A blank text is refused with an error, since GitLab takes no blank file.
+//!   The text stays in `App::snippet_drafts` until the host took it, and the
+//!   next `e` on that file opens it again (see [`crate::snippet_drafts`]).
 //!   A file that is still loading, failed to load or was cut at the preview's
 //!   size cap is refused, so the push can never overwrite more than was read.
 //! * `n` reads the clipboard, asks for the title in a text input
@@ -21,9 +23,10 @@
 //!   router drops it where `App::offers` says no) flips
 //!   `App::snippet_source` between the user's snippets and the repository's
 //!   and lists again. `v` (GitLab) picks a new visibility in a selector.
-//! * Every change reports through `Event::CommandCompleted`, whose
-//!   `Mutated` outcome refetches the list. The preview follows: a changed
-//!   `updated_at` in the new listing reads the file again.
+//! * Every change reports through `Event::CommandCompleted` (a pushed edit
+//!   through `Event::SnippetFilePushed`, which settles its draft first),
+//!   whose `Mutated` outcome refetches the list. The preview follows: a
+//!   changed `updated_at` in the new listing reads the file again.
 
 use crate::app::{App, ConfirmAction, Selector, TextInput, TextInputAction};
 use crate::domain::snippets::{NewSnippet, Snippet, SnippetVisibility};
@@ -31,6 +34,7 @@ use crate::effect::{EditPurpose, Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
 use crate::keybinding::KeyPress;
 use crate::keymap::Action;
+use crate::snippet_drafts::SnippetFileKey;
 use tokio::sync::mpsc::UnboundedSender;
 
 /// The file a snippet made from the clipboard holds.
@@ -115,21 +119,26 @@ fn edit_file(app: &mut App, snippet: Snippet, fx: &mut Effects) {
         return;
     };
     match viewer.editable_file() {
-        Ok((file, text)) => fx.suspend(ForegroundJob::Edit {
-            text: text.to_string(),
-            file_suffix: file_suffix(file),
-            purpose: EditPurpose::SnippetFile {
-                snippet: Box::new(snippet),
-                file: file.to_string(),
-                original: text.to_string(),
-            },
-        }),
+        Ok((file, text)) => {
+            let draft = app
+                .snippet_drafts
+                .find(&SnippetFileKey::new(&snippet, file));
+            fx.suspend(ForegroundJob::Edit {
+                text: draft.unwrap_or(text).to_string(),
+                file_suffix: file_suffix(file),
+                purpose: EditPurpose::SnippetFile {
+                    snippet: Box::new(snippet),
+                    file: file.to_string(),
+                    original: text.to_string(),
+                },
+            });
+        }
         Err(reason) => app.show_error(reason.to_string()),
     }
 }
 
 /// Pushes `text`, what the editor saved for `file` of `snippet`, unless it is
-/// blank or what the editor was opened on.
+/// blank or `original`, the text the host holds.
 pub fn push_edit(
     app: &mut App,
     snippet: Snippet,
@@ -139,7 +148,9 @@ pub fn push_edit(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    let key = SnippetFileKey::new(&snippet, &file);
     if text == original {
+        app.snippet_drafts.discard(&key);
         app.show_notice(format!("No changes to {file}"));
         return;
     }
@@ -147,6 +158,7 @@ pub fn push_edit(
         app.show_error(format!("{file} was not updated: it cannot be blank"));
         return;
     }
+    app.snippet_drafts.keep(key.clone(), text.clone());
     let Some(client) = app.gitlab_client.clone() else {
         return;
     };
@@ -155,11 +167,35 @@ pub fn push_edit(
     fx.spawn(async move {
         let result =
             crate::domain::snippets::update_snippet_file(&client, &snippet, &file, &text).await;
-        let _ = tx.send(Event::CommandCompleted(
-            crate::tab::Tab::Snippets,
-            CommandOutcome::mutation(result),
-        ));
+        let _ = tx.send_unscoped(Event::SnippetFilePushed {
+            file: key,
+            text,
+            result: CommandOutcome::mutation(result),
+        });
     });
+}
+
+/// Drops the draft of `file` once the host took `text`. A failure keeps it
+/// and says which key opens it again.
+pub fn settle_push(
+    app: &mut App,
+    file: &SnippetFileKey,
+    text: &str,
+    result: Result<CommandOutcome, String>,
+) -> Result<CommandOutcome, String> {
+    match result {
+        Ok(outcome) => {
+            app.snippet_drafts.confirm(file, text);
+            Ok(outcome)
+        }
+        Err(error) => {
+            let edit_key = app.config.keybindings.display(Action::SnippetsEditFile);
+            Err(format!(
+                "{} was not updated, {edit_key} reopens your edit: {error}",
+                file.file()
+            ))
+        }
+    }
 }
 
 fn new_from_clipboard(app: &mut App) {

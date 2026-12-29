@@ -6600,12 +6600,28 @@ impl App {
         Ok(())
     }
 
-    /// Closes the shown job log, ending follow mode and any pending jump in it.
+    /// Closes the shown job log, ending follow mode and any pending jump in it,
+    /// and scrolls the detail pane back to the top.
     pub fn close_job_trace(&mut self) {
         self.job_trace = None;
+        self.detail_scroll = 0;
         self.job_trace_follow = false;
         self.detail_scroll_to_bottom = false;
         self.job_trace_scroll_to_line = None;
+    }
+
+    /// Closes the open log once its own job is no longer the highlighted one,
+    /// also when no job is, as under a search that matches none. Selection
+    /// moves come from many places (keys, mouse, search, filters, refetches,
+    /// tab switches), so `update` calls this after every event.
+    pub fn close_job_trace_of_another_job(&mut self) {
+        let Some(log_job) = self.job_trace.as_ref().map(|view| view.job_id()) else {
+            return;
+        };
+        self.sync_list_views();
+        if self.selected_job().map(|job| job.id) != Some(log_job) {
+            self.close_job_trace();
+        }
     }
 
     /// Scrolls the shown job log to the first failure line after line

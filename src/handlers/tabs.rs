@@ -3233,6 +3233,7 @@ pub(crate) mod tests {
         app.detail_visible = true;
         app.detail_rect = Some(ratatui::layout::Rect::new(0, 0, 40, 30));
         let mut view = crate::ui::job_trace::JobTraceView::new(
+            1,
             crate::domain::job_trace::JobTrace::from_read("l\n".repeat(200).as_bytes(), false),
         );
         view.visible_lines(&crate::config::Theme::default(), None, 0, 20);
@@ -3602,6 +3603,7 @@ pub(crate) mod tests {
         }]);
         app.jobs.select(&1);
         app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(
+            1,
             crate::domain::job_trace::JobTrace::from_read(b"done\n", false),
         ));
         let tx = app.tx.clone();

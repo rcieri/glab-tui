@@ -25,6 +25,7 @@ const PROJECT: &str = "test-owner/test-repo";
 const REDRAW_WINDOW_MS: u64 = 500;
 const TAB: &[u8] = b"\t";
 const ENTER: &[u8] = b"\r";
+const CLEAR_SEARCH: &[u8] = b"\x15";
 /// The API path of the project's `DEPLOY_TOKEN` scoped to production.
 const DEPLOY_TOKEN_IN_PRODUCTION: &str =
     "projects/test-owner%2Ftest-repo/variables/DEPLOY_TOKEN?filter[environment_scope]=production";
@@ -154,15 +155,59 @@ fn confirm_delete(session: &mut TestSession, title: &str, delete: &[&str]) {
     wait_for_call(session, delete, false);
 }
 
-/// Opens the Terminal tab, which sits right after Variables, and returns its
-/// screen once the command log shows `command`.
-fn terminal_screen_showing(session: &mut TestSession, command: &str) -> String {
+/// Opens the Terminal tab, which sits right after Variables, and waits until
+/// its log shows `command`.
+fn open_terminal_showing(session: &mut TestSession, command: &str) {
     press(session, b"l");
     session
         .wait_for_screen_contains(command, 5000)
         .expect("the Terminal tab logs the call");
+}
+
+/// Checks on the open Terminal tab that neither the log nor the Command
+/// Details of the entry labelled `label` show `value`, and that the entry
+/// cannot be run again.
+fn assert_entry_withholds(session: &mut TestSession, label: &str, value: &str) {
     session.settle(REDRAW_WINDOW_MS);
-    session.emulator.get_text()
+    let log = session.emulator.get_text();
+    assert!(
+        !log.contains(value),
+        "the Terminal tab shows the value:\n{log}"
+    );
+
+    press(session, b"/");
+    type_text(session, label);
+    press(session, ENTER);
+    press(session, ENTER);
+    session
+        .wait_for_screen_contains("Command Details", 5000)
+        .expect("Enter opens the entry's Command Details");
+    session.settle(REDRAW_WINDOW_MS);
+    let details = session.emulator.get_text();
+    assert!(details.contains(label), "not the {label} entry:\n{details}");
+    assert!(
+        !details.contains(value) && details.contains("not captured for this entry"),
+        "Command Details shows what the call printed:\n{details}"
+    );
+    assert!(
+        details.contains("Re-run     not available"),
+        "Command Details offers a re-run:\n{details}"
+    );
+    press(session, b"r");
+    session.settle(REDRAW_WINDOW_MS);
+    assert!(
+        !session.emulator.get_text().contains("Re-run Command"),
+        "r offers to run the call again:\n{}",
+        session.emulator.get_text()
+    );
+
+    press(session, b"\x1b");
+    session
+        .wait_for_screen_without("Command Details", 5000)
+        .expect("Esc closes the Command Details");
+    press(session, b"/");
+    press(session, CLEAR_SEARCH);
+    press(session, ENTER);
 }
 
 /// Every cache file under the sandbox's home that names `key`.
@@ -270,11 +315,8 @@ fn gitlab_creates_a_masked_variable_passing_the_value_on_stdin_only() {
     assert_eq!(call.stdin.as_deref(), Some("v4lue-12345"));
     assert_no_call_mentions(&session, "v4lue-12345");
 
-    let terminal = terminal_screen_showing(&mut session, "glab variable set NEW_KEY");
-    assert!(
-        !terminal.contains("v4lue-12345"),
-        "the Terminal tab shows the value:\n{terminal}"
-    );
+    open_terminal_showing(&mut session, "glab variable set NEW_KEY");
+    assert_entry_withholds(&mut session, "SAVING VARIABLE NEW_KEY", "v4lue-12345");
 }
 
 #[test]
@@ -358,11 +400,13 @@ fn gitlab_edits_a_variable_reading_its_value_masked_until_v_reveals_it() {
     assert_eq!(call.stdin.as_deref(), Some("value-of-DEPLOY_TOKENX"));
     assert_no_call_mentions(&session, "value-of-DEPLOY_TOKEN");
 
-    let terminal = terminal_screen_showing(&mut session, "glab variable update DEPLOY_TOKEN");
-    assert!(
-        !terminal.contains("value-of-DEPLOY_TOKEN"),
-        "the Terminal tab shows the value:\n{terminal}"
-    );
+    open_terminal_showing(&mut session, "glab variable update DEPLOY_TOKEN");
+    for label in [
+        "READING VARIABLE DEPLOY_TOKEN",
+        "SAVING VARIABLE DEPLOY_TOKEN",
+    ] {
+        assert_entry_withholds(&mut session, label, "value-of-DEPLOY_TOKEN");
+    }
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut caches = cache_files_naming(&session.sandbox.home_dir, "DEPLOY_TOKEN");
     while caches.is_empty() && Instant::now() < deadline {
@@ -641,11 +685,8 @@ fn github_creates_a_secret_passing_the_value_on_stdin_only() {
     assert_eq!(call.stdin.as_deref(), Some("sh-12345"));
     assert_no_call_mentions(&session, "sh-12345");
 
-    let terminal = terminal_screen_showing(&mut session, "gh secret set NEW_SECRET");
-    assert!(
-        !terminal.contains("sh-12345"),
-        "the Terminal tab shows the value:\n{terminal}"
-    );
+    open_terminal_showing(&mut session, "gh secret set NEW_SECRET");
+    assert_entry_withholds(&mut session, "SAVING SECRET NEW_SECRET", "sh-12345");
 }
 
 /// `gh variable set` and `gh secret set` replace the value of a name that is
@@ -756,6 +797,14 @@ fn github_edits_a_variable_after_reading_its_current_value() {
     );
     assert_eq!(call.stdin.as_deref(), Some("value-of-DEPLOY_REGION2"));
     assert_no_call_mentions(&session, "value-of-DEPLOY_REGION");
+
+    open_terminal_showing(&mut session, "gh variable set DEPLOY_REGION");
+    for label in [
+        "READING VARIABLE DEPLOY_REGION",
+        "SAVING VARIABLE DEPLOY_REGION",
+    ] {
+        assert_entry_withholds(&mut session, label, "value-of-DEPLOY_REGION");
+    }
 }
 
 #[test]

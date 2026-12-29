@@ -337,3 +337,33 @@ impl CliRunner {
         Ok(())
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// `git stripspace` prints what it reads, so the secret is on both sides
+    /// of the call.
+    #[tokio::test]
+    async fn run_secret_returns_what_the_call_prints_and_logs_none_of_it() {
+        let (sender, mut entries) = tokio::sync::mpsc::unbounded_channel();
+        let mut runner = CliRunner::new(Program::Git);
+        runner.set_tx(TerminalCommandSender::new(move |entry| {
+            let _ = sender.send(entry);
+        }));
+        let secret = SecretText::new("s3cret-value\n".to_string());
+
+        let printed = runner
+            .run_secret(&["stripspace"], Some(&secret), "Saving Variable K")
+            .await
+            .expect("git stripspace runs");
+
+        assert_eq!(printed.expose(), "s3cret-value\n");
+        let entry = entries.try_recv().expect("the call is logged");
+        assert_eq!(entry.command, "SAVING VARIABLE K: git stripspace");
+        assert_eq!(entry.status, "Success");
+        assert_eq!(entry.execution.stdout, "");
+        assert_eq!(entry.execution.stderr, "");
+        assert_eq!(entry.execution.invocation, None);
+    }
+}

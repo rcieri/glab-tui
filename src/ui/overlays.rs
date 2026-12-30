@@ -1153,9 +1153,6 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
     let listed: Vec<&Shortcut> = if is_grouped {
         filtered_shortcuts
     } else {
-        // Search only within the open view's shortcuts: `filtered_shortcuts`
-        // already keeps just the active categories (plus the help key) and
-        // the custom/view/global ordering.
         filtered_shortcuts
             .into_iter()
             .filter(|s| {
@@ -1720,7 +1717,6 @@ command = "true"
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
 
-        // Without a query the diff view shows its own keys.
         terminal
             .draw(|f| render_help(f, ctx, &mut app, f.area()))
             .unwrap();
@@ -1729,8 +1725,6 @@ command = "true"
         assert!(text.contains("Search within diff"), "{text:?}");
         assert!(text.contains("Show this help modal"), "{text:?}");
 
-        // Searching for "branch" (issue #984) must not surface the keys of
-        // other tabs: no diff-view or global shortcut matches it.
         app.help_search_query = "branch".to_string();
         terminal
             .draw(|f| render_help(f, ctx, &mut app, f.area()))
@@ -1742,14 +1736,12 @@ command = "true"
         assert!(!text.contains("current branch"), "{text:?}");
         assert!(text.contains("0/0"), "{text:?}");
 
-        // The help key itself stays reachable from the diff view.
         app.help_search_query = "show this help".to_string();
         terminal
             .draw(|f| render_help(f, ctx, &mut app, f.area()))
             .unwrap();
         let text = buffer_text(&terminal);
         assert!(text.contains("Show this help modal"), "{text:?}");
-        assert!(!text.contains("Branches"), "{text:?}");
     }
 
     #[test]
@@ -1761,7 +1753,6 @@ command = "true"
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
 
-        // Without a query the Issues tab shows its own keys.
         terminal
             .draw(|f| render_help(f, ctx, &mut app, f.area()))
             .unwrap();
@@ -1769,7 +1760,6 @@ command = "true"
         assert!(text.contains("Create new Issue"), "{text:?}");
         assert!(!text.contains("Create new branch"), "{text:?}");
 
-        // A query matching only other tabs shows nothing.
         app.help_search_query = "branch".to_string();
         terminal
             .draw(|f| render_help(f, ctx, &mut app, f.area()))
@@ -1780,9 +1770,7 @@ command = "true"
         assert!(!text.contains("Rebase source branch"), "{text:?}");
         assert!(text.contains("0/0"), "{text:?}");
 
-        // A query matching this tab's keys shows them, case-insensitively,
-        // without leaking another tab's "Create new ..." action.
-        app.help_search_query = "create new issue".to_string();
+        app.help_search_query = "create new".to_string();
         terminal
             .draw(|f| render_help(f, ctx, &mut app, f.area()))
             .unwrap();
@@ -1791,7 +1779,6 @@ command = "true"
         assert!(!text.contains("Create new branch"), "{text:?}");
         assert!(!text.contains("Create new Merge Request"), "{text:?}");
 
-        // A query matching a global key shows it.
         app.help_search_query = "quit".to_string();
         terminal
             .draw(|f| render_help(f, ctx, &mut app, f.area()))

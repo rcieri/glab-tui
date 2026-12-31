@@ -1,0 +1,15 @@
+VERIFICATION
+Verification is intended to assist the Chocolatey moderators and community
+in verifying that this package's contents are trustworthy.
+
+1. Download the upstream Windows release archive:
+   https://github.com/rcieri/glab-tui/releases/download/v0.10.1/glab-tui-windows-amd64.zip
+
+2. Download the matching SHA-256 checksum file:
+   https://github.com/rcieri/glab-tui/releases/download/v0.10.1/glab-tui-windows-amd64.zip.sha256
+
+3. Verify the checksum matches:
+   2ba3858938c30a0a7d724f5dae9919d26f84c4568b0b1c5c02c7676f884f2cde
+
+   In PowerShell:
+   Get-FileHash .\glab-tui-windows-amd64.zip -Algorithm SHA256

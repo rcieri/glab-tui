@@ -248,3 +248,75 @@ jobs:
             exit 0
           fi
           cargo publish --locked
+
+  publish-chocolatey:
+    name: Publish Chocolatey (community.chocolatey.org)
+    needs: [build-and-release, validate-version]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Update Chocolatey package metadata
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag -replace '^v', ''
+          $repo = $env:GITHUB_REPOSITORY
+          $zipUrl = "https://github.com/$repo/releases/download/$tag/glab-tui-windows-amd64.zip"
+          $shaUrl = "$zipUrl.sha256"
+
+          $shaLine = (curl.exe -fsSL $shaUrl).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $checksum = ($shaLine -split '\s+')[0].ToLowerInvariant()
+          if ($checksum -notmatch '^[0-9a-f]{64}$') {
+            Write-Error "Invalid SHA-256 checksum parsed from ${shaUrl}: '$shaLine'"
+            exit 1
+          }
+
+          $nuspecPath = 'packaging/chocolatey/glab-tui.nuspec'
+          $nuspec = Get-Content -Raw -Path $nuspecPath
+          $nuspec = $nuspec -replace '<version>[^<]+</version>', "<version>$version</version>"
+          $nuspec = $nuspec -replace '<releaseNotes>[^<]+</releaseNotes>', "<releaseNotes>https://github.com/$repo/releases/tag/$tag</releaseNotes>"
+          Set-Content -Path $nuspecPath -Value $nuspec -NoNewline -Encoding utf8
+
+          $installPath = 'packaging/chocolatey/tools/chocolateyinstall.ps1'
+          $install = Get-Content -Raw -Path $installPath
+          $install = $install -replace "(url64bit\s*=\s*')[^']+(')", "`${1}$zipUrl`${2}"
+          $install = $install -replace "(checksum64\s*=\s*')[^']+(')", "`${1}$checksum`${2}"
+          Set-Content -Path $installPath -Value $install -NoNewline -Encoding utf8
+
+          $verificationPath = 'packaging/chocolatey/tools/VERIFICATION.txt'
+          $verification = Get-Content -Raw -Path $verificationPath
+          $verification = $verification -replace 'https://github\.com/[^/\s]+/[^/\s]+/releases/download/[^/\s]+/glab-tui-windows-amd64\.zip\.sha256', $shaUrl
+          $verification = $verification -replace 'https://github\.com/[^/\s]+/[^/\s]+/releases/download/[^/\s]+/glab-tui-windows-amd64\.zip(?![\.\w])', $zipUrl
+          $verification = $verification -replace '(?m)^(\s*)[0-9a-fA-F]{64}(\s*)$', "`${1}$checksum`${2}"
+          Set-Content -Path $verificationPath -Value $verification -NoNewline -Encoding utf8
+
+      - name: Pack Chocolatey package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco pack packaging/chocolatey/glab-tui.nuspec --outputdirectory packaging/chocolatey --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish to Chocolatey
+        shell: pwsh
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrEmpty($env:CHOCOLATEY_API_KEY)) {
+            Write-Output "::warning::CHOCOLATEY_API_KEY is not set; skipping Chocolatey publish."
+            exit 0
+          }
+          $nupkg = Get-ChildItem -Path packaging/chocolatey -Filter 'glab-tui.*.nupkg' | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $nupkg) {
+            Write-Error "No .nupkg file produced by choco pack."
+            exit 1
+          }
+          choco push $nupkg --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

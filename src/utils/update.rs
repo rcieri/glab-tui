@@ -327,6 +327,7 @@ pub async fn perform_self_update() -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -451,36 +452,49 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ubuntu_22_falls_back_to_22_04_asset() {
-        let candidates = linux_asset_candidates("amd64", Some("ubuntu-22.04"));
-        assert_eq!(candidates[0], "glab-tui-linux-amd64-ubuntu-22.04.tar.gz");
-        assert!(candidates.contains(&"glab-tui-linux-amd64-musl.tar.gz".to_string()));
-    }
-
-    #[test]
-    fn ubuntu_24_prefers_24_04_asset() {
-        let candidates = linux_asset_candidates("amd64", Some("ubuntu-24.04"));
-        assert_eq!(candidates[0], "glab-tui-linux-amd64-ubuntu-24.04.tar.gz");
-        assert_eq!(candidates[1], "glab-tui-linux-amd64-ubuntu-22.04.tar.gz");
-        assert_eq!(candidates[2], "glab-tui-linux-amd64-musl.tar.gz");
-    }
-
-    #[test]
-    fn future_ubuntu_prefers_local_then_walks_down() {
-        let candidates = linux_asset_candidates("amd64", Some("ubuntu-26.04"));
-        assert_eq!(candidates[0], "glab-tui-linux-amd64-ubuntu-26.04.tar.gz");
-        assert_eq!(candidates[1], "glab-tui-linux-amd64-ubuntu-24.04.tar.gz");
-        assert_eq!(candidates[2], "glab-tui-linux-amd64-ubuntu-22.04.tar.gz");
-        assert_eq!(candidates[3], "glab-tui-linux-amd64-musl.tar.gz");
-    }
-
-    #[test]
-    fn unknown_distro_falls_back_to_22_04() {
-        let candidates = linux_asset_candidates("arm64", Some("fedora-39"));
-        assert_eq!(candidates[0], "glab-tui-linux-arm64-ubuntu-22.04.tar.gz");
-        assert_eq!(candidates[1], "glab-tui-linux-arm64-ubuntu-24.04.tar.gz");
-        assert_eq!(candidates[2], "glab-tui-linux-arm64-musl.tar.gz");
+    /// `first` holds the leading candidates in order; more may follow.
+    #[rstest]
+    #[case::ubuntu_22_prefers_22_04(
+        "amd64",
+        "ubuntu-22.04",
+        &["glab-tui-linux-amd64-ubuntu-22.04.tar.gz"]
+    )]
+    #[case::ubuntu_24_prefers_24_04(
+        "amd64",
+        "ubuntu-24.04",
+        &[
+            "glab-tui-linux-amd64-ubuntu-24.04.tar.gz",
+            "glab-tui-linux-amd64-ubuntu-22.04.tar.gz",
+            "glab-tui-linux-amd64-musl.tar.gz",
+        ]
+    )]
+    #[case::future_ubuntu_prefers_local_then_walks_down(
+        "amd64",
+        "ubuntu-26.04",
+        &[
+            "glab-tui-linux-amd64-ubuntu-26.04.tar.gz",
+            "glab-tui-linux-amd64-ubuntu-24.04.tar.gz",
+            "glab-tui-linux-amd64-ubuntu-22.04.tar.gz",
+            "glab-tui-linux-amd64-musl.tar.gz",
+        ]
+    )]
+    #[case::unknown_distro_falls_back_to_22_04(
+        "arm64",
+        "fedora-39",
+        &[
+            "glab-tui-linux-arm64-ubuntu-22.04.tar.gz",
+            "glab-tui-linux-arm64-ubuntu-24.04.tar.gz",
+            "glab-tui-linux-arm64-musl.tar.gz",
+        ]
+    )]
+    fn linux_assets_are_tried_in_order_and_include_musl(
+        #[case] arch: &str,
+        #[case] distro: &str,
+        #[case] first: &[&str],
+    ) {
+        let assets = linux_asset_candidates(arch, Some(distro));
+        assert_eq!(assets[..first.len()], *first);
+        assert!(assets.contains(&format!("glab-tui-linux-{arch}-musl.tar.gz")));
     }
 
     #[test]

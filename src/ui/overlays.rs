@@ -1,3 +1,8 @@
+//! Draws the open overlays in stacking order (`render_overlays`), and those
+//! without a module of their own: the selector, text input, date picker,
+//! confirmation dialog, Configure View and help. The edit menu and the Fetching
+//! Diff box are drawn in `ui/mod.rs`.
+
 use super::form::{Backdrop, Extent, FormFrame, FormSize, render_form};
 use super::helpers::highlight_fuzzy_match;
 use crate::app::App;

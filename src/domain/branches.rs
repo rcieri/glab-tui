@@ -1,3 +1,6 @@
+//! The branches of a project. `enrich_branches` fills in from the local checkout
+//! what the API left out.
+
 use crate::domain::client::GitlabClient;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

@@ -1,3 +1,7 @@
+//! Runs a custom command for the highlighted row or the selected ones: with the
+//! terminal handed over, or on a thread of its own for `background = true`.
+//! `report_runs` logs the outcome of both.
+
 use crate::AppTerminal;
 use crate::app::{App, CUSTOM_COMMAND_LOG_PREFIX};
 use crate::command_log::Execution;

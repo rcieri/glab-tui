@@ -1,3 +1,9 @@
+//! The self-updater: replaces the running binary with the latest GitHub release.
+//!
+//! It downloads through `curl`, never `gh`, which a GitLab-only install lacks.
+//! The archive is checked against the release's `<asset>.sha256` before anything
+//! is extracted.
+
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};

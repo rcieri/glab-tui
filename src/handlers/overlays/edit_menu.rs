@@ -1751,20 +1751,12 @@ pub fn handle_key(
                         is_loading = false;
                     }
                 } else if field == Some(crate::app::SelectorField::Milestone) {
-                    if let Some(ref tc) = target_cache
+                    let cached_milestones: Vec<_> = if let Some(ref tc) = target_cache
                         && !tc.milestones.is_empty()
                     {
-                        all_items = tc
-                            .milestones
-                            .iter()
-                            .map(|m| m.title.clone())
-                            .filter(|t| t != "--")
-                            .collect();
-                        is_loading = false;
-                    }
-                    if all_items.is_empty() {
-                        all_items = app
-                            .milestones
+                        tc.milestones.clone()
+                    } else {
+                        app.milestones
                             .items()
                             .iter()
                             .filter(|m| {
@@ -1772,13 +1764,11 @@ pub fn handle_key(
                                     || m.project_path == target_project
                                     || m.project_path.is_empty()
                             })
-                            .map(|m| m.title.clone())
-                            .filter(|t| t != "--")
-                            .collect();
-                        if !all_items.is_empty() && !target_project.contains('/') {
-                            is_loading = false;
-                        }
-                    }
+                            .cloned()
+                            .collect()
+                    };
+                    all_items = crate::domain::milestones::picker_titles(&cached_milestones);
+                    is_loading = app.gitlab_client.is_some();
                 } else if matches!(
                     field,
                     Some(
@@ -2001,7 +1991,7 @@ pub fn handle_key(
                     multi_select,
                     state: {
                         let mut s = ListState::default();
-                        s.select(Some(0));
+                        s.select(Some(start_idx));
                         s
                     },
                     request,
@@ -2014,7 +2004,20 @@ pub fn handle_key(
                     let client = client.clone();
                     let scope = target_scope;
                     let tx = app.scoped_sender(tx.clone());
+                    let target_project = target_project.clone();
                     fx.spawn(async move {
+                        if field == Some(crate::app::SelectorField::Milestone) {
+                            let milestones = client
+                                .fetch_milestones(&scope)
+                                .await
+                                .map_err(|e| e.to_string());
+                            let _ = tx.send(Event::SelectorMilestonesFetched {
+                                request,
+                                target_project,
+                                milestones,
+                            });
+                            return;
+                        }
                         let res = match field {
                             Some(crate::app::SelectorField::Labels) => client
                                 .fetch_labels(&scope)
@@ -2024,9 +2027,6 @@ pub fn handle_key(
                                 crate::app::SelectorField::Assignees
                                 | crate::app::SelectorField::Reviewers,
                             ) => client.fetch_members(&scope).await,
-                            Some(crate::app::SelectorField::Milestone) => {
-                                client.fetch_milestones(&scope).await
-                            }
                             Some(
                                 crate::app::SelectorField::SourceBranch
                                 | crate::app::SelectorField::TargetBranch
@@ -2651,5 +2651,81 @@ mod tests {
         assert!(!selector.is_loading);
         assert_eq!(selector.all_items, names(&["v1.0.0"]));
         assert!(fx.into_vec().is_empty(), "no local tag read may be queued");
+    }
+
+    #[tokio::test]
+    async fn milestone_selector_shows_cached_items_sorted_and_fetches_in_background() {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: false,
+            backend: crate::backend::create_backend(false),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.milestones.set_items(vec![
+            crate::domain::milestones::Milestone {
+                id: 1,
+                iid: 1,
+                title: "v0.9.5".to_string(),
+                state: "closed".to_string(),
+                ..Default::default()
+            },
+            crate::domain::milestones::Milestone {
+                id: 2,
+                iid: 2,
+                title: "v0.10.2".to_string(),
+                state: "active".to_string(),
+                ..Default::default()
+            },
+            crate::domain::milestones::Milestone {
+                id: 3,
+                iid: 3,
+                title: "v0.10.1".to_string(),
+                state: "active".to_string(),
+                ..Default::default()
+            },
+        ]);
+        app.push_modal(crate::app::Modal::EditMenu(Box::new(
+            crate::app::EditMenu {
+                title: "Edit Issue".to_string(),
+                entity_project: String::new(),
+                fields: vec![crate::app::Field::multi_select(
+                    "Milestone",
+                    "v0.10.2".to_string(),
+                )],
+                initial_fields: std::collections::HashMap::new(),
+                selected_idx: 0,
+                entity_iid: 0,
+                entity_kind: crate::app::EditEntityKind::CreateIssue,
+                state: ratatui::widgets::ListState::default(),
+                workflow_inputs: vec![],
+                cursor_pos: 0,
+                editing: false,
+                desc_scroll: 0,
+                source_on_forge: false,
+            },
+        )));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+        let enter = KeyPress::from(crossterm::event::KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::NONE,
+        ));
+
+        handle_key(&mut app, &enter, &tx, &mut fx);
+
+        let selector = app.selector().expect("milestone selector open");
+        assert!(selector.is_loading, "background refresh must still run");
+        assert!(selector.request.is_some());
+        assert_eq!(selector.all_items, ["v0.10.1", "v0.10.2", "v0.9.5"]);
+        assert_eq!(selector.cursor_idx, 1);
+        assert_eq!(
+            fx.into_vec().len(),
+            1,
+            "background milestone fetch must be spawned"
+        );
     }
 }

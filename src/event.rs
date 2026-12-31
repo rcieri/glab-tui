@@ -76,6 +76,12 @@ pub enum Event {
         request: crate::notice::RequestTag,
         items: Result<Vec<String>, String>,
     },
+    /// Milestones a milestone selector asked for in the background.
+    SelectorMilestonesFetched {
+        request: crate::notice::RequestTag,
+        target_project: String,
+        milestones: Result<Vec<crate::domain::milestones::Milestone>, String>,
+    },
     RepoAttributesFetched {
         labels: Vec<crate::domain::labels::Label>,
         members: Vec<String>,
@@ -84,7 +90,7 @@ pub enum Event {
         project: String,
         labels: Vec<crate::domain::labels::Label>,
         members: Vec<String>,
-        milestones: Vec<String>,
+        milestones: Vec<crate::domain::milestones::Milestone>,
         branches: Vec<String>,
     },
     /// A tab's list refresh failed. Only list refreshes send it: over cached

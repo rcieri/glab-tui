@@ -122,9 +122,11 @@ impl GitlabClient {
         Ok(branches.into_iter().map(|b| b.name).collect())
     }
 
-    pub async fn fetch_milestones(&self, scope: &crate::scope::Scope) -> Result<Vec<String>> {
-        let milestones = self.backend.list_milestones(scope, self.page_size).await?;
-        Ok(milestones.into_iter().map(|m| m.title).collect())
+    pub async fn fetch_milestones(
+        &self,
+        scope: &crate::scope::Scope,
+    ) -> Result<Vec<crate::domain::milestones::Milestone>> {
+        self.backend.list_milestones(scope, self.page_size).await
     }
 
     pub async fn fetch_projects(&self, scope: &crate::scope::Scope) -> Result<Vec<String>> {

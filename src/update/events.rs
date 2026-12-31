@@ -495,6 +495,15 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
             }
         }
+        Event::SelectorMilestonesFetched {
+            request,
+            target_project,
+            milestones,
+        } => {
+            if app.apply_selector_milestones(request, &target_project, milestones) {
+                crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+            }
+        }
         Event::RepoAttributesFetched { labels, members } => {
             if !labels.is_empty() {
                 let names: Vec<String> = labels.iter().map(|l| l.name.clone()).collect();
@@ -547,22 +556,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 cache_updated = true;
             }
             if !milestones.is_empty() {
-                proj_cache.data.milestones = milestones
-                    .iter()
-                    .map(|title| crate::domain::milestones::Milestone {
-                        id: 0,
-                        iid: 0,
-                        title: title.clone(),
-                        description: None,
-                        state: "active".to_string(),
-                        due_date: None,
-                        start_date: None,
-                        created_at: String::new(),
-                        project_path: project.clone(),
-                        web_url: None,
-                        group_milestone: false,
-                    })
-                    .collect();
+                proj_cache.data.milestones = milestones.clone();
                 cache_updated = true;
             }
             if !branches.is_empty() {
@@ -601,7 +595,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     crate::app::SelectorPurpose::Field(crate::app::SelectorField::Milestone)
                         if !milestones.is_empty() =>
                     {
-                        sel.all_items = milestones;
+                        let highlighted = sel.get_filtered_items().get(sel.cursor_idx).cloned();
+                        sel.all_items = crate::domain::milestones::picker_titles(&milestones);
+                        sel.restore_cursor(highlighted.as_deref());
                         true
                     }
                     crate::app::SelectorPurpose::Field(

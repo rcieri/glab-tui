@@ -673,6 +673,33 @@ impl Selector {
         self.state.select(Some(self.cursor_idx));
     }
 
+    /// Re-anchors the cursor on `highlighted` after `all_items` is replaced,
+    /// falling back to the single selected item when nothing was highlighted
+    /// yet, or clamping to the new list length.
+    pub fn restore_cursor(&mut self, highlighted: Option<&str>) {
+        let filtered = self.get_filtered_items();
+        if filtered.is_empty() {
+            self.cursor_idx = 0;
+            self.state.select(None);
+            return;
+        }
+        let pos = highlighted
+            .and_then(|target| filtered.iter().position(|item| item == target))
+            .or_else(|| {
+                (!self.multi_select && highlighted.is_none())
+                    .then(|| {
+                        self.selected_items
+                            .iter()
+                            .next()
+                            .and_then(|sel| filtered.iter().position(|item| item == sel))
+                    })
+                    .flatten()
+            })
+            .unwrap_or_else(|| self.cursor_idx.min(filtered.len() - 1));
+        self.cursor_idx = pos;
+        self.state.select(Some(pos));
+    }
+
     fn single_choice(title: String, items: Vec<String>, purpose: SelectorPurpose) -> Self {
         Self {
             title,
@@ -8785,7 +8812,11 @@ impl App {
             return false;
         }
         if items.is_empty()
-            && let Some(cached) = self.cached_selector_items()
+            && let Some(cached) = self.cached_selector_items().or_else(|| {
+                self.selector()
+                    .filter(|s| !s.all_items.is_empty())
+                    .map(|s| s.all_items.clone())
+            })
         {
             let notice = crate::notice::Notice::info("Offline fallback: cached selector items.")
                 .from_request(request);
@@ -8794,8 +8825,13 @@ impl App {
                 None => notice,
             });
             if let Some(selector) = self.selector_mut() {
+                let highlighted = selector
+                    .get_filtered_items()
+                    .get(selector.cursor_idx)
+                    .cloned();
                 selector.all_items = cached;
                 selector.is_loading = false;
+                selector.restore_cursor(highlighted.as_deref());
             }
             return false;
         }
@@ -8826,6 +8862,10 @@ impl App {
         let Some(selector) = self.selector_mut() else {
             return false;
         };
+        let highlighted = selector
+            .get_filtered_items()
+            .get(selector.cursor_idx)
+            .cloned();
         if matches!(
             purpose,
             SelectorPurpose::Field(SelectorField::Project | SelectorField::Tag)
@@ -8837,7 +8877,78 @@ impl App {
             selector.all_items = items;
         }
         selector.is_loading = false;
+        selector.restore_cursor(highlighted.as_deref());
         true
+    }
+
+    /// Applies background-fetched milestones to the open milestone selector,
+    /// keeping the highlighted row and updating the milestone cache.
+    /// Returns whether `self.project_cache` was updated and should be saved.
+    pub fn apply_selector_milestones(
+        &mut self,
+        request: crate::notice::RequestTag,
+        target_project: &str,
+        milestones: Result<Vec<crate::domain::milestones::Milestone>, String>,
+    ) -> bool {
+        if self.selector().and_then(|s| s.request) != Some(request) {
+            return false;
+        }
+        let milestones = match milestones {
+            Ok(milestones) => milestones,
+            Err(error) => {
+                let has_cached = self.selector().is_some_and(|s| !s.all_items.is_empty())
+                    || self.cached_selector_items().is_some();
+                if has_cached {
+                    let cached = self.cached_selector_items();
+                    self.push_notice(
+                        crate::notice::Notice::info("Offline fallback: cached selector items.")
+                            .with_detail(error)
+                            .from_request(request),
+                    );
+                    if let Some(selector) = self.selector_mut() {
+                        if selector.all_items.is_empty()
+                            && let Some(cached) = cached
+                        {
+                            selector.all_items = cached;
+                            selector.restore_cursor(None);
+                        }
+                        selector.is_loading = false;
+                    }
+                } else {
+                    self.push_notice(
+                        crate::notice::Notice::error(format!("Failed to load options: {error}"))
+                            .from_request(request),
+                    );
+                    if let Some(selector) = self.selector_mut() {
+                        selector.is_loading = false;
+                    }
+                }
+                return false;
+            }
+        };
+
+        let titles = crate::domain::milestones::picker_titles(&milestones);
+        if let Some(selector) = self.selector_mut() {
+            let highlighted = selector
+                .get_filtered_items()
+                .get(selector.cursor_idx)
+                .cloned();
+            selector.all_items = titles;
+            selector.is_loading = false;
+            selector.restore_cursor(highlighted.as_deref());
+        }
+
+        if target_project.is_empty() || target_project == self.scope.as_str() {
+            self.milestones.set_items(milestones);
+            self.project_cache.data.milestones = self.milestones.items().to_vec();
+            self.rebuild_milestone_progress_cache();
+            true
+        } else {
+            let mut proj_cache = crate::utils::cache::load_cache(target_project);
+            proj_cache.data.milestones = milestones;
+            crate::utils::cache::save_cache(target_project, &proj_cache);
+            false
+        }
     }
 
     /// The open selector's options known without a fetch, if any.
@@ -8847,12 +8958,9 @@ impl App {
             SelectorPurpose::Field(SelectorField::Assignees | SelectorField::Reviewers) => {
                 self.cached_members.clone()
             }
-            SelectorPurpose::Field(SelectorField::Milestone) => self
-                .milestones
-                .items()
-                .iter()
-                .map(|m| m.title.clone())
-                .collect(),
+            SelectorPurpose::Field(SelectorField::Milestone) => {
+                crate::domain::milestones::picker_titles(self.milestones.items())
+            }
             SelectorPurpose::Field(
                 SelectorField::SourceBranch
                 | SelectorField::TargetBranch
@@ -12237,6 +12345,123 @@ diff --git a/VERSION b/VERSION
         assert_eq!(app.toast_notice(), None);
         assert!(app.cached_labels.is_empty());
         assert_eq!(app.project_cache.data.labels, ["persisted"]);
+    }
+
+    fn milestone_fixture(
+        iid: u64,
+        title: &str,
+        state: &str,
+    ) -> crate::domain::milestones::Milestone {
+        crate::domain::milestones::Milestone {
+            id: iid,
+            iid,
+            title: title.to_string(),
+            state: state.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn loading_milestone_selector(
+        request: crate::notice::RequestTag,
+        cached: Vec<String>,
+        cursor_idx: usize,
+    ) -> Selector {
+        Selector {
+            title: "Select Milestone".to_string(),
+            all_items: cached,
+            selected_items: HashSet::new(),
+            cursor_idx,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: true,
+            entity_iid: 1,
+            entity_type: "issue".to_string(),
+            purpose: SelectorPurpose::Field(SelectorField::Milestone),
+            multi_select: false,
+            state: {
+                let mut s = ListState::default();
+                s.select(Some(cursor_idx));
+                s
+            },
+            request: Some(request),
+        }
+    }
+
+    #[test]
+    fn milestone_selector_reply_sorts_open_first_and_keeps_highlighted_row() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+        // User opened with cached ["v0.9.5", "v0.10.2"] and moved cursor to "v0.10.2" (idx 1).
+        app.open_selector(loading_milestone_selector(
+            request,
+            vec!["v0.9.5".to_string(), "v0.10.2".to_string()],
+            1,
+        ));
+
+        let fetched = vec![
+            milestone_fixture(1, "v0.11.0", "active"),
+            milestone_fixture(2, "v0.10.2", "active"),
+            milestone_fixture(3, "v0.9.5", "closed"),
+            milestone_fixture(4, "v0.10.1", "active"),
+        ];
+        assert!(app.apply_selector_milestones(request, "", Ok(fetched)));
+
+        let selector = app.selector().expect("selector stays open");
+        assert!(!selector.is_loading);
+        // Open milestones first in natural order, then closed milestones.
+        assert_eq!(
+            selector.all_items,
+            ["v0.10.1", "v0.10.2", "v0.11.0", "v0.9.5"]
+        );
+        // "v0.10.2" stayed highlighted even though its index shifted from 1 to 1 (or with new item before it).
+        assert_eq!(selector.cursor_idx, 1);
+        assert_eq!(selector.state.selected(), Some(1));
+        assert_eq!(app.milestones.items().len(), 4);
+        assert_eq!(app.project_cache.data.milestones.len(), 4);
+
+        // Now suppose "v0.10.0" arrives and shifts "v0.10.2" from idx 1 to idx 2.
+        let request2 = app.next_request_tag();
+        if let Some(sel) = app.selector_mut() {
+            sel.request = Some(request2);
+            sel.is_loading = true;
+        }
+        let fetched2 = vec![
+            milestone_fixture(5, "v0.10.0", "active"),
+            milestone_fixture(4, "v0.10.1", "active"),
+            milestone_fixture(2, "v0.10.2", "active"),
+            milestone_fixture(1, "v0.11.0", "active"),
+            milestone_fixture(3, "v0.9.5", "closed"),
+        ];
+        assert!(app.apply_selector_milestones(request2, "", Ok(fetched2)));
+
+        let selector = app.selector().expect("selector stays open");
+        assert_eq!(
+            selector.all_items,
+            ["v0.10.0", "v0.10.1", "v0.10.2", "v0.11.0", "v0.9.5"]
+        );
+        assert_eq!(selector.cursor_idx, 2);
+        assert_eq!(selector.state.selected(), Some(2));
+    }
+
+    #[test]
+    fn milestone_selector_failure_keeps_cached_items_and_notifies_inside() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+        app.open_selector(loading_milestone_selector(
+            request,
+            vec!["v0.9.5".to_string(), "v0.10.2".to_string()],
+            1,
+        ));
+
+        assert!(!app.apply_selector_milestones(request, "", Err("offline".to_string())));
+
+        let selector = app.selector().expect("selector stays open");
+        assert!(!selector.is_loading);
+        assert_eq!(selector.all_items, ["v0.9.5", "v0.10.2"]);
+        assert_eq!(selector.cursor_idx, 1);
+        let notice = app.modal_notice().expect("offline fallback notice");
+        assert_eq!(notice.text(), "Offline fallback: cached selector items.");
+        assert_eq!(notice.detail(), Some("offline"));
     }
 
     #[test]

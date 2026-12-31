@@ -144,6 +144,9 @@ impl ColumnDef for MilestoneColumn {
         match self {
             Self::Id => SortKey::Number(row.iid),
             Self::State => SortKey::Text(row.state.clone()),
+            Self::Title => {
+                SortKey::Natural(crate::domain::milestones::NaturalSortKey(row.title.clone()))
+            }
             _ => SortKey::Text(self.text(row, kind).into_owned()),
         }
     }
@@ -303,5 +306,25 @@ mod tests {
             list.refresh(inputs(query, None, None));
             assert_eq!(iids(&list).first(), Some(&3), "query {query:?}");
         }
+    }
+
+    #[test]
+    fn title_sort_orders_embedded_numbers_naturally() {
+        let mut list = ListTab::<MilestoneColumn>::default();
+        list.set_items(
+            serde_json::from_value(serde_json::json!([
+                {"id": 1, "iid": 1, "title": "v0.11.0", "state": "active"},
+                {"id": 2, "iid": 2, "title": "v0.10.2", "state": "active"},
+                {"id": 3, "iid": 3, "title": "v0.9.5", "state": "active"},
+                {"id": 4, "iid": 4, "title": "v0.10.1", "state": "closed"}
+            ]))
+            .expect("milestone fixture"),
+        );
+
+        list.refresh(inputs("", None, Some(("Title", true))));
+        assert_eq!(iids(&list), [3, 4, 2, 1]);
+
+        list.refresh(inputs("", None, Some(("Title", false))));
+        assert_eq!(iids(&list), [1, 2, 4, 3]);
     }
 }

@@ -875,6 +875,7 @@ impl GlabBackend {
     }
 
     async fn read_job_trace(&self, endpoint: &str) -> Result<CapturedStdout> {
+        // `glab ci trace` is interactive/streaming; we need programmatic text output.
         self.cli
             .run_capped(&["api", endpoint], "Fetching Job Log", JOB_TRACE_MAX_BYTES)
             .await
@@ -1104,9 +1105,10 @@ impl GlabBackend {
             .map(drop)
     }
 
-    /// Creates one draft note per comment, then publishes them. `created`
-    /// collects the notes this attempt posted, so a failure after some were
-    /// created can delete them again.
+    /// Creates one draft note per comment, then publishes them. `glab mr note
+    /// create` posts one note at a time and cannot batch them into a review.
+    /// `created` collects the notes this attempt posted, so a failure after
+    /// some were created can delete them again.
     async fn publish_draft_notes(
         &self,
         endpoint: &str,
@@ -1348,6 +1350,8 @@ impl IssueOps for GlabBackend {
                 Ok(all)
             }
             Scope::Group(group) => {
+                // `glab issue list -g` spans each project via separate requests;
+                // a single group endpoint aggregates across the whole group.
                 let pages = page_count(page_size, per_request);
                 let encoded_group = group.replace('/', "%2F");
                 let state = if show_closed { "all" } else { "opened" };
@@ -1736,6 +1740,8 @@ impl MrOps for GlabBackend {
                 Ok(all)
             }
             Scope::Group(group) => {
+                // `glab mr list -g` spans each project via separate requests;
+                // a single group endpoint aggregates across the whole group.
                 let pages = page_count(page_size, per_request);
                 let encoded_group = group.replace('/', "%2F");
                 let state = if show_closed { "all" } else { "opened" };
@@ -2082,6 +2088,9 @@ impl MrOps for GlabBackend {
         Ok(())
     }
 
+    /// `glab mr list` exposes neither approval nor mergeability, and
+    /// `MergeRequestBasic` has no `head_pipeline`; one bulk GraphQL query fills
+    /// all three columns.
     async fn list_mr_state(&self, project: &str, iids: &[u64]) -> Result<MrStateMap> {
         if iids.is_empty() {
             return Ok(HashMap::new());
@@ -2683,6 +2692,7 @@ impl CiOps for GlabBackend {
     }
 
     async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String> {
+        // Raw API avoids `glab ci get`, which also lists the pipeline's jobs on every poll.
         let encoded = Self::encode_path(project);
         let endpoint = format!("/projects/{encoded}/pipelines/{pipeline_id}");
         let raw = self
@@ -2698,6 +2708,8 @@ impl CiOps for GlabBackend {
         pipeline_id: u64,
         page_size: usize,
     ) -> Result<Vec<Job>> {
+        // `glab ci view` is an interactive TUI and `glab ci get` returns a
+        // nested pipeline object with a different structure.
         let encoded = Self::encode_path(project);
         let endpoint =
             format!("/projects/{encoded}/pipelines/{pipeline_id}/jobs?per_page={page_size}");
@@ -2813,6 +2825,7 @@ impl CiOps for GlabBackend {
     }
 
     async fn retry_pipeline(&self, project: &str, pipeline_id: u64) -> Result<()> {
+        // `glab ci retry` is job-only; there is no pipeline retry subcommand.
         let encoded = Self::encode_path(project);
         let endpoint = format!("/projects/{encoded}/pipelines/{pipeline_id}/retry");
         self.cli
@@ -3346,6 +3359,8 @@ impl MilestoneOps for GlabBackend {
                     .await?
             }
             Scope::Group(group) => {
+                // Native `glab milestone list --group` returns only the group's
+                // own milestones per project.
                 let encoded_group = group.replace('/', "%2F");
                 self.cli
                     .run(
@@ -3611,6 +3626,8 @@ impl DeploymentOps for GlabBackend {
             }
         };
         let encoded = Self::encode_path(project);
+        // GitLab sorts deployments oldest first by default, which would cut
+        // the newest deployments off the page.
         let mut endpoint =
             format!("/projects/{encoded}/deployments?per_page={page_size}&order_by=id&sort=desc");
         if let Some(env) = environment {
@@ -3846,6 +3863,8 @@ impl RepoOps for GlabBackend {
             return Err(anyhow::anyhow!("Group-level activity not supported"));
         };
         let encoded = Self::encode_path(project);
+        // `glab user events` only lists the signed-in user; `parse_gitlab_events`
+        // filters project events locally.
         // GitLab keeps events after the end of the `after` day, which it may
         // read in the instance's time zone. Two days back covers any UTC
         // offset, and `add_page` drops what predates `since`.
@@ -3885,6 +3904,7 @@ impl RepoOps for GlabBackend {
                     .await?
             }
             Scope::Group(group) => {
+                // `glab label list -g` has no pagination control.
                 let encoded = Self::encode_path(group);
                 self.cli
                     .run(
@@ -3913,12 +3933,14 @@ impl RepoOps for GlabBackend {
     }
 
     async fn fetch_members(&self, scope: &Scope) -> Result<Vec<String>> {
+        // `glab repo members` only has add/remove.
         let endpoint = match scope {
             Scope::Repository(project) => {
                 let encoded = Self::encode_path(project);
                 format!("/projects/{encoded}/members/all?per_page=100")
             }
             Scope::Group(group) => {
+                // `glab label list -g` has no pagination control.
                 let encoded = Self::encode_path(group);
                 format!("/groups/{encoded}/members/all?per_page=100")
             }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
+  <metadata>
+    <id>glab-tui</id>
+    <version>0.10.1</version>
+    <title>glab-tui</title>
+    <authors>rcieri</authors>
+    <owners>rcieri</owners>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <licenseUrl>https://github.com/rcieri/glab-tui/blob/main/LICENSE</licenseUrl>
+    <projectUrl>https://github.com/rcieri/glab-tui</projectUrl>
+    <description>glab-tui is a Terminal User Interface (TUI) for managing GitLab and GitHub repositories, powered by the official `glab` and `gh` CLIs under the hood.
+
+It supports browsing and managing issues, merge/pull requests (with syntax-highlighted diffs, inline review comments, suggestions, and review submission), CI pipelines and job logs, environments and deployments, runners, releases, milestones, branches, notifications, and a unified Dashboard.</description>
+    <summary>A terminal user interface for GitLab and GitHub</summary>
+    <releaseNotes>https://github.com/rcieri/glab-tui/releases/tag/v0.10.1</releaseNotes>
+    <tags>gitlab github tui terminal cli git</tags>
+    <projectSourceUrl>https://github.com/rcieri/glab-tui</projectSourceUrl>
+    <packageSourceUrl>https://github.com/rcieri/glab-tui</packageSourceUrl>
+    <docsUrl>https://github.com/rcieri/glab-tui#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/rcieri/glab-tui/issues</bugTrackerUrl>
+  </metadata>
+</package>

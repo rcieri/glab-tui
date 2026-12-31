@@ -312,17 +312,31 @@ impl TabFetches {
         self.tabs.remove(&tab);
     }
 
+    fn invalidate_state(state: &mut TabState) {
+        state.current = None;
+        state.loading = false;
+        if matches!(state.listing, Listing::Refreshed | Listing::Failed(_)) {
+            state.listing = Listing::Loaded;
+        }
+    }
+
+    /// `tab` is fetched again when next shown, keeping its rows and its
+    /// stale mark. A failed tab is due at once, its backoff and reason
+    /// dropped. A fetch in flight is no longer loading and has no current
+    /// request, so its reply is dropped.
+    pub fn invalidate(&mut self, tab: Tab) {
+        if let Some(state) = self.tabs.get_mut(&tab) {
+            Self::invalidate_state(state);
+        }
+    }
+
     /// Every tab is fetched again when next shown, keeping its rows and
     /// its stale mark. A failed tab is due at once, its backoff and reason
     /// dropped. A fetch in flight is no longer loading and has no current
     /// request, so its reply is dropped.
     pub fn invalidate_refreshed(&mut self) {
         for state in self.tabs.values_mut() {
-            state.current = None;
-            state.loading = false;
-            if matches!(state.listing, Listing::Refreshed | Listing::Failed(_)) {
-                state.listing = Listing::Loaded;
-            }
+            Self::invalidate_state(state);
         }
     }
 

@@ -681,6 +681,7 @@ fn configure_heading(
         ConfigureSection::GroupBy => (&icons.label_group, t.green),
         ConfigureSection::Order => (&icons.label_order, t.yellow),
         ConfigureSection::Tabs => (&icons.label_navigation, t.header_fg),
+        ConfigureSection::DashboardTiles => (&icons.tab_dashboard, t.header_fg),
         ConfigureSection::Layout => (&icons.label_configure, t.purple),
         ConfigureSection::View | ConfigureSection::Save => return None,
     };
@@ -825,6 +826,21 @@ fn configure_row_item(
                 "  [{}] {}",
                 checkbox(shown),
                 shown_tab.title(ctx.kind, icons)
+            ))
+            .style(style)
+        }
+        ConfigureRow::DashboardTile(card) => {
+            let shown = app.config.dashboard.card_order().contains(&(card, true));
+            let drawn = app.dashboard_cards().contains(&card);
+            let style = match (is_active, drawn) {
+                (true, _) => active_style,
+                (false, true) => Style::default().fg(t.text_normal),
+                (false, false) => Style::default().fg(t.text_muted),
+            };
+            ListItem::new(format!(
+                "  [{}] {}",
+                checkbox(shown),
+                card.title(ctx.kind, icons)
             ))
             .style(style)
         }
@@ -1041,7 +1057,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
         Shortcut {
             category: "Column Config",
             key: s("J / K"),
-            action: "Move the focused column or tab".to_string(),
+            action: "Move the focused column, tab or dashboard tile".to_string(),
         },
         Shortcut {
             category: "Column Config",
@@ -1051,7 +1067,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
         Shortcut {
             category: "Column Config",
             key: s("Space"),
-            action: "Toggle column visibility checkbox".to_string(),
+            action: "Toggle column, tab or tile visibility".to_string(),
         },
         Shortcut {
             category: "Column Config",

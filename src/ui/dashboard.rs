@@ -182,6 +182,35 @@ pub(crate) fn render_tab_dashboard(
         focus: app.dashboard.focus,
     };
     let cards = app.dashboard_cards();
+    if cards.is_empty() {
+        app.dashboard.grid_columns.set(1);
+        let key = app
+            .config
+            .keybindings
+            .display(crate::keymap::Action::GlobalConfigure);
+        let has_enabled_tile = app
+            .config
+            .dashboard
+            .card_order()
+            .iter()
+            .any(|(_, is_shown)| *is_shown);
+        let message = if has_enabled_tile {
+            "None of the enabled Dashboard tiles is available here.".to_string()
+        } else if key.is_empty() {
+            "No Dashboard tiles enabled. Configure [dashboard] cards in config.toml.".to_string()
+        } else {
+            format!("No Dashboard tiles enabled. Press {key} to configure tiles.")
+        };
+        f.render_widget(
+            Paragraph::new(Line::styled(
+                message,
+                Style::default().fg(ctx.theme.text_muted),
+            ))
+            .wrap(Wrap { trim: true }),
+            inner,
+        );
+        return None;
+    }
     let selected_index = ctx
         .selected_card
         .and_then(|card| cards.iter().position(|c| *c == card))
@@ -309,10 +338,9 @@ fn contributors_availability(app: &App) -> ListAvailability<'_> {
 /// source is ready, since one loaded list already has counts to show.
 fn open_work_availability(app: &App) -> ListAvailability<'_> {
     let sources: Vec<ListAvailability> = app
-        .dashboard_cards()
+        .needed_dashboard_sources()
         .into_iter()
-        .filter(|card| matches!(card, DashboardCard::MergeRequests | DashboardCard::Issues))
-        .filter_map(DashboardCard::tab)
+        .filter(|tab| matches!(tab, Tab::MergeRequests | Tab::Issues))
         .map(|tab| list_availability(app, tab))
         .collect();
     if sources.contains(&ListAvailability::Loading) {
@@ -351,7 +379,7 @@ fn card_title(ctx: &Context, card: DashboardCard) -> Line<'static> {
             theme,
         )],
     };
-    if let Some(stale) = card.tab().and_then(|tab| ctx.app.tab_fetches.stale(tab)) {
+    if let Some(stale) = card_stale(ctx.app, card) {
         title.push(Span::styled(
             match stale {
                 StaleData::FromCache => " cached ",
@@ -364,6 +392,29 @@ fn card_title(ctx: &Context, card: DashboardCard) -> Line<'static> {
         ));
     }
     Line::from(title)
+}
+
+fn card_stale(app: &App, card: DashboardCard) -> Option<StaleData> {
+    let tabs: &[Tab] = match card {
+        DashboardCard::Contributors => match app.dashboard.contributors_view {
+            ContributorsView::OpenWork => &[Tab::MergeRequests, Tab::Issues],
+            ContributorsView::Activity(_) => &[Tab::Dashboard],
+        },
+        DashboardCard::Milestones if app.scope.is_group() => &[Tab::Milestones, Tab::Issues],
+        _ => match card.tab() {
+            Some(tab) => return app.tab_fetches.stale(tab),
+            None => &[],
+        },
+    };
+    let mut stale = None;
+    for &tab in tabs {
+        match app.tab_fetches.stale(tab) {
+            Some(StaleData::RefreshFailed) => return Some(StaleData::RefreshFailed),
+            Some(StaleData::FromCache) => stale = Some(StaleData::FromCache),
+            None => {}
+        }
+    }
+    stale
 }
 
 /// Why a card's counts may be short. The notes sit on the bottom border,
@@ -1767,5 +1818,91 @@ mod tests {
 
         ctx.selected = Some(DashboardRow::Issue(IssueQueue::Overdue));
         assert_eq!(item_list_title(&ctx), "# Issues: Overdue");
+    }
+
+    #[test]
+    fn render_tab_dashboard_handles_zero_cards_and_reordered_subset() {
+        use ratatui::{Terminal, backend::TestBackend, widgets::Block};
+
+        let mut app = dashboard_app(repository());
+        app.config.dashboard.cards = Some(vec![]);
+        let icons = Icons::ascii();
+        let render = RenderCtx {
+            kind: BackendKind::GitLab,
+            icons: &icons,
+            theme: Theme::default(),
+        };
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal
+            .draw(|f| {
+                let slot = render_tab_dashboard(f, &render, &app, f.area(), Block::bordered());
+                assert!(slot.is_none());
+            })
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("No Dashboard tiles enabled"), "{text}");
+
+        app.config.dashboard.cards = Some(vec![DashboardCard::Releases, DashboardCard::Pipelines]);
+        terminal
+            .draw(|f| {
+                let slot = render_tab_dashboard(f, &render, &app, f.area(), Block::bordered());
+                assert!(slot.is_none());
+            })
+            .unwrap();
+        let subset_text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        let rel_pos = subset_text
+            .find("Releases")
+            .expect("Releases card rendered");
+        let pipe_pos = subset_text
+            .find("Pipelines")
+            .expect("Pipelines card rendered");
+        assert!(
+            rel_pos < pipe_pos,
+            "Releases should appear before Pipelines"
+        );
+        assert!(!subset_text.contains("Milestones"));
+    }
+
+    #[test]
+    fn empty_dashboard_tiles_message_wraps_in_narrow_pane() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut app = dashboard_app(repository());
+        app.config.dashboard.cards = Some(vec![]);
+        let icons = Icons::ascii();
+        let render = RenderCtx {
+            kind: BackendKind::GitLab,
+            icons: &icons,
+            theme: Theme::default(),
+        };
+        // At 80x24 with the sidebar, the dashboard pane is ~58 cells wide.
+        let mut terminal = Terminal::new(TestBackend::new(56, 10)).unwrap();
+        terminal
+            .draw(|f| {
+                let slot = render_tab_dashboard(f, &render, &app, f.area(), Block::bordered());
+                assert!(slot.is_none());
+            })
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("No Dashboard tiles enabled."), "{text}");
+        assert!(text.contains("tiles."), "{text}");
     }
 }

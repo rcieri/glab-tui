@@ -1154,8 +1154,8 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
     let listed: Vec<&Shortcut> = if is_grouped {
         filtered_shortcuts
     } else {
-        shortcuts
-            .iter()
+        filtered_shortcuts
+            .into_iter()
             .filter(|s| {
                 s.category.to_lowercase().contains(&query)
                     || s.key.to_lowercase().contains(&query)
@@ -1752,6 +1752,89 @@ command = "true"
             .next()
             .unwrap_or_default();
         assert_eq!(key_cell.trim(), "F9", "{row:?}");
+    }
+
+    #[test]
+    fn render_help_search_in_the_diff_view_stays_within_the_diff_view() {
+        let mut terminal = Terminal::new(TestBackend::new(160, 80)).unwrap();
+        let mut app = App::default();
+        app.open_diff_view(crate::app::DiffView::new(
+            1,
+            "o/r".to_string(),
+            "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-x\n+y\n".to_string(),
+        ));
+        app.open_help();
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+
+        terminal
+            .draw(|f| render_help(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Diff View"), "{text:?}");
+        assert!(text.contains("Search within diff"), "{text:?}");
+        assert!(text.contains("Show this help modal"), "{text:?}");
+
+        app.help_search_query = "branch".to_string();
+        terminal
+            .draw(|f| render_help(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(!text.contains("Branches"), "{text:?}");
+        assert!(!text.contains("Create new branch"), "{text:?}");
+        assert!(!text.contains("Rebase source branch"), "{text:?}");
+        assert!(!text.contains("current branch"), "{text:?}");
+        assert!(text.contains("0/0"), "{text:?}");
+
+        app.help_search_query = "show this help".to_string();
+        terminal
+            .draw(|f| render_help(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Show this help modal"), "{text:?}");
+    }
+
+    #[test]
+    fn render_help_search_on_a_tab_stays_within_the_tab() {
+        let mut terminal = Terminal::new(TestBackend::new(160, 80)).unwrap();
+        let mut app = App::default();
+        app.open_help();
+        app.active_tab = Tab::Issues;
+        let icons = std::sync::Arc::clone(&app.icons);
+        let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
+
+        terminal
+            .draw(|f| render_help(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Create new Issue"), "{text:?}");
+        assert!(!text.contains("Create new branch"), "{text:?}");
+
+        app.help_search_query = "branch".to_string();
+        terminal
+            .draw(|f| render_help(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(!text.contains("Branches"), "{text:?}");
+        assert!(!text.contains("Create new branch"), "{text:?}");
+        assert!(!text.contains("Rebase source branch"), "{text:?}");
+        assert!(text.contains("0/0"), "{text:?}");
+
+        app.help_search_query = "create new".to_string();
+        terminal
+            .draw(|f| render_help(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Create new Issue"), "{text:?}");
+        assert!(!text.contains("Create new branch"), "{text:?}");
+        assert!(!text.contains("Create new Merge Request"), "{text:?}");
+
+        app.help_search_query = "quit".to_string();
+        terminal
+            .draw(|f| render_help(f, ctx, &mut app, f.area()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Quit program"), "{text:?}");
     }
 
     /// The merge dialog for the fixture MR.

@@ -31,6 +31,7 @@ pub fn update(app: &mut App, event: Event) -> Vec<Effect> {
         Event::KeyPress(key_event) => keys::handle_key(app, &key_event, &tx, &mut fx),
         event => events::apply(app, event, &tx, &mut fx),
     }
+    app.close_job_trace_of_another_job();
     if may_move_highlight {
         crate::fetch::prefetch_highlighted(app, &tx, &mut fx);
     }
@@ -816,60 +817,12 @@ mod tests {
         let effects = update(&mut app, Event::Tick(std::time::Instant::now()));
 
         assert_eq!(spawned(&effects), 0);
-        assert!(app.fetching_pipelines.is_empty());
+        assert!(!app.pipeline_jobs.is_requested(7));
 
         let pipelines = app.pipeline_descent.on_screen().items().to_vec();
         update(&mut app, Event::PipelinesFetched(pipelines));
 
-        assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
-    }
-
-    #[test]
-    fn a_refetched_child_level_drops_the_cached_jobs_of_children_whose_status_changed() {
-        let _guard = crate::config::lock_test_env();
-        let home = tempfile::tempdir().unwrap();
-        let _env = crate::config::EnvGuard::isolate_home(home.path());
-        let level = |children| crate::domain::pipelines::ChildLevel {
-            children,
-            pending: Vec::new(),
-        };
-        let mut app = app_with_client();
-        app.active_tab = Tab::Pipelines;
-        app.pipeline_descent
-            .on_screen_mut()
-            .set_items(vec![pipeline(1002, "running")]);
-        let id = app.pipeline_descent.on_screen().items()[0].id();
-        app.pipeline_descent.on_screen_mut().select(&id);
-        app.descend_into(
-            1002,
-            level(vec![pipeline(2001, "running"), pipeline(2002, "success")]),
-        );
-        for id in [2001, 2002] {
-            app.pipeline_jobs.insert(id, Vec::new());
-        }
-        let request = app
-            .pipeline_descent
-            .begin_refetch()
-            .expect("inside a descent");
-
-        update(
-            &mut app,
-            Event::ChildLevelFetched(
-                request,
-                Some(level(vec![
-                    pipeline(2001, "failed"),
-                    pipeline(2002, "success"),
-                ])),
-            ),
-        );
-
-        let cached: Vec<u64> = app.pipeline_jobs.keys().copied().collect();
-        assert_eq!(cached, vec![2002]);
-        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(0));
-        assert_eq!(
-            app.fetching_pipelines,
-            std::collections::HashSet::from([2001])
-        );
+        assert!(app.pipeline_jobs.is_requested(7));
     }
 
     #[test]
@@ -891,19 +844,20 @@ mod tests {
                 pending: Vec::new(),
             },
         );
-        for id in [1001, 1002, 2001] {
-            app.pipeline_jobs.insert(id, jobs(&[id * 10]));
+        for id in [1001, 1002] {
+            app.pipeline_jobs
+                .hold(id, jobs_with_status("success", &[id * 10]));
         }
-        app.fetching_pipelines.insert(2001);
+        app.pipeline_jobs.request_missing(2001);
 
         update(
             &mut app,
             Event::PipelinesFetched(vec![pipeline(1001, "success"), pipeline(1002, "running")]),
         );
 
-        let cached: std::collections::BTreeSet<u64> = app.pipeline_jobs.keys().copied().collect();
-        assert_eq!(cached, std::collections::BTreeSet::from([1001, 1002, 2001]));
-        assert!(app.fetching_pipelines.contains(&2001));
+        assert!(app.pipeline_jobs.get(1001).is_some());
+        assert!(app.pipeline_jobs.get(1002).is_some());
+        assert!(app.pipeline_jobs.is_requested(2001));
         let saved: Vec<u64> = crate::utils::cache::load_cache(app.scope.as_str())
             .data
             .pipelines
@@ -1002,6 +956,79 @@ mod tests {
             !app.pipeline_descent.accepts(before),
             "the tick began a later refetch"
         );
+    }
+
+    fn answer_child_refetch(app: &mut App, level: Option<crate::domain::pipelines::ChildLevel>) {
+        let request = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        update(app, Event::ChildLevelFetched(request, level));
+    }
+
+    #[test]
+    fn a_failed_refetch_marks_the_child_list() {
+        let mut app = descended_app();
+
+        answer_child_refetch(&mut app, None);
+
+        assert_eq!(
+            app.shown_stale(),
+            Some(crate::app::StaleData::RefreshFailed)
+        );
+    }
+
+    #[test]
+    fn a_later_successful_refetch_clears_the_mark_of_the_child_list() {
+        let mut app = descended_app();
+        answer_child_refetch(&mut app, None);
+
+        answer_child_refetch(&mut app, Some(child_level("running")));
+
+        assert_eq!(app.shown_stale(), None);
+    }
+
+    #[test]
+    fn a_failed_top_level_fetch_leaves_the_child_list_unmarked() {
+        let mut app = descended_app();
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+
+        assert_eq!(app.shown_stale(), None);
+        app.ascend();
+        assert_eq!(
+            app.shown_stale(),
+            Some(crate::app::StaleData::RefreshFailed),
+            "the top-level list keeps its own mark"
+        );
+    }
+
+    #[test]
+    fn a_marked_child_list_leaves_other_tabs_unmarked() {
+        let mut app = descended_app();
+        answer_child_refetch(&mut app, None);
+
+        app.active_tab = Tab::Issues;
+
+        assert_eq!(app.shown_stale(), None);
+    }
+
+    #[test]
+    fn a_child_list_esc_puts_back_starts_unmarked() {
+        let _home = crate::config::isolate_home();
+        let mut app = descended_app();
+        app.detail_visible = false;
+        answer_child_refetch(&mut app, None);
+        app.descend_into(2001, child_level("running"));
+
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.nav_depth(), 1);
+        assert!(app.pipeline_descent.is_refetching());
+        assert_eq!(app.shown_stale(), None);
     }
 
     #[test]
@@ -1348,94 +1375,630 @@ mod tests {
         );
     }
 
-    fn app_highlighting_running_pipeline_7() -> App {
+    fn mr_with_head(iid: u64, head: Option<(u64, &str)>) -> crate::domain::mr::MergeRequest {
+        let head = head.map(|(id, status)| {
+            serde_json::json!({ "id": id, "status": status, "ref": "main", "updated_at": "" })
+        });
+        serde_json::from_value(serde_json::json!({
+            "iid": iid, "title": "alpha", "state": "opened", "updated_at": "",
+            "author": { "username": "u" }, "target_branch": "main", "draft": false,
+            "head_pipeline": head
+        }))
+        .expect("merge request fixture")
+    }
+
+    /// The Pipelines tab after a fetch that lists pipeline 7, highlighted.
+    fn pipelines_tab_listing_7(status: &str) -> App {
         let mut app = app_with_client();
         app.active_tab = Tab::Pipelines;
-        app.pipeline_descent
-            .on_screen_mut()
-            .set_items(vec![pipeline(7, "running")]);
-        app.refresh_list_view(Tab::Pipelines);
+        list_pipeline_7(&mut app, status);
         app
+    }
+
+    /// The Pipelines tab with pipeline 7 highlighted as the child of 1002.
+    fn child_level_listing_7(status: &str) -> App {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(1002, "running")]),
+        );
+        update(&mut app, opened_children(status));
+        app
+    }
+
+    /// The MR list after a fetch in which pipeline 7 is the head pipeline of
+    /// the highlighted MR.
+    fn mr_list_with_head_7(status: &str) -> App {
+        let mut app = app_with_client();
+        app.active_tab = Tab::MergeRequests;
+        list_mr_with_head_7(&mut app, status);
+        app
+    }
+
+    fn level_with_7(status: &str) -> crate::domain::pipelines::ChildLevel {
+        crate::domain::pipelines::ChildLevel {
+            children: vec![pipeline(7, status)],
+            pending: Vec::new(),
+        }
+    }
+
+    fn opened_children(status: &str) -> Event {
+        Event::PipelineOpened {
+            pipeline_id: 1002,
+            opening: crate::handlers::tabs::PipelineOpening::Descend,
+            result: Ok(crate::handlers::tabs::PipelineContents::Downstream(
+                level_with_7(status),
+            )),
+        }
+    }
+
+    fn list_pipeline_7(app: &mut App, status: &str) -> Vec<Effect> {
+        update(app, Event::PipelinesFetched(vec![pipeline(7, status)]))
+    }
+
+    fn refetch_child_level(app: &mut App, status: &str) -> Vec<Effect> {
+        let request = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+        update(
+            app,
+            Event::ChildLevelFetched(request, Some(level_with_7(status))),
+        )
+    }
+
+    fn list_mr_with_head_7(app: &mut App, status: &str) -> Vec<Effect> {
+        update(
+            app,
+            Event::MrsFetched(
+                crate::domain::state_query::StateQuery::Open,
+                vec![mr_with_head(1, Some((7, status)))],
+            ),
+        )
+    }
+
+    /// The request for the jobs of pipeline 7 that is in flight.
+    fn request_for_7(app: &App) -> crate::pipeline_jobs::JobsRequest {
+        app.pipeline_jobs
+            .current_request(7)
+            .expect("the jobs of pipeline 7 are on their way")
+    }
+
+    fn jobs_with_status(status: &str, ids: &[u64]) -> Vec<crate::domain::pipelines::Job> {
+        let mut jobs = jobs(ids);
+        for job in &mut jobs {
+            job.status = status.to_string();
+        }
+        jobs
+    }
+
+    /// Answers the request in flight for the jobs of pipeline 7 with finished
+    /// jobs.
+    fn answer_jobs_of_7(app: &mut App, ids: &[u64]) -> Vec<Effect> {
+        answer_jobs_of_7_with(app, "failed", ids)
+    }
+
+    fn answer_jobs_of_7_with(app: &mut App, status: &str, ids: &[u64]) -> Vec<Effect> {
+        let request = request_for_7(app);
+        let jobs = jobs_with_status(status, ids);
+        update(app, Event::PipelineJobs(request, Some(jobs)))
+    }
+
+    fn fail_jobs_of_7(app: &mut App) -> Vec<Effect> {
+        let request = request_for_7(app);
+        update(app, Event::PipelineJobs(request, None))
+    }
+
+    fn jobs_of_7(app: &App) -> Option<Vec<u64>> {
+        let jobs = app.pipeline_jobs.get(7)?;
+        Some(jobs.iter().map(|job| job.id).collect())
+    }
+
+    /// An event that changes nothing and lets the preview prefetch run.
+    fn any_key() -> Event {
+        press(KeyCode::Null, KeyModifiers::NONE)
+    }
+
+    type Listing = fn(&str) -> App;
+    type Refetch = fn(&mut App, &str) -> Vec<Effect>;
+
+    #[rstest]
+    #[case::pipelines(pipelines_tab_listing_7, list_pipeline_7)]
+    #[case::child_level(child_level_listing_7, refetch_child_level)]
+    #[case::merge_requests(mr_list_with_head_7, list_mr_with_head_7)]
+    fn a_rerun_that_ends_like_the_run_before_it_shows_its_own_jobs(
+        #[case] listing: Listing,
+        #[case] refetch: Refetch,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = listing("failed");
+        let of_the_first_run = request_for_7(&app);
+        refetch(&mut app, "running");
+        let during_the_rerun = request_for_7(&app);
+
+        assert_eq!(spawned(&refetch(&mut app, "failed")), 1);
+        assert_eq!(jobs_of_7(&app), None);
+        assert_eq!(spawned(&answer_jobs_of_7(&mut app, &[72])), 0);
+
+        for late in [of_the_first_run, during_the_rerun] {
+            let effects = update(&mut app, Event::PipelineJobs(late, Some(jobs(&[70]))));
+            assert_eq!(spawned(&effects), 0);
+            assert_eq!(jobs_of_7(&app), Some(vec![72]));
+        }
+    }
+
+    #[rstest]
+    #[case::pipelines(pipelines_tab_listing_7, list_pipeline_7)]
+    #[case::child_level(child_level_listing_7, refetch_child_level)]
+    #[case::merge_requests(mr_list_with_head_7, list_mr_with_head_7)]
+    fn a_late_reply_of_the_earlier_run_does_not_stand_in_for_the_new_one(
+        #[case] listing: Listing,
+        #[case] refetch: Refetch,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = listing("failed");
+        let of_the_first_run = request_for_7(&app);
+        refetch(&mut app, "running");
+        refetch(&mut app, "failed");
+
+        update(
+            &mut app,
+            Event::PipelineJobs(of_the_first_run, Some(jobs(&[70]))),
+        );
+
+        assert_eq!(jobs_of_7(&app), None);
+        assert!(app.pipeline_jobs.is_requested(7));
+    }
+
+    #[rstest]
+    #[case::pipelines(list_pipeline_7)]
+    #[case::merge_requests(list_mr_with_head_7)]
+    fn a_rerun_only_one_list_sees_while_no_row_is_highlighted_drops_the_earlier_runs_jobs(
+        #[case] refetch: Refetch,
+        #[values(Tab::Pipelines, Tab::MergeRequests)] shown_later: Tab,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        list_mr_with_head_7(&mut app, "failed");
+        answer_jobs_of_7(&mut app, &[70]);
+        app.active_tab = Tab::Dashboard;
+
+        refetch(&mut app, "running");
+        refetch(&mut app, "failed");
+        assert_eq!(jobs_of_7(&app), None);
+
+        app.active_tab = shown_later;
+        update(&mut app, any_key());
+        answer_jobs_of_7(&mut app, &[71]);
+        assert_eq!(jobs_of_7(&app), Some(vec![71]));
+    }
+
+    #[test]
+    fn a_rerun_above_the_children_on_screen_drops_the_earlier_runs_jobs() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        answer_jobs_of_7(&mut app, &[70]);
+        app.descend_into(7, child_level("success"));
+
+        list_pipeline_7(&mut app, "running");
+        list_pipeline_7(&mut app, "failed");
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.nav_depth(), 0);
+        assert_eq!(jobs_of_7(&app), None);
+        assert!(app.pipeline_jobs.is_requested(7));
+    }
+
+    #[test]
+    fn lists_that_disagree_about_a_pipeline_set_off_no_further_fetches() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        answer_jobs_of_7(&mut app, &[70]);
+        list_mr_with_head_7(&mut app, "running");
+        answer_jobs_of_7(&mut app, &[71]);
+
+        for _ in 0..3 {
+            for (tab, refetch, status) in [
+                (Tab::Pipelines, list_pipeline_7 as Refetch, "failed"),
+                (Tab::MergeRequests, list_mr_with_head_7, "running"),
+            ] {
+                app.active_tab = tab;
+                assert_eq!(spawned(&update(&mut app, any_key())), 0);
+                assert_eq!(spawned(&refetch(&mut app, status)), 0);
+            }
+        }
+        assert_eq!(jobs_of_7(&app), Some(vec![71]));
+    }
+
+    #[rstest]
+    #[case::mr_list_sees_the_rerun(
+        (Tab::MergeRequests, list_mr_with_head_7 as Refetch),
+        (Tab::Pipelines, list_pipeline_7 as Refetch)
+    )]
+    #[case::pipelines_tab_sees_the_rerun(
+        (Tab::Pipelines, list_pipeline_7 as Refetch),
+        (Tab::MergeRequests, list_mr_with_head_7 as Refetch)
+    )]
+    fn jobs_read_during_a_rerun_one_list_saw_do_not_stay_once_the_other_shows_it_failed(
+        #[case] (seeing_tab, seeing): (Tab, Refetch),
+        #[case] (other_tab, other): (Tab, Refetch),
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        list_mr_with_head_7(&mut app, "failed");
+        answer_jobs_of_7(&mut app, &[70]);
+        app.active_tab = seeing_tab;
+        seeing(&mut app, "running");
+        answer_jobs_of_7_with(&mut app, "running", &[71]);
+
+        app.active_tab = other_tab;
+        let effects = other(&mut app, "failed");
+
+        assert_eq!((jobs_of_7(&app), spawned(&effects)), (None, 1));
+        answer_jobs_of_7(&mut app, &[71]);
+        assert_eq!(spawned(&other(&mut app, "failed")), 0);
+        assert_eq!(jobs_of_7(&app), Some(vec![71]));
+    }
+
+    #[test]
+    fn jobs_read_after_a_job_retry_and_esc_do_not_stay_once_the_rerun_failed() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        let opened = open_pipeline_7(&mut app);
+        update(&mut app, opened);
+        assert_eq!(app.active_tab, Tab::Jobs);
+        update(
+            &mut app,
+            Event::JobsChanged {
+                pipeline_ids: vec![7],
+            },
+        );
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        answer_jobs_of_7_with(&mut app, "running", &[71]);
+
+        let effects = list_pipeline_7(&mut app, "failed");
+
+        assert_eq!((jobs_of_7(&app), spawned(&effects)), (None, 1));
+    }
+
+    #[rstest]
+    #[case::stuck("failed", &["running"], 1)]
+    #[case::manual("success", &["manual"], 0)]
+    #[case::skipped("failed", &["skipped"], 0)]
+    #[case::behind_a_manual_job("manual", &["success", "manual", "created"], 0)]
+    #[case::beside_a_manual_job("manual", &["manual", "scheduled"], 0)]
+    #[case::read_before_the_first_job_began("manual", &["created", "created"], 1)]
+    #[case::still_running("running", &["running"], 0)]
+    fn a_list_refresh_asks_at_most_once_for_jobs_that_never_finish(
+        #[case] pipeline_status: &str,
+        #[case] job_statuses: &[&str],
+        #[case] per_refresh: usize,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7(pipeline_status);
+        let answer = |app: &mut App| {
+            let jobs = (70..)
+                .zip(job_statuses)
+                .flat_map(|(id, status)| jobs_with_status(status, &[id]))
+                .collect();
+            let request = request_for_7(app);
+            update(app, Event::PipelineJobs(request, Some(jobs)))
+        };
+        answer(&mut app);
+
+        for _ in 0..3 {
+            let refreshed = list_pipeline_7(&mut app, pipeline_status);
+            assert_eq!(spawned(&refreshed), per_refresh);
+            if per_refresh > 0 {
+                assert_eq!(spawned(&answer(&mut app)), 0);
+            }
+            assert_eq!(spawned(&update(&mut app, any_key())), 0);
+        }
+        assert!(jobs_of_7(&app).is_some());
+    }
+
+    #[rstest]
+    #[case::pipelines(pipelines_tab_listing_7, list_pipeline_7)]
+    #[case::child_level(child_level_listing_7, refetch_child_level)]
+    #[case::merge_requests(mr_list_with_head_7, list_mr_with_head_7)]
+    fn a_failed_prefetch_is_asked_again_only_after_a_list_refresh(
+        #[case] listing: Listing,
+        #[case] refetch: Refetch,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = listing("failed");
+
+        let after_the_failure = fail_jobs_of_7(&mut app);
+        assert_eq!(spawned(&after_the_failure), 0, "the failed reply");
+        assert_eq!(spawned(&update(&mut app, any_key())), 0);
+        assert!(app.pipeline_jobs.has_failed(7));
+        assert_eq!(jobs_of_7(&app), None, "not an empty job list");
+
+        let after_the_refresh = refetch(&mut app, "failed");
+        assert_eq!(spawned(&after_the_refresh), 1);
+        answer_jobs_of_7(&mut app, &[70]);
+        assert_eq!(jobs_of_7(&app), Some(vec![70]));
+    }
+
+    #[test]
+    fn a_refresh_of_a_list_without_the_pipeline_does_not_ask_for_failed_jobs_again() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        fail_jobs_of_7(&mut app);
+
+        let effects = update(
+            &mut app,
+            Event::MrsFetched(
+                crate::domain::state_query::StateQuery::Open,
+                vec![mr_with_head(1, None)],
+            ),
+        );
+
+        assert_eq!(spawned(&effects), 0);
+        assert!(app.pipeline_jobs.has_failed(7));
+    }
+
+    #[test]
+    fn a_failed_prefetch_leaves_the_disk_cache_and_the_jobs_tab_alone() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        app.scope = crate::scope::Scope::Repository("failed/cache-test".to_string());
+        app.active_pipeline_id = Some(7);
+        app.jobs.set_items(jobs(&[70, 71]));
+        app.active_tab = Tab::Jobs;
+
+        fail_jobs_of_7(&mut app);
+        list_mr_with_head_7(&mut app, "failed");
+
+        let saved = crate::utils::cache::load_cache(app.scope.as_str());
+        assert!(saved.data.pipeline_jobs.is_empty());
+        let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
+        assert_eq!(shown, [70, 71]);
+        assert!(!app.tab_fetches.is_loading(Tab::Jobs));
+    }
+
+    #[rstest]
+    #[case::retry('r', KeyModifiers::NONE)]
+    #[case::retry_failed_jobs('R', KeyModifiers::SHIFT)]
+    fn retrying_a_running_pipeline_fetches_its_jobs_again(
+        #[case] key: char,
+        #[case] modifiers: KeyModifiers,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("running");
+        answer_jobs_of_7(&mut app, &[70]);
+
+        let pressed = update(&mut app, press(KeyCode::Char(key), modifiers));
+        assert_eq!(spawned(&pressed), 1, "only the retry");
+        let landed = update(
+            &mut app,
+            Event::JobsChanged {
+                pipeline_ids: vec![7],
+            },
+        );
+
+        assert_eq!((jobs_of_7(&app), spawned(&landed)), (None, 1));
+        answer_jobs_of_7(&mut app, &[71]);
+        list_pipeline_7(&mut app, "running");
+        assert_eq!(jobs_of_7(&app), Some(vec![71]));
+    }
+
+    #[test]
+    fn jobs_read_before_a_retry_landed_do_not_stay() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("running");
+        let before_it_landed = request_for_7(&app);
+        update(&mut app, press(KeyCode::Char('r'), KeyModifiers::NONE));
+
+        update(
+            &mut app,
+            Event::JobsChanged {
+                pipeline_ids: vec![7],
+            },
+        );
+        update(
+            &mut app,
+            Event::PipelineJobs(before_it_landed, Some(jobs(&[70]))),
+        );
+        list_pipeline_7(&mut app, "running");
+
+        assert_eq!(jobs_of_7(&app), None);
+        assert!(app.pipeline_jobs.is_requested(7));
+    }
+
+    #[test]
+    fn a_status_the_list_confirms_after_a_cancel_drops_the_jobs_read_before_it() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("running");
+        answer_jobs_of_7(&mut app, &[70]);
+        crate::handlers::tabs::flip_pipeline_statuses(&mut app, &[7], "canceled");
+
+        list_pipeline_7(&mut app, "canceled");
+
+        assert_eq!(jobs_of_7(&app), None);
+        assert!(app.pipeline_jobs.is_requested(7));
+    }
+
+    #[rstest]
+    fn entering_a_parent_again_fetches_the_jobs_of_an_unchanged_child_again(
+        #[values(false, true)] is_fetch_in_flight: bool,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = child_level_listing_7("failed");
+        let before = request_for_7(&app);
+        if !is_fetch_in_flight {
+            answer_jobs_of_7(&mut app, &[70]);
+        }
+        assert!(app.ascend());
+
+        update(&mut app, opened_children("failed"));
+        update(&mut app, Event::PipelineJobs(before, Some(jobs(&[70]))));
+
+        assert_eq!(jobs_of_7(&app), None);
+        assert!(app.pipeline_jobs.is_requested(7));
     }
 
     #[test]
     fn a_highlighted_watched_pipeline_that_finished_refetches_its_jobs_at_once() {
-        let _guard = crate::config::lock_test_env();
-        let home = tempfile::tempdir().unwrap();
-        let _env = crate::config::EnvGuard::isolate_home(home.path());
-        let mut app = app_highlighting_running_pipeline_7();
-        app.pipeline_jobs.insert(7, Vec::new());
-
-        finish_highlighted_watch(&mut app);
-
-        assert!(!app.pipeline_jobs.contains_key(&7));
-        assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
-    }
-
-    #[test]
-    fn a_jobs_reply_read_before_a_watched_pipeline_finished_is_dropped_for_a_fresh_fetch() {
-        let _guard = crate::config::lock_test_env();
-        let home = tempfile::tempdir().unwrap();
-        let _env = crate::config::EnvGuard::isolate_home(home.path());
-        let mut app = app_highlighting_running_pipeline_7();
-        let stale = app.begin_jobs_request();
-        app.fetching_pipelines.insert(7);
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("running");
+        let before_it_finished = request_for_7(&app);
 
         finish_highlighted_watch(&mut app);
         update(
             &mut app,
-            Event::PipelineJobs {
+            Event::PipelineJobs(before_it_finished, Some(jobs(&[70]))),
+        );
+
+        assert_eq!(jobs_of_7(&app), None);
+        assert!(app.pipeline_jobs.is_requested(7));
+        answer_jobs_of_7(&mut app, &[71]);
+        list_pipeline_7(&mut app, "success");
+        assert_eq!(jobs_of_7(&app), Some(vec![71]), "the list says the same");
+    }
+
+    /// The list saw `success` before and after the rerun, so only the watch
+    /// knows that a request in flight may have read the jobs during it.
+    #[test]
+    fn a_watched_rerun_that_ends_like_the_run_before_it_outdates_the_request_in_flight() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("success");
+        crate::handlers::tabs::flip_pipeline_statuses(&mut app, &[7], "running");
+        let during_the_rerun = request_for_7(&app);
+
+        finish_highlighted_watch(&mut app);
+        let read_mid_run = jobs_with_status("running", &[70]);
+        update(
+            &mut app,
+            Event::PipelineJobs(during_the_rerun, Some(read_mid_run)),
+        );
+
+        assert_eq!(jobs_of_7(&app), None);
+        assert!(app.pipeline_jobs.is_requested(7));
+    }
+
+    #[test]
+    fn a_pipelines_refresh_keeps_the_jobs_of_an_mr_head_it_does_not_list() {
+        let _home = crate::config::isolate_home();
+        let mut app = mr_list_with_head_7("failed");
+        answer_jobs_of_7(&mut app, &[70]);
+
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "success")]),
+        );
+        assert_eq!(jobs_of_7(&app), Some(vec![70]));
+
+        update(
+            &mut app,
+            Event::MrsFetched(
+                crate::domain::state_query::StateQuery::Open,
+                vec![mr_with_head(1, None)],
+            ),
+        );
+        assert_eq!(jobs_of_7(&app), None);
+    }
+
+    /// glab-tui started again on the disk cache `app` left.
+    fn restarted(app: &App) -> App {
+        let mut restarted = app_with_client();
+        restarted.active_tab = app.active_tab;
+        restarted.scope = app.scope.clone();
+        restarted.restore_cache(crate::utils::cache::load_cache(app.scope.as_str()));
+        restarted
+    }
+
+    fn with_saved_jobs(listing: Listing) -> App {
+        let mut app = listing("failed");
+        app.scope = crate::scope::Scope::Repository("restart/cache-test".to_string());
+        answer_jobs_of_7(&mut app, &[70]);
+        app
+    }
+
+    #[rstest]
+    #[case::same_status("failed", Some(vec![70]))]
+    #[case::other_status("success", None)]
+    fn saved_jobs_are_kept_while_the_list_shows_the_saved_status(
+        #[values(pipelines_tab_listing_7 as Listing, mr_list_with_head_7 as Listing)]
+        listing: Listing,
+        #[values(list_pipeline_7 as Refetch, list_mr_with_head_7 as Refetch)]
+        first_fetched: Refetch,
+        #[case] status: &str,
+        #[case] expected: Option<Vec<u64>>,
+    ) {
+        let _home = crate::config::isolate_home();
+        let app = with_saved_jobs(listing);
+        let mut restarted = restarted(&app);
+        assert_eq!(jobs_of_7(&restarted), Some(vec![70]), "shown offline");
+
+        first_fetched(&mut restarted, status);
+
+        assert_eq!(jobs_of_7(&restarted), expected);
+    }
+
+    #[rstest]
+    #[case::pipelines(pipelines_tab_listing_7, list_pipeline_7)]
+    #[case::merge_requests(mr_list_with_head_7, list_mr_with_head_7)]
+    fn a_rerun_that_ended_after_quitting_does_not_show_the_earlier_runs_jobs(
+        #[case] listing: Listing,
+        #[case] refetch: Refetch,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = with_saved_jobs(listing);
+        refetch(&mut app, "running");
+
+        let mut restarted = restarted(&app);
+        refetch(&mut restarted, "failed");
+
+        assert_eq!(jobs_of_7(&restarted), None);
+    }
+
+    /// Opens pipeline 7 on its own jobs and returns the reply to it.
+    fn open_pipeline_7(app: &mut App) -> Event {
+        update(app, press(KeyCode::Enter, KeyModifiers::NONE));
+        let request = app
+            .tab_fetches
+            .current_request(Tab::Jobs)
+            .expect("opening the pipeline is a request");
+        reply(
+            Tab::Jobs,
+            request,
+            Event::PipelineOpened {
                 pipeline_id: 7,
-                request: stale,
-                jobs: Vec::new(),
+                opening: crate::handlers::tabs::PipelineOpening::Descend,
+                result: Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))),
             },
-        );
-
-        assert!(!app.pipeline_jobs.contains_key(&7));
-        assert_eq!(app.fetching_pipelines, std::collections::HashSet::from([7]));
+        )
     }
 
     #[test]
-    fn entering_a_pipeline_again_drops_the_cached_jobs_of_its_children() {
-        let _guard = crate::config::lock_test_env();
-        let home = tempfile::tempdir().unwrap();
-        let _env = crate::config::EnvGuard::isolate_home(home.path());
-        let opened = |status: &str| Event::PipelineOpened {
-            pipeline_id: 1002,
-            opening: crate::handlers::tabs::PipelineOpening::Descend,
-            result: Ok(crate::handlers::tabs::PipelineContents::Downstream(
-                crate::domain::pipelines::ChildLevel {
-                    children: vec![pipeline(2001, status)],
-                    pending: Vec::new(),
-                },
-            )),
-        };
-        let mut app = app_with_client();
-        app.active_tab = Tab::Pipelines;
-        app.pipeline_descent
-            .on_screen_mut()
-            .set_items(vec![pipeline(1002, "running")]);
-        let id = app.pipeline_descent.on_screen().items()[0].id();
-        app.pipeline_descent.on_screen_mut().select(&id);
-        update(&mut app, opened("running"));
-        let request = app.begin_jobs_request();
-        update(
-            &mut app,
-            Event::PipelineJobs {
-                pipeline_id: 2001,
-                request,
-                jobs: Vec::new(),
-            },
-        );
-        assert!(app.ascend());
+    fn opening_a_pipeline_caches_its_jobs_also_after_leaving_the_pipelines_tab() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        let opened = open_pipeline_7(&mut app);
+        app.active_tab = Tab::Issues;
 
-        update(&mut app, opened("failed"));
+        update(&mut app, opened);
 
-        assert!(!app.pipeline_jobs.contains_key(&2001));
-        assert_eq!(
-            app.fetching_pipelines,
-            std::collections::HashSet::from([2001])
-        );
+        assert_eq!(app.active_tab, Tab::Issues);
+        assert!(app.jobs.items().is_empty());
+        assert_eq!(jobs_of_7(&app), Some(vec![70]));
+    }
+
+    #[test]
+    fn an_opening_begun_before_the_status_changed_caches_no_jobs() {
+        let _home = crate::config::isolate_home();
+        let mut app = pipelines_tab_listing_7("failed");
+        let opened = open_pipeline_7(&mut app);
+        list_pipeline_7(&mut app, "running");
+        list_pipeline_7(&mut app, "failed");
+
+        update(&mut app, opened);
+
+        assert_eq!(jobs_of_7(&app), None);
+        assert!(app.pipeline_jobs.is_requested(7));
     }
 
     #[test]
@@ -1559,10 +2122,211 @@ mod tests {
         assert_eq!(spawned(&effects), 1, "the group's client is built again");
     }
 
+    #[test]
+    fn jumping_to_an_mrs_pipeline_drops_the_restored_filters_that_would_hide_it() {
+        let _home = crate::config::isolate_home();
+        let mut app = App::default();
+        app.config.pipelines.column_filters =
+            [("Status".to_string(), vec!["FAILED".to_string()])].into();
+        app.reset_on_scope_change();
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            head_pipeline: Some(pipeline(7, "success")),
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "success")]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
+    #[test]
+    fn jumping_to_an_mrs_pipeline_leaves_a_child_pipeline_level() {
+        let _home = crate::config::isolate_home();
+        let mut app = App::default();
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(vec![pipeline(8, "failed")]);
+        app.pipeline_descent.on_screen_mut().select(&8);
+        app.descend_into(
+            8,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline(9, "failed")],
+                pending: Vec::new(),
+            },
+        );
+        assert_eq!(app.nav_depth(), 1);
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            head_pipeline: Some(pipeline(7, "success")),
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "success")]),
+        );
+        app.sync_list_views();
+
+        assert_eq!(app.nav_depth(), 0);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
+    /// `P` on an MR whose head pipeline is 7, with `listed` in the root list
+    /// and the cursor on pipeline 8.
+    fn jump_to_pipeline_7(listed: &[u64]) -> App {
+        let mut app = app_with_client();
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items(listed.iter().map(|id| pipeline(*id, "failed")).collect());
+        app.pipeline_descent.on_screen_mut().select(&8);
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            head_pipeline: Some(pipeline(7, "failed")),
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        app
+    }
+
+    fn highlighted_pipeline(app: &App) -> Option<u64> {
+        app.pipeline_descent
+            .on_screen()
+            .cursor_row()
+            .map(|p| p.id())
+    }
+
+    #[test]
+    fn jumping_to_a_listed_pipeline_highlights_it_before_the_refresh() {
+        let _home = crate::config::isolate_home();
+        let app = jump_to_pipeline_7(&[8, 7]);
+
+        assert_eq!(highlighted_pipeline(&app), Some(7));
+        assert_eq!(app.pipeline_descent.on_screen().cursor_pos(), Some(1));
+        assert!(app.pipeline_jobs.is_requested(7), "its jobs are fetched");
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_a_listed_jump_target_highlighted() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8, 7]);
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(7));
+    }
+
+    #[test]
+    fn a_refresh_leaves_the_cursor_where_the_user_moved_it_after_a_listed_jump() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8, 7]);
+
+        update(&mut app, press(KeyCode::Char('k'), KeyModifiers::NONE));
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "failed")]),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(8));
+    }
+
+    #[test]
+    fn a_failed_refresh_drops_the_jump_to_an_unlisted_pipeline() {
+        let _home = crate::config::isolate_home();
+        let mut app = jump_to_pipeline_7(&[8]);
+
+        update(
+            &mut app,
+            Event::FetchFailed(Tab::Pipelines, "HTTP 502".to_string()),
+        );
+        update(
+            &mut app,
+            Event::PipelinesFetched(vec![pipeline(8, "failed"), pipeline(7, "failed")]),
+        );
+
+        assert_eq!(highlighted_pipeline(&app), Some(8));
+    }
+
+    fn pipeline_on(id: u64, branch: &str) -> crate::domain::pipelines::Pipeline {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "status": "failed", "ref": branch, "updated_at": "2026-01-01T00:00:00Z"
+        }))
+        .expect("pipeline fixture")
+    }
+
+    /// Jumps from an MR on branch `feature` that lists no head pipeline, with
+    /// pipeline 7 of that branch in the root list and the child 9 of pipeline
+    /// 8, on `child_branch`, on screen.
+    fn jump_by_branch_from_a_child_level(child_branch: &str) -> App {
+        let root = || vec![pipeline_on(8, "main"), pipeline_on(7, "feature")];
+        let mut app = App::default();
+        app.pipeline_descent.on_screen_mut().set_items(root());
+        app.pipeline_descent.on_screen_mut().select(&8);
+        app.descend_into(
+            8,
+            crate::domain::pipelines::ChildLevel {
+                children: vec![pipeline_on(9, child_branch)],
+                pending: Vec::new(),
+            },
+        );
+        assert_eq!(app.nav_depth(), 1);
+        app.active_tab = Tab::MergeRequests;
+        app.mrs.set_items(vec![crate::domain::mr::MergeRequest {
+            source_branch: "feature".to_string(),
+            head_pipeline: None,
+            ..merge_request(1)
+        }]);
+        app.sync_list_views();
+
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(&mut app, Event::PipelinesFetched(root()));
+        app.sync_list_views();
+        app
+    }
+
+    #[test]
+    fn jumping_by_branch_finds_a_root_pipeline_from_a_child_level() {
+        let _home = crate::config::isolate_home();
+        let app = jump_by_branch_from_a_child_level("main");
+
+        assert_eq!(app.nav_depth(), 0);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
+    #[test]
+    fn jumping_by_branch_ignores_a_child_pipeline_on_that_branch() {
+        let _home = crate::config::isolate_home();
+        let app = jump_by_branch_from_a_child_level("feature");
+
+        assert_eq!(app.nav_depth(), 0);
+        let selected = app.pipeline_descent.on_screen().cursor_row();
+        assert_eq!(selected.map(|pipeline| pipeline.id()), Some(7));
+    }
+
     fn app_with_searched_job_trace() -> App {
         let mut app = App::default();
         app.active_tab = Tab::Jobs;
+        app.jobs.set_items(jobs(&[1]));
+        app.jobs.select(&1);
         app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(
+            1,
             crate::domain::job_trace::JobTrace::from_read(b"error: boom\n", false),
         ));
         app.job_trace_search_query = "boom".to_string();
@@ -1608,10 +2372,10 @@ mod tests {
     }
 
     fn open_log() -> crate::ui::job_trace::JobTraceView {
-        crate::ui::job_trace::JobTraceView::new(crate::domain::job_trace::JobTrace::from_read(
-            b"line 1\n",
-            false,
-        ))
+        crate::ui::job_trace::JobTraceView::new(
+            71,
+            crate::domain::job_trace::JobTrace::from_read(b"line 1\n", false),
+        )
     }
 
     /// The Jobs tab showing pipeline 7 with job 71 selected and its log open.
@@ -1698,6 +2462,133 @@ mod tests {
 
         assert_eq!(app.selected_job().map(|job| job.id), Some(72));
         assert!(app.job_trace.is_none());
+    }
+
+    fn receive_the_log_while_typing_a_search(app: &mut App) {
+        app.job_trace = None;
+        type_text(app, "/job-7");
+        let trace = crate::domain::job_trace::JobTrace::from_read(b"line 1\n", false);
+        update(app, Event::JobTraceFetched(71, Ok(trace)));
+        assert!(app.job_trace.is_some());
+        type_text(app, "0");
+    }
+
+    fn keep_only(app: &mut App, column: &str, value: &str) {
+        app.open_selector(crate::app::Selector {
+            title: String::new(),
+            all_items: vec![value.to_string()],
+            selected_items: [value.to_string()].into(),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: crate::app::SelectorPurpose::ColumnFilter {
+                tab: Tab::Jobs,
+                column: column.to_string(),
+                excluded: Default::default(),
+            },
+            multi_select: true,
+            state: ratatui::widgets::ListState::default(),
+            request: None,
+        });
+        update(app, press(KeyCode::Enter, KeyModifiers::NONE));
+    }
+
+    fn pick_a_column_filter(app: &mut App) {
+        keep_only(app, "Name", "job-70");
+    }
+
+    fn retry_under_a_status_filter(app: &mut App) {
+        let failed = |id| {
+            let mut job = job(id);
+            job.status = "failed".to_string();
+            job
+        };
+        app.jobs.set_items(vec![failed(70), failed(71)]);
+        app.jobs.select(&71);
+        keep_only(app, "Status", "FAILED");
+        assert!(app.job_trace.is_some());
+        type_text(app, "r");
+    }
+
+    fn search_on_another_tab(app: &mut App) {
+        app.switch_to_tab(Tab::Issues);
+        type_text(app, "/job-70");
+        update(app, press(KeyCode::Enter, KeyModifiers::NONE));
+        app.switch_to_tab(Tab::Jobs);
+        update(app, Event::Resize(80, 24));
+    }
+
+    fn search_from_a_github_log(app: &mut App) {
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            ..app_with_client().gitlab_client.unwrap()
+        });
+        type_text(app, "fjob-70");
+    }
+
+    #[rstest]
+    #[case::search_from_a_github_log(search_from_a_github_log)]
+    #[case::log_received_while_typing(receive_the_log_while_typing_a_search)]
+    #[case::column_filter(pick_a_column_filter)]
+    #[case::retry_under_a_status_filter(retry_under_a_status_filter)]
+    #[case::search_on_another_tab(search_on_another_tab)]
+    fn a_log_closes_once_another_job_is_highlighted(#[case] move_highlight: fn(&mut App)) {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.sync_list_views();
+
+        move_highlight(&mut app);
+
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+    }
+
+    #[test]
+    fn a_search_that_matches_no_job_closes_the_log_and_ends_follow_mode() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.is_typing_search = true;
+
+        type_text(&mut app, "nothing");
+
+        assert!(app.selected_job().is_none());
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
+    fn a_refresh_after_which_a_filter_hides_every_job_closes_the_followed_log() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.jobs.set_items(jobs(&[71]));
+        keep_only(&mut app, "Status", "RUNNING");
+        assert!(app.job_trace.is_some());
+        let mut finished = job(71);
+        finished.status = "success".to_string();
+
+        update(&mut app, Event::JobsTabFetched(7, vec![finished]));
+
+        assert!(app.selected_job().is_none());
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
+    fn moving_to_another_job_ends_a_follow_whose_log_is_not_open_yet() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.job_trace_follow = true;
+
+        type_text(&mut app, "k");
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(!app.job_trace_follow);
     }
 
     #[test]
@@ -1824,6 +2715,37 @@ mod tests {
         assert!(opened.is_none());
         assert_eq!(app.active_pipeline_id, Some(7));
         assert_eq!(app.selected_job().map(|job| job.id), Some(71));
+    }
+
+    #[test]
+    fn jumping_from_an_mr_to_its_pipelines_ends_select_mode() {
+        let mut app = app_with_client();
+        app.active_tab = Tab::Pipelines;
+        app.pipeline_descent
+            .on_screen_mut()
+            .set_items((1..=4).map(|id| pipeline(id, "failed")).collect::<Vec<_>>());
+        app.mrs.set_items(vec![
+            serde_json::from_value(serde_json::json!({
+                "iid": 3, "title": "MR 3", "state": "opened",
+                "updated_at": "2026-01-01T00:00:00Z", "author": { "username": "alice" },
+                "target_branch": "main", "draft": false, "project_path": "acme/app",
+            }))
+            .expect("merge request fixture"),
+        ]);
+        app.sync_list_views();
+        update(&mut app, press(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.selected_pipelines.len(), 1);
+        app.switch_to_tab(Tab::MergeRequests);
+
+        update(&mut app, press(KeyCode::Char('v'), KeyModifiers::NONE));
+        assert_eq!(app.selected_mrs.len(), 1);
+        update(&mut app, press(KeyCode::Char('P'), KeyModifiers::SHIFT));
+        update(&mut app, press(KeyCode::Char('j'), KeyModifiers::NONE));
+
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        assert!(!app.select_mode);
+        assert!(app.selected_mrs.is_empty());
+        assert!(app.selected_pipelines.is_empty());
     }
 
     fn opened_pipeline_id(app: &App) -> Option<u64> {
@@ -1991,39 +2913,47 @@ mod tests {
         let id = app.pipeline_descent.on_screen().items()[0].id();
         app.pipeline_descent.on_screen_mut().select(&id);
 
-        let request = app.begin_jobs_request();
-        update(
-            &mut app,
-            Event::PipelineJobs {
-                pipeline_id: 9,
-                request,
-                jobs: jobs(&[90]),
-            },
-        );
+        let request = app.pipeline_jobs.request_missing(9).expect("not loaded");
+        update(&mut app, Event::PipelineJobs(request, Some(jobs(&[90]))));
 
         let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);
-        assert!(app.pipeline_jobs.contains_key(&9));
+        assert!(app.pipeline_jobs.get(9).is_some());
     }
 
     #[test]
-    fn a_jobs_tab_mutation_refresh_dropped_by_a_finished_watch_refetches_the_jobs_tab() {
+    fn a_preview_of_the_opened_pipeline_leaves_the_jobs_tab_rows_alone() {
+        let _home = crate::config::isolate_home();
         let mut app = jobs_tab_showing_pipeline_7();
-        let mutation_refresh = app.begin_jobs_request();
-        app.forget_pipeline_jobs(7);
+        list_pipeline_7(&mut app, "running");
+        app.pipeline_jobs.request_missing(7);
 
-        update(
-            &mut app,
-            Event::PipelineJobs {
-                pipeline_id: 7,
-                request: mutation_refresh,
-                jobs: jobs(&[72]),
-            },
-        );
+        answer_jobs_of_7(&mut app, &[]);
 
         let shown: Vec<u64> = app.jobs.items().iter().map(|job| job.id).collect();
         assert_eq!(shown, vec![70, 71]);
-        assert!(app.tab_fetches.is_loading(Tab::Jobs));
+    }
+
+    #[test]
+    fn a_job_action_makes_a_jobs_reply_read_before_it_outdated() {
+        let _home = crate::config::isolate_home();
+        let mut app = jobs_tab_showing_pipeline_7();
+        list_pipeline_7(&mut app, "running");
+        app.pipeline_jobs.request_missing(7);
+        let before_the_action = request_for_7(&app);
+
+        update(
+            &mut app,
+            Event::JobsChanged {
+                pipeline_ids: vec![7],
+            },
+        );
+        update(
+            &mut app,
+            Event::PipelineJobs(before_the_action, Some(jobs(&[70]))),
+        );
+
+        assert_eq!(jobs_of_7(&app), None);
     }
 
     #[test]
@@ -2661,26 +3591,128 @@ mod tests {
     }
 
     #[rstest]
-    #[case::command_completed_then_jobs(
-        Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
-        Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70])))
-    )]
-    #[case::command_completed_then_failure(
-        Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)),
-        Err("Failed to fetch jobs".to_string())
-    )]
-    #[case::refresh_after_mutation_then_jobs(
-        Event::RefreshAfterMutation(Tab::Jobs),
-        Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70])))
-    )]
-    #[case::refresh_after_mutation_then_failure(
-        Event::RefreshAfterMutation(Tab::Jobs),
-        Err("Failed to fetch jobs".to_string())
-    )]
-    fn a_mutation_refetch_of_jobs_skipped_for_an_opening_begins_once_its_reply_is_applied(
-        #[case] refetch: Event,
-        #[case] result: Result<crate::handlers::tabs::PipelineContents, String>,
+    #[case::the_top_level(false)]
+    #[case::a_child_level(true)]
+    fn esc_from_the_jobs_tab_refetches_the_pipelines_on_screen(#[case] in_descent: bool) {
+        let mut app = descended_app();
+        if !in_descent {
+            app.ascend();
+        }
+        app.tab_fetches.succeed(Tab::Pipelines);
+        app.active_tab = Tab::Jobs;
+
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        assert_eq!(app.pipeline_descent.is_refetching(), in_descent);
+        assert_eq!(app.tab_fetches.is_loading(Tab::Pipelines), !in_descent);
+    }
+
+    /// A job action changes the status of its pipeline and of the parent, so
+    /// both levels are read again wherever the user is by then. Replies to
+    /// requests from before it landed are dropped.
+    #[rstest]
+    fn a_job_action_refetches_the_pipelines_of_every_level(
+        #[values(Tab::Jobs, Tab::Pipelines, Tab::Issues)] active: Tab,
     ) {
+        let _home = crate::config::isolate_home();
+        let mut app = descended_app();
+        app.active_tab = active;
+        let top_before = app
+            .start_tab_fetch(Tab::Pipelines, app.tx.clone())
+            .request();
+        let child_before = app
+            .pipeline_descent
+            .begin_refetch()
+            .expect("inside a descent");
+
+        update(&mut app, Event::RefreshAfterMutation(Tab::Jobs));
+        update(
+            &mut app,
+            Event::ChildLevelFetched(child_before, Some(child_level("failed"))),
+        );
+
+        assert_eq!(shown_status(&app), "running", "read before the action");
+        assert!(app.pipeline_descent.is_refetching());
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
+        assert_ne!(
+            app.tab_fetches.current_request(Tab::Pipelines),
+            Some(top_before)
+        );
+    }
+
+    /// A failed fetch of a list without rows raises a toast, which would be
+    /// about a tab the user never opened.
+    #[test]
+    fn a_job_action_leaves_pipelines_never_loaded_to_the_next_visit() {
+        let mut app = jobs_tab_showing_pipeline_7();
+
+        update(&mut app, Event::RefreshAfterMutation(Tab::Jobs));
+
+        assert!(app.tab_fetches.is_loading(Tab::Jobs));
+        assert!(!app.tab_fetches.is_loading(Tab::Pipelines));
+    }
+
+    /// The opening's reply can still be dropped, and the refetch with it.
+    #[test]
+    fn a_job_action_refetches_the_pipelines_while_a_pipeline_is_opening() {
+        let _home = crate::config::isolate_home();
+        let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
+        update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.opening_pipeline.is_some());
+
+        update(&mut app, Event::RefreshAfterMutation(Tab::Jobs));
+
+        assert!(app.tab_fetches.is_loading(Tab::Pipelines));
+    }
+
+    #[rstest]
+    #[case::command_completed(Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)))]
+    #[case::refresh_after_mutation(Event::RefreshAfterMutation(Tab::Jobs))]
+    fn a_mutation_refetch_of_jobs_after_esc_waits_until_the_jobs_tab_is_entered(
+        #[case] refetch: Event,
+    ) {
+        let _home = crate::config::isolate_home();
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.open_pipeline_in_jobs_tab(7);
+        app.tab_fetches.succeed(Tab::Jobs);
+        update(&mut app, press(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.active_tab, Tab::Pipelines);
+        // The branch's pipeline the tab fetched in between, before the action
+        // landed.
+        app.start_tab_fetch(Tab::Jobs, app.tx.clone());
+
+        update(&mut app, refetch);
+
+        assert_eq!(app.tab_fetches.current_request(Tab::Jobs), None);
+        assert!(!app.tab_fetches.is_loading(Tab::Jobs));
+        assert!(app.toast_notice().is_none());
+
+        app.active_tab = Tab::Jobs;
+        let mut fx = Effects::default();
+        let tx = app.tx.clone();
+        crate::handlers::tabs::load_entered_tab(&mut app, &tx, &mut fx);
+        assert!(app.tab_fetches.is_loading(Tab::Jobs), "entering loads it");
+    }
+
+    #[rstest]
+    #[case::command_completed(Event::CommandCompleted(Tab::Jobs, Ok(CommandOutcome::Mutated)))]
+    #[case::refresh_after_mutation(Event::RefreshAfterMutation(Tab::Jobs))]
+    fn a_mutation_refetch_of_jobs_skipped_for_an_opening_follows_the_tab_it_leaves_active(
+        #[case] refetch: Event,
+        #[values(
+            (Ok(crate::handlers::tabs::PipelineContents::Jobs(jobs(&[70]))), true),
+            (Ok(crate::handlers::tabs::PipelineContents::Downstream(child_level("running"))), false),
+            (Err("Failed to fetch jobs".to_string()), false)
+        )]
+        opened: (
+            Result<crate::handlers::tabs::PipelineContents, String>,
+            bool,
+        ),
+    ) {
+        let _home = crate::config::isolate_home();
+        let (result, lands_on_jobs) = opened;
         let (mut app, _) = pipelines_tab_while_a_branch_jobs_fetch_runs();
         update(&mut app, press(KeyCode::Enter, KeyModifiers::NONE));
         let opening = app
@@ -2703,9 +3735,12 @@ mod tests {
             ),
         );
 
+        assert_eq!(app.active_tab == Tab::Jobs, lands_on_jobs);
         let after = app.tab_fetches.current_request(Tab::Jobs);
-        assert!(after.is_some(), "the skipped refetch begins a Jobs request");
         assert_ne!(after, Some(opening));
+        assert_eq!(after.is_some(), lands_on_jobs, "a refetch only on Jobs");
+        assert_eq!(app.tab_fetches.is_loading(Tab::Jobs), lands_on_jobs);
+        assert_eq!(app.tab_fetches.is_refreshed(Tab::Jobs), lands_on_jobs);
         assert!(app.opening_pipeline.is_none());
     }
 
@@ -2978,6 +4013,7 @@ mod tests {
             purpose: crate::app::SelectorPurpose::ColumnFilter {
                 tab: Tab::Issues,
                 column: "State".to_string(),
+                excluded: Default::default(),
             },
             multi_select: true,
             state: ratatui::widgets::ListState::default(),
@@ -3047,6 +4083,7 @@ mod tests {
             purpose: crate::app::SelectorPurpose::ColumnFilter {
                 tab: Tab::MergeRequests,
                 column: "State".to_string(),
+                excluded: Default::default(),
             },
             multi_select: true,
             state: ratatui::widgets::ListState::default(),
@@ -3341,6 +4378,34 @@ mod tests {
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
         assert!(app.job_trace.is_none(), "the log shown is job 71's");
         assert!(!app.job_trace_follow, "the next log opens unfollowed");
+    }
+
+    fn search_for_job_70(app: &mut App) {
+        app.is_typing_search = true;
+        type_text(app, "job-70");
+    }
+
+    fn scroll_up_with_the_mouse(app: &mut App) {
+        update(app, mouse(crossterm::event::MouseEventKind::ScrollUp, 5));
+    }
+
+    fn press_esc(app: &mut App) {
+        app.details_zoomed = true;
+        update(app, press(KeyCode::Esc, KeyModifiers::NONE));
+    }
+
+    #[rstest]
+    #[case::search(search_for_job_70)]
+    #[case::mouse(scroll_up_with_the_mouse)]
+    #[case::esc(press_esc)]
+    fn closing_a_log_scrolls_the_detail_pane_back_to_the_top(#[case] close: fn(&mut App)) {
+        let mut app = jobs_list_drawn_beside_the_followed_log();
+        app.detail_scroll = 500;
+
+        close(&mut app);
+
+        assert!(app.job_trace.is_none());
+        assert_eq!(app.detail_scroll, 0);
     }
 
     #[test]

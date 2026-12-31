@@ -430,6 +430,12 @@ fn selector_hints(selector: &crate::app::Selector, keys: &Keymap) -> String {
         "pick"
     };
     let toggle = first(Action::SelectorToggle).filter(|_| selector.multi_select);
+    let exclude = first(Action::SelectorExclude).filter(|_| {
+        matches!(
+            selector.purpose,
+            crate::app::SelectorPurpose::ColumnFilter { .. }
+        )
+    });
     let filter = first(Action::SelectorFilter).filter(|_| selector.purpose.has_filter_bar());
     let edits_presets = matches!(
         selector.purpose,
@@ -442,6 +448,7 @@ fn selector_hints(selector: &crate::app::Selector, keys: &Keymap) -> String {
         first(Action::SelectorClose).map(|key| format!("{key} close")),
         movement.map(|keys| format!("{keys} move")),
         toggle.map(|key| format!("{key} select")),
+        exclude.map(|key| format!("{key} exclude")),
         filter.map(|key| format!("{key} filter")),
         rename.map(|key| format!("{key} rename")),
         delete.map(|key| format!("{key} delete")),
@@ -565,13 +572,11 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
             .iter()
             .enumerate()
             .map(|(i, (item, indices))| {
-                let is_selected = if item.starts_with("+ Create \"") {
-                    selector
-                        .selected_items
-                        .contains(selector.search_query.trim())
-                } else {
-                    selector.selected_items.contains(item)
-                };
+                let value = selector.value_of(item);
+                let is_selected = value
+                    .as_ref()
+                    .is_some_and(|value| selector.selected_items.contains(value));
+                let is_excluded = value.is_some_and(|value| selector.is_excluded(&value));
                 let is_cursor = i == selector.cursor_idx;
                 let item_bg = if is_cursor {
                     theme.highlight_bg
@@ -588,8 +593,16 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
                     .fg(theme.yellow)
                     .bg(item_bg)
                     .add_modifier(Modifier::BOLD);
-                let (marker, marker_color) = if is_selected {
+                let is_mixed = matches!(
+                    &selector.purpose,
+                    crate::app::SelectorPurpose::People(picker) if picker.is_mixed(item)
+                );
+                let (marker, marker_color) = if is_mixed {
+                    (&icons.check_mixed, theme.yellow)
+                } else if is_selected {
                     (&icons.check_on, theme.green)
+                } else if is_excluded {
+                    (&icons.check_excluded, theme.red)
                 } else {
                     (&icons.check_off, theme.text_muted)
                 };
@@ -727,14 +740,15 @@ fn configure_row_item(
     match row {
         ConfigureRow::Column(col) => {
             let checked = app.is_column_visible(tab, col);
-            let filter_count = app
-                .get_column_filter(tab, col)
-                .map(|s| s.len())
-                .filter(|&n| n > 0);
-            let text = match filter_count {
-                Some(count) => format!("  [{}] {col} ({count})", checkbox(checked)),
-                None => format!("  [{}] {col}", checkbox(checked)),
+            let included = app.get_column_filter(tab, col).map_or(0, |s| s.len());
+            let excluded = app.get_column_exclusion(tab, col).len();
+            let counts = match (included, excluded) {
+                (0, 0) => String::new(),
+                (included, 0) => format!(" ({included})"),
+                (0, excluded) => format!(" (-{excluded})"),
+                (included, excluded) => format!(" ({included}, -{excluded})"),
             };
+            let text = format!("  [{}] {col}{counts}", checkbox(checked));
             let style = match (is_active, checked) {
                 (true, _) => active_style,
                 (false, true) => Style::default().fg(t.text_normal),
@@ -916,15 +930,16 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
     let custom_commands: Vec<crate::custom_commands::CustomCommand> = if app.diff_view().is_some() {
         app.custom_commands.in_diff().cloned().collect()
     } else {
-        app.custom_commands
-            .reachable_on(app.active_tab)
+        crate::custom_commands::runnable_commands(app)
+            .into_iter()
             .cloned()
             .collect()
     };
 
+    let place = app.place();
     let mut shortcuts: Vec<Shortcut> = Action::ALL
         .iter()
-        .filter(|action| action.spec().support.includes(ctx.kind) && app.offers(**action))
+        .filter(|action| place.offers(**action))
         .map(|&action| {
             let spec = action.spec();
             Shortcut {
@@ -1324,6 +1339,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::widgets::ListState;
+    use rstest::rstest;
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
         terminal
@@ -1413,6 +1429,15 @@ mod tests {
     }
 
     fn render_jobs_help(is_github: bool) -> String {
+        render_help_on(is_github, crate::scope::Scope::default(), Tab::Jobs, "")
+    }
+
+    fn render_help_on(
+        is_github: bool,
+        scope: crate::scope::Scope,
+        tab: Tab,
+        custom_keybindings: &str,
+    ) -> String {
         let mut terminal = Terminal::new(TestBackend::new(160, 80)).unwrap();
         let mut app = App::default();
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
@@ -1424,8 +1449,11 @@ mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
+        app.scope = scope;
+        app.config.custom_keybindings = toml::from_str(custom_keybindings).unwrap();
+        app.load_keybindings();
         app.open_help();
-        app.active_tab = Tab::Jobs;
+        app.active_tab = tab;
 
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -1483,6 +1511,42 @@ mod tests {
             text.contains("Create pipeline with interactive form"),
             "{text:?}"
         );
+    }
+
+    #[rstest::rstest]
+    #[case::repository(crate::scope::Scope::Repository("acme/app".to_string()), false)]
+    #[case::group(crate::scope::Scope::Group("acme".to_string()), true)]
+    fn help_lists_either_the_drill_key_or_the_custom_command_on_it(
+        #[case] scope: crate::scope::Scope,
+        #[case] drills: bool,
+    ) {
+        let text = render_help_on(
+            false,
+            scope,
+            Tab::Issues,
+            "[[issues]]\nkey = \"G\"\nname = \"my command\"\ncommand = \"true\"\n",
+        );
+
+        assert_eq!(
+            text.contains("Narrow a group scope to the selected issue's project"),
+            drills,
+            "{text:?}"
+        );
+        assert_eq!(text.contains("my command"), !drills, "{text:?}");
+    }
+
+    #[rstest::rstest]
+    #[case::github(true)]
+    #[case::gitlab(false)]
+    fn help_lists_a_custom_command_on_the_start_job_key_only_on_github(#[case] is_github: bool) {
+        let text = render_help_on(
+            is_github,
+            crate::scope::Scope::default(),
+            Tab::Jobs,
+            "[[universal]]\nkey = \"S\"\nname = \"my command\"\ncommand = \"true\"\n",
+        );
+
+        assert_eq!(text.contains("my command"), is_github, "{text:?}");
     }
 
     #[test]
@@ -1768,22 +1832,16 @@ command = "true"
         );
     }
 
-    #[test]
-    fn merge_dialog_at_60_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(60, 24);
-        assert_snapshot("submit_dialog_merge_60x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn merge_dialog_at_80_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(80, 24);
-        assert_snapshot("submit_dialog_merge_80x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn merge_dialog_at_120_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(120, 24);
-        assert_snapshot("submit_dialog_merge_120x24", &snapshot_text(&terminal));
+    #[rstest]
+    #[case::at_60_columns(60)]
+    #[case::at_80_columns(80)]
+    #[case::at_120_columns(120)]
+    fn merge_dialog_matches_snapshot(#[case] width: u16) {
+        let terminal = render_merge_dialog(width, 24);
+        assert_snapshot(
+            &format!("submit_dialog_merge_{width}x24"),
+            &snapshot_text(&terminal),
+        );
     }
 
     fn click(app: &mut App, column: u16, row: u16) {
@@ -1812,6 +1870,7 @@ command = "true"
                 SelectorPurpose::ColumnFilter {
                     tab: Tab::Issues,
                     column: "State".to_string(),
+                    excluded: std::collections::HashSet::from(["beta".to_string()]),
                 },
                 false,
             ),
@@ -1864,7 +1923,50 @@ command = "true"
                 std::collections::HashSet::from(["beta".to_string()]),
                 "{purpose:?}"
             );
+            // A click on an excluded value includes it instead.
+            assert!(!selector.is_excluded("beta"), "{purpose:?}");
         }
+    }
+
+    #[test]
+    fn a_column_filter_picker_marks_excluded_values_and_names_the_key() {
+        use crate::app::{Selector, SelectorPurpose};
+        let mut app = App::default();
+        app.open_selector(Selector {
+            title: "Filter by Labels".to_string(),
+            all_items: vec!["alpha".to_string(), "beta".to_string()],
+            selected_items: std::collections::HashSet::from(["alpha".to_string()]),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: SelectorPurpose::ColumnFilter {
+                tab: Tab::Issues,
+                column: "Labels".to_string(),
+                excluded: std::collections::HashSet::from(["beta".to_string()]),
+            },
+            multi_select: true,
+            state: ListState::default(),
+            request: None,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+
+        let text = snapshot_text(&terminal);
+        assert!(text.contains("+ alpha"), "{text}");
+        assert!(text.contains("x beta"), "{text}");
+        assert!(text.contains("x exclude"), "{text}");
     }
 
     /// Selector rows carry third-party text (comment bodies, titles): an
@@ -2017,6 +2119,34 @@ command = "true"
                 (open_save_menu, !open_save_menu, before)
             );
         }
+    }
+
+    #[test]
+    fn a_configure_column_row_counts_included_and_excluded_values() {
+        let mut app = App::default();
+        app.active_tab = Tab::Issues;
+        let one = || std::collections::HashSet::from(["x".to_string()]);
+        app.set_column_filter(Tab::Issues, "State", one());
+        app.set_column_exclusion(Tab::Issues, "State", one());
+        app.set_column_exclusion(Tab::Issues, "Labels", one());
+        app.set_column_filter(Tab::Issues, "Author", one());
+        app.open_configure();
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let icons = crate::config::Icons::ascii();
+        let ctx = &crate::ui::render_ctx::RenderCtx {
+            theme: crate::config::Theme::default(),
+            icons: &icons,
+            kind: crate::backend::BackendKind::GitLab,
+        };
+
+        terminal
+            .draw(|f| render_overlays(f, ctx, &mut app, f.area()))
+            .unwrap();
+
+        let text = snapshot_text(&terminal);
+        assert!(text.contains("State (1, -1)"), "{text}");
+        assert!(text.contains("Labels (-1)"), "{text}");
+        assert!(text.contains("Author (1)"), "{text}");
     }
 
     /// A click on a save submenu row selects the choice drawn on it, and
@@ -2447,16 +2577,15 @@ command = "true"
         }
     }
 
-    #[test]
-    fn bulk_merge_form_at_60_columns_matches_snapshot() {
-        let terminal = render_bulk_merge_dialog(60, 24);
-        assert_snapshot("form_bulk_merge_60x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn bulk_merge_form_at_80_columns_matches_snapshot() {
-        let terminal = render_bulk_merge_dialog(80, 24);
-        assert_snapshot("form_bulk_merge_80x24", &snapshot_text(&terminal));
+    #[rstest]
+    #[case::at_60_columns(60)]
+    #[case::at_80_columns(80)]
+    fn bulk_merge_form_matches_snapshot(#[case] width: u16) {
+        let terminal = render_bulk_merge_dialog(width, 24);
+        assert_snapshot(
+            &format!("form_bulk_merge_{width}x24"),
+            &snapshot_text(&terminal),
+        );
     }
 
     #[test]

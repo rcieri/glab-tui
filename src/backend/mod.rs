@@ -1043,14 +1043,16 @@ pub trait RepoOps: Send + Sync {
     ) -> Result<Vec<String>>;
 }
 
-/// Approval, mergeability and head pipeline per MR/PR iid, each `None` when
-/// unknown. GitHub reports no head pipeline here.
+/// Approval, mergeability, head pipeline and check status per MR/PR iid, each
+/// `None` when unknown. Only GitLab reports a head pipeline, only GitHub a
+/// check status, which is also `None` for a PR without checks.
 pub type MrStateMap = HashMap<
     u64,
     (
         Option<crate::domain::mr_state::ApprovalState>,
         Option<crate::domain::mr_state::MergeabilityState>,
         Option<crate::domain::pipelines::Pipeline>,
+        Option<crate::domain::mr_state::CheckStatus>,
     ),
 >;
 
@@ -1212,7 +1214,7 @@ mod tests {
 
     fn mr_state_for(iid: u64) -> MrStateMap {
         let mut state: MrStateMap = HashMap::new();
-        state.insert(iid, (None, None, None));
+        state.insert(iid, (None, None, None, None));
         state
     }
 

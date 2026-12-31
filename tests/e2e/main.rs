@@ -6,8 +6,10 @@ use std::time::{Duration, Instant};
 mod api_graphql;
 mod api_lists;
 mod api_requests;
+mod assign_people;
 mod branch_selector;
 mod cli_contract;
+mod column_exclusion;
 mod config;
 mod custom_keybindings;
 mod dashboard;
@@ -33,6 +35,7 @@ mod rest_mutations;
 mod review_cli;
 mod review_threads;
 mod runners;
+mod screen_wait;
 mod secondary_tabs;
 mod stacked_prs;
 mod state_filter;
@@ -41,6 +44,8 @@ mod tabs;
 mod todos;
 mod unhandled_calls;
 mod viewed_files;
+
+use screen_wait::ScreenWait;
 
 // Declarations of libc functions
 unsafe extern "C" {
@@ -273,7 +278,10 @@ impl TerminalEmulator {
         }
     }
 
-    pub fn write_bytes(&mut self, bytes: &[u8]) {
+    /// Returns whether `bytes` drew or erased a cell, even to what it already
+    /// showed. Styles, cursor movement and cursor visibility do not count.
+    pub fn write_bytes(&mut self, bytes: &[u8]) -> bool {
+        let mut drew = false;
         let mut buffered = std::mem::take(&mut self.pending);
         buffered.extend_from_slice(bytes);
         let bytes = &buffered[..];
@@ -283,7 +291,7 @@ impl TerminalEmulator {
             if b == 0x1b {
                 if i + 1 == bytes.len() {
                     self.pending = bytes[i..].to_vec();
-                    return;
+                    return drew;
                 }
                 if bytes[i + 1] == b'[' {
                     let start = i;
@@ -299,7 +307,7 @@ impl TerminalEmulator {
                     }
                     if i == bytes.len() {
                         self.pending = bytes[start..].to_vec();
-                        return;
+                        return drew;
                     }
                     let last_char = seq_chars.last().cloned().unwrap_or(b' ');
                     let mut parts = Vec::new();
@@ -328,6 +336,7 @@ impl TerminalEmulator {
                         b'J' => {
                             let mode = parts.first().copied().unwrap_or(0);
                             if mode == 2 {
+                                drew = true;
                                 for r in 0..self.rows {
                                     for c in 0..self.cols {
                                         self.grid[r][c] = ' ';
@@ -338,6 +347,7 @@ impl TerminalEmulator {
                         b'K' => {
                             let mode = parts.first().copied().unwrap_or(0);
                             if mode == 0 {
+                                drew = true;
                                 for c in self.cursor_col..self.cols {
                                     self.grid[self.cursor_row][c] = ' ';
                                 }
@@ -389,11 +399,12 @@ impl TerminalEmulator {
                 };
                 if i + expected_len > bytes.len() {
                     self.pending = bytes[i..].to_vec();
-                    return;
+                    return drew;
                 }
                 let (ch, len) = decode_utf8_char(&bytes[i..]);
                 if self.cursor_row < self.rows && self.cursor_col < self.cols {
                     self.grid[self.cursor_row][self.cursor_col] = ch;
+                    drew = true;
                 }
                 self.cursor_col += 1;
                 if self.cursor_col >= self.cols {
@@ -402,6 +413,7 @@ impl TerminalEmulator {
                 i += len;
             }
         }
+        drew
     }
 
     pub fn get_text(&self) -> String {
@@ -826,30 +838,53 @@ impl TestSession {
     /// Feeds output to the emulator until the screen no longer contains
     /// `gone`, for a state change that removes text rather than adds it.
     ///
-    /// Returns only once the output has then been quiet for `FRAME_QUIET_MS`:
-    /// a frame reaches the PTY in several reads, top rows first, so `gone`
-    /// can leave the screen while rows further down still show the old frame.
+    /// Returns only once no cell has then been drawn for `FRAME_QUIET`: a
+    /// frame reaches the PTY in several reads, top rows first, so `gone` can
+    /// leave the screen while rows further down still show the old frame.
+    /// Other output does not count, because the app redraws on every tick and
+    /// a redraw without changes still writes escape sequences.
     pub fn wait_for_screen_without(&mut self, gone: &str, timeout_ms: u64) -> Result<(), String> {
-        const FRAME_QUIET_MS: u64 = 200;
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        let mut last_output = Instant::now();
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(timeout_ms);
+        let mut wait = ScreenWait::new(gone, start);
         while Instant::now() < deadline {
-            let bytes = self.pty.read_output();
-            if !bytes.is_empty() {
-                self.emulator.write_bytes(&bytes);
-                last_output = Instant::now();
-            }
-            if !self.emulator.get_text().contains(gone)
-                && last_output.elapsed() >= Duration::from_millis(FRAME_QUIET_MS)
-            {
+            let drew = self.emulator.write_bytes(&self.pty.read_output());
+            if wait.check(Instant::now(), drew, &self.emulator.get_text()) {
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        Err(format!(
-            "Timeout waiting for '{gone}' to leave the screen and the output to settle. Current screen:\n{}",
-            self.emulator.get_text()
-        ))
+        Err(wait.timeout_message(Instant::now(), &self.emulator.get_text()))
+    }
+}
+
+/// The screen above the Terminal pane, whose command log echoes arguments such
+/// as milestone titles back onto the screen.
+pub(crate) fn list_pane(session: &TestSession) -> String {
+    session
+        .emulator
+        .get_text()
+        .lines()
+        .take_while(|row| !row.contains(" Terminal "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Polls the list pane until `ready` holds: one row reaching the screen does
+/// not mean the rest of the frame has, since a redraw can span several reads.
+pub(crate) fn wait_for_list_pane(
+    session: &mut TestSession,
+    what: &str,
+    ready: impl Fn(&str) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let pane = list_pane(session);
+        if ready(&pane) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}:\n{pane}");
+        session.settle(100);
     }
 }
 

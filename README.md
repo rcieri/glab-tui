@@ -71,7 +71,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 - **Terminal** — live log of every `glab`/`gh` command the TUI executes, with success/failure status and unified error toasts
 - **Real label colors** — the Labels column renders each label with its actual color from the API (`glab label list` / `gh label list`), falling back to the theme palette for light GitHub-style background-fill colors; toggle with `fetch_label_colors` in `config.toml`
 - **Columns Config Modal** — press `Tab` / `,` to open a centered popup overlay to toggle column visibility (`Space`), reorder columns (`J`/`K`), group by any column, set sort order, page size and theme, and arrange the tabs and panes for every tab
-- **Value-based Column Filtering** — press `Enter` on any column inside the configure popup to filter rows by that column's values (e.g. Issues → `State` → `opened`); multi-select supports multiple values per column
+- **Value-based Column Filtering** — press `Enter` on any column inside the configure popup to filter rows by that column's values (e.g. Issues → `State` → `opened`); multi-select supports multiple values per column, and `x` excludes a value instead (e.g. everything but `renovate-bot`)
 - **Live Search** — fuzzy-filter across all visible columns by pressing `/`
 - **Jump to issue/MR by ID** — press `g` from any tab to jump straight to an issue/MR by ID (rows show as `#123` / `!456`); type an ID such as `#123` or `!456` into the fuzzy search — rows not already loaded are fetched from the API
 - **Switch Repository** — press `Ctrl+S` to switch to another local repository without restarting
@@ -145,6 +145,7 @@ Inline entity editing with searchable multi-select overlays for labels, assignee
 | [**Homebrew**](https://formulae.brew.sh/formula/glab-tui) | [![Homebrew](https://img.shields.io/homebrew/v/glab-tui?label=)](https://formulae.brew.sh/formula/glab-tui) | `brew install glab-tui` |
 | [**Nix**](https://search.nixos.org/packages?query=glab-tui) | [![nixpkgs unstable](https://repology.org/badge/version-for-repo/nix_unstable/glab-tui.svg?header=)](https://search.nixos.org/packages?query=glab-tui) | `nix --extra-experimental-features 'nix-command flakes' profile install nixpkgs#glab-tui` |
 | [**Scoop**](https://scoop.sh/#/apps?q=glab-tui) | [![Scoop](https://img.shields.io/scoop/v/glab-tui?bucket=extras&label=)](https://scoop.sh/#/apps?q=glab-tui) | `scoop bucket add extras` then `scoop install glab-tui` |
+| [**Chocolatey**](https://community.chocolatey.org/packages/glab-tui) | [![Chocolatey](https://img.shields.io/chocolatey/v/glab-tui?label=)](https://community.chocolatey.org/packages/glab-tui) | `choco install glab-tui` |
 | [**Docker**](#docker) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/pkgs/container/glab-tui) | `docker run --rm -it ghcr.io/rcieri/glab-tui` |
 | [**GitHub Releases**](#install-script-linux--macos) | [![GitHub Release](https://img.shields.io/github/v/release/rcieri/glab-tui?label=)](https://github.com/rcieri/glab-tui/releases/latest) | Manual / Self-update (`glab-tui -u`) |
 
@@ -356,6 +357,8 @@ search_previous = "Ctrl+p"
 # group_ascending = true
 # [issues.column_filters]
 # State = ["opened"]
+# [issues.column_exclusions]
+# Labels = ["wontfix"]
 
 # [mrs]
 # columns = ["ID", "State", "Status", "Title", "Labels"]
@@ -377,6 +380,8 @@ search_previous = "Ctrl+p"
 # group_ascending = true
 # [filter_presets.mrs.column_filters]
 # State = ["opened"]
+# [filter_presets.mrs.column_exclusions]
+# Author = ["renovate-bot"]
 ```
 
 ### Layout
@@ -472,7 +477,7 @@ A commented set of ready-to-copy bindings (worktrees with `lazyworktree`, Neovim
 - **Bulk runs:** with issues, MRs/PRs, pipelines, jobs, or branches selected (`Space`, or `v` select mode), an `issues`/`mrs`/`pipelines`/`jobs`/`branches` binding runs once per selected item, in number/name order, within a single terminal handoff — e.g. one worktree per selected issue. A failing or refused item does not stop the others; each run is logged and one toast summarises the failures.
 - Row arguments come from the highlighted issue, MR/PR, pipeline, job, or branch. `RepoPath` is the local checkout: the repository glab-tui runs in (it follows the `Ctrl+S` switcher) when one of its remotes, or `gh repo set-default`, names the row's project, else the recently used checkout whose `origin` is that project (always the latter in group scope). GitHub jobs have no stage, so `{{.Stage}}` is refused there. `JobName` is the full name GitLab or GitHub reports, so a matrix job's (`rspec: [3.2, pg]`, `build (ubuntu, 3.2)`) holds spaces and brackets: pass it as `"$GLAB_TUI_JOB_NAME"`.
 - Every argument is also exported as an environment variable: `GLAB_TUI_REPO_NAME`, `GLAB_TUI_REPO_PATH`, `GLAB_TUI_PR_NUMBER`, `GLAB_TUI_HEAD_REF_NAME`, `GLAB_TUI_BASE_REF_NAME`, `GLAB_TUI_AUTHOR`, `GLAB_TUI_ISSUE_NUMBER`, `GLAB_TUI_ISSUE_TITLE`, `GLAB_TUI_PIPELINE_ID`, `GLAB_TUI_REF`, `GLAB_TUI_SHA`, `GLAB_TUI_BRANCH_NAME`, `GLAB_TUI_COMMIT_SHA`, `GLAB_TUI_FILE_PATH`, `GLAB_TUI_LINE_NUMBER`, `GLAB_TUI_JOB_ID`, `GLAB_TUI_JOB_NAME`, `GLAB_TUI_STAGE`, `GLAB_TUI_STATUS`. Titles, branch names and file paths are written by third parties, so a `{{.Arg}}` is spliced into the command only when its value is a single plain word: a value that starts with `-` or `+` (an option, or a `+cmd` that vim, nvim and less run as a command), or contains whitespace, a control character or any of `` ` `` `$` `;` `&` `|` `<` `>` `(` `)` `\` `"` `'` `~` `*` `?` `[` `]` `{` `}` `#` `=`, is refused. The environment variable is the only safe way to pass free text such as `IssueTitle`: quote it, and put it after `--` when the value could start with `-` or `+`, e.g. `echo "$GLAB_TUI_ISSUE_TITLE"` or `some-tool -- "$GLAB_TUI_ISSUE_TITLE"`.
-- Built-in keys always win. Every built-in key is an action in the same registry the help modal lists. A plain character matches only with its own modifiers (Shift for an uppercase letter), so `Ctrl+q` is free while `q` quits. Named keys (Enter, Esc, arrows, Home, F-keys) still match whatever the modifiers, and `Ctrl+`/`Alt+` combos also match with extra modifiers, so a custom `Ctrl+Enter` is reported as taken by `keybindings.list.open`. `J`/`K` and PageUp/PageDown are reported as taken even though they only scroll while the detail pane is open. A custom key that a built-in action takes first is reported in the Terminal tab at startup, naming the action's config key (e.g. `keybindings.list.next_row`); remap that action to free the key. A pane-specific binding overrides a universal one on the same key.
+- Built-in keys always win. Every built-in key is an action in the same registry the help modal lists. A plain character matches only with its own modifiers (Shift for an uppercase letter), so `Ctrl+q` is free while `q` quits. Named keys (Enter, Esc, arrows, Home, F-keys) still match whatever the modifiers, and `Ctrl+`/`Alt+` combos also match with extra modifiers, so a custom `Ctrl+Enter` is reported as taken by `keybindings.list.open`. `J`/`K` and PageUp/PageDown are reported as taken even though they only scroll while the detail pane is open. A built-in action takes its key only where it can do something: `S` (`start_job`) exists only on GitLab, so a custom command on `S` runs on GitHub, and `G` (`drill_into_scope`) needs a group, so it is free in a single repository. The help modal lists what runs on the current tab. A custom key that built-in actions take on every host, in every scope and on every tab of its table is reported in the Terminal tab at startup, naming their config keys (e.g. `keybindings.list.next_row`); remap the action to free the key. A command that runs only in some of these places is not reported. A pane-specific binding overrides a universal one on the same key.
 - Invalid entries (missing `key` or `command`, an unbindable key, an argument the table does not offer, an unsupported table) are skipped and reported the same way instead of breaking the rest of the config. A custom `key` is a single key: a key sequence such as `gg` counts as unbindable here. A repo-local `config.toml` that defines a table replaces the global list for that table.
 
 ---
@@ -591,6 +596,18 @@ These two sections apply to every tab.
 ### Saving & persistence
 
 - The **Save View** button at the bottom of the popup writes the current layout — enabled columns in their order, group-by, order, filters, page size, the tab list and the `[layout]` settings — to `config.toml` (repo-local `.glab-tui/config.toml` or global `~/.config/glab-tui/config.toml`).
+- Switching the repository or group, or drilling into a project, goes back to the saved column filters and exclusions and drops the ones set only for the session.
+
+### Excluding values
+
+In a column's value picker, `Space` keeps a value and `x` excludes it, and the two combine (Labels: keep `bug`, but not `wontfix`). A row is shown when it matches one of the kept values, or none is kept, and none of the excluded ones. One excluded value is enough to hide a row that has several (labels, assignees), and an empty cell is never excluded. On text columns such as `Title` or `Ref`, an exclusion matches the whole value, ignoring case. The column's row in the Configure View counts excluded values with a minus: `(2, -1)`.
+
+Exclusions are saved with **Save View** or in a filter preset, or written by hand:
+
+```toml
+[mrs.column_exclusions]
+Author = ["renovate-bot"]
+```
 
 ### A note on filtering
 
@@ -613,7 +630,7 @@ These two sections apply to every tab.
 | `Tab` / `,` | Open the Configure View (`Space` toggle, `Enter` filter by column values, `J`/`K` reorder columns and tabs) | `configure` |
 | `Alt+n` | Show / hide the navigation bar | `toggle_nav` |
 | `Alt+t` | Show / hide the terminal pane | `toggle_terminal_pane` |
-| `F` | Filter presets: switch the tab to a saved search, column filters and grouping, or save the current ones under a name (`+ Save current view as…`, or type a new name into the filter). `r` renames and `d` deletes the highlighted preset | `filter_presets` |
+| `F` | Filter presets: switch the tab to a saved search, column filters, exclusions and grouping, or save the current ones under a name (`+ Save current view as…`, or type a new name into the filter). `r` renames and `d` deletes the highlighted preset | `filter_presets` |
 | `Esc` | Close configure popup / overlay | — |
 | `j` / `↓` | Move selection down | `list.next_row` |
 | `k` / `↑` | Move selection up | `list.previous_row` |
@@ -671,6 +688,7 @@ These two sections apply to every tab.
 |---|---|---|
 | `n` | Create new issue (prompts for title) | `create_issue` |
 | `e` | Open edit menu for selected issue (opens bulk edit menu when multiple are selected) | `edit_entity` |
+| `Alt+a` | Assign or unassign people without the edit menu (see [Assigning people from the list](#assigning-people-from-the-list)) | `assign` |
 | `m` | Create MR/PR from selected issue | `create_mr` |
 | `c` | Close selected issue | `close_entity` |
 | `r` | Reopen selected issue | `reopen_entity` |
@@ -682,6 +700,12 @@ These two sections apply to every tab.
 | `M` | Jump to related Merge Requests / Pull Requests (single target jumps directly; multiple targets open a selector) | `jump_related_mrs` |
 | `J` | Scroll description panel down | `scroll_down` |
 | `K` | Scroll description panel up | `scroll_up` |
+
+#### Assigning people from the list
+
+`Alt+a` on the Issues and Merge Requests tabs opens a people picker for the highlighted row, or for every selected row that is still loaded (`Space`, or `v` select mode). `Space` toggles a person, `Enter` applies the change at once and `Esc` discards it (with a filter set, the first `Esc` clears the filter). People already assigned are listed first. The list holds up to 100 members per project: for anyone it lacks, type the name into the filter (`/`), leave the filter with `Enter` and press `Space` on the `+ Create` row.
+
+With several rows selected, a person assigned to only some of them has a third marker. They stay as each row has them until you toggle them: once assigns them to every row, twice to none, and a third time brings the third marker back. Rows from several projects offer the people who can be assigned in all of those projects. When a row fails, the others are still changed, and the failed rows are selected again. `Alt+a` does not open while an earlier `Alt+a` change of one of its rows is still being sent.
 
 **Issue edit menu fields**
 
@@ -700,12 +724,13 @@ These two sections apply to every tab.
 
 ### Merge Requests tab
 
-> Remappable via `[keybindings.mrs]` in `config.toml`.
+> Remappable via `[keybindings.mrs]` in `config.toml`. `R` and `Y` are free in a GitHub organization, and `P` in a GitLab group.
 
 | Key | Action | Config |
 |---|---|---|
 | `n` | Create MR from issue ID (prompts for issue IID) | `create_mr` |
 | `e` | Open edit menu for selected MR (opens bulk edit menu when multiple are selected) | `edit_entity` |
+| `Alt+a` | Assign or unassign people without the edit menu (see [Assigning people from the list](#assigning-people-from-the-list)) | `assign` |
 | `a` | Approve selected MR | `approve_mr` |
 | `A` | Revoke your approval *(GitLab only)* | `revoke_mr` |
 | `R` | Rebase source branch onto target | `rebase_mr` |
@@ -826,7 +851,7 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 | `Alt+j` | View selected pipeline's own jobs directly (skip downstream pipelines) | `enter_jobs` |
 | `Esc` / `Backspace` | Go back (jobs → pipelines, trace → jobs) | `list.back` |
 | `n` | Create / run a pipeline with an interactive form (branch/ref, workflow inputs, variables) | `run_new` |
-| `p` | Trigger a new pipeline from the current branch (`glab ci run --mr`) | `trigger_pipeline` |
+| `p` | Trigger a new pipeline from the current branch (`glab ci run --branch <branch>`) *(GitLab only)* | `trigger_pipeline` |
 | `r` | Retry selected pipeline (or all checked pipelines). GitLab reruns its failed and canceled jobs, GitHub the whole run | `retry` |
 | `R` | Retry only the failed jobs of the selected pipeline (or all checked pipelines) | `retry_failed` |
 | `s` | Filter by status: All → Running → Failed → Success → All | `cycle_status_filter` |
@@ -858,7 +883,7 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 | `E` | Jump to the next failure line in the job trace (fetches the trace first when it is not shown) | `jump_to_failure` |
 | `o` | Open job in browser | `open_in_browser` |
 | `e` | Open job trace in `$EDITOR` | `view_trace_editor` |
-| `p` | Switch to pipeline selector | `enter_pipeline` |
+| `p` | Switch to pipeline selector. Not in a GitLab group | `enter_pipeline` |
 | `s` | Select all jobs in the current stage | `select_stage` |
 | `w` | Toggle trace word wrap | `toggle_trace_wrap` |
 | `f` | Follow the trace of a running job: every 5 seconds, append what the log gained (GitLab asks only for the new bytes) | `toggle_trace_follow` |
@@ -871,13 +896,13 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 | `Ctrl+d` / `Ctrl+u` | (in trace view) scroll half page down / up | `global.scroll_half_page_down` / `global.scroll_half_page_up` |
 | `Home` / `End` | (in trace view) jump to top / bottom | `global.scroll_top` / `global.scroll_to_end` |
 
-glab-tui reads at most the first 16 MiB of a job log. A longer one is marked `[TRUNCATED: first 16 MiB]` in the pane title (press `o` to open the full log in the browser). A diff larger than 32 MiB is refused with an error rather than shown in part.
+glab-tui reads at most the first 16 MiB of a job log. A longer one is marked `[TRUNCATED: first 16 MiB]` in the pane title (press `o` to open the full log in the browser). A diff larger than 32 MiB is refused with an error rather than shown in part. `f` follows a trace only on GitLab: on GitHub it opens the search.
 
 ---
 
 ### Runners tab
 
-> Remappable via `[keybindings.runners]` in `config.toml`. Pause, resume and edit are GitLab-only: GitHub's runner API has no pause, resume or description endpoint, so on GitHub these keys do nothing. The tab lists a single repository's runners, so it is unavailable in group scope.
+> Remappable via `[keybindings.runners]` in `config.toml`. Pause, resume and edit are GitLab-only: GitHub's runner API has no pause, resume or description endpoint, so on GitHub these keys are free. The tab lists a single repository's runners, so it is unavailable in group scope.
 
 | Key | Action | Config |
 |---|---|---|
@@ -1020,6 +1045,7 @@ Searchable multi-select popups are used for choosing labels, assignees, reviewer
 | `j` / `↓` | Move down | `next` |
 | `k` / `↑` | Move up | `previous` |
 | `Space` | Toggle selection | `toggle` |
+| `x` | Exclude the value (column filtering only) | `exclude` |
 | `f` / `/` / `i` | Enter filter/search mode | `filter` |
 | `Backspace` | Delete last character in filter | — |
 | `Enter` | Confirm selection and apply (while filtering: leave the filter) | `confirm` |

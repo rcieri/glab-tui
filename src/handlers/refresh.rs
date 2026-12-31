@@ -61,7 +61,7 @@ pub fn change_page_size(app: &mut App, size: usize, tx: &UnboundedSender<Event>,
     let shown_tab = app.shown_tab();
     if app.shows_child_pipelines() {
         if let Some(client) = app.gitlab_client.clone() {
-            crate::fetch::spawn_refresh_child_level(fx, &client, app, tx);
+            crate::fetch::spawn_refresh_child_level(fx, &client.muted(), app, tx);
         }
     } else if let Some(client) = app.gitlab_client.clone()
         && !(opening.is_some() && shown_tab == crate::tab::Tab::Jobs)

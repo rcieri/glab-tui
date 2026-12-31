@@ -5,8 +5,9 @@
 //!   `[dashboard] enabled = true` (`config::DashboardConfig`: `person`,
 //!   `mr_idle_days`, `issue_idle_days`). It is first in `Tab::ALL`, has no
 //!   list/pane/columns of its own, and exposes `Action::DashboardCycleWindow`
-//!   (`[keybindings.dashboard] cycle_window`). `Tab::dashboard_sources(scope,
-//!   kind)` names the tabs it summarizes; `App::dashboard_cards()` drops tabs
+//!   (`[keybindings.dashboard] cycle_window`). `Tab::DASHBOARD_SOURCES`
+//!   filtered by `is_listable_with(capabilities)` names the tabs it summarizes;
+//!   `App::dashboard_cards()` drops tabs
 //!   `layout.tabs` hides and adds the Contributors card after MR/PR and Issues.
 //! * **Refreshing:** `fetch::spawn_refresh_dashboard` (via
 //!   `spawn_refresh_shown_tab`) drives refreshes, never
@@ -729,13 +730,14 @@ impl App {
     }
 
     /// The tabs the Dashboard summarizes in this scope that the config does
-    /// not hide.
+    /// not hide and the backend can list.
     fn shown_dashboard_sources(&self) -> impl Iterator<Item = Tab> + '_ {
         let available = self.available_tabs();
-        Tab::dashboard_sources(&self.scope, self.kind())
+        let caps = self.capabilities();
+        Tab::DASHBOARD_SOURCES
             .iter()
             .copied()
-            .filter(move |tab| available.contains(tab))
+            .filter(move |tab| tab.is_listable_with(caps) && available.contains(tab))
     }
 
     /// The lists, and whether the activity feed, a `refresh` reads. Lists
@@ -887,7 +889,7 @@ impl App {
                 .collect(),
             Some(DashboardRow::Card(DashboardCard::Milestones)) => dashboard::upcoming_milestones(
                 self.milestones.items(),
-                |iid| self.milestone_progress(iid),
+                |m| self.milestone_progress(m),
                 now.today,
                 usize::MAX,
             )

@@ -19,7 +19,7 @@ pub(crate) fn sync_after_scope_change(
         return;
     }
 
-    app.restore_cache(crate::utils::cache::load_cache(app.scope.as_str()));
+    app.restore_cache(crate::utils::cache::load_cache(&app.scope.cache_key()));
 
     spawn_client_for_scope(app, tx, fx);
     app.start_loading_tab(app.active_tab);

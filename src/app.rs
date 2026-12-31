@@ -5077,7 +5077,7 @@ pub struct App {
     /// `issues.items.iter().filter_map(|i| i.milestone.as_ref())`.
     /// Populated on every IssuesFetched and on cache load. Used by the
     /// Milestones progress column to avoid per-row API calls.
-    pub milestone_progress_cache: std::collections::HashMap<u64, (usize, usize)>,
+    pub milestone_progress_cache: std::collections::HashMap<(String, u64), (usize, usize)>,
     pub terminal_scroll: usize,
     pub dashboard: crate::dashboard::DashboardState,
     /// The moment the Dashboard's cards and queue tables count from, moved
@@ -5126,6 +5126,30 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         Self::with_config(Config::default())
+    }
+}
+
+fn set_drafts_in_map(
+    drafts: &mut std::collections::HashMap<
+        String,
+        std::collections::HashMap<u64, Vec<DraftComment>>,
+    >,
+    project_path: &str,
+    mr_iid: u64,
+    saved: &[DraftComment],
+) {
+    if saved.is_empty() {
+        if let Some(project_drafts) = drafts.get_mut(project_path) {
+            project_drafts.remove(&mr_iid);
+            if project_drafts.is_empty() {
+                drafts.remove(project_path);
+            }
+        }
+    } else {
+        drafts
+            .entry(project_path.to_string())
+            .or_default()
+            .insert(mr_iid, saved.to_vec());
     }
 }
 
@@ -5664,7 +5688,7 @@ impl App {
     pub fn project_path(&self) -> &str {
         match &self.scope {
             crate::scope::Scope::Repository(p) => p.as_str(),
-            crate::scope::Scope::Group(_) => "",
+            crate::scope::Scope::Group(_) | crate::scope::Scope::RepoGroup { .. } => "",
         }
     }
 
@@ -5704,17 +5728,26 @@ impl App {
         self.tab_sender(tab, tx)
     }
 
-    pub fn reset_on_scope_change(&mut self) {
-        self.scope_generation = self.scope_generation.next();
-        self.fetching_merge_methods.clear();
+    pub fn enable_group_columns(&mut self) {
         if self.scope.is_group() {
-            for tab in [Tab::Issues, Tab::MergeRequests, Tab::Pipelines] {
+            for tab in [
+                Tab::Issues,
+                Tab::MergeRequests,
+                Tab::Pipelines,
+                Tab::Milestones,
+            ] {
                 self.enabled_columns
                     .entry(tab)
                     .or_default()
                     .insert("Project".to_string());
             }
         }
+    }
+
+    pub fn reset_on_scope_change(&mut self) {
+        self.scope_generation = self.scope_generation.next();
+        self.fetching_merge_methods.clear();
+        self.enable_group_columns();
         self.modal_stack.clear();
         self.clear_info_notices();
         self.search_query.clear();
@@ -7120,6 +7153,12 @@ impl App {
                 .into_iter()
                 .map(|problem| ("Filter preset", problem)),
         );
+        problems.extend(
+            self.config
+                .group_problems()
+                .into_iter()
+                .map(|problem| ("Group", problem)),
+        );
         if problems.is_empty() {
             return;
         }
@@ -7344,6 +7383,7 @@ impl App {
                     progress: milestone_progress_cache,
                     issues: milestone_issues_cache,
                     selected: *selected_milestone_iid,
+                    default_project: scope.as_str(),
                 };
                 let key = cells.sort_key(milestones.items());
                 milestones.refresh_with_extra(inputs, &cells, &key);
@@ -8227,7 +8267,7 @@ impl App {
                 .or_default()
                 .insert(mr_iid, marks);
         }
-        crate::utils::cache::save_cache(self.scope.as_str(), &self.project_cache);
+        crate::utils::cache::save_cache(&self.scope.cache_key(), &self.project_cache);
     }
 
     /// Records the session's fold choice for `paths` of an MR/PR's diff.
@@ -8313,7 +8353,7 @@ impl App {
                 .or_default()
                 .insert(mr_iid, marks);
         }
-        crate::utils::cache::save_cache(self.scope.as_str(), &self.project_cache);
+        crate::utils::cache::save_cache(&self.scope.cache_key(), &self.project_cache);
     }
 
     /// Makes the GitHub state `diff_view` loaded the pull request's confirmed
@@ -8371,14 +8411,14 @@ impl App {
         corrections: &[(String, bool)],
     ) {
         for scope in saved_in.iter().filter(|scope| **scope != self.scope) {
-            let mut cache = crate::utils::cache::load_cache(scope.as_str());
+            let mut cache = crate::utils::cache::load_cache(&scope.cache_key());
             if drop_unviewed_marks(
                 &mut cache.prefs.review_marks,
                 project_path,
                 mr_iid,
                 corrections,
             ) {
-                crate::utils::cache::save_cache(scope.as_str(), &cache);
+                crate::utils::cache::save_cache(&scope.cache_key(), &cache);
             }
         }
         match self
@@ -8395,7 +8435,7 @@ impl App {
             None => {
                 let review_marks = &mut self.project_cache.prefs.review_marks;
                 if drop_unviewed_marks(review_marks, project_path, mr_iid, corrections) {
-                    crate::utils::cache::save_cache(self.scope.as_str(), &self.project_cache);
+                    crate::utils::cache::save_cache(&self.scope.cache_key(), &self.project_cache);
                 }
             }
         }
@@ -8403,13 +8443,26 @@ impl App {
 
     /// Draft review comments saved for an MR/PR, restored from the project cache.
     pub fn draft_comments_for_mr(&self, project_path: &str, mr_iid: u64) -> Vec<DraftComment> {
-        self.project_cache
+        if let Some(drafts) = self
+            .project_cache
             .prefs
             .draft_comments
             .get(project_path)
             .and_then(|drafts| drafts.get(&mr_iid))
-            .cloned()
-            .unwrap_or_default()
+            .filter(|drafts| !drafts.is_empty())
+        {
+            return drafts.clone();
+        }
+        if matches!(self.scope, crate::scope::Scope::RepoGroup { .. }) && !project_path.is_empty() {
+            return crate::utils::cache::load_cache(project_path)
+                .prefs
+                .draft_comments
+                .get(project_path)
+                .and_then(|drafts| drafts.get(&mr_iid))
+                .cloned()
+                .unwrap_or_default();
+        }
+        Vec::new()
     }
 
     /// Loads the saved drafts of `diff_view`'s MR/PR into `draft_comments`.
@@ -8429,27 +8482,32 @@ impl App {
     /// drafts of an MR/PR and writes the project cache to disk, so drafts
     /// outlive the diff view and the process.
     pub fn persist_draft_comments(&mut self, project_path: &str, mr_iid: u64) {
-        let drafts = &mut self.project_cache.prefs.draft_comments;
-        if self.draft_comments.is_empty() && self.stale_draft_comments.is_empty() {
-            if let Some(project_drafts) = drafts.get_mut(project_path) {
-                project_drafts.remove(&mr_iid);
-                if project_drafts.is_empty() {
-                    drafts.remove(project_path);
-                }
-            }
-        } else {
-            let saved = self
-                .draft_comments
-                .iter()
-                .chain(&self.stale_draft_comments)
-                .cloned()
-                .collect();
-            drafts
-                .entry(project_path.to_string())
-                .or_default()
-                .insert(mr_iid, saved);
+        let saved: Vec<DraftComment> = self
+            .draft_comments
+            .iter()
+            .chain(&self.stale_draft_comments)
+            .cloned()
+            .collect();
+        set_drafts_in_map(
+            &mut self.project_cache.prefs.draft_comments,
+            project_path,
+            mr_iid,
+            &saved,
+        );
+        crate::utils::cache::save_cache(&self.scope.cache_key(), &self.project_cache);
+
+        // Mirror into the repository's own cache so editing `[groups.<name>]`
+        // `repos` or running `glab-tui review export` still finds the drafts.
+        if matches!(self.scope, crate::scope::Scope::RepoGroup { .. }) && !project_path.is_empty() {
+            let mut repo_cache = crate::utils::cache::load_cache(project_path);
+            set_drafts_in_map(
+                &mut repo_cache.prefs.draft_comments,
+                project_path,
+                mr_iid,
+                &saved,
+            );
+            crate::utils::cache::save_cache(project_path, &repo_cache);
         }
-        crate::utils::cache::save_cache(self.scope.as_str(), &self.project_cache);
     }
 
     /// Removes the drafts a posted review carried, by value and one occurrence
@@ -8607,13 +8665,17 @@ impl App {
     }
 
     /// `(closed, total)` issues of a milestone, `None` until any are known.
-    pub fn milestone_progress(&self, iid: u64) -> Option<(usize, usize)> {
+    pub fn milestone_progress(
+        &self,
+        milestone: &crate::domain::milestones::Milestone,
+    ) -> Option<(usize, usize)> {
         MilestoneCells {
             progress: &self.milestone_progress_cache,
             issues: &self.milestone_issues_cache,
             selected: self.selected_milestone_iid,
+            default_project: self.scope.as_str(),
         }
-        .progress(iid)
+        .progress(milestone)
     }
 
     pub fn selected_todo(&self) -> Option<&crate::domain::notifications::Notification> {
@@ -8942,24 +9004,40 @@ impl App {
 
     /// Recompute `milestone_progress_cache`, preferring each milestone's own issue list over `issues.items`.
     pub fn rebuild_milestone_progress_cache(&mut self) {
-        let mut map: std::collections::HashMap<u64, (usize, usize)> =
+        let mut map: std::collections::HashMap<(String, u64), (usize, usize)> =
             std::collections::HashMap::new();
+        let mut from_issues_cache: std::collections::HashSet<(String, u64)> =
+            std::collections::HashSet::new();
+        let milestone_project = |issue_project_path: &str| -> String {
+            if matches!(self.scope, crate::scope::Scope::RepoGroup { .. }) {
+                self.scope.project_of(issue_project_path).to_string()
+            } else {
+                self.scope.as_str().to_string()
+            }
+        };
         for (&iid, issues) in &self.milestone_issues_cache {
             if iid == 0 {
                 continue;
             }
+            let project = issues
+                .first()
+                .map(|i| milestone_project(&i.project_path))
+                .unwrap_or_else(|| self.scope.as_str().to_string());
             let total = issues.len();
             let closed = issues.iter().filter(|i| i.state == "closed").count();
-            map.insert(iid, (closed, total));
+            from_issues_cache.insert((project.clone(), iid));
+            map.insert((project, iid), (closed, total));
         }
         for issue in self.issues.items() {
             let Some(m) = issue.milestone.as_ref() else {
                 continue;
             };
-            if m.iid == 0 || self.milestone_issues_cache.contains_key(&m.iid) {
+            let project = milestone_project(&issue.project_path);
+            let key = (project, m.iid);
+            if m.iid == 0 || from_issues_cache.contains(&key) {
                 continue;
             }
-            let entry = map.entry(m.iid).or_insert((0, 0));
+            let entry = map.entry(key).or_insert((0, 0));
             entry.1 += 1;
             if issue.state == "closed" {
                 entry.0 += 1;
@@ -10635,8 +10713,14 @@ mod tests {
             issue_with_milestone(110, "opened", 8),
         ]);
         app.rebuild_milestone_progress_cache();
-        assert_eq!(app.milestone_progress_cache.get(&7), Some(&(3, 5)));
-        assert_eq!(app.milestone_progress_cache.get(&8), Some(&(0, 1)));
+        assert_eq!(
+            app.milestone_progress_cache.get(&(String::new(), 7)),
+            Some(&(3, 5))
+        );
+        assert_eq!(
+            app.milestone_progress_cache.get(&(String::new(), 8)),
+            Some(&(0, 1))
+        );
     }
 
     #[test]
@@ -10653,8 +10737,14 @@ mod tests {
         ];
         app.milestone_issues_cache.insert(7, cached_issues);
         app.rebuild_milestone_progress_cache();
-        assert_eq!(app.milestone_progress_cache.get(&7), Some(&(2, 3)));
-        assert_eq!(app.milestone_progress_cache.get(&8), Some(&(0, 1)));
+        assert_eq!(
+            app.milestone_progress_cache.get(&(String::new(), 7)),
+            Some(&(2, 3))
+        );
+        assert_eq!(
+            app.milestone_progress_cache.get(&(String::new(), 8)),
+            Some(&(0, 1))
+        );
     }
 
     #[test]
@@ -10666,7 +10756,54 @@ mod tests {
         ]);
         app.rebuild_milestone_progress_cache();
         assert_eq!(app.milestone_progress_cache.len(), 1);
-        assert_eq!(app.milestone_progress_cache.get(&7), Some(&(1, 1)));
+        assert_eq!(
+            app.milestone_progress_cache.get(&(String::new(), 7)),
+            Some(&(1, 1))
+        );
+    }
+
+    #[test]
+    fn rebuild_milestone_progress_cache_distinguishes_group_and_repo_group() {
+        let mut group_app = App {
+            scope: crate::scope::Scope::Group("acme".to_string()),
+            ..Default::default()
+        };
+        let mut issue_a = issue_with_milestone(1, "closed", 5);
+        issue_a.project_path = "acme/api".to_string();
+        let mut issue_b = issue_with_milestone(2, "opened", 5);
+        issue_b.project_path = "acme/web".to_string();
+        group_app
+            .issues
+            .set_items(vec![issue_a.clone(), issue_b.clone()]);
+        group_app.rebuild_milestone_progress_cache();
+        assert_eq!(
+            group_app
+                .milestone_progress_cache
+                .get(&("acme".to_string(), 5)),
+            Some(&(1, 2))
+        );
+
+        let mut repo_group_app = App {
+            scope: crate::scope::Scope::RepoGroup {
+                name: "mine".to_string(),
+                repos: vec!["acme/api".to_string(), "acme/web".to_string()],
+            },
+            ..Default::default()
+        };
+        repo_group_app.issues.set_items(vec![issue_a, issue_b]);
+        repo_group_app.rebuild_milestone_progress_cache();
+        assert_eq!(
+            repo_group_app
+                .milestone_progress_cache
+                .get(&("acme/api".to_string(), 5)),
+            Some(&(1, 1))
+        );
+        assert_eq!(
+            repo_group_app
+                .milestone_progress_cache
+                .get(&("acme/web".to_string(), 5)),
+            Some(&(0, 1))
+        );
     }
 
     #[test]

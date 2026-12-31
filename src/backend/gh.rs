@@ -539,7 +539,7 @@ pub(crate) fn map_gh_pr_state(raw: &str) -> &'static str {
 fn gh_max_listed_rows(scope: &Scope, page_size: usize) -> usize {
     match scope {
         Scope::Repository(_) => page_size * 10,
-        Scope::Group(_) => (page_size * 10).clamp(1, 100),
+        Scope::Group(_) | Scope::RepoGroup { .. } => (page_size * 10).clamp(1, 100),
     }
 }
 
@@ -1964,6 +1964,12 @@ struct GraphqlError {
     path: Vec<serde_json::Value>,
 }
 
+#[derive(Clone, Copy)]
+enum RepoFetchPolicy {
+    FailFast,
+    SkipErrors,
+}
+
 impl GraphqlError {
     fn is_about(&self, alias: &str) -> bool {
         self.path.first().and_then(serde_json::Value::as_str) == Some(alias)
@@ -2106,6 +2112,249 @@ fn github_review_payload(
     })
 }
 
+impl GhBackend {
+    async fn search_gh_issues(&self, q: &str, per_page: usize, label: &str) -> Result<Vec<Issue>> {
+        let endpoint = format!("search/issues?q={q}&per_page={per_page}");
+        let raw = self.cli.run(&["api", &endpoint], label).await?;
+        parse_gh_search_issues(&raw)
+    }
+
+    async fn search_gh_prs(
+        &self,
+        q: &str,
+        per_page: usize,
+        label: &str,
+    ) -> Result<Vec<MergeRequest>> {
+        let endpoint = format!("search/issues?q={q}&per_page={per_page}");
+        let raw = self.cli.run(&["api", &endpoint], label).await?;
+
+        #[derive(Deserialize)]
+        struct GhSearchPrUser {
+            login: String,
+        }
+        #[derive(Deserialize)]
+        struct GhSearchPrMs {
+            title: String,
+        }
+        #[derive(Deserialize)]
+        struct GhSearchPrLabel {
+            name: String,
+        }
+        #[derive(Deserialize)]
+        struct GhSearchPrInfo {
+            merged_at: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct GhSearchPrItem {
+            number: u64,
+            title: String,
+            state: String,
+            #[serde(default)]
+            labels: Vec<GhSearchPrLabel>,
+            user: Option<GhSearchPrUser>,
+            body: Option<String>,
+            updated_at: String,
+            milestone: Option<GhSearchPrMs>,
+            #[serde(default)]
+            assignees: Vec<GhSearchPrUser>,
+            #[serde(default)]
+            draft: bool,
+            html_url: Option<String>,
+            repository_url: Option<String>,
+            #[serde(default)]
+            pull_request: Option<GhSearchPrInfo>,
+        }
+        #[derive(Deserialize)]
+        struct GhSearchResponse {
+            items: Vec<GhSearchPrItem>,
+        }
+
+        let resp: GhSearchResponse = serde_json::from_str(&raw)?;
+        let mrs: Vec<MergeRequest> = resp
+            .items
+            .into_iter()
+            .map(|item| {
+                let project_path = item
+                    .repository_url
+                    .as_deref()
+                    .and_then(|url| url.strip_prefix("https://api.github.com/repos/"))
+                    .map(String::from)
+                    .or_else(|| {
+                        item.html_url.as_deref().and_then(|url| {
+                            let parts: Vec<&str> = url.split('/').collect();
+                            if parts.len() >= 5 {
+                                Some(format!("{}/{}", parts[3], parts[4]))
+                            } else {
+                                None
+                            }
+                        })
+                    })
+                    .unwrap_or_default();
+
+                let norm_state = if item
+                    .pull_request
+                    .as_ref()
+                    .and_then(|pr| pr.merged_at.as_ref())
+                    .is_some()
+                {
+                    "merged".to_string()
+                } else {
+                    normalize_gh_search_state(&item.state)
+                };
+
+                MergeRequest {
+                    iid: item.number,
+                    title: item.title,
+                    state: norm_state,
+                    labels: item.labels.into_iter().map(|l| l.name).collect(),
+                    updated_at: item.updated_at,
+                    author: crate::domain::mr::Author {
+                        username: item.user.map(|u| u.login).unwrap_or_default(),
+                    },
+                    milestone: item
+                        .milestone
+                        .map(|m| crate::domain::mr::Milestone { title: m.title }),
+                    assignees: item
+                        .assignees
+                        .into_iter()
+                        .map(|a| crate::domain::mr::Assignee { username: a.login })
+                        .collect(),
+                    reviewers: vec![],
+                    target_branch: String::new(),
+                    source_branch: String::new(),
+                    // GitHub has no equivalent of GitLab's diff head SHA.
+                    sha: None,
+                    draft: item.draft,
+                    squash: false,
+                    description: item.body,
+                    head_pipeline: None,
+                    blocking_discussions_resolved: None,
+                    approval: None,
+                    mergeability: None,
+                    check_status: None,
+                    workflow: None,
+                    project_path,
+                    web_url: item.html_url.clone(),
+                    related_issues: None,
+                    stack: None,
+                    stack_entries: None,
+                }
+            })
+            .collect();
+        Ok(mrs)
+    }
+
+    async fn fetch_repo_actions_runs(&self, project: &str, limit: usize) -> Result<Vec<Pipeline>> {
+        self.fetch_repo_actions_runs_from_page(project, limit, 1, Vec::new())
+            .await
+    }
+
+    async fn fetch_repo_actions_runs_from_page(
+        &self,
+        project: &str,
+        limit: usize,
+        start_page: usize,
+        mut runs: Vec<Pipeline>,
+    ) -> Result<Vec<Pipeline>> {
+        let limit = limit.max(1);
+        let per_page = limit.min(100);
+        let mut page = start_page;
+        while runs.len() < limit {
+            let endpoint = format!("repos/{project}/actions/runs?per_page={per_page}&page={page}");
+            let raw = self
+                .cli
+                .run(&["api", &endpoint], "Fetching Actions")
+                .await?;
+            let fetched = parse_github_actions_runs(&raw)?;
+            if fetched.is_empty() {
+                break;
+            }
+            let count = fetched.len();
+            for mut run in fetched {
+                run.project_path = project.to_string();
+                runs.push(run);
+            }
+            if count < per_page {
+                break;
+            }
+            page += 1;
+        }
+        runs.truncate(limit);
+        Ok(runs)
+    }
+
+    async fn fetch_actions_runs_for_repos(
+        &self,
+        repos: &[String],
+        per_repo_limit: usize,
+        total_limit: usize,
+        policy: RepoFetchPolicy,
+    ) -> Result<Vec<Pipeline>> {
+        if repos.is_empty() {
+            return Ok(vec![]);
+        }
+        let per_repo_limit = per_repo_limit.max(1);
+        let per_page = per_repo_limit.min(100);
+        let requests: Vec<Vec<String>> = repos
+            .iter()
+            .map(|repo| {
+                vec![
+                    "api".to_string(),
+                    format!("repos/{repo}/actions/runs?per_page={per_page}&page=1"),
+                ]
+            })
+            .collect();
+        let mut results = self.cli.run_concurrent(requests, "Fetching Actions").await;
+        results.sort_by_key(|(index, _)| *index);
+
+        let mut all_pipelines: Vec<Pipeline> = Vec::new();
+        for (repo, (_, result)) in repos.iter().zip(results) {
+            let raw = match result {
+                Ok(raw) => raw,
+                Err(err) => match policy {
+                    RepoFetchPolicy::FailFast => return Err(anyhow::anyhow!("{repo}: {err}")),
+                    RepoFetchPolicy::SkipErrors => continue,
+                },
+            };
+            let parsed = match parse_github_actions_runs(&raw) {
+                Ok(runs) => runs,
+                Err(err) => match policy {
+                    RepoFetchPolicy::FailFast => return Err(anyhow::anyhow!("{repo}: {err}")),
+                    RepoFetchPolicy::SkipErrors => continue,
+                },
+            };
+            let count = parsed.len();
+            let mut runs: Vec<Pipeline> = parsed
+                .into_iter()
+                .map(|mut run| {
+                    run.project_path = repo.clone();
+                    run
+                })
+                .collect();
+            if per_repo_limit > per_page && count >= per_page {
+                runs = match self
+                    .fetch_repo_actions_runs_from_page(repo, per_repo_limit, 2, runs)
+                    .await
+                {
+                    Ok(runs) => runs,
+                    Err(err) => match policy {
+                        RepoFetchPolicy::FailFast => {
+                            return Err(anyhow::anyhow!("{repo}: {err}"));
+                        }
+                        RepoFetchPolicy::SkipErrors => continue,
+                    },
+                };
+            } else {
+                runs.truncate(per_repo_limit);
+            }
+            all_pipelines.extend(runs);
+        }
+        all_pipelines.sort_by(|a, b| b.created_at().cmp(&a.created_at()));
+        all_pipelines.truncate(total_limit.max(1));
+        Ok(all_pipelines)
+    }
+}
+
 #[async_trait]
 impl IssueOps for GhBackend {
     /// `_per_request` is unused in the GitHub backend (as with all `Backend`
@@ -2152,12 +2401,26 @@ impl IssueOps for GhBackend {
                 } else {
                     format!("owner:{org}+is:issue+state:open")
                 };
-                let endpoint = format!("search/issues?q={q}&per_page={per_page}");
-                let raw = self
-                    .cli
-                    .run(&["api", &endpoint], "Fetching Org Issues")
-                    .await?;
-                parse_gh_search_issues(&raw)
+                self.search_gh_issues(&q, per_page, "Fetching Org Issues")
+                    .await
+            }
+            Scope::RepoGroup { repos, .. } => {
+                if repos.is_empty() {
+                    return Ok(vec![]);
+                }
+                let per_page = gh_max_listed_rows(scope, page_size);
+                let repo_qualifiers = repos
+                    .iter()
+                    .map(|r| format!("repo:{r}"))
+                    .collect::<Vec<_>>()
+                    .join("+");
+                let q = if state != StateQuery::Open {
+                    format!("{repo_qualifiers}+is:issue")
+                } else {
+                    format!("{repo_qualifiers}+is:issue+state:open")
+                };
+                self.search_gh_issues(&q, per_page, "Fetching Group Issues")
+                    .await
             }
         }
     }
@@ -2520,111 +2783,24 @@ impl MrOps for GhBackend {
                 } else {
                     format!("owner:{org}+is:pr+state:open")
                 };
-                let endpoint = format!("search/issues?q={q}&per_page={per_page}");
-                let raw = self
-                    .cli
-                    .run(&["api", &endpoint], "Fetching Org PRs")
-                    .await?;
-
-                #[derive(Deserialize)]
-                struct GhSearchPrUser {
-                    login: String,
+                self.search_gh_prs(&q, per_page, "Fetching Org PRs").await
+            }
+            Scope::RepoGroup { repos, .. } => {
+                if repos.is_empty() {
+                    return Ok(vec![]);
                 }
-                #[derive(Deserialize)]
-                struct GhSearchPrMs {
-                    title: String,
-                }
-                #[derive(Deserialize)]
-                struct GhSearchPrLabel {
-                    name: String,
-                }
-                #[derive(Deserialize)]
-                struct GhSearchPrItem {
-                    number: u64,
-                    title: String,
-                    state: String,
-                    #[serde(default)]
-                    labels: Vec<GhSearchPrLabel>,
-                    user: Option<GhSearchPrUser>,
-                    body: Option<String>,
-                    updated_at: String,
-                    milestone: Option<GhSearchPrMs>,
-                    #[serde(default)]
-                    assignees: Vec<GhSearchPrUser>,
-                    #[serde(default)]
-                    draft: bool,
-                    html_url: Option<String>,
-                    repository_url: Option<String>,
-                }
-                #[derive(Deserialize)]
-                struct GhSearchResponse {
-                    items: Vec<GhSearchPrItem>,
-                }
-
-                let resp: GhSearchResponse = serde_json::from_str(&raw)?;
-                let mrs: Vec<MergeRequest> = resp
-                    .items
-                    .into_iter()
-                    .map(|item| {
-                        let project_path = item
-                            .repository_url
-                            .as_deref()
-                            .and_then(|url| url.strip_prefix("https://api.github.com/repos/"))
-                            .map(String::from)
-                            .or_else(|| {
-                                item.html_url.as_deref().and_then(|url| {
-                                    let parts: Vec<&str> = url.split('/').collect();
-                                    if parts.len() >= 5 {
-                                        Some(format!("{}/{}", parts[3], parts[4]))
-                                    } else {
-                                        None
-                                    }
-                                })
-                            })
-                            .unwrap_or_default();
-
-                        let norm_state = normalize_gh_search_state(&item.state);
-
-                        MergeRequest {
-                            iid: item.number,
-                            title: item.title,
-                            state: norm_state,
-                            labels: item.labels.into_iter().map(|l| l.name).collect(),
-                            updated_at: item.updated_at,
-                            author: crate::domain::mr::Author {
-                                username: item.user.map(|u| u.login).unwrap_or_default(),
-                            },
-                            milestone: item
-                                .milestone
-                                .map(|m| crate::domain::mr::Milestone { title: m.title }),
-                            assignees: item
-                                .assignees
-                                .into_iter()
-                                .map(|a| crate::domain::mr::Assignee { username: a.login })
-                                .collect(),
-                            reviewers: vec![],
-                            target_branch: String::new(),
-                            source_branch: String::new(),
-                            // GitHub has no equivalent of GitLab's diff head SHA.
-                            sha: None,
-                            draft: item.draft,
-                            squash: false,
-                            description: item.body,
-                            head_pipeline: None,
-                            blocking_discussions_resolved: None,
-                            approval: None,
-                            mergeability: None,
-                            check_status: None,
-                            workflow: None,
-                            project_path,
-                            web_url: item.html_url.clone(),
-                            related_issues: None,
-                            stack: None,
-                            stack_entries: None,
-                        }
-                    })
-                    .collect();
-                Ok(mrs)
+                let per_page = gh_max_listed_rows(scope, page_size);
+                let repo_qualifiers = repos
+                    .iter()
+                    .map(|r| format!("repo:{r}"))
+                    .collect::<Vec<_>>()
+                    .join("+");
+                let q = if state != StateQuery::Open {
+                    format!("{repo_qualifiers}+is:pr")
+                } else {
+                    format!("{repo_qualifiers}+is:pr+state:open")
+                };
+                self.search_gh_prs(&q, per_page, "Fetching Group PRs").await
             }
         }
     }
@@ -3491,37 +3667,7 @@ impl CiOps for GhBackend {
         _per_request: usize,
     ) -> Result<Vec<Pipeline>> {
         match scope {
-            Scope::Repository(project) => {
-                let mut runs = Vec::new();
-                let limit = page_size.max(1);
-                let per_page = limit.min(100);
-                let mut page = 1;
-                while runs.len() < limit {
-                    let endpoint =
-                        format!("repos/{project}/actions/runs?per_page={per_page}&page={page}");
-                    let Ok(raw) = self.cli.run(&["api", &endpoint], "Fetching Actions").await
-                    else {
-                        break;
-                    };
-                    let fetched = parse_github_actions_runs(&raw)?;
-                    if fetched.is_empty() {
-                        break;
-                    }
-                    let count = fetched.len();
-                    for mut run in fetched {
-                        if run.project_path.is_empty() {
-                            run.project_path = project.to_string();
-                        }
-                        runs.push(run);
-                    }
-                    if count < per_page {
-                        break;
-                    }
-                    page += 1;
-                }
-                runs.truncate(limit);
-                Ok(runs)
-            }
+            Scope::Repository(project) => self.fetch_repo_actions_runs(project, page_size).await,
             Scope::Group(org) => {
                 let repos_raw = match self
                     .cli
@@ -3557,21 +3703,18 @@ impl CiOps for GhBackend {
                     .filter(|l| !l.is_empty())
                     .collect();
 
-                let mut all_pipelines: Vec<Pipeline> = Vec::new();
-                for repo in repos {
-                    let endpoint = format!("repos/{repo}/actions/runs?per_page=10");
-                    if let Ok(raw) = self.cli.run(&["api", &endpoint], "Fetching Actions").await
-                        && let Ok(mut runs) = parse_github_actions_runs(&raw)
-                    {
-                        for run in runs.iter_mut() {
-                            run.project_path = repo.clone();
-                        }
-                        all_pipelines.extend(runs);
-                    }
-                }
-                all_pipelines.sort_by(|a, b| b.created_at().cmp(&a.created_at()));
-                all_pipelines.truncate(page_size * 10);
-                Ok(all_pipelines)
+                self.fetch_actions_runs_for_repos(
+                    &repos,
+                    10,
+                    page_size.max(1) * 10,
+                    RepoFetchPolicy::SkipErrors,
+                )
+                .await
+            }
+            Scope::RepoGroup { repos, .. } => {
+                let limit = page_size.max(1);
+                self.fetch_actions_runs_for_repos(repos, limit, limit, RepoFetchPolicy::FailFast)
+                    .await
             }
         }
     }
@@ -3863,7 +4006,7 @@ impl RunnerOps for GhBackend {
     async fn list_runners(&self, scope: &Scope, page_size: usize) -> Result<Vec<Runner>> {
         let project = match scope {
             Scope::Repository(p) => p,
-            Scope::Group(_) => {
+            Scope::Group(_) | Scope::RepoGroup { .. } => {
                 return Err(anyhow::anyhow!("Org-level runners not supported on GitHub"));
             }
         };
@@ -3927,7 +4070,7 @@ impl ReleaseOps for GhBackend {
     async fn list_releases(&self, scope: &Scope, page_size: usize) -> Result<Vec<Release>> {
         let project = match scope {
             Scope::Repository(p) => p,
-            Scope::Group(_) => {
+            Scope::Group(_) | Scope::RepoGroup { .. } => {
                 return Err(anyhow::anyhow!(
                     "Org-level releases not supported on GitHub"
                 ));
@@ -4052,7 +4195,7 @@ impl MilestoneOps for GhBackend {
     async fn list_milestones(&self, scope: &Scope, page_size: usize) -> Result<Vec<Milestone>> {
         let project = match scope {
             Scope::Repository(p) => p,
-            Scope::Group(_) => {
+            Scope::Group(_) | Scope::RepoGroup { .. } => {
                 return Err(anyhow::anyhow!(
                     "Org-level milestones not supported on GitHub"
                 ));
@@ -4320,7 +4463,7 @@ impl DeploymentOps for GhBackend {
     async fn list_environments(&self, scope: &Scope, page_size: usize) -> Result<Vec<Environment>> {
         let project = match scope {
             Scope::Repository(p) => p,
-            Scope::Group(_) => {
+            Scope::Group(_) | Scope::RepoGroup { .. } => {
                 return Err(anyhow::anyhow!(
                     "Org-level environments not supported on GitHub"
                 ));
@@ -4364,7 +4507,7 @@ impl DeploymentOps for GhBackend {
     ) -> Result<Vec<Deployment>> {
         let project = match scope {
             Scope::Repository(p) => p,
-            Scope::Group(_) => {
+            Scope::Group(_) | Scope::RepoGroup { .. } => {
                 return Err(anyhow::anyhow!(
                     "Org-level deployments not supported on GitHub"
                 ));
@@ -4495,7 +4638,7 @@ impl RepoOps for GhBackend {
     async fn list_branches(&self, scope: &Scope, page_size: usize) -> Result<Vec<Branch>> {
         let project = match scope {
             Scope::Repository(p) => p,
-            Scope::Group(_) => {
+            Scope::Group(_) | Scope::RepoGroup { .. } => {
                 return Err(anyhow::anyhow!(
                     "Org-level branches not supported on GitHub"
                 ));
@@ -4642,7 +4785,7 @@ impl RepoOps for GhBackend {
     async fn fetch_labels(&self, scope: &Scope, _per_request: usize) -> Result<Vec<Label>> {
         let repo_arg = match scope {
             Scope::Repository(project) => project.as_str(),
-            Scope::Group(_org) => return Ok(vec![]),
+            Scope::Group(_) | Scope::RepoGroup { .. } => return Ok(vec![]),
         };
         let raw = self
             .cli
@@ -4681,23 +4824,57 @@ impl RepoOps for GhBackend {
     }
 
     async fn fetch_members(&self, scope: &Scope) -> Result<Vec<String>> {
-        let endpoint = match scope {
-            Scope::Repository(project) => format!("/repos/{project}/assignees?per_page=100"),
-            Scope::Group(org) => format!("/orgs/{org}/members?per_page=100"),
-        };
-        let raw = self
-            .cli
-            .raw_api(&endpoint, "GET", None, "Fetching Members")
-            .await?;
         #[derive(Deserialize)]
         struct GhAsn {
             login: String,
         }
-        let members: Vec<GhAsn> = serde_json::from_str(&raw)?;
-        Ok(members
-            .into_iter()
-            .map(|a| format!("@{}", a.login))
-            .collect())
+        match scope {
+            Scope::Repository(project) => {
+                let endpoint = format!("/repos/{project}/assignees?per_page=100");
+                let raw = self
+                    .cli
+                    .raw_api(&endpoint, "GET", None, "Fetching Members")
+                    .await?;
+                let members: Vec<GhAsn> = serde_json::from_str(&raw)?;
+                Ok(members
+                    .into_iter()
+                    .map(|a| format!("@{}", a.login))
+                    .collect())
+            }
+            Scope::Group(org) => {
+                let endpoint = format!("/orgs/{org}/members?per_page=100");
+                let raw = self
+                    .cli
+                    .raw_api(&endpoint, "GET", None, "Fetching Members")
+                    .await?;
+                let members: Vec<GhAsn> = serde_json::from_str(&raw)?;
+                Ok(members
+                    .into_iter()
+                    .map(|a| format!("@{}", a.login))
+                    .collect())
+            }
+            Scope::RepoGroup { repos, .. } => {
+                let mut seen = std::collections::HashSet::new();
+                let mut out = Vec::new();
+                for repo in repos {
+                    let endpoint = format!("/repos/{repo}/assignees?per_page=100");
+                    if let Ok(raw) = self
+                        .cli
+                        .raw_api(&endpoint, "GET", None, "Fetching Members")
+                        .await
+                        && let Ok(members) = serde_json::from_str::<Vec<GhAsn>>(&raw)
+                    {
+                        for m in members {
+                            let handle = format!("@{}", m.login);
+                            if seen.insert(handle.clone()) {
+                                out.push(handle);
+                            }
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
     }
 
     async fn list_group_projects(
@@ -4765,11 +4942,14 @@ impl Backend for GhBackend {
 
     /// `gh issue list` and `gh pr list` narrow a repository listing by state.
     /// Organization listings go through the search API and keep listing every
-    /// state.
+    /// state; custom repository groups narrow by `state:open` when filtered to
+    /// open.
     fn server_state_query(&self, scope: &Scope, filtered: StateQuery) -> StateQuery {
         match scope {
             Scope::Repository(_) => filtered,
             Scope::Group(_) => StateQuery::All,
+            Scope::RepoGroup { .. } if filtered == StateQuery::Open => StateQuery::Open,
+            Scope::RepoGroup { .. } => StateQuery::All,
         }
     }
 
@@ -4833,7 +5013,7 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
         Scope::Repository(_) => Capabilities::all() - Capabilities::MANAGE_RUNNERS,
-        Scope::Group(_) => Capabilities::LIST_PIPELINES,
+        Scope::Group(_) | Scope::RepoGroup { .. } => Capabilities::LIST_PIPELINES,
     }
 }
 

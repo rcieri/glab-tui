@@ -160,13 +160,29 @@ async fn main() -> Result<()> {
 
     // Initialize scope context
     if let Some(group) = cli.group {
-        app.scope = crate::scope::Scope::Group(group.clone());
+        app.scope = crate::scope::Scope::resolve_group(&group, &app.config);
         crate::utils::cache::add_recent_group(&group);
     } else if let Some(repo) = custom_repo {
         app.scope = crate::scope::Scope::Repository(repo);
+    } else if let Some(group) = app
+        .config
+        .group
+        .as_deref()
+        .filter(|s| cli.dir.is_none() && !s.trim().is_empty())
+        .map(|s| {
+            if app.config.groups.contains_key(s) {
+                s.to_owned()
+            } else {
+                s.trim().to_owned()
+            }
+        })
+    {
+        app.scope = crate::scope::Scope::resolve_group(&group, &app.config);
+        crate::utils::cache::add_recent_group(&group);
     } else if let Ok(context) = domain::client::get_project_context() {
         app.scope = crate::scope::Scope::Repository(context);
     }
+    app.enable_group_columns();
 
     // Add current directory to recent repositories list
     if let Ok(cwd) = std::env::current_dir()
@@ -176,7 +192,7 @@ async fn main() -> Result<()> {
     }
 
     // Load offline cache
-    app.restore_cache(crate::utils::cache::load_cache(app.scope.as_str()));
+    app.restore_cache(crate::utils::cache::load_cache(&app.scope.cache_key()));
     app.update_filter_selection();
 
     let mut fx = effect::Effects::default();

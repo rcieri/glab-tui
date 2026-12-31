@@ -190,7 +190,7 @@ pub fn get_cache_dir() -> PathBuf {
 }
 
 pub fn cache_file_name(project_context: &str) -> String {
-    let safe_name = project_context.replace(['/', '\\'], "_");
+    let safe_name = project_context.replace(['/', '\\', ':', '<', '>', '"', '|', '?', '*'], "_");
     format!("{safe_name}.json")
 }
 
@@ -260,8 +260,11 @@ pub fn clean_cache(dry_run: bool) -> CleanCacheResult {
             valid_cache_files.insert(cache_file_name(&context));
         }
     }
+    let config = crate::config::Config::load();
     for group in get_recent_groups() {
         valid_cache_files.insert(cache_file_name(&group));
+        let resolved = crate::scope::Scope::resolve_group(&group, &config);
+        valid_cache_files.insert(cache_file_name(&resolved.cache_key()));
     }
 
     let cache_dir = get_cache_dir();
@@ -689,5 +692,42 @@ mod tests {
         assert!(being_written.exists());
         assert!(!left_over.exists());
         assert_eq!(result.removed_files, ["group_project.json.222.tmp"]);
+    }
+
+    #[test]
+    fn cache_file_name_sanitizes_windows_reserved_chars() {
+        assert_eq!(
+            cache_file_name("repo-group:a<b>\"c|d?e*f:1234"),
+            "repo-group_a_b__c_d_e_f_1234.json"
+        );
+    }
+
+    #[test]
+    fn clean_cache_preserves_recent_repo_group_cache_files() {
+        let _guard = crate::config::lock_test_env();
+        let home = tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(home.path());
+        let config_dir = home.path().join(".config").join("glab-tui");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(
+            config_dir.join("config.toml"),
+            "[groups.mine]\nrepos = [\"owner/a\", \"owner/b\"]\n",
+        )
+        .unwrap();
+
+        let cfg = crate::config::Config::load();
+        let scope = crate::scope::Scope::resolve_group("mine", &cfg);
+        add_recent_group("mine");
+        let cache_dir = get_cache_dir();
+        fs::create_dir_all(&cache_dir).unwrap();
+        let expected_name = cache_file_name(&scope.cache_key());
+        let cache_path = cache_dir.join(&expected_name);
+        fs::write(&cache_path, "{}").unwrap();
+
+        let result = clean_cache(false);
+
+        assert!(cache_path.exists());
+        assert!(result.kept_files.contains(&expected_name));
+        assert!(!result.removed_files.contains(&expected_name));
     }
 }

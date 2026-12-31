@@ -1596,10 +1596,62 @@ impl DashboardConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupConfig {
+    pub repos: Vec<String>,
+}
+
+impl GroupConfig {
+    /// Whether `repo` is a non-empty `owner/repo` (or nested `group/sub/repo`) path.
+    pub(crate) fn is_valid_repo_entry(repo: &str) -> bool {
+        let trimmed = repo.trim();
+        trimmed.contains('/')
+            && !trimmed.split('/').any(str::is_empty)
+            && !trimmed.chars().any(char::is_whitespace)
+    }
+}
+
+impl Config {
+    /// Problems with `[groups.<name>]` definitions (empty groups or invalid
+    /// `owner/repo` entries), reported at startup through `report_config_problems`.
+    pub fn group_problems(&self) -> Vec<crate::custom_commands::ConfigProblem> {
+        let mut problems = Vec::new();
+        for (name, group) in &self.groups {
+            let binding = format!("groups.{name}");
+            let mut has_non_empty = false;
+            for raw in &group.repos {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    has_non_empty = true;
+                }
+                if !GroupConfig::is_valid_repo_entry(raw) {
+                    problems.push(crate::custom_commands::ConfigProblem {
+                        binding: binding.clone(),
+                        problem: format!("invalid repository \"{raw}\" (expected \"owner/repo\")"),
+                    });
+                }
+            }
+            if !has_non_empty {
+                problems.push(crate::custom_commands::ConfigProblem {
+                    binding,
+                    problem: "group has no repositories (expected `repos = [\"owner/repo\", ...]`)"
+                        .to_string(),
+                });
+            }
+        }
+        problems
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub backend: Option<crate::backend::BackendKind>,
+    /// Default group or custom repo group name to open on launch.
+    pub group: Option<String>,
+    /// Named lists of repositories opened via `--group <name>` or `group = "<name>"`.
+    pub groups: std::collections::BTreeMap<String, GroupConfig>,
     /// A preset name, or `auto` to pick `theme_dark` or `theme_light` from
     /// the terminal's appearance.
     pub theme_preset: Option<String>,
@@ -1670,6 +1722,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             backend: None,
+            group: None,
+            groups: std::collections::BTreeMap::new(),
             theme_preset: Some("default".to_string()),
             appearance: None,
             theme_dark: DEFAULT_DARK_THEME.to_string(),
@@ -1814,6 +1868,13 @@ page_size = 100
 
 # Backend override for repositories where automatic detection is ambiguous.
 # backend = "github" or "gitlab"
+
+# Default group or custom repo list to open on launch (overridden by --group / -g, --repo / -r, or --dir / -d).
+# group = "mine"
+
+# Named repository groups, opened via `glab-tui --group <name>` or `group = "<name>"`:
+# [groups.mine]
+# repos = ["my-org/repo-a", "my-org/repo-b", "me/dotfiles"]
 
 # Maximum items per API request (1-100). Lower this if your GitLab instance
 # truncates large JSON response bodies. Only affects GitLab backends.
@@ -3306,5 +3367,54 @@ diff_addition_emph_bg = "#123456"
             config.resolve_theme(Some(Appearance::Light)),
             Theme::preset("nord").unwrap()
         );
+    }
+
+    #[test]
+    fn parses_default_group_and_custom_repo_groups() {
+        let config: Config = toml::from_str(
+            r#"
+group = "mine"
+
+[groups.mine]
+repos = ["my-org/repo-a", "my-org/repo-b", "me/dotfiles"]
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(config.group.as_deref(), Some("mine"));
+        assert_eq!(
+            config.groups.get("mine"),
+            Some(&GroupConfig {
+                repos: vec![
+                    "my-org/repo-a".to_string(),
+                    "my-org/repo-b".to_string(),
+                    "me/dotfiles".to_string(),
+                ],
+            })
+        );
+        assert!(config.group_problems().is_empty());
+    }
+
+    #[test]
+    fn group_problems_report_empty_and_invalid_repo_entries() {
+        let config: Config = toml::from_str(
+            r#"
+[groups.empty]
+repo = ["a/b"]
+
+[groups.mixed]
+repos = ["good/repo", "group/sub/repo", "missing-slash", "bad/"]
+"#,
+        )
+        .unwrap();
+
+        let problems = config.group_problems();
+        assert_eq!(problems.len(), 3);
+        assert_eq!(problems[0].binding, "groups.empty");
+        assert!(problems[0].problem.contains("no repositories"));
+        assert_eq!(problems[1].binding, "groups.mixed");
+        assert!(problems[1].problem.contains("missing-slash"));
+        assert_eq!(problems[2].binding, "groups.mixed");
+        assert!(problems[2].problem.contains("bad/"));
     }
 }

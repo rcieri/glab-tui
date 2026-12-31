@@ -113,25 +113,15 @@ impl Tab {
     }
 
     /// The tabs whose lists the Dashboard tab summarizes, and refreshes when
-    /// it is refreshed. In group scope it leaves out the lists that can only
-    /// fail there: releases on both backends, pipelines on GitLab and
-    /// milestones on GitHub.
-    pub fn dashboard_sources(scope: &crate::scope::Scope, kind: BackendKind) -> &'static [Tab] {
-        const REPOSITORY: &[Tab] = &[
-            Tab::MergeRequests,
-            Tab::Issues,
-            Tab::Pipelines,
-            Tab::Milestones,
-            Tab::Releases,
-        ];
-        const GITLAB_GROUP: &[Tab] = &[Tab::MergeRequests, Tab::Issues, Tab::Milestones];
-        const GITHUB_ORG: &[Tab] = &[Tab::MergeRequests, Tab::Issues, Tab::Pipelines];
-        match (scope.is_group(), kind.is_github()) {
-            (false, _) => REPOSITORY,
-            (true, false) => GITLAB_GROUP,
-            (true, true) => GITHUB_ORG,
-        }
-    }
+    /// it is refreshed. Filtered with `is_listable_with(capabilities)` so each
+    /// scope summarizes only the lists its backend can fetch.
+    pub const DASHBOARD_SOURCES: &'static [Tab] = &[
+        Tab::MergeRequests,
+        Tab::Issues,
+        Tab::Pipelines,
+        Tab::Milestones,
+        Tab::Releases,
+    ];
 
     pub fn from_str(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {

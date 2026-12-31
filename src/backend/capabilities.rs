@@ -13,12 +13,16 @@
 //!   `Place::offers` leaves out every other tab action, which frees its key.
 //! * In a GitLab group only Milestones (`LIST_MILESTONES`) is listed among the
 //!   flagged tabs: Pipelines, Runners, Releases, Branches and Environments are
-//!   not fetched.
+//!   not fetched. In a custom repo group (`Scope::RepoGroup`), Pipelines and
+//!   Milestones (`LIST_PIPELINES | LIST_MILESTONES`) are listed by fanning out
+//!   per repository.
 //! * In a GitHub org only Pipelines (`LIST_PIPELINES`, enumerating
 //!   `orgs/{org}/repos` then `repos/{repo}/actions/runs` per repo) is listed.
-//! * `LIST_MR_STATE` is missing only in a GitHub org, whose PRs are listed
-//!   without approval, mergeability and check state. A rebase is decided on
-//!   the mergeability.
+//!   In a custom repo group (`Scope::RepoGroup`), Pipelines (`LIST_PIPELINES`)
+//!   is listed by looping over the configured repositories.
+//! * `LIST_MR_STATE` is missing only in a GitHub org or custom repo group,
+//!   whose PRs are listed without approval, mergeability and check state. A
+//!   rebase is decided on the mergeability.
 //! * Issues, MRs, Jobs, Todos and Terminal take no flag: issues and MRs
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.

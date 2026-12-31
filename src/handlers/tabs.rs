@@ -1535,7 +1535,24 @@ pub fn handle_active_tab_key(
                 .matches(Action::PipelinesTriggerPipeline, key_event)
             {
                 if let Some(client) = app.gitlab_client.clone() {
-                    let project_path = app.scope.as_str().to_string();
+                    let project_path = if app.scope.is_group() {
+                        let Some(proj) = app
+                            .pipeline_descent
+                            .on_screen()
+                            .cursor_row()
+                            .map(|p| p.project_path.clone())
+                            .filter(|p| !p.is_empty())
+                        else {
+                            app.show_error(
+                                "Select a pipeline to choose a repository, or press 'n' to pick one."
+                                    .to_string(),
+                            );
+                            return true;
+                        };
+                        proj
+                    } else {
+                        app.scope.as_str().to_string()
+                    };
                     let tx2 = tx.clone();
                     fx.spawn(async move {
                         let branch =
@@ -2081,7 +2098,7 @@ pub fn handle_active_tab_key(
                 let milestone_opt = app.milestones.cursor_row().cloned();
                 if let Some(m) = milestone_opt {
                     let issues_ref = app.milestone_issues(m.iid);
-                    let progress = app.milestone_progress_cache.get(&m.iid).copied();
+                    let progress = app.milestone_progress(&m);
                     let mut doc = crate::entity_editor::build_milestone_document(
                         &m, issues_ref, progress, is_github,
                     );
@@ -2479,8 +2496,7 @@ pub fn handle_active_tab_key(
                                     if let Some(m) = app.milestones.cursor_row() {
                                         let is_github = app.is_github();
                                         let issues = app.milestone_issues(m.iid);
-                                        let progress =
-                                            app.milestone_progress_cache.get(&m.iid).copied();
+                                        let progress = app.milestone_progress(m);
                                         let mut doc =
                                             crate::entity_editor::build_milestone_document(
                                                 m, issues, progress, is_github,

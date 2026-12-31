@@ -693,7 +693,10 @@ pub fn build_milestone_document(
     let mut fields = vec![
         crate::app::Field::read_only("ID", format!("%{}", milestone.iid)),
         crate::app::Field::text("Title", milestone.title.clone()),
-        crate::app::Field::read_only("State", milestone.state.to_uppercase()),
+        crate::app::Field::read_only(
+            "State",
+            crate::app::milestone_state_display(&milestone.state).to_string(),
+        ),
         crate::app::Field::date(
             "Start Date",
             milestone

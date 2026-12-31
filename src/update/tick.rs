@@ -83,16 +83,16 @@ fn refresh_periodically(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
-    let shown_tab = app.shown_tab();
-    if shown_tab != app.refresh_timer_tab {
-        app.refresh_timer_tab = shown_tab;
+    let target_tab = app.refresh_target_tab();
+    if target_tab != app.refresh_timer_tab {
+        app.refresh_timer_tab = target_tab;
         app.last_list_refresh = now;
         app.last_attr_refresh = now;
         return;
     }
     let is_form_open =
         app.text_input().is_some() || app.edit_menu().is_some() || app.selector().is_some();
-    let elapsed = shown_tab.is_high_churn()
+    let elapsed = target_tab.is_high_churn()
         && app.config.list_refresh_interval().is_some_and(|interval| {
             now.saturating_duration_since(app.last_list_refresh) >= interval
         });
@@ -109,12 +109,12 @@ fn refresh_periodically(
             app.last_list_refresh = now;
         }
     } else if app.tab_fetches.is_due(
-        shown_tab,
+        target_tab,
         now,
         crate::tab_fetches::Trigger::Timer { elapsed },
     ) {
         if !is_form_open
-            && !app.tab_fetches.is_loading(shown_tab)
+            && !app.tab_fetches.is_loading(target_tab)
             && let Some(client) = app.gitlab_client.clone()
         {
             fetch::spawn_refresh_shown_tab(

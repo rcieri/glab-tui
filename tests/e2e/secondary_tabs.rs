@@ -234,6 +234,115 @@ fn milestones_tab_opens_the_selected_milestone_in_the_browser() {
 }
 
 #[test]
+fn milestones_tab_drills_down_into_issues_and_mrs() {
+    let mut session = session_on_tab(7, "v1.0 Milestone");
+
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("Description", 5000)
+        .expect("Enter should open milestone drill-down on the Milestone card with Description");
+
+    session.press_keys(b"l");
+    session
+        .wait_for_screen_contains("# Issues:", 5000)
+        .expect("l should move right to the Issues card and table");
+
+    session.press_keys(b"\t");
+    session
+        .wait_for_screen_contains("! Merge Requests:", 5000)
+        .expect("Tab should switch milestone drill-down to Merge Requests");
+
+    session.press_keys(b"\x1b");
+    session
+        .wait_for_screen_contains("v2.0 Roadmap", 5000)
+        .expect("Esc should return to the Milestones table");
+}
+
+#[test]
+fn milestones_tab_drill_down_actions_target_the_open_milestone() {
+    let mut session = session_on_tab(7, "v1.0 Milestone");
+
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("Description", 5000)
+        .expect("Enter should open drill-down on Milestone #1");
+
+    // Move to the Issues card and press End so any hidden cursor movement
+    // on the Milestones table would shift away from Milestone #1.
+    session.press_keys(b"l");
+    session
+        .wait_for_screen_contains("# Issues", 5000)
+        .expect("l should move to the Issues card");
+    session.send_input(b"\x1b[F");
+    session.settle(150);
+
+    session.press_keys(b"e");
+    session
+        .wait_for_screen_contains("Edit Milestone %1", 5000)
+        .expect("e inside drill-down should edit the open milestone");
+    session.press_keys(b"\x1b");
+    session
+        .wait_for_screen_without("Edit Milestone %1", 5000)
+        .expect("Esc should close edit menu");
+
+    session.press_keys(b"c");
+    session
+        .wait_for_screen_contains("Close Milestone #1", 5000)
+        .expect("c inside drill-down should target the open milestone");
+    session.press_keys(b"\x1b");
+    session
+        .wait_for_screen_without("Close Milestone #1", 5000)
+        .expect("Esc should close confirmation");
+
+    session.press_keys(b"r");
+    session
+        .wait_for_screen_contains("Reopen Milestone #1", 5000)
+        .expect("r inside drill-down should target the open milestone");
+    session.press_keys(b"\x1b");
+    session
+        .wait_for_screen_without("Reopen Milestone #1", 5000)
+        .expect("Esc should close confirmation");
+
+    session.press_keys(b"d");
+    session
+        .wait_for_screen_contains("Delete Milestone #1", 5000)
+        .expect("d inside drill-down should target the open milestone");
+    session.press_keys(b"\x1b");
+    session
+        .wait_for_screen_without("Delete Milestone #1", 5000)
+        .expect("Esc should close confirmation");
+
+    session.press_keys(b"o");
+    session
+        .wait_for_cli_call(
+            "browser https://gitlab.com/test-owner/test-repo/-/milestones/1\n",
+            5000,
+        )
+        .expect("o inside drill-down should open the open milestone in the browser");
+}
+
+#[test]
+fn milestones_tab_deleting_open_milestone_closes_drill_down() {
+    let mut session = session_on_tab(7, "v1.0 Milestone");
+
+    session.press_keys(b"\r");
+    session
+        .wait_for_screen_contains("Description", 5000)
+        .expect("Enter should open drill-down on Milestone #1");
+
+    session.press_keys(b"d");
+    confirm_dialog(&mut session, "Delete Milestone #1");
+    session
+        .wait_for_cli_call("glab milestone delete 101 -R test-owner/test-repo\n", 5000)
+        .expect("confirming should delete the open milestone");
+    wait_for_list_pane(
+        &mut session,
+        "deleting the open milestone should close drill-down and return to the list",
+        |pane| pane.contains("v2.0 Roadmap") && !pane.contains("Description"),
+    );
+}
+
+#[test]
 fn branches_tab_lists_filters_and_deletes_the_matching_branch() {
     let mut session = session_on_tab(8, "feature/pagination");
     wait_for_list_pane(

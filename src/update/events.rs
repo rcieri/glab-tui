@@ -1070,13 +1070,36 @@ mod tests {
 
     #[test]
     fn pipeline_jobs_in_repo_group_saves_to_cache_key_not_group_name() {
-        let _guard = crate::utils::cache::test_cache_dir_guard();
+        let _lock = crate::config::TEST_ENV_MUTEX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let _env = crate::config::EnvGuard::isolate_home(tmp.path());
+
         let mut app = App::new();
         app.scope = Scope::RepoGroup {
             name: "acme".to_string(),
             repos: vec!["acme/a".to_string(), "acme/b".to_string()],
         };
-        let req = app.pipeline_jobs.begin(42);
+        app.pipeline_descent
+            .set_top(vec![crate::domain::pipelines::Pipeline {
+                id: 42,
+                status: "success".to_string(),
+                r#ref: "main".to_string(),
+                updated_at: String::new(),
+                name: String::new(),
+                display_title: String::new(),
+                event: String::new(),
+                head_sha: String::new(),
+                actor_login: String::new(),
+                duration_seconds: None,
+                created_at: None,
+                source: None,
+                project_path: "acme/a".to_string(),
+                web_url: None,
+                commit: None,
+            }]);
+        let req = app.pipeline_jobs.begin_opening(42);
         let jobs = vec![Job {
             id: 7,
             name: "build".to_string(),
@@ -1087,11 +1110,11 @@ mod tests {
 
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut fx = Effects::default();
-        handle_event(&mut app, Event::PipelineJobs(req, jobs), &tx, &mut fx);
+        apply(&mut app, Event::PipelineJobs(req, Some(jobs)), &tx, &mut fx);
 
         let group_cache = crate::utils::cache::load_cache(&app.scope.cache_key());
-        assert!(group_cache.cached_jobs.contains_key(&42));
+        assert!(group_cache.data.pipeline_jobs.contains_key(&42));
         let org_cache = crate::utils::cache::load_cache(app.scope.as_str());
-        assert!(!org_cache.cached_jobs.contains_key(&42));
+        assert!(!org_cache.data.pipeline_jobs.contains_key(&42));
     }
 }

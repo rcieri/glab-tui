@@ -5,7 +5,9 @@
 use crate::AppTerminal;
 use crate::app::{App, CUSTOM_COMMAND_LOG_PREFIX};
 use crate::command_log::Execution;
-use crate::custom_commands::{CommandPane, CustomCommand, TemplateValues, render, shell_process};
+use crate::custom_commands::{
+    CommandPane, CustomCommand, TemplateValues, bound_command, render, shell_process,
+};
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::Event;
 use crate::keybinding::KeyPress;
@@ -21,7 +23,7 @@ pub fn run_bound_command(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) -> bool {
-    let Some(command) = app.custom_commands.find(app.active_tab, key_event).cloned() else {
+    let Some(command) = bound_command(app, key_event).cloned() else {
         return false;
     };
     execute(app, &command, tx, fx);
@@ -831,7 +833,6 @@ mod tests {
             name: Some("worktree".to_string()),
             command: String::new(),
             background: false,
-            shadowed_on: Vec::new(),
         };
         let mut process = shell_process(
             "echo progress >&2; echo 'failed to fetch issue: issue #475 is not open' >&2; exit 1",
@@ -881,7 +882,6 @@ mod tests {
             name: None,
             command: String::new(),
             background: true,
-            shadowed_on: Vec::new(),
         };
         let started = std::time::Instant::now();
         let outcome = run_process(
@@ -906,7 +906,6 @@ mod tests {
             name: None,
             command: String::new(),
             background: false,
-            shadowed_on: Vec::new(),
         };
         let runs = vec![
             ("sleep 0.3".to_string(), TemplateValues::default()),

@@ -61,6 +61,7 @@ pub trait Row {
 pub enum SortKey {
     Number(u64),
     Text(String),
+    Natural(crate::domain::milestones::NaturalSortKey),
 }
 
 /// What a column cell needs from the frame being drawn.

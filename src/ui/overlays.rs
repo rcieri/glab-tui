@@ -555,7 +555,7 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
 
     let list_area = layout.groups[layout.groups.len() - 1];
     let filtered_items = selector.get_filtered_items_with_indices();
-    let placeholder = if selector.is_loading {
+    let placeholder = if selector.is_loading && selector.all_items.is_empty() {
         Some("Loading options…")
     } else if filtered_items.is_empty() {
         Some("No matching options found.")

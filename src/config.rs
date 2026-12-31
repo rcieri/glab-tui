@@ -1746,6 +1746,9 @@ fn drop_invalid_dashboard_values(file: &mut toml::Value) -> Vec<ConfigProblem> {
                 Some(card) => seen.push(card),
             }
         }
+        if seen.is_empty() && !cards.is_empty() {
+            dash.remove("cards");
+        }
     }
     problems
 }
@@ -3474,7 +3477,7 @@ diff_addition_emph_bg = "#123456"
 
     #[test]
     fn save_layout_persists_and_clears_dashboard_cards() {
-        let _home = isolate_home();
+        let _config = isolate_config();
 
         let mut config = Config::default();
         config.dashboard.enabled = true;
@@ -3530,6 +3533,44 @@ diff_addition_emph_bg = "#123456"
         assert!(
             !global_saved.contains("cards"),
             "repo-local cards leaked into global config:\n{global_saved}"
+        );
+    }
+
+    #[test]
+    fn dashboard_cards_with_only_unknown_names_keep_default() {
+        let mut unknown_only: toml::Value =
+            toml::from_str("[dashboard]\ncards = [\"merge_request\"]\n").unwrap();
+        let problems = drop_invalid_dashboard_values(&mut unknown_only);
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].binding, "cards: \"merge_request\"");
+        let cfg: Config = unknown_only.try_into().unwrap();
+        assert_eq!(cfg.dashboard.cards, None);
+    }
+
+    #[test]
+    fn local_save_restores_all_dashboard_cards_over_global_subset() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &Config::config_path(),
+            "[dashboard]\ncards = [\"issues\"]\n",
+        )
+        .unwrap();
+
+        let mut config = Config::load();
+        assert_eq!(
+            config.dashboard.cards,
+            Some(vec![crate::dashboard::DashboardCard::Issues])
+        );
+        config.dashboard.cards = None;
+        config.save_layout(SaveMenu::Local).unwrap();
+
+        let reloaded = Config::load();
+        assert_eq!(
+            reloaded.dashboard.cards.as_deref(),
+            Some(crate::dashboard::DashboardCard::ALL.as_slice())
         );
     }
 

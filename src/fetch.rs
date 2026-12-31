@@ -650,6 +650,7 @@ pub fn spawn_refresh_dashboard(
         app.tab_fetches.complete(Tab::Dashboard);
         return;
     }
+    app.dashboard.is_reading_activity |= plan.reads_activity;
     app.start_loading_tab(Tab::Dashboard);
     for tab in &plan.sources {
         app.start_loading_tab(*tab);

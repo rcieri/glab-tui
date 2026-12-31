@@ -130,12 +130,7 @@ pub fn handle_key(
                     })
                 }
                 ConfigureRow::DashboardTile(card) => {
-                    if app.shown_tab() == crate::tab::Tab::Dashboard
-                        && app.dashboard.focus != crate::dashboard::DashboardFocus::Tab
-                    {
-                        let rows = app.dashboard_rows(app.dashboard_now());
-                        app.dashboard.pin_selected_card(&rows);
-                    }
+                    pin_dashboard_card(app);
                     move_dashboard_card(&mut app.config.dashboard, card, towards_end)
                 }
                 _ => false,
@@ -204,6 +199,10 @@ pub(crate) fn activate_row(
         }
         ConfigureRow::Theme => app.open_theme_picker(),
         ConfigureRow::Tab(toggled) => {
+            pin_dashboard_card(app);
+            let selected = (app.shown_tab() == crate::tab::Tab::Dashboard)
+                .then(|| app.dashboard_selected_card(app.dashboard_now()))
+                .flatten();
             if toggled == crate::tab::Tab::Dashboard && !app.config.dashboard.enabled {
                 app.config.dashboard.enabled = true;
                 if app
@@ -237,14 +236,23 @@ pub(crate) fn activate_row(
                     crate::handlers::tabs::load_entered_tab(app, tx, fx);
                 }
             }
-            if app.shown_tab() == crate::tab::Tab::Dashboard && app.dashboard_cards().is_empty() {
-                app.close_queue_table();
-                app.dashboard.leave();
+            if app.shown_tab() == crate::tab::Tab::Dashboard {
+                if app.dashboard_cards().is_empty() {
+                    app.close_queue_table();
+                    app.dashboard.leave();
+                } else if matches!(
+                    app.dashboard.focus,
+                    crate::dashboard::DashboardFocus::Rows | crate::dashboard::DashboardFocus::List
+                ) && selected.is_some_and(|card| !app.dashboard_cards().contains(&card))
+                {
+                    app.dashboard.focus = crate::dashboard::DashboardFocus::Cards;
+                }
             }
             refocus(app, row);
         }
         ConfigureRow::Layout(setting) => setting.step(&mut app.config.layout, true),
         ConfigureRow::DashboardTile(card) => {
+            pin_dashboard_card(app);
             let hid_selected_card = app.shown_tab() == crate::tab::Tab::Dashboard
                 && app.dashboard_selected_card(app.dashboard_now()) == Some(card);
             toggle_dashboard_card(&mut app.config.dashboard, card);
@@ -302,6 +310,17 @@ pub(crate) fn focus(app: &mut App, idx: usize) {
 fn refocus(app: &mut App, row: ConfigureRow) {
     if let Some(idx) = configure_rows(app).iter().position(|r| *r == row) {
         focus(app, idx);
+    }
+}
+
+/// Pins `DashboardState::card` to the currently selected card so toggling or
+/// reordering tiles does not silently jump to a newly earlier card.
+fn pin_dashboard_card(app: &mut App) {
+    if app.shown_tab() == crate::tab::Tab::Dashboard
+        && app.dashboard.focus != crate::dashboard::DashboardFocus::Tab
+    {
+        let rows = app.dashboard_rows(app.dashboard_now());
+        app.dashboard.pin_selected_card(&rows);
     }
 }
 
@@ -900,7 +919,7 @@ mod tests {
     }
 
     #[test]
-    fn toggling_dashboard_tile_while_on_dashboard_only_fetches_missing_sources() {
+    fn hiding_a_tile_fetches_nothing() {
         use crate::dashboard::DashboardCard;
 
         let mut app = configure_open_on(Tab::Dashboard);
@@ -914,7 +933,6 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut fx = Effects::default();
 
-        // Hiding a tile fetches nothing.
         focus_row(&mut app, ConfigureRow::DashboardTile(DashboardCard::Issues));
         handle_key(
             &mut app,
@@ -923,9 +941,22 @@ mod tests {
             &mut fx,
         );
         assert!(fx.into_vec().is_empty());
+    }
 
-        // Switching on an unrefreshed tile fetches only that tile's source.
+    #[test]
+    fn switching_on_a_tile_fetches_only_its_missing_source() {
+        use crate::dashboard::DashboardCard;
+
+        let mut app = configure_open_on(Tab::Dashboard);
+        app.config.dashboard.enabled = true;
+        app.config.dashboard.cards = Some(vec![DashboardCard::MergeRequests]);
+        app.gitlab_client = Some(client());
+        app.tab_fetches
+            .mark_refreshed([Tab::MergeRequests, Tab::Dashboard]);
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut fx = Effects::default();
+
         focus_row(
             &mut app,
             ConfigureRow::DashboardTile(DashboardCard::Pipelines),
@@ -939,5 +970,57 @@ mod tests {
         assert_eq!(fx.into_vec().len(), 1);
         assert!(app.tab_fetches.is_loading(Tab::Pipelines));
         assert!(!app.tab_fetches.is_loading(Tab::MergeRequests));
+    }
+
+    #[test]
+    fn switching_a_tile_on_keeps_the_selected_card_pinned() {
+        use crate::dashboard::{DashboardCard, DashboardFocus};
+
+        let mut app = configure_open_on(Tab::Dashboard);
+        app.config.dashboard.enabled = true;
+        app.config.dashboard.cards = Some(vec![DashboardCard::Releases]);
+        app.dashboard.focus = DashboardFocus::List;
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+
+        focus_row(
+            &mut app,
+            ConfigureRow::DashboardTile(DashboardCard::MergeRequests),
+        );
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            &tx,
+            &mut fx,
+        );
+
+        assert_eq!(
+            app.dashboard_selected_card(app.dashboard_now()),
+            Some(DashboardCard::Releases)
+        );
+    }
+
+    #[test]
+    fn hiding_a_focused_tile_via_tabs_returns_focus_to_cards() {
+        use crate::dashboard::DashboardFocus;
+
+        let mut app = configure_open_on(Tab::Dashboard);
+        app.config.dashboard.enabled = true;
+        app.dashboard.focus = DashboardFocus::List;
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+
+        // First card in default order is MergeRequests.
+        focus_row(&mut app, ConfigureRow::Tab(Tab::MergeRequests));
+        handle_key(
+            &mut app,
+            &KeyPress::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+            &tx,
+            &mut fx,
+        );
+
+        assert_eq!(app.dashboard.focus, DashboardFocus::Cards);
     }
 }

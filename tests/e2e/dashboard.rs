@@ -373,15 +373,16 @@ fn custom_dashboard_cards_config_renders_only_configured_tiles_in_order() {
         pipe_pos < issue_pos,
         "Pipelines should render before Issues in configured order"
     );
-    assert!(!text.contains("Milestones ·"));
-    assert!(!text.contains("Releases ·"));
+    for hidden in ["MRs ·", "Contributors ·", "╭ % Milestones", "╭ ^ Releases"] {
+        assert!(!text.contains(hidden), "{hidden} is not configured: {text}");
+    }
 
     // Grid navigation moves right from Pipelines to Issues.
     session.press_keys(b"\rl");
     wait_for_line(
         &mut session,
         "┏",
-        "Issues",
+        "┏ # Issues",
         "l moves across the configured 2-card row from Pipelines to Issues",
     );
 }
@@ -400,7 +401,7 @@ fn invalid_dashboard_card_name_reports_config_problem_without_failing_startup() 
         .wait_for_cli_call("issue list", 15000)
         .expect("valid card still fetches");
     session
-        .wait_for_screen_contains("config problem(s); see the Terminal tab", 15000)
+        .wait_for_screen_contains("2 config problem(s); see the Terminal tab", 15000)
         .expect("startup reports config problems in a toast");
     session
         .wait_for_screen_contains("Issues ·", 15000)

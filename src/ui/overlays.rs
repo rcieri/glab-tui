@@ -1056,7 +1056,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
         Shortcut {
             category: "Column Config",
             key: s("J / K"),
-            action: "Move the focused column or tab".to_string(),
+            action: "Move the focused column, tab or dashboard tile".to_string(),
         },
         Shortcut {
             category: "Column Config",
@@ -1066,7 +1066,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
         Shortcut {
             category: "Column Config",
             key: s("Space"),
-            action: "Toggle column visibility checkbox".to_string(),
+            action: "Toggle column, tab or tile visibility".to_string(),
         },
         Shortcut {
             category: "Column Config",

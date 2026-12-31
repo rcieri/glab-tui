@@ -188,7 +188,15 @@ pub(crate) fn render_tab_dashboard(
             .config
             .keybindings
             .display(crate::keymap::Action::GlobalConfigure);
-        let message = if key.is_empty() {
+        let has_enabled_tile = app
+            .config
+            .dashboard
+            .card_order()
+            .iter()
+            .any(|(_, is_shown)| *is_shown);
+        let message = if has_enabled_tile {
+            "None of the enabled Dashboard tiles is available here.".to_string()
+        } else if key.is_empty() {
             "No Dashboard tiles enabled. Configure [dashboard] cards in config.toml.".to_string()
         } else {
             format!("No Dashboard tiles enabled. Press {key} to configure tiles.")
@@ -371,7 +379,7 @@ fn card_title(ctx: &Context, card: DashboardCard) -> Line<'static> {
             theme,
         )],
     };
-    if let Some(stale) = card.tab().and_then(|tab| ctx.app.tab_fetches.stale(tab)) {
+    if let Some(stale) = card_stale(ctx.app, card) {
         title.push(Span::styled(
             match stale {
                 StaleData::FromCache => " cached ",
@@ -384,6 +392,29 @@ fn card_title(ctx: &Context, card: DashboardCard) -> Line<'static> {
         ));
     }
     Line::from(title)
+}
+
+fn card_stale(app: &App, card: DashboardCard) -> Option<StaleData> {
+    let tabs: &[Tab] = match card {
+        DashboardCard::Contributors => match app.dashboard.contributors_view {
+            ContributorsView::OpenWork => &[Tab::MergeRequests, Tab::Issues],
+            ContributorsView::Activity(_) => &[Tab::Dashboard],
+        },
+        DashboardCard::Milestones if app.scope.is_group() => &[Tab::Milestones, Tab::Issues],
+        _ => match card.tab() {
+            Some(tab) => return app.tab_fetches.stale(tab),
+            None => &[],
+        },
+    };
+    let mut stale = None;
+    for &tab in tabs {
+        match app.tab_fetches.stale(tab) {
+            Some(StaleData::RefreshFailed) => return Some(StaleData::RefreshFailed),
+            Some(StaleData::FromCache) => stale = Some(StaleData::FromCache),
+            None => {}
+        }
+    }
+    stale
 }
 
 /// Why a card's counts may be short. The notes sit on the bottom border,

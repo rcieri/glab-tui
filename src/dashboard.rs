@@ -496,6 +496,9 @@ pub struct DashboardState {
     /// cards. Only the draw knows the width that decides it.
     pub grid_columns: Cell<usize>,
     pub contributions: ContributionFeed,
+    /// True while an activity-feed request is in flight so rapid tile toggles
+    /// do not start duplicate multi-page reads.
+    pub is_reading_activity: bool,
     pub contributors_view: ContributorsView,
     pub contributors_sort: Option<ContributorSort>,
     /// When the activity feed and the slow lists were last requested.
@@ -770,35 +773,25 @@ impl App {
     /// built-in order with Contributors following the MR/PR and issue cards
     /// it draws on.
     pub fn dashboard_cards(&self) -> Vec<DashboardCard> {
-        let available = self.available_tabs();
-        let sources = Tab::dashboard_sources(&self.scope, self.kind());
-        if let Some(configured) = &self.config.dashboard.cards {
-            let mut cards = Vec::with_capacity(configured.len());
-            for &card in configured {
-                if cards.contains(&card) {
-                    continue;
-                }
-                let is_allowed = match card.tab() {
-                    Some(tab) => sources.contains(&tab) && available.contains(&tab),
-                    None => [Tab::MergeRequests, Tab::Issues]
-                        .iter()
-                        .any(|tab| sources.contains(tab) && available.contains(tab)),
-                };
-                if is_allowed {
-                    cards.push(card);
-                }
-            }
-            return cards;
-        }
-        let mut cards: Vec<DashboardCard> = self
-            .shown_dashboard_sources()
-            .filter_map(DashboardCard::for_tab)
-            .collect();
-        if let Some(last_source) = cards
-            .iter()
-            .rposition(|card| matches!(card, DashboardCard::MergeRequests | DashboardCard::Issues))
+        let sources: Vec<Tab> = self.shown_dashboard_sources().collect();
+        let mut cards = Vec::new();
+        for &card in self
+            .config
+            .dashboard
+            .cards
+            .as_deref()
+            .unwrap_or(&DashboardCard::ALL)
         {
-            cards.insert(last_source + 1, DashboardCard::Contributors);
+            if cards.contains(&card) {
+                continue;
+            }
+            let is_allowed = match card.tab() {
+                Some(tab) => sources.contains(&tab),
+                None => sources.contains(&Tab::MergeRequests) || sources.contains(&Tab::Issues),
+            };
+            if is_allowed {
+                cards.push(card);
+            }
         }
         cards
     }
@@ -876,7 +869,8 @@ impl App {
             DashboardRefresh::Full => true,
             DashboardRefresh::Missing if !needs_activity => !sources.is_empty(),
             DashboardRefresh::Missing => {
-                matches!(self.dashboard.contributions, ContributionFeed::NotLoaded)
+                !self.dashboard.is_reading_activity
+                    && matches!(self.dashboard.contributions, ContributionFeed::NotLoaded)
             }
             DashboardRefresh::Periodic => is_slow_refresh_due,
         };
@@ -1056,10 +1050,7 @@ impl App {
                 .tab_fetches
                 .failure_reason(tab)
                 .is_some_and(|shown| shown == reason)
-            && self
-                .dashboard_cards()
-                .into_iter()
-                .any(|card| card.tab() == Some(tab))
+            && self.needed_dashboard_sources().contains(&tab)
     }
 
     /// The Contributors card's numbers for `person` in its current view.
@@ -1139,6 +1130,7 @@ impl App {
     /// a list tab keeps its rows, and so does a feed cut short by a failed
     /// page over a complete one.
     pub fn apply_contributions(&mut self, result: Result<ContributionHistory, String>) {
+        self.dashboard.is_reading_activity = false;
         let is_complete_feed_shown = matches!(
             &self.dashboard.contributions,
             ContributionFeed::Loaded(history) if history.read_error.is_none()
@@ -2473,7 +2465,7 @@ mod tests {
 
         assert_eq!(app.active_tab, Tab::Dashboard);
         assert_eq!(app.dashboard.queue_table, None);
-        assert_eq!(app.dashboard.focus, DashboardFocus::Rows);
+        assert_eq!(app.dashboard.focus, DashboardFocus::Cards);
     }
 
     #[test]

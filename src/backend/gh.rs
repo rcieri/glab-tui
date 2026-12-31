@@ -1964,6 +1964,12 @@ struct GraphqlError {
     path: Vec<serde_json::Value>,
 }
 
+#[derive(Clone, Copy)]
+enum RepoFetchPolicy {
+    FailFast,
+    SkipErrors,
+}
+
 impl GraphqlError {
     fn is_about(&self, alias: &str) -> bool {
         self.path.first().and_then(serde_json::Value::as_str) == Some(alias)
@@ -2239,17 +2245,26 @@ impl GhBackend {
     }
 
     async fn fetch_repo_actions_runs(&self, project: &str, limit: usize) -> Result<Vec<Pipeline>> {
-        let mut runs = Vec::new();
+        self.fetch_repo_actions_runs_from_page(project, limit, 1, Vec::new())
+            .await
+    }
+
+    async fn fetch_repo_actions_runs_from_page(
+        &self,
+        project: &str,
+        limit: usize,
+        start_page: usize,
+        mut runs: Vec<Pipeline>,
+    ) -> Result<Vec<Pipeline>> {
         let limit = limit.max(1);
         let per_page = limit.min(100);
-        let mut page = 1;
+        let mut page = start_page;
         while runs.len() < limit {
             let endpoint = format!("repos/{project}/actions/runs?per_page={per_page}&page={page}");
-            let raw = match self.cli.run(&["api", &endpoint], "Fetching Actions").await {
-                Ok(raw) => raw,
-                Err(err) if page == 1 => return Err(err),
-                Err(_) => break,
-            };
+            let raw = self
+                .cli
+                .run(&["api", &endpoint], "Fetching Actions")
+                .await?;
             let fetched = parse_github_actions_runs(&raw)?;
             if fetched.is_empty() {
                 break;
@@ -2271,29 +2286,71 @@ impl GhBackend {
     async fn fetch_actions_runs_for_repos(
         &self,
         repos: &[String],
-        page_size: usize,
+        per_repo_limit: usize,
+        total_limit: usize,
+        policy: RepoFetchPolicy,
     ) -> Result<Vec<Pipeline>> {
         if repos.is_empty() {
             return Ok(vec![]);
         }
-        let limit = page_size.max(1);
+        let per_repo_limit = per_repo_limit.max(1);
+        let per_page = per_repo_limit.min(100);
+        let requests: Vec<Vec<String>> = repos
+            .iter()
+            .map(|repo| {
+                vec![
+                    "api".to_string(),
+                    format!("repos/{repo}/actions/runs?per_page={per_page}&page=1"),
+                ]
+            })
+            .collect();
+        let mut results = self.cli.run_concurrent(requests, "Fetching Actions").await;
+        results.sort_by_key(|(index, _)| *index);
+
         let mut all_pipelines: Vec<Pipeline> = Vec::new();
-        let mut last_err: Option<anyhow::Error> = None;
-        for repo in repos {
-            match self.fetch_repo_actions_runs(repo, limit).await {
-                Ok(runs) => {
-                    all_pipelines.extend(runs);
-                }
-                Err(err) => {
-                    last_err = Some(err);
-                }
+        for (repo, (_, result)) in repos.iter().zip(results) {
+            let raw = match result {
+                Ok(raw) => raw,
+                Err(err) => match policy {
+                    RepoFetchPolicy::FailFast => return Err(anyhow::anyhow!("{repo}: {err}")),
+                    RepoFetchPolicy::SkipErrors => continue,
+                },
+            };
+            let parsed = match parse_github_actions_runs(&raw) {
+                Ok(runs) => runs,
+                Err(err) => match policy {
+                    RepoFetchPolicy::FailFast => return Err(anyhow::anyhow!("{repo}: {err}")),
+                    RepoFetchPolicy::SkipErrors => continue,
+                },
+            };
+            let count = parsed.len();
+            let mut runs: Vec<Pipeline> = parsed
+                .into_iter()
+                .map(|mut run| {
+                    run.project_path = repo.clone();
+                    run
+                })
+                .collect();
+            if per_repo_limit > per_page && count >= per_page {
+                runs = match self
+                    .fetch_repo_actions_runs_from_page(repo, per_repo_limit, 2, runs)
+                    .await
+                {
+                    Ok(runs) => runs,
+                    Err(err) => match policy {
+                        RepoFetchPolicy::FailFast => {
+                            return Err(anyhow::anyhow!("{repo}: {err}"));
+                        }
+                        RepoFetchPolicy::SkipErrors => continue,
+                    },
+                };
+            } else {
+                runs.truncate(per_repo_limit);
             }
-        }
-        if let Some(err) = last_err {
-            return Err(err);
+            all_pipelines.extend(runs);
         }
         all_pipelines.sort_by(|a, b| b.created_at().cmp(&a.created_at()));
-        all_pipelines.truncate(limit);
+        all_pipelines.truncate(total_limit.max(1));
         Ok(all_pipelines)
     }
 }
@@ -3646,10 +3703,18 @@ impl CiOps for GhBackend {
                     .filter(|l| !l.is_empty())
                     .collect();
 
-                self.fetch_actions_runs_for_repos(&repos, page_size).await
+                self.fetch_actions_runs_for_repos(
+                    &repos,
+                    10,
+                    page_size.max(1) * 10,
+                    RepoFetchPolicy::SkipErrors,
+                )
+                .await
             }
             Scope::RepoGroup { repos, .. } => {
-                self.fetch_actions_runs_for_repos(repos, page_size).await
+                let limit = page_size.max(1);
+                self.fetch_actions_runs_for_repos(repos, limit, limit, RepoFetchPolicy::FailFast)
+                    .await
             }
         }
     }
@@ -4877,11 +4942,14 @@ impl Backend for GhBackend {
 
     /// `gh issue list` and `gh pr list` narrow a repository listing by state.
     /// Organization listings go through the search API and keep listing every
-    /// state.
+    /// state; custom repository groups narrow by `state:open` when filtered to
+    /// open.
     fn server_state_query(&self, scope: &Scope, filtered: StateQuery) -> StateQuery {
         match scope {
             Scope::Repository(_) => filtered,
-            Scope::Group(_) | Scope::RepoGroup { .. } => StateQuery::All,
+            Scope::Group(_) => StateQuery::All,
+            Scope::RepoGroup { .. } if filtered == StateQuery::Open => StateQuery::Open,
+            Scope::RepoGroup { .. } => StateQuery::All,
         }
     }
 

@@ -343,6 +343,9 @@ repos = ["acme/project-a", "me/dotfiles"]
     session
         .wait_for_cli_call("gh api repos/me/dotfiles/actions/runs", 5000)
         .expect("Actions loops over configured repos (second)");
+    session
+        .wait_for_screen_contains("12345", 5000)
+        .expect("custom repo group lists Actions runs");
     let calls = session.get_cli_calls();
     assert!(
         !calls.contains("orgs/mine/repos"),

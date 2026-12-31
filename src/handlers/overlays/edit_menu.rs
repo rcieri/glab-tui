@@ -2112,7 +2112,11 @@ pub fn handle_key(
                         .and_then(|i| i.due_date.clone())
                         .unwrap_or_default()
                 } else if entity_type == "milestone" {
-                    let m = app.milestones.items().iter().find(|m| m.iid == entity_iid);
+                    let m = app.milestones.items().iter().find(|m| {
+                        m.iid == entity_iid
+                            && (menu.entity_project.is_empty()
+                                || m.project_path == menu.entity_project)
+                    });
                     if field_name == "Start Date" {
                         m.and_then(|m| m.start_date.clone()).unwrap_or_default()
                     } else {

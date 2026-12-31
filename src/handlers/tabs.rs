@@ -1541,7 +1541,24 @@ pub fn handle_active_tab_key(
                 .matches(Action::PipelinesTriggerPipeline, key_event)
             {
                 if let Some(client) = app.gitlab_client.clone() {
-                    let project_path = app.scope.as_str().to_string();
+                    let project_path = if app.scope.is_group() {
+                        let Some(proj) = app
+                            .pipeline_descent
+                            .on_screen()
+                            .cursor_row()
+                            .map(|p| p.project_path.clone())
+                            .filter(|p| !p.is_empty())
+                        else {
+                            app.show_error(
+                                "Select a pipeline to choose a repository, or press 'n' to pick one."
+                                    .to_string(),
+                            );
+                            return true;
+                        };
+                        proj
+                    } else {
+                        app.scope.as_str().to_string()
+                    };
                     let tx2 = tx.clone();
                     fx.spawn(async move {
                         let branch =

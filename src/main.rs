@@ -168,7 +168,7 @@ async fn main() -> Result<()> {
         .config
         .group
         .as_deref()
-        .filter(|s| !s.trim().is_empty())
+        .filter(|s| cli.dir.is_none() && !s.trim().is_empty())
         .map(|s| {
             if app.config.groups.contains_key(s) {
                 s.to_owned()

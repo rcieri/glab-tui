@@ -7,12 +7,13 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::Cell;
 
-use super::{CellContext, ColumnDef, Row, SortKey};
+use super::{CellContext, ColumnDef, Row, SortKey, col_w};
 use crate::app::milestone_state_display;
 use crate::backend::BackendKind;
 use crate::domain::issues::Issue;
 use crate::domain::milestones::Milestone;
 use crate::ui::helpers::{progress_bar, render_fuzzy_cell};
+use crate::utils::format::truncate;
 
 impl Row for Milestone {
     type Key = (String, u64);
@@ -76,6 +77,7 @@ impl MilestoneCells<'_> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MilestoneColumn {
+    Project,
     Id,
     State,
     Title,
@@ -88,6 +90,7 @@ impl ColumnDef for MilestoneColumn {
     type Extra<'a> = MilestoneCells<'a>;
 
     const ALL: &'static [Self] = &[
+        Self::Project,
         Self::Id,
         Self::State,
         Self::Title,
@@ -97,6 +100,7 @@ impl ColumnDef for MilestoneColumn {
 
     fn label(self) -> &'static str {
         match self {
+            Self::Project => "Project",
             Self::Id => "ID",
             Self::State => "State",
             Self::Title => "Title",
@@ -109,8 +113,13 @@ impl ColumnDef for MilestoneColumn {
         true
     }
 
-    fn width(self, _table_width: u16) -> Constraint {
+    fn only_in_group(self) -> bool {
+        self == Self::Project
+    }
+
+    fn width(self, table_width: u16) -> Constraint {
         match self {
+            Self::Project => col_w(table_width, 30),
             Self::Id => Constraint::Length(8),
             Self::State => Constraint::Length(10),
             Self::Title => Constraint::Fill(1),
@@ -124,6 +133,7 @@ impl ColumnDef for MilestoneColumn {
     /// `extra_sort_key`.
     fn text(self, row: &Milestone, _kind: BackendKind) -> Cow<'_, str> {
         match self {
+            Self::Project => Cow::Borrowed(&row.project_path),
             Self::Id => Cow::Owned(row.iid.to_string()),
             Self::State => Cow::Borrowed(milestone_state_display(&row.state)),
             Self::Title => Cow::Borrowed(&row.title),
@@ -172,6 +182,10 @@ impl ColumnDef for MilestoneColumn {
             )
         };
         match self {
+            Self::Project => fuzzy(
+                &truncate(&row.project_path, 35),
+                Style::default().fg(theme.badge_group_bg),
+            ),
             Self::Id => fuzzy(
                 &format!("%{}", row.iid),
                 Style::default().fg(theme.text_normal),

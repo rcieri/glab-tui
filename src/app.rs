@@ -5126,6 +5126,30 @@ impl Default for App {
     }
 }
 
+fn set_drafts_in_map(
+    drafts: &mut std::collections::HashMap<
+        String,
+        std::collections::HashMap<u64, Vec<DraftComment>>,
+    >,
+    project_path: &str,
+    mr_iid: u64,
+    saved: &[DraftComment],
+) {
+    if saved.is_empty() {
+        if let Some(project_drafts) = drafts.get_mut(project_path) {
+            project_drafts.remove(&mr_iid);
+            if project_drafts.is_empty() {
+                drafts.remove(project_path);
+            }
+        }
+    } else {
+        drafts
+            .entry(project_path.to_string())
+            .or_default()
+            .insert(mr_iid, saved.to_vec());
+    }
+}
+
 impl App {
     fn with_config(config: Config) -> Self {
         let key_buffer = crate::keybinding::KeyBuffer::new(key_sequences(&config.keybindings));
@@ -5700,10 +5724,14 @@ impl App {
         self.tab_sender(tab, tx)
     }
 
-    /// Enable group-only columns (such as `Project`) when the active scope is a group.
     pub fn enable_group_columns(&mut self) {
         if self.scope.is_group() {
-            for tab in [Tab::Issues, Tab::MergeRequests, Tab::Pipelines] {
+            for tab in [
+                Tab::Issues,
+                Tab::MergeRequests,
+                Tab::Pipelines,
+                Tab::Milestones,
+            ] {
                 self.enabled_columns
                     .entry(tab)
                     .or_default()
@@ -7104,6 +7132,12 @@ impl App {
                 .into_iter()
                 .map(|problem| ("Filter preset", problem)),
         );
+        problems.extend(
+            self.config
+                .group_problems()
+                .into_iter()
+                .map(|problem| ("Group", problem)),
+        );
         if problems.is_empty() {
             return;
         }
@@ -8394,13 +8428,26 @@ impl App {
 
     /// Draft review comments saved for an MR/PR, restored from the project cache.
     pub fn draft_comments_for_mr(&self, project_path: &str, mr_iid: u64) -> Vec<DraftComment> {
-        self.project_cache
+        if let Some(drafts) = self
+            .project_cache
             .prefs
             .draft_comments
             .get(project_path)
             .and_then(|drafts| drafts.get(&mr_iid))
-            .cloned()
-            .unwrap_or_default()
+            .filter(|drafts| !drafts.is_empty())
+        {
+            return drafts.clone();
+        }
+        if matches!(self.scope, crate::scope::Scope::RepoGroup { .. }) && !project_path.is_empty() {
+            return crate::utils::cache::load_cache(project_path)
+                .prefs
+                .draft_comments
+                .get(project_path)
+                .and_then(|drafts| drafts.get(&mr_iid))
+                .cloned()
+                .unwrap_or_default();
+        }
+        Vec::new()
     }
 
     /// Loads the saved drafts of `diff_view`'s MR/PR into `draft_comments`.
@@ -8420,27 +8467,32 @@ impl App {
     /// drafts of an MR/PR and writes the project cache to disk, so drafts
     /// outlive the diff view and the process.
     pub fn persist_draft_comments(&mut self, project_path: &str, mr_iid: u64) {
-        let drafts = &mut self.project_cache.prefs.draft_comments;
-        if self.draft_comments.is_empty() && self.stale_draft_comments.is_empty() {
-            if let Some(project_drafts) = drafts.get_mut(project_path) {
-                project_drafts.remove(&mr_iid);
-                if project_drafts.is_empty() {
-                    drafts.remove(project_path);
-                }
-            }
-        } else {
-            let saved = self
-                .draft_comments
-                .iter()
-                .chain(&self.stale_draft_comments)
-                .cloned()
-                .collect();
-            drafts
-                .entry(project_path.to_string())
-                .or_default()
-                .insert(mr_iid, saved);
-        }
+        let saved: Vec<DraftComment> = self
+            .draft_comments
+            .iter()
+            .chain(&self.stale_draft_comments)
+            .cloned()
+            .collect();
+        set_drafts_in_map(
+            &mut self.project_cache.prefs.draft_comments,
+            project_path,
+            mr_iid,
+            &saved,
+        );
         crate::utils::cache::save_cache(&self.scope.cache_key(), &self.project_cache);
+
+        // Mirror into the repository's own cache so editing `[groups.<name>]`
+        // `repos` or running `glab-tui review export` still finds the drafts.
+        if matches!(self.scope, crate::scope::Scope::RepoGroup { .. }) && !project_path.is_empty() {
+            let mut repo_cache = crate::utils::cache::load_cache(project_path);
+            set_drafts_in_map(
+                &mut repo_cache.prefs.draft_comments,
+                project_path,
+                mr_iid,
+                &saved,
+            );
+            crate::utils::cache::save_cache(project_path, &repo_cache);
+        }
     }
 
     /// Removes the drafts a posted review carried, by value and one occurrence

@@ -6,9 +6,6 @@ pub enum Scope {
 }
 
 impl Scope {
-    /// Resolves a group name against `config.groups`, returning a `RepoGroup`
-    /// when a matching `[groups.<name>]` table is configured, or a platform
-    /// `Group` otherwise.
     pub fn resolve_group(name: &str, config: &crate::config::Config) -> Self {
         if let Some(group) = config.groups.get(name) {
             let mut seen = std::collections::HashSet::new();

@@ -53,7 +53,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::PipelineJobs(request, jobs) => {
             if app.pipeline_jobs.settle(request, jobs) {
                 app.sync_cached_jobs();
-                crate::utils::cache::save_cache(app.scope.as_str(), &app.project_cache);
+                crate::utils::cache::save_cache(&app.scope.cache_key(), &app.project_cache);
             }
         }
         Event::JobsChanged { pipeline_ids } => {
@@ -1052,4 +1052,38 @@ fn refetch_after_mutation(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, 
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::pipelines::Job;
+    use crate::scope::Scope;
+
+    #[test]
+    fn pipeline_jobs_in_repo_group_saves_to_cache_key_not_group_name() {
+        let _guard = crate::utils::cache::test_cache_dir_guard();
+        let mut app = App::new();
+        app.scope = Scope::RepoGroup {
+            name: "acme".to_string(),
+            repos: vec!["acme/a".to_string(), "acme/b".to_string()],
+        };
+        let req = app.pipeline_jobs.begin(42);
+        let jobs = vec![Job {
+            id: 7,
+            name: "build".to_string(),
+            stage: "test".to_string(),
+            status: "success".to_string(),
+            ..Default::default()
+        }];
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut fx = Effects::default();
+        handle_event(&mut app, Event::PipelineJobs(req, jobs), &tx, &mut fx);
+
+        let group_cache = crate::utils::cache::load_cache(&app.scope.cache_key());
+        assert!(group_cache.cached_jobs.contains_key(&42));
+        let org_cache = crate::utils::cache::load_cache(app.scope.as_str());
+        assert!(!org_cache.cached_jobs.contains_key(&42));
+    }
 }

@@ -602,7 +602,7 @@ pub struct MilestoneProgress<'a> {
 }
 
 /// Open milestones, soonest due first and undated ones last, at most `limit`.
-/// `progress` maps a milestone iid to its `(closed, total)` issues.
+/// `progress` returns a milestone's `(closed, total)` issues.
 pub fn upcoming_milestones<'a>(
     milestones: &'a [Milestone],
     progress: impl Fn(&Milestone) -> Option<(usize, usize)>,

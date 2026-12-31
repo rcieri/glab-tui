@@ -1138,8 +1138,23 @@ pub fn apply_field_text_change(
 ) {
     let tab = app.active_tab;
     if entity_is_milestone(entity_type) {
+        let target_project = app
+            .edit_menu()
+            .filter(|m| m.entity_iid == iid && !m.entity_project.is_empty())
+            .map(|m| m.entity_project.clone())
+            .or_else(|| {
+                app.milestones
+                    .cursor_row()
+                    .filter(|m| m.iid == iid && !m.project_path.is_empty())
+                    .map(|m| m.project_path.clone())
+            });
         app.milestones.update_first(
-            |m| m.iid == iid,
+            |m| {
+                m.iid == iid
+                    && target_project
+                        .as_deref()
+                        .is_none_or(|p| m.project_path == p)
+            },
             |item| match field_type {
                 "title" => item.title = value.clone(),
                 "start_date" => {
@@ -1164,7 +1179,12 @@ pub fn apply_field_text_change(
             .milestones
             .items()
             .iter()
-            .find(|m| m.iid == iid)
+            .find(|m| {
+                m.iid == iid
+                    && target_project
+                        .as_deref()
+                        .is_none_or(|p| m.project_path == p)
+            })
             .cloned();
         if let Some(milestone) = milestone_opt {
             let mut title = milestone.title.clone();
@@ -1195,7 +1215,9 @@ pub fn apply_field_text_change(
             let Some(client) = app.gitlab_client.clone() else {
                 return;
             };
-            let project_path = app.project_path_for_milestone(iid);
+            let project_path = target_project
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| app.project_path_for_milestone(iid));
             let tx_spawn = tx.clone();
             fx.spawn(async move {
                 let res = crate::domain::milestones::update_milestone(
@@ -1771,7 +1793,18 @@ pub fn rebuild_edit_menu(app: &mut App, entity_type: &str, entity_iid: u64) {
             });
         }
     } else if entity_is_milestone(entity_type)
-        && let Some(milestone) = app.milestones.items().iter().find(|m| m.iid == entity_iid)
+        && let Some(milestone) = {
+            let target_project = app
+                .edit_menu()
+                .filter(|m| m.entity_iid == entity_iid && !m.entity_project.is_empty())
+                .map(|m| m.entity_project.clone());
+            app.milestones.items().iter().find(|m| {
+                m.iid == entity_iid
+                    && target_project
+                        .as_deref()
+                        .is_none_or(|p| m.project_path == p)
+            })
+        }
     {
         let milestone = milestone.clone();
         let selected_idx = app.edit_menu().map(|m| m.selected_idx).unwrap_or(0);

@@ -49,7 +49,7 @@ A terminal user interface (TUI) for GitLab and GitHub, built on top of [`glab`](
 ## Features
 
 - **GitHub & GitLab Dual Support** — Automatic detection of repository host, dynamically translating TUI actions and metadata updates to `gh` or `glab` CLI commands.
-- **Group & Organization Scopes** — Browse and manage issues, merge requests / pull requests, pipelines, and members across entire GitLab groups or GitHub organizations (`-g`/`--group`; pipelines on GitHub organizations only). Create and edit entities directly within group views with target project selection and scoped attribute pre-fetching.
+- **Group & Organization Scopes** — Browse and manage issues, merge requests / pull requests, pipelines, and members across entire GitLab groups, GitHub organizations, or custom `[groups.<name>]` repository lists (`-g`/`--group`; platform groups support pipelines on GitHub organizations only, while custom `[groups.<name>]` groups support pipelines on both hosts). Create and edit entities directly within group views with target project selection and scoped attribute pre-fetching.
 - **Mouse support** — click to navigate tabs, scroll tables, and interact with all overlays and modals
 - **Bulk editing & Visual Select Mode** — select multiple issues, merge requests, or branches with `Space` or enter yazi-style select mode with `v`, then press `e` to apply labels, assignees, or milestone across all selected items with full selection preview
 - **Custom commands** — bind a key to your own shell command with the highlighted issue, MR/PR or pipeline as gh-dash-style template arguments (`{{.PrNumber}}`, `{{.HeadRefName}}`, `{{.PipelineId}}`, `{{.RepoPath}}`, …), e.g. to open a worktree in a new tmux window. See [Custom commands](#custom-commands).
@@ -418,7 +418,7 @@ Each tab remembers whether its preview was open, so switching away and back rest
 Define named lists of repositories in `config.toml` under `[groups.<name>]` to browse Issues, MRs/PRs, Pipelines/Actions, and (on GitLab) Milestones across repositories from any namespace or owner:
 
 ```toml
-# Default group to open on launch (overridden by --group / --repo)
+# Default group to open on launch (overridden by --group / --repo / --dir)
 # group = "mine"
 
 [groups.mine]
@@ -857,7 +857,7 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 
 ### Pipelines tab
 
-> Remappable via `[keybindings.pipelines]` in `config.toml`. GitLab has no group pipelines endpoint, so in GitLab group scope the tab is unavailable.
+> Remappable via `[keybindings.pipelines]` in `config.toml`. GitLab has no group pipelines endpoint, so in GitLab platform group scope the tab is unavailable (custom `[groups.<name>]` groups still list pipelines per repository).
 
 | Key | Action | Config |
 |---|---|---|

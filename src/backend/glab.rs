@@ -46,6 +46,44 @@ fn parse_glab_issues(raw: &str) -> Result<Vec<Issue>> {
     Ok(serde_json::from_str(raw)?)
 }
 
+fn parse_glab_pipelines(raw: &str, project_path: &str) -> Result<Vec<Pipeline>> {
+    #[derive(Deserialize)]
+    struct GiPipe {
+        id: u64,
+        status: String,
+        #[serde(rename = "ref")]
+        pipe_ref: String,
+        updated_at: String,
+        created_at: Option<String>,
+        source: Option<String>,
+        sha: Option<String>,
+        #[serde(default)]
+        web_url: Option<String>,
+    }
+
+    let pipes: Vec<GiPipe> = serde_json::from_str(raw)?;
+    Ok(pipes
+        .into_iter()
+        .map(|p| Pipeline {
+            id: p.id,
+            status: p.status,
+            r#ref: p.pipe_ref,
+            updated_at: p.updated_at,
+            name: String::new(),
+            display_title: String::new(),
+            event: p.source.clone().unwrap_or_default(),
+            head_sha: p.sha.unwrap_or_default(),
+            actor_login: String::new(),
+            duration_seconds: None,
+            created_at: p.created_at,
+            source: p.source,
+            project_path: project_path.to_string(),
+            web_url: p.web_url,
+            commit: None,
+        })
+        .collect())
+}
+
 /// Number of `--per-page per_request` calls needed to cover a `page_size` item budget.
 fn page_count(page_size: usize, per_request: usize) -> usize {
     page_size.div_ceil(per_request.max(1)).max(1)
@@ -726,6 +764,34 @@ impl GlabBackend {
         project.replace('/', "%2F")
     }
 
+    async fn fetch_repo_pages(
+        &self,
+        repos: &[String],
+        pages: usize,
+        desc: &str,
+        page_args: impl Fn(&str, usize) -> Vec<String>,
+    ) -> Result<Vec<(String, String)>> {
+        if repos.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut repo_pages = Vec::with_capacity(repos.len() * pages);
+        let mut requests = Vec::with_capacity(repos.len() * pages);
+        for repo in repos {
+            for page in 1..=pages {
+                repo_pages.push(repo.clone());
+                requests.push(page_args(repo, page));
+            }
+        }
+        let mut results = self.cli.run_concurrent(requests, desc).await;
+        results.sort_by_key(|(index, _)| *index);
+        let mut out = Vec::with_capacity(repo_pages.len());
+        for (repo, (_, result)) in repo_pages.into_iter().zip(results) {
+            let raw = result.map_err(|err| anyhow::anyhow!("{repo}: {err}"))?;
+            out.push((repo, raw));
+        }
+        Ok(out)
+    }
+
     /// Fill tags, version, last contact and IP from one GraphQL query over the
     /// project's runners, the same bulk read that fills the Approval and
     /// Mergeable columns. A runner the query does not return (a group or
@@ -1382,22 +1448,17 @@ impl IssueOps for GlabBackend {
                 Ok(all)
             }
             Scope::RepoGroup { repos, .. } => {
-                if repos.is_empty() {
-                    return Ok(vec![]);
-                }
                 let pages = page_count(page_size, per_request);
                 let per_page = per_request.clamp(1, GITLAB_MAX_PER_PAGE);
-                let mut repo_pages = Vec::with_capacity(repos.len() * pages);
-                let mut requests = Vec::with_capacity(repos.len() * pages);
-                for repo in repos {
-                    for page in 1..=pages {
+                let responses = self
+                    .fetch_repo_pages(repos, pages, "FETCHING GROUP ISSUES", |repo, page| {
                         let mut args = vec![
                             "issue".to_string(),
                             "list".to_string(),
                             "--output".to_string(),
                             "json".to_string(),
                             "-R".to_string(),
-                            repo.clone(),
+                            repo.to_string(),
                             "--order".to_string(),
                             "updated_at".to_string(),
                             "--sort".to_string(),
@@ -1410,18 +1471,12 @@ impl IssueOps for GlabBackend {
                         args.push(page.to_string());
                         args.push("--per-page".to_string());
                         args.push(per_page.to_string());
-                        repo_pages.push(repo.clone());
-                        requests.push(args);
-                    }
-                }
-                let responses = ordered_or_first_error(
-                    self.cli
-                        .run_concurrent(requests, "FETCHING GROUP ISSUES")
-                        .await,
-                )?;
+                        args
+                    })
+                    .await?;
 
                 let mut all: Vec<Issue> = Vec::new();
-                for (repo, raw) in repo_pages.into_iter().zip(responses) {
+                for (repo, raw) in responses {
                     let mut issues = parse_glab_issues(&raw)?;
                     for issue in &mut issues {
                         if issue.project_path.is_empty() {
@@ -1826,46 +1881,40 @@ impl MrOps for GlabBackend {
                 Ok(all)
             }
             Scope::RepoGroup { repos, .. } => {
-                if repos.is_empty() {
-                    return Ok(vec![]);
-                }
                 let pages = page_count(page_size, per_request);
                 let per_page = per_request.clamp(1, GITLAB_MAX_PER_PAGE);
-                let mut repo_pages = Vec::with_capacity(repos.len() * pages);
-                let mut requests = Vec::with_capacity(repos.len() * pages);
-                for repo in repos {
-                    for page in 1..=pages {
-                        let mut args = vec![
-                            "mr".to_string(),
-                            "list".to_string(),
-                            "--output".to_string(),
-                            "json".to_string(),
-                            "-R".to_string(),
-                            repo.clone(),
-                            "--order".to_string(),
-                            "updated_at".to_string(),
-                            "--sort".to_string(),
-                            "desc".to_string(),
-                        ];
-                        if show_closed {
-                            args.push("--all".to_string());
-                        }
-                        args.push("--page".to_string());
-                        args.push(page.to_string());
-                        args.push("--per-page".to_string());
-                        args.push(per_page.to_string());
-                        repo_pages.push(repo.clone());
-                        requests.push(args);
-                    }
-                }
-                let responses = ordered_or_first_error(
-                    self.cli
-                        .run_concurrent(requests, "FETCHING GROUP MERGE REQUESTS")
-                        .await,
-                )?;
+                let responses = self
+                    .fetch_repo_pages(
+                        repos,
+                        pages,
+                        "FETCHING GROUP MERGE REQUESTS",
+                        |repo, page| {
+                            let mut args = vec![
+                                "mr".to_string(),
+                                "list".to_string(),
+                                "--output".to_string(),
+                                "json".to_string(),
+                                "-R".to_string(),
+                                repo.to_string(),
+                                "--order".to_string(),
+                                "updated_at".to_string(),
+                                "--sort".to_string(),
+                                "desc".to_string(),
+                            ];
+                            if show_closed {
+                                args.push("--all".to_string());
+                            }
+                            args.push("--page".to_string());
+                            args.push(page.to_string());
+                            args.push("--per-page".to_string());
+                            args.push(per_page.to_string());
+                            args
+                        },
+                    )
+                    .await?;
 
                 let mut all: Vec<MergeRequest> = Vec::new();
-                for (repo, raw) in repo_pages.into_iter().zip(responses) {
+                for (repo, raw) in responses {
                     let mut mrs: Vec<MergeRequest> = serde_json::from_str(&raw)?;
                     for mr in &mut mrs {
                         if mr.project_path.is_empty() {
@@ -2735,105 +2784,32 @@ impl CiOps for GlabBackend {
                         .await,
                 )?;
 
-                #[derive(Deserialize)]
-                struct GiPipe {
-                    id: u64,
-                    status: String,
-                    #[serde(rename = "ref")]
-                    pipe_ref: String,
-                    updated_at: String,
-                    created_at: Option<String>,
-                    source: Option<String>,
-                    sha: Option<String>,
-                    #[serde(default)]
-                    web_url: Option<String>,
-                }
-
                 let mut all: Vec<Pipeline> = Vec::new();
                 for raw in responses {
-                    let pipes: Vec<GiPipe> = serde_json::from_str(&raw)?;
-                    all.extend(pipes.into_iter().map(|p| Pipeline {
-                        id: p.id,
-                        status: p.status,
-                        r#ref: p.pipe_ref,
-                        updated_at: p.updated_at,
-                        name: String::new(),
-                        display_title: String::new(),
-                        event: p.source.clone().unwrap_or_default(),
-                        head_sha: p.sha.unwrap_or_default(),
-                        actor_login: String::new(),
-                        duration_seconds: None,
-                        created_at: p.created_at,
-                        source: p.source,
-                        project_path: project.to_string(),
-                        web_url: p.web_url,
-                        commit: None,
-                    }));
+                    all.extend(parse_glab_pipelines(&raw, project)?);
                 }
                 self.fill_pipeline_details(project, &mut all).await;
                 Ok(all)
             }
             Scope::Group(_) => Err(anyhow::anyhow!("Group-level pipelines not supported")),
             Scope::RepoGroup { repos, .. } => {
-                if repos.is_empty() {
-                    return Ok(vec![]);
-                }
                 let pages = page_count(page_size, per_request);
                 let per_page = per_request.clamp(1, GITLAB_MAX_PER_PAGE);
-                let mut repo_pages = Vec::with_capacity(repos.len() * pages);
-                let mut requests = Vec::with_capacity(repos.len() * pages);
-                for repo in repos {
-                    let encoded = Self::encode_path(repo);
-                    for page in 1..=pages {
-                        repo_pages.push(repo.clone());
-                        requests.push(vec![
+                let responses = self
+                    .fetch_repo_pages(repos, pages, "Fetching Group Pipelines", |repo, page| {
+                        let encoded = Self::encode_path(repo);
+                        vec![
                             "api".to_string(),
                             format!(
                                 "/projects/{encoded}/pipelines?per_page={per_page}&page={page}&order_by=updated_at&sort=desc"
                             ),
-                        ]);
-                    }
-                }
-                let responses = ordered_or_first_error(
-                    self.cli
-                        .run_concurrent(requests, "Fetching Group Pipelines")
-                        .await,
-                )?;
-
-                #[derive(Deserialize)]
-                struct GiPipe {
-                    id: u64,
-                    status: String,
-                    #[serde(rename = "ref")]
-                    pipe_ref: String,
-                    updated_at: String,
-                    created_at: Option<String>,
-                    source: Option<String>,
-                    sha: Option<String>,
-                    #[serde(default)]
-                    web_url: Option<String>,
-                }
+                        ]
+                    })
+                    .await?;
 
                 let mut all: Vec<Pipeline> = Vec::new();
-                for (repo, raw) in repo_pages.into_iter().zip(responses) {
-                    let pipes: Vec<GiPipe> = serde_json::from_str(&raw)?;
-                    all.extend(pipes.into_iter().map(|p| Pipeline {
-                        id: p.id,
-                        status: p.status,
-                        r#ref: p.pipe_ref,
-                        updated_at: p.updated_at,
-                        name: String::new(),
-                        display_title: String::new(),
-                        event: p.source.clone().unwrap_or_default(),
-                        head_sha: p.sha.unwrap_or_default(),
-                        actor_login: String::new(),
-                        duration_seconds: None,
-                        created_at: p.created_at,
-                        source: p.source,
-                        project_path: repo.clone(),
-                        web_url: p.web_url,
-                        commit: None,
-                    }));
+                for (repo, raw) in responses {
+                    all.extend(parse_glab_pipelines(&raw, &repo)?);
                 }
                 all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
                 all.truncate(page_size);
@@ -3526,47 +3502,10 @@ fn milestone_delete_args(path: &str, milestone: &Milestone) -> Vec<String> {
 #[async_trait]
 impl MilestoneOps for GlabBackend {
     async fn list_milestones(&self, scope: &Scope, page_size: usize) -> Result<Vec<Milestone>> {
-        if let Scope::RepoGroup { repos, .. } = scope {
-            if repos.is_empty() {
-                return Ok(vec![]);
-            }
-            let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
-            let pages = page_size.max(1).div_ceil(GITLAB_MAX_PER_PAGE);
-            let mut repo_pages = Vec::with_capacity(repos.len() * pages);
-            let mut requests = Vec::with_capacity(repos.len() * pages);
-            for repo in repos {
-                for page in 1..=pages {
-                    repo_pages.push(repo.clone());
-                    requests.push(vec![
-                        "milestone".to_string(),
-                        "list".to_string(),
-                        "--output".to_string(),
-                        "json".to_string(),
-                        "--project".to_string(),
-                        repo.clone(),
-                        "--page".to_string(),
-                        page.to_string(),
-                        "--per-page".to_string(),
-                        per_page.to_string(),
-                    ]);
-                }
-            }
-            let responses = ordered_or_first_error(
-                self.cli
-                    .run_concurrent(requests, "Fetching Group Milestones")
-                    .await,
-            )?;
-            let mut all = Vec::new();
-            for (repo, raw) in repo_pages.into_iter().zip(responses) {
-                all.extend(parse_glab_milestones(&raw, &repo)?);
-            }
-            all.truncate(page_size);
-            return Ok(all);
-        }
-
-        let raw = match scope {
+        match scope {
             Scope::Repository(project) => {
-                self.cli
+                let raw = self
+                    .cli
                     .run(
                         &[
                             "milestone",
@@ -3580,11 +3519,13 @@ impl MilestoneOps for GlabBackend {
                         ],
                         "Fetching Milestones",
                     )
-                    .await?
+                    .await?;
+                parse_glab_milestones(&raw, project)
             }
             Scope::Group(group) => {
                 let encoded_group = group.replace('/', "%2F");
-                self.cli
+                let raw = self
+                    .cli
                     .run(
                         &[
                             "api",
@@ -3592,11 +3533,41 @@ impl MilestoneOps for GlabBackend {
                         ],
                         "Fetching Group Milestones",
                     )
-                    .await?
+                    .await?;
+                parse_glab_milestones(&raw, group)
             }
-            Scope::RepoGroup { .. } => unreachable!(),
-        };
-        parse_glab_milestones(&raw, scope.as_str())
+            Scope::RepoGroup { repos, .. } => {
+                let per_page = page_size.clamp(1, GITLAB_MAX_PER_PAGE);
+                let pages = page_size.max(1).div_ceil(GITLAB_MAX_PER_PAGE);
+                let responses = self
+                    .fetch_repo_pages(repos, pages, "Fetching Group Milestones", |repo, page| {
+                        vec![
+                            "milestone".to_string(),
+                            "list".to_string(),
+                            "--output".to_string(),
+                            "json".to_string(),
+                            "--project".to_string(),
+                            repo.to_string(),
+                            "--page".to_string(),
+                            page.to_string(),
+                            "--per-page".to_string(),
+                            per_page.to_string(),
+                        ]
+                    })
+                    .await?;
+                let mut all: Vec<Milestone> = Vec::new();
+                for (repo, raw) in responses {
+                    all.extend(parse_glab_milestones(&raw, &repo)?);
+                }
+                all.sort_by(|a, b| {
+                    (a.state == "closed")
+                        .cmp(&(b.state == "closed"))
+                        .then_with(|| b.created_at.cmp(&a.created_at))
+                });
+                all.truncate(page_size);
+                Ok(all)
+            }
+        }
     }
 
     async fn list_milestone_issues(
@@ -4154,18 +4125,20 @@ impl RepoOps for GlabBackend {
         struct GiMember {
             username: String,
         }
-        if let Scope::RepoGroup { repos, .. } = scope {
-            let mut seen = std::collections::HashSet::new();
-            let mut out = Vec::new();
-            for repo in repos {
-                let encoded = Self::encode_path(repo);
-                let endpoint = format!("/projects/{encoded}/members/all?per_page=100");
-                if let Ok(raw) = self
-                    .cli
-                    .raw_api(&endpoint, "GET", None, "Fetching Members")
-                    .await
-                    && let Ok(members) = serde_json::from_str::<Vec<GiMember>>(&raw)
-                {
+        match scope {
+            Scope::RepoGroup { repos, .. } => {
+                let mut seen = std::collections::HashSet::new();
+                let mut out = Vec::new();
+                for repo in repos {
+                    let encoded = Self::encode_path(repo);
+                    let endpoint = format!("/projects/{encoded}/members/all?per_page=100");
+                    let raw = self
+                        .cli
+                        .raw_api(&endpoint, "GET", None, "Fetching Members")
+                        .await
+                        .map_err(|err| anyhow::anyhow!("{repo}: {err}"))?;
+                    let members: Vec<GiMember> = serde_json::from_str(&raw)
+                        .with_context(|| format!("{repo}: parsing members"))?;
                     for m in members {
                         let handle = format!("@{}", m.username);
                         if seen.insert(handle.clone()) {
@@ -4173,29 +4146,35 @@ impl RepoOps for GlabBackend {
                         }
                     }
                 }
+                Ok(out)
             }
-            return Ok(out);
-        }
-        let endpoint = match scope {
             Scope::Repository(project) => {
                 let encoded = Self::encode_path(project);
-                format!("/projects/{encoded}/members/all?per_page=100")
+                let endpoint = format!("/projects/{encoded}/members/all?per_page=100");
+                let raw = self
+                    .cli
+                    .raw_api(&endpoint, "GET", None, "Fetching Members")
+                    .await?;
+                let members: Vec<GiMember> = serde_json::from_str(&raw)?;
+                Ok(members
+                    .into_iter()
+                    .map(|m| format!("@{}", m.username))
+                    .collect())
             }
             Scope::Group(group) => {
                 let encoded = Self::encode_path(group);
-                format!("/groups/{encoded}/members/all?per_page=100")
+                let endpoint = format!("/groups/{encoded}/members/all?per_page=100");
+                let raw = self
+                    .cli
+                    .raw_api(&endpoint, "GET", None, "Fetching Members")
+                    .await?;
+                let members: Vec<GiMember> = serde_json::from_str(&raw)?;
+                Ok(members
+                    .into_iter()
+                    .map(|m| format!("@{}", m.username))
+                    .collect())
             }
-            Scope::RepoGroup { .. } => unreachable!(),
-        };
-        let raw = self
-            .cli
-            .raw_api(&endpoint, "GET", None, "Fetching Members")
-            .await?;
-        let members: Vec<GiMember> = serde_json::from_str(&raw)?;
-        Ok(members
-            .into_iter()
-            .map(|m| format!("@{}", m.username))
-            .collect())
+        }
     }
 
     async fn list_group_projects(
@@ -4325,9 +4304,10 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
     }
 }
 
-/// Every listing works in a project. A group lists its milestones (plus
-/// issues, MRs, labels and members, which need no capability): GitLab has no
-/// group endpoint for the other lists glab-tui shows.
+/// Every listing works in a project. A platform group lists its milestones
+/// (plus issues, MRs, labels and members, which need no capability): GitLab has
+/// no group endpoint for the other lists glab-tui shows. A custom repository
+/// group (`RepoGroup`) also lists pipelines per repository.
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
         Scope::Repository(_) => Capabilities::all(),

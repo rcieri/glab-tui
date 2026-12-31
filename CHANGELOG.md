@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.10.1] - 2026-12-31
 
 ### Breaking Changes
 - **New review keys and folded lockfiles**: The diff view now handles `H` (`toggle_hunk_reviewed`), `F` (`toggle_fold`) and `X` (`export_review`), and the MRs/PRs tab `Alt+d` (`view_diff_since_review`), so `[[custom_keybindings.diff]]` and `[[custom_keybindings.mrs]]` entries bound to them no longer run and are reported as never running. Remap the built-ins under `[keybindings.diff]` / `[keybindings.mrs]` to keep them. Lockfiles and minified assets now open folded in the diff view. Set `[review] collapsed_files = []` to show every file in full (#605).
@@ -33,6 +33,27 @@ All notable changes to this project will be documented in this file.
 - **Failed refreshes after a job action are reported**: Retrying, starting or cancelling a job now ends in a normal refresh of the Jobs tab, so a refresh that fails shows its error instead of leaving the optimistic status in place, and the preview of a pipeline no longer replaces the rows of the Jobs tab (#766).
 - **Pipeline previews follow status changes**: The stage dots and the pipeline inspector load the jobs again when a refresh of the Pipelines tab or the GitLab MR list shows a new status, also when the status changed while glab-tui was closed, and a reply that was requested before the change no longer brings the old jobs back. Jobs read during a run no longer stay once a refresh shows the pipeline finished. Jobs that could not be loaded show as such instead of as an empty list, are not saved, and are fetched again with the next list refresh. The first start after the update loads the saved jobs again (#766).
 - **Pipeline status after a job action**: Retrying, starting or cancelling a job now refreshes the pipelines too, child pipelines included, and `Esc` from the Jobs tab refreshes the list it leads back to. Their status no longer stays at the one from before the action until the next refresh (#978).
+- **Combined GitHub PR checks in Action column**: The MRs/PRs tab's Action column now shows the combined status of checks on a GitHub PR's head commit from the PR state query instead of matching workflow runs by branch name, accepting null commit nodes without dropping the rest of the batch (#976).
+- **Cleared global column filters stay removed on local save**: Saving a repo-local config after clearing a filter inherited from the global config now writes an empty list (`[]`) for that column so the global filter does not reappear on the next load (#982).
+- **Open GitLab pipelines by ID**: `glab-tui open pipeline <id>` now constructs the pipeline URL directly by ID while preserving custom ports, IPv6 hosts, and bracketed SCP-style remotes, and keeps pipeline watches active across equivalent IPv6 host spellings (#948).
+- **Wrap preview fields without panicking on non-ASCII words**: Field wrapping now measures display columns, splits on grapheme cluster boundaries instead of byte offsets, handles emoji sequences and newline cursors properly, and returns text unwrapped at width zero (#954).
+- **Normalize open GitHub issue state in org view**: GitHub organization issue search results now normalize `"open"` to `"opened"` so previews and the Dashboard recognize open issues consistently (#944).
+- **Show every edited field before refetch**: Submitting an issue or MR/PR edit form now applies all edited fields (labels, assignees, reviewers, due date, target branch, draft state) immediately before the refetch, and refetches the tab after a failed update so unapplied changes revert (#924).
+- **Highlight the clicked list row**: Clicking a row in a list table no longer lands one row too high, and clicking the first row now selects it (#923).
+- **PR references, Closes sort, and visual anchor**: Related GitHub PRs in the Issues tab now display and filter as `#N` (while still matching saved `!N` filters), the MRs/PRs `Closes` column sorts numerically so `#100000` follows `#99999`, and visual select anchors follow their row key across re-sorts (#908).
+- **Restore list behavior after ListTab migration**: Restored relevance ranking within equal sort keys, fixed ID fuzzy search so `#12` does not double digits and match `1212`, rebuilt the MR view before prefetching jobs, preserved an empty cursor when opening an unlisted issue/MR, and resolved Dashboard queues only for their own tab (#907).
+- **Percent-encode GitLab branch names**: Creating and deleting GitLab branches now percent-encodes branch names containing characters such as slashes (#887).
+- **Read GitLab MR head pipelines via GraphQL**: GitLab MR list state queries now fetch `headPipeline` metadata in both repository and group scope so the Pipeline column and preview job prefetch populate (#885).
+- **Read GitHub review threads by `fullDatabaseId`**: Replaced deprecated `PullRequestReviewComment.databaseId` with `fullDatabaseId` (parsed as `u64` from GraphQL `BigInt`) to stay compatible with GitHub's schema (#888).
+- **Todos ID filter reads the shown reference**: The Todos tab's ID column filter offers and matches the reference the column shows (`#7`, `!3`) instead of the notification id, and the search finds a todo by it. Filters saved with a notification id still match. An older glab-tui matches the ID filter against notification ids only, so a layout saved with a reference shows no todos there until that filter is cleared (#814).
+- **No job cancel on GitHub**: Cancelling a job on the Jobs tab (`c`) always failed on GitHub with `Not Found` and the job's status flipped back, because GitHub has no endpoint to cancel one job, only whole runs. Like `start_job`, the `cancel` key is now GitLab only: the help leaves it out on GitHub, and pressing it there does nothing (#781).
+
+### Maintenance
+- **Architecture and tab refactors**: Moved the Todos, Issues, MRs, Pipelines, and Milestones tabs onto `ListTab` (#890, #897, #898, #899, #900), moved `Tab` to `src/tab.rs` (#901), unified shared list actions (#902), modularized the Dashboard card grid and drill-down table (#895), logged CLI calls without `Event` (#934), and gave cached pipeline jobs a single owner with disk cache schema v2 (#980).
+- **Testing**: Parameterized repeated unit tests with `rstest` (#932, #996), fixed tests that asserted nothing (#933), hardened E2E mock scripts and TTY guards (#930, #952), stopped E2E timeouts on empty redraws (#983), waited properly for runners filter steps (#889), and drained the PTY while the app exits (#968).
+- **Documentation**: Documented the Chocolatey package (#949), updated docs and release script for Homebrew Core and Scoop Extras (#874), recorded syntax highlighting decisions (`syntect`, `tree-sitter` gating, no LSP) (#852), and removed the directory map from `AGENTS.md` (#997).
+- **CI, release, and tooling**: Moved GHCR Docker and crates.io publishing to `release.yml` (#926), added automatic PR branch updates (#906), cancelled superseded PR workflow runs (#972), and added and tuned CodeRabbit configuration (#891, #943).
+- **Dependencies and toolchain**: Updated `tokio` 1.55.0 and `similar` 3.3.0 (allowing duplicate `windows-link` in `deny.toml`) (#958, #971), `serde_json` 1.0.157 (#917), `serde` 1.0.230 and `chrono` 0.4.46 (#940), `unicode-segmentation` 1.14.0 (#941), `bitflags` 2.13.2 and `two-face` 0.5.3+bat-0.27.0 (#905), `rust-toolchain` 1.101.0 (#995), `taiki-e/install-action` 2.91.10 (#904, #938, #957, #993), `softprops/action-gh-release` 3.1.1 (#903, #956, #992), `actions/create-github-app-token` 3.5.0 (#991), `codecov/codecov-action` 7.2.0 (#994), and `dtolnay/rust-toolchain` (#939).
 
 ## [0.10.0] - 2026-12-05
 
@@ -55,12 +76,6 @@ All notable changes to this project will be documented in this file.
 - **E2E API and schema verification**: Added E2E checks validating REST API calls, request bodies, and mock replies against pinned specs (#785, #788, #789), as well as GraphQL queries and mock replies against schemas (#787, #802).
 - **Documentation**: Added a Dashboard tab demo GIF (#873), moved CLI command tables to `docs/` (#848), moved module-level knowledge into module doc comments (#833), and capped `AGENTS.md` size while moving release docs out (#826, #832).
 - **CI, build, and dependencies**: Removed the redundant `homepage` field from `Cargo.toml` (#875), separated the dev toolchain from the MSRV in CI (#799), installed audit tools with stable Rust (#796), fixed `cargo-deny` advisories checks (#804, #809), and updated dependencies including `toml` (#784), `clap` 4.6.9 (#806), `rust-toolchain` 1.100.1 (#839), `taiki-e/install-action` 2.90.11 (#783, #805, #807, #837), and patch updates (#838).
-
----
-
-### Bug Fixes
-- **Todos ID filter reads the shown reference**: The Todos tab's ID column filter offers and matches the reference the column shows (`#7`, `!3`) instead of the notification id, and the search finds a todo by it. Filters saved with a notification id still match. An older glab-tui matches the ID filter against notification ids only, so a layout saved with a reference shows no todos there until that filter is cleared (#814).
-- **No job cancel on GitHub**: Cancelling a job on the Jobs tab (`c`) always failed on GitHub with `Not Found` and the job's status flipped back, because GitHub has no endpoint to cancel one job, only whole runs. Like `start_job`, the `cancel` key is now GitLab only: the help leaves it out on GitHub, and pressing it there does nothing (#781).
 
 ## [0.9.5] - 2026-11-15
 

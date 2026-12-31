@@ -2477,10 +2477,15 @@ impl Config {
         ] {
             if pane != base_pane {
                 let mut pane = pane.clone();
-                // The loader merges tables key by key, so an exclusion
-                // cleared here needs an empty list to override the base one.
+                // The loader merges tables key by key, so an exclusion or
+                // filter cleared here needs an empty list to override the
+                // base one; without it a cleared global filter would
+                // return on the next load.
                 for column in base_pane.column_exclusions.keys() {
                     pane.column_exclusions.entry(column.clone()).or_default();
+                }
+                for column in base_pane.column_filters.keys() {
+                    pane.column_filters.entry(column.clone()).or_default();
                 }
                 let val = pane_to_value(&pane);
                 if val.as_table().is_some_and(|t| !t.is_empty()) {
@@ -2969,6 +2974,64 @@ page_size = 250
             ("Author".to_string(), vec!["renovate-bot".to_string()]),
         ];
         assert_eq!(Config::load().issues.column_exclusions, expected.into());
+    }
+
+    #[test]
+    fn a_local_save_keeps_a_global_filter_cleared() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &Config::config_path(),
+            "[issues.column_filters]\nState = [\"OPEN\"]\nLabels = [\"bug\"]\n",
+        )
+        .unwrap();
+
+        let mut config = Config::load();
+        config.issues.column_filters.remove("State");
+        config.save_layout(SaveMenu::Local).unwrap();
+
+        let local = std::fs::read_to_string(repo.join(".glab-tui").join("config.toml")).unwrap();
+        assert!(
+            local.contains("State = []"),
+            "the cleared filter needs an empty list in the local config:\n{local}"
+        );
+        let expected = [
+            ("State".to_string(), vec![]),
+            ("Labels".to_string(), vec!["bug".to_string()]),
+        ];
+        assert_eq!(Config::load().issues.column_filters, expected.into());
+    }
+
+    #[test]
+    fn a_cleared_global_filter_stays_cleared_after_restart_and_scope_change() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[issues.column_filters]\nState = [\"OPEN\"]\nLabels = [\"bug\"]\n",
+            "",
+        );
+
+        let mut app = App::new();
+        assert!(app.has_column_filter(Tab::Issues, "State"));
+        app.remove_column_filter(Tab::Issues, "State");
+        app.save_layout(SaveMenu::Local);
+
+        let mut restarted = App::new();
+        assert!(
+            !restarted.has_column_filter(Tab::Issues, "State"),
+            "the cleared global filter must not return after a restart"
+        );
+        assert!(
+            restarted.has_column_filter(Tab::Issues, "Labels"),
+            "a filter the local view kept must survive the local save"
+        );
+        restarted.reset_on_scope_change();
+        assert!(
+            !restarted.has_column_filter(Tab::Issues, "State"),
+            "the cleared global filter must not return on a scope change"
+        );
     }
 
     /// A repository inside the isolated home, entered, whose repo-local

@@ -20,13 +20,12 @@ pub enum Event {
     KeyPress(crate::keybinding::KeyPress),
     Mouse(MouseEvent),
     Resize(u16, u16),
-    /// The jobs of `pipeline_id`, listed by the fetch `App::begin_jobs_request`
-    /// numbered `request`.
-    PipelineJobs {
-        pipeline_id: u64,
-        request: crate::app::JobsRequest,
-        jobs: Vec<crate::domain::pipelines::Job>,
-    },
+    /// The reply to a request of `App::pipeline_jobs`, `None` when the fetch
+    /// failed. The rows of the Jobs tab arrive as `JobsTabFetched`.
+    PipelineJobs(
+        crate::pipeline_jobs::JobsRequest,
+        Option<Vec<crate::domain::pipelines::Job>>,
+    ),
     /// The children of the pipeline currently descended into, re-fetched:
     /// `None` when the fetch failed.
     ChildLevelFetched(
@@ -222,7 +221,12 @@ pub enum Event {
         project: String,
         result: Result<crate::domain::mr::MergeMethods, String>,
     },
-    /// A pipeline mutation on `Tab` is done: refetch its list.
+    /// A mutation that changed the jobs of these pipelines is done: forget
+    /// their cached jobs.
+    JobsChanged {
+        pipeline_ids: Vec<u64>,
+    },
+    /// A mutation on `Tab` is done: refetch its list.
     RefreshAfterMutation(crate::tab::Tab),
     /// An optimistic pipeline retry/cancel failed; restore the row's prior status.
     PipelineStatusRevert {

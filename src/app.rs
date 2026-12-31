@@ -63,6 +63,7 @@ use crate::form::{
     NoteLevel, Radio, Toggle, Toggles,
 };
 use crate::people_picker::PeoplePicker;
+use crate::pipeline_jobs::StatusList;
 use crate::syntax::{DiffHighlighter, DiffSide, SyntaxToken, styled_tokens};
 use crate::tab::Tab;
 use crate::templates::TemplateKind;
@@ -4729,7 +4730,8 @@ fn key_sequences(keybindings: &crate::keymap::Keymap) -> crate::keybinding::KeyS
 }
 
 /// Why a tab shows rows that may be out of date. Kept per tab in
-/// `TabFetches::stale` until that tab's own fetch succeeds.
+/// `TabFetches::stale` until that tab's own fetch succeeds. A child list on
+/// the Pipelines tab has its own record, `Descent::refresh_failed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StaleData {
     /// Loaded from the offline cache; the tab's refresh has not landed yet.
@@ -4818,11 +4820,13 @@ fn drop_unviewed_marks(
 pub struct OpeningPipeline {
     /// The Jobs request that fetches what lies below the pipeline.
     pub request: crate::tab_fetches::RequestId,
+    /// The same fetch as a request for the pipeline's cached jobs.
+    pub jobs_request: crate::pipeline_jobs::JobsRequest,
     pub pipeline_id: u64,
     /// The project the pipeline belongs to.
     pub project: String,
     pub opening: crate::handlers::tabs::PipelineOpening,
-    /// A mutation refetch of the Jobs tab begins once the opening's reply is
+    /// A mutation refetch of the Jobs tab waits until the opening's reply is
     /// applied, in the `PipelineOpened` arm of `events::apply`.
     pub refetch_jobs: bool,
     /// This opening, or an opening it replaced, superseded a Jobs fetch in
@@ -4859,6 +4863,9 @@ pub struct App {
     pub group_repos: Vec<String>,
     pub project_cache: crate::utils::cache::ProjectCache,
     pub gitlab_client: Option<crate::domain::client::GitlabClient>,
+    /// The host `kind` names while there is no client: that of the last
+    /// client a scope switch dropped, or GitLab before the first one.
+    pub last_kind: BackendKind,
     pub terminal_commands: CommandLog,
     pub terminal_wrap: bool,
     pub terminal_status_filter: StatusFilter,
@@ -4877,14 +4884,8 @@ pub struct App {
     last_request_tag: crate::notice::RequestTag,
     pub runners: ListTab<RunnerColumn>,
     pub releases: ListTab<ReleaseColumn>,
-    pub pipeline_jobs: std::collections::HashMap<u64, Vec<crate::domain::pipelines::Job>>,
+    pub pipeline_jobs: crate::pipeline_jobs::PipelineJobs,
     pub pipeline_descent: crate::pipeline_descent::Descent,
-    pub fetching_pipelines: std::collections::HashSet<u64>,
-    jobs_requests_begun: u64,
-    /// Per pipeline, the last jobs request begun before its cached jobs were
-    /// last forgotten. A reply to that request or an earlier one was read
-    /// before what made them stale.
-    jobs_forgotten_after: std::collections::HashMap<u64, JobsRequest>,
     /// Issue iids whose `related_mrs` is currently being fetched. Distinct
     /// from `Issue::related_mrs == None` (genuinely not fetched) — only set
     /// once a `spawn_fetch_related_mrs` task is in flight.
@@ -5146,6 +5147,7 @@ impl App {
             group_repos: vec![],
             project_cache: crate::utils::cache::ProjectCache::default(),
             gitlab_client: None,
+            last_kind: BackendKind::GitLab,
             terminal_commands: CommandLog::default(),
             terminal_wrap: false,
             terminal_status_filter: StatusFilter::default(),
@@ -5164,11 +5166,8 @@ impl App {
             last_request_tag: crate::notice::RequestTag::default(),
             runners: ListTab::default(),
             releases: ListTab::default(),
-            pipeline_jobs: std::collections::HashMap::new(),
+            pipeline_jobs: crate::pipeline_jobs::PipelineJobs::default(),
             pipeline_descent: Default::default(),
-            fetching_pipelines: std::collections::HashSet::new(),
-            jobs_requests_begun: 0,
-            jobs_forgotten_after: std::collections::HashMap::new(),
             fetching_related_mrs: std::collections::HashSet::new(),
             pending_related_mrs_iid: None,
             pending_related_mrs_since: None,
@@ -5395,24 +5394,6 @@ pub(crate) fn column_filter_matches(
 /// inspector all read it so they agree with what the table shows.
 pub(crate) fn runner_active_display(active: bool) -> &'static str {
     if active { "YES" } else { "NO" }
-}
-
-/// One fetch of a pipeline's jobs. Numbers grow through the session.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct JobsRequest(u64);
-
-fn ids_with_changed_status<'a>(
-    listed: &'a [crate::domain::pipelines::Pipeline],
-    fetched: &'a [crate::domain::pipelines::Pipeline],
-) -> impl Iterator<Item = u64> + 'a {
-    fetched
-        .iter()
-        .filter(move |new| {
-            listed
-                .iter()
-                .any(|old| old.id() == new.id() && old.status() != new.status())
-        })
-        .map(|pipeline| pipeline.id())
 }
 
 macro_rules! define_modal_accessors {
@@ -5758,8 +5739,7 @@ impl App {
         }
         self.dashboard.reset_for_scope(person);
         self.pipeline_descent.reset();
-        self.pipeline_jobs.clear();
-        self.fetching_pipelines.clear();
+        self.pipeline_jobs.reset();
         self.fetching_related_mrs.clear();
         self.pending_related_mrs_iid = None;
         self.pending_related_mrs_since = None;
@@ -6624,12 +6604,28 @@ impl App {
         Ok(())
     }
 
-    /// Closes the shown job log, ending follow mode and any pending jump in it.
+    /// Closes the shown job log, ending follow mode and any pending jump in it,
+    /// and scrolls the detail pane back to the top.
     pub fn close_job_trace(&mut self) {
         self.job_trace = None;
+        self.detail_scroll = 0;
         self.job_trace_follow = false;
         self.detail_scroll_to_bottom = false;
         self.job_trace_scroll_to_line = None;
+    }
+
+    /// Closes the open log once its own job is no longer the highlighted one,
+    /// also when no job is, as under a search that matches none. Selection
+    /// moves come from many places (keys, mouse, search, filters, refetches,
+    /// tab switches), so `update` calls this after every event.
+    pub fn close_job_trace_of_another_job(&mut self) {
+        let Some(log_job) = self.job_trace.as_ref().map(|view| view.job_id()) else {
+            return;
+        };
+        self.sync_list_views();
+        if self.selected_job().map(|job| job.id) != Some(log_job) {
+            self.close_job_trace();
+        }
     }
 
     /// Scrolls the shown job log to the first failure line after line
@@ -7086,8 +7082,9 @@ impl App {
     }
 
     /// Rebuilds `custom_commands` from the current config. Returns every
-    /// `[keybindings]` entry that binds nothing and every ignored or
-    /// shadowed custom keybinding, for `report_config_problems`.
+    /// `[keybindings]` entry that binds nothing and every custom
+    /// keybinding that is invalid or can never run, for
+    /// `report_config_problems`.
     pub fn load_keybindings(&mut self) -> Vec<(&'static str, ConfigProblem)> {
         let (commands, custom_problems) =
             crate::custom_commands::CustomCommands::load(&self.config);
@@ -7150,8 +7147,7 @@ impl App {
     pub fn kind(&self) -> BackendKind {
         self.gitlab_client
             .as_ref()
-            .map(|c| c.backend.kind())
-            .unwrap_or(BackendKind::GitLab)
+            .map_or(self.last_kind, |client| client.backend.kind())
     }
 
     /// What the backend can do in the current scope.
@@ -7159,23 +7155,18 @@ impl App {
         self.kind().capabilities(&self.scope)
     }
 
-    /// Whether `action` can act in the current scope: a tab action needs its
-    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits need
-    /// `MANAGE_RUNNERS`.
-    pub fn offers(&self, action: crate::keymap::Action) -> bool {
-        use crate::keymap::{Action, KeyContext, UNLISTED_TAB_ACTIONS};
-        let capabilities = self.capabilities();
-        let KeyContext::Tab(tab) = action.context() else {
-            return true;
-        };
-        if !tab.is_listable_with(capabilities) {
-            return UNLISTED_TAB_ACTIONS.contains(&action);
+    pub fn place(&self) -> crate::keymap::Place {
+        crate::keymap::Place {
+            kind: self.kind(),
+            scope: self.scope.clone(),
         }
-        let edits_runner = matches!(
-            action,
-            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription
-        );
-        !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
+    }
+
+    /// Makes the keys match only the actions `Place::offers` accepts here. The
+    /// key router calls it before it asks which action a key triggers.
+    pub fn limit_keys_to_place(&mut self) {
+        let place = self.place();
+        self.config.keybindings.limit_to(&place);
     }
 
     /// The `ListTab` behind `tab`. Only the active tab's view is brought up
@@ -7453,7 +7444,13 @@ impl App {
         self.releases.set_items(data.releases);
         self.todos.set_items(data.todos);
         self.milestones.set_items(data.milestones);
-        self.pipeline_jobs = data.pipeline_jobs;
+        self.pipeline_jobs.restore(data.pipeline_jobs);
+        self.pipeline_jobs
+            .see(StatusList::Pipelines, self.pipeline_descent.all_rows());
+        self.pipeline_jobs.see(
+            StatusList::MergeRequests,
+            crate::domain::mr::head_pipelines(self.mrs.items()),
+        );
         self.branches.set_items(data.branches);
         self.environments.set_items(data.environments);
         self.milestone_issues_cache = data.milestone_issues;
@@ -7797,65 +7794,38 @@ impl App {
         self.shown_tab() == Tab::Pipelines && self.nav_depth() > 0
     }
 
+    /// Why the list on screen may be out of date, for the header badge: child
+    /// pipelines have their own record, every other list its tab's.
+    pub fn shown_stale(&self) -> Option<StaleData> {
+        if self.shows_child_pipelines() {
+            return self
+                .pipeline_descent
+                .refresh_failed()
+                .then_some(StaleData::RefreshFailed);
+        }
+        self.tab_fetches.stale(self.shown_tab())
+    }
+
     /// The top-level pipelines, wherever a descent into a child level put
     /// them.
     pub fn root_pipelines(&self) -> &[crate::domain::pipelines::Pipeline] {
         self.pipeline_descent.top()
     }
 
-    /// The ids of the pipelines on every level of the descent: the top level,
-    /// the levels above the one on screen, and the one on screen.
-    pub fn descent_pipeline_ids(&self) -> std::collections::HashSet<u64> {
-        self.pipeline_descent.all_rows().map(|p| p.id()).collect()
-    }
-
-    /// Numbers a new fetch of a pipeline's jobs. Its `Event::PipelineJobs`
-    /// carries the number back.
-    pub fn begin_jobs_request(&mut self) -> JobsRequest {
-        self.jobs_requests_begun += 1;
-        JobsRequest(self.jobs_requests_begun)
-    }
-
-    /// Forgets the cached jobs of `pipeline_id` and every reply to a jobs
-    /// request begun so far, so the highlight prefetch loads them again and
-    /// no reply in flight puts the stale jobs back.
-    pub fn forget_pipeline_jobs(&mut self, pipeline_id: u64) {
-        self.pipeline_jobs.remove(&pipeline_id);
-        self.fetching_pipelines.remove(&pipeline_id);
-        self.jobs_forgotten_after
-            .insert(pipeline_id, JobsRequest(self.jobs_requests_begun));
-    }
-
-    /// Whether `request` began before `pipeline_id`'s jobs were last forgotten.
-    pub fn predates_forgotten_jobs(&self, pipeline_id: u64, request: JobsRequest) -> bool {
-        self.jobs_forgotten_after
-            .get(&pipeline_id)
-            .is_some_and(|&last| request <= last)
-    }
-
-    /// Forgets the cached jobs of every listed pipeline whose status differs in
-    /// `fetched`, so the highlight prefetch loads the jobs of its new outcome.
-    pub fn drop_jobs_of_changed_pipelines(
-        &mut self,
-        fetched: &[crate::domain::pipelines::Pipeline],
-    ) {
-        let changed: Vec<u64> = ids_with_changed_status(self.root_pipelines(), fetched).collect();
-        for id in changed {
-            self.forget_pipeline_jobs(id);
-        }
-    }
-
-    /// Forgets the cached jobs of every child on screen whose status differs in
-    /// `fetched`, so the highlight prefetch loads the jobs of its new outcome.
-    pub fn drop_jobs_of_changed_children(
-        &mut self,
-        fetched: &[crate::domain::pipelines::Pipeline],
-    ) {
-        let changed: Vec<u64> =
-            ids_with_changed_status(self.pipeline_descent.on_screen().items(), fetched).collect();
-        for id in changed {
-            self.forget_pipeline_jobs(id);
-        }
+    /// Drops the jobs of the pipelines neither the Pipelines tab nor the MR
+    /// list shows, and copies the rest into `project_cache` for its next save.
+    /// Every change of `pipeline_jobs` that outdates or brings jobs ends here.
+    pub fn sync_cached_jobs(&mut self) {
+        let listed: std::collections::HashSet<u64> = self
+            .pipeline_descent
+            .all_rows()
+            .chain(crate::domain::mr::head_pipelines(self.mrs.items()))
+            .map(|pipeline| pipeline.id())
+            .collect();
+        self.pipeline_jobs.drop_unlisted(&listed);
+        self.project_cache
+            .data
+            .set_pipeline_jobs(&self.pipeline_jobs);
     }
 
     /// The descent path for the tab title, e.g. `#1002 › #2001`. Empty at the
@@ -7889,12 +7859,14 @@ impl App {
 
     /// Show one level down in the Pipelines tab, remembering the current level
     /// so `ascend` can restore it without another API call. Forgets the cached
-    /// jobs of the level's children: there is no earlier status to compare
-    /// against, and one may have changed since its jobs were fetched.
+    /// jobs of the level's children: they were not listed since the level was
+    /// left, and may have been rerun with the same outcome.
     pub fn descend_into(&mut self, parent_id: u64, level: crate::domain::pipelines::ChildLevel) {
         for child in &level.children {
-            self.forget_pipeline_jobs(child.id());
+            self.pipeline_jobs.forget(child.id());
         }
+        self.pipeline_jobs
+            .see(StatusList::Pipelines, &level.children);
         // A child row without a project of its own is in its parent's.
         let project = match (
             self.pipeline_descent.on_screen().get(&parent_id),
@@ -7906,6 +7878,7 @@ impl App {
             _ => self.project_path_for_pipeline(parent_id),
         };
         self.pipeline_descent.descend(parent_id, project, level);
+        self.sync_cached_jobs();
     }
 
     /// Step back out one level. Returns `false` at the top level, where the
@@ -8600,20 +8573,15 @@ impl App {
     /// and the zoomed preview behind, and restores `tab`'s own preview.
     pub fn switch_to_tab(&mut self, tab: Tab) {
         self.set_active_tab(tab);
-        self.selected_pipelines.clear();
-        self.selected_jobs.clear();
-        self.selected_issues.clear();
-        self.selected_mrs.clear();
-        self.selected_branches.clear();
-        self.selected_todos.clear();
-        self.select_mode = false;
+        self.clear_selections();
         self.details_zoomed = false;
         self.update_filter_selection();
     }
 
     /// Makes `tab` active, keeping each tab's preview visibility apart:
-    /// the one being left is remembered and `tab`'s is restored. Any jump,
-    /// to the tab already active included, closes an open queue table.
+    /// the one being left is remembered and `tab`'s is restored. Leaving a
+    /// tab ends select mode and clears the selections. Any jump, to the tab
+    /// already active included, closes an open queue table.
     pub fn set_active_tab(&mut self, tab: Tab) {
         if self.dashboard.queue_table.is_some() {
             self.dashboard.leave();
@@ -8631,6 +8599,7 @@ impl App {
             .get(&tab)
             .copied()
             .unwrap_or(false);
+        self.clear_selections();
         self.active_tab = tab;
     }
 
@@ -11341,51 +11310,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pop_search_word_drops_trailing_word_and_whitespace() {
+    #[rstest]
+    #[case::trailing_word_and_whitespace_are_dropped("foo bar  baz ", "foo bar  ")]
+    #[case::unicode_word_is_removed("héllo wörld", "héllo ")]
+    #[case::whitespace_only_query_ends_up_empty("   ", "")]
+    #[case::empty_query_stays_empty("", "")]
+    #[case::tabs_separate_words("one\ttwo\tthree", "one\ttwo\t")]
+    fn pop_search_word_drops_the_last_word(#[case] query: &str, #[case] remaining: &str) {
         let mut app = App {
-            search_query: "foo bar  baz ".to_string(),
+            search_query: query.to_string(),
             ..App::default()
         };
         app.pop_search_word();
-        assert_eq!(app.search_query, "foo bar  ");
-    }
-
-    #[test]
-    fn pop_search_word_removes_unicode_word() {
-        let mut app = App {
-            search_query: "héllo wörld".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "héllo ");
-    }
-
-    #[test]
-    fn pop_search_word_on_only_whitespace_is_noop() {
-        let mut app = App {
-            search_query: "   ".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "");
-    }
-
-    #[test]
-    fn pop_search_word_on_empty_query_is_noop() {
-        let mut app = App::default();
-        app.pop_search_word();
-        assert_eq!(app.search_query, "");
-    }
-
-    #[test]
-    fn pop_search_word_handles_tab_separated_words() {
-        let mut app = App {
-            search_query: "one\ttwo\tthree".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "one\ttwo\t");
+        assert_eq!(app.search_query, remaining);
     }
 
     #[test]
@@ -12432,6 +12369,7 @@ diff --git a/VERSION b/VERSION
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: None,
@@ -12460,6 +12398,7 @@ diff --git a/VERSION b/VERSION
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: None,
@@ -12488,6 +12427,7 @@ diff --git a/VERSION b/VERSION
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: None,
@@ -14671,6 +14611,7 @@ index 123456..789012 100644
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: String::new(),
             web_url: None,
@@ -16980,36 +16921,6 @@ index 123456..789012 100644
     }
 
     #[test]
-    fn refetched_pipelines_drop_the_cached_jobs_of_those_whose_status_changed() {
-        let mut app = App::default();
-        app.pipeline_descent
-            .on_screen_mut()
-            .set_items(vec![nav_pipe(1001), nav_pipe(1002)]);
-        let id = app.pipeline_descent.on_screen().items()[1].id();
-        app.pipeline_descent.on_screen_mut().select(&id);
-        app.descend_into(
-            1002,
-            crate::domain::pipelines::ChildLevel {
-                children: vec![nav_pipe(2001)],
-                pending: Vec::new(),
-            },
-        );
-        for id in [1001, 1002, 2001] {
-            app.pipeline_jobs.insert(id, Vec::new());
-        }
-        let failed = crate::domain::pipelines::Pipeline {
-            status: "failed".to_string(),
-            ..nav_pipe(1002)
-        };
-
-        app.drop_jobs_of_changed_pipelines(&[nav_pipe(1001), failed]);
-
-        let mut cached: Vec<u64> = app.pipeline_jobs.keys().copied().collect();
-        cached.sort_unstable();
-        assert_eq!(cached, vec![1001, 2001]);
-    }
-
-    #[test]
     fn test_nav_breadcrumb_names_the_descent_path() {
         let mut app = App::default();
         assert_eq!(app.nav_breadcrumb(), "", "no breadcrumb at the top level");
@@ -17319,6 +17230,7 @@ index 123456..789012 100644
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: "repo".into(),
             web_url: None,
@@ -17353,6 +17265,7 @@ index 123456..789012 100644
             blocking_discussions_resolved: None,
             approval: None,
             mergeability: None,
+            check_status: None,
             workflow: None,
             project_path: "repo".into(),
             web_url: None,

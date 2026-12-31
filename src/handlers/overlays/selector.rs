@@ -360,8 +360,6 @@ pub fn handle_key(
                                     app.releases.set_items(Vec::new());
                                     app.todos.set_items(Vec::new());
                                     app.milestones.set_items(Vec::new());
-                                    app.pipeline_jobs.clear();
-                                    app.fetching_pipelines.clear();
                                     app.close_edit_menu();
                                     app.selected_milestone_issues = None;
                                     app.selected_milestone_iid = None;

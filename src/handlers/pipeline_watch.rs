@@ -5,6 +5,7 @@
 use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;
+use crate::pipeline_jobs::StatusList;
 use crate::pipeline_watch::{PollReply, PollVerdict, WatchTarget, is_running, watch_label};
 use crate::tab::Tab;
 use std::net::Ipv6Addr;
@@ -145,7 +146,18 @@ pub fn apply_poll(app: &mut App, reply: PollReply, tx: &UnboundedSender<Event>, 
             {
                 crate::fetch::spawn_tab_refresh(fx, &client.muted(), app, Tab::Pipelines, tx);
             }
-            app.forget_pipeline_jobs(pipeline_id);
+            // `see` misses a rerun that ended like the run the list knows while
+            // its jobs are on their way, and an MR's head pipeline that is not
+            // listed here.
+            app.pipeline_jobs.forget(pipeline_id);
+            if is_listed {
+                let finished_rows = app.pipeline_descent.all_rows();
+                app.pipeline_jobs.see(
+                    StatusList::Pipelines,
+                    finished_rows.filter(|p| p.id() == pipeline_id),
+                );
+            }
+            app.sync_cached_jobs();
             app.update_filter_selection();
             let notification = app.config.watch_notification;
             if notification.rings_bell() {
@@ -288,7 +300,7 @@ mod tests {
     #[test]
     fn a_watched_pipeline_that_failed_is_announced_and_its_row_updated() {
         let mut app = app_listing(vec![pipeline(7, "running")]);
-        app.pipeline_jobs.insert(7, Vec::new());
+        app.pipeline_jobs.hold(7, Vec::new());
 
         let effects = finish(&mut app, WatchNotification::Both);
 
@@ -302,7 +314,7 @@ mod tests {
         }
         assert_eq!(notice(&app), Some("Pipeline #7 on main failed"));
         assert_eq!(app.pipeline_descent.on_screen().items()[0].status, "failed");
-        assert!(!app.pipeline_jobs.contains_key(&7));
+        assert!(app.pipeline_jobs.get(7).is_none());
         assert!(!app.pipeline_watches.is_watched(7));
     }
 
@@ -352,7 +364,7 @@ mod tests {
     #[test]
     fn a_watched_pipeline_left_behind_by_a_descent_shows_its_outcome_after_ascending() {
         let mut app = app_listing(vec![pipeline(7, "running")]);
-        app.pipeline_jobs.insert(7, Vec::new());
+        app.pipeline_jobs.hold(7, Vec::new());
         toggle(&mut app, 7);
         app.descend_into(
             7,
@@ -375,7 +387,7 @@ mod tests {
             app.pipeline_descent.on_screen().items()[0].status,
             "running"
         );
-        assert!(!app.pipeline_jobs.contains_key(&7));
+        assert!(app.pipeline_jobs.get(7).is_none());
         assert!(app.ascend());
         assert_eq!(app.pipeline_descent.on_screen().items()[0].status, "failed");
     }

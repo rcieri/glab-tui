@@ -215,6 +215,53 @@ command = "touch shadowed_ran"
     );
 }
 
+const COMMAND_ON_THE_DRILL_KEY: &str = r#"
+[[custom_keybindings.issues]]
+key = "G"
+command = "touch drill_key_ran"
+"#;
+
+#[test]
+fn test_custom_command_on_the_drill_key_runs_in_a_repository() {
+    let mut session = TestSession::with_config(false, 40, 160, Some(COMMAND_ON_THE_DRILL_KEY));
+    session
+        .wait_for_screen_contains("Worktree for seven", 30000)
+        .expect("the issues are listed");
+
+    session.send_input(b"G");
+
+    let marker = session.sandbox.repo_dir.join("drill_key_ran");
+    wait_for_file_to_exist(&mut session, &marker);
+}
+
+#[test]
+fn test_drill_key_drills_in_a_group_instead_of_running_the_custom_command() {
+    let mut session = TestSession::with_config_and_args(
+        false,
+        40,
+        160,
+        Some(COMMAND_ON_THE_DRILL_KEY),
+        &["-g", "test-group"],
+    );
+    session
+        .wait_for_screen_contains("Alpha crash", 30000)
+        .expect("the group's issues are listed");
+
+    session.send_input(b"G");
+
+    session
+        .wait_for_cli_call("glab issue list", 10000)
+        .expect("G should list the issues of the highlighted issue's project");
+    let calls = session.get_cli_calls();
+    assert!(
+        calls
+            .lines()
+            .any(|call| call.contains("glab issue list") && call.contains("-R test-group/alpha")),
+        "{calls}"
+    );
+    assert!(!session.sandbox.repo_dir.join("drill_key_ran").exists());
+}
+
 #[test]
 fn test_diff_custom_command_gets_the_file_and_line_under_the_cursor() {
     let config = format!(

@@ -11304,51 +11304,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pop_search_word_drops_trailing_word_and_whitespace() {
+    #[rstest]
+    #[case::trailing_word_and_whitespace_are_dropped("foo bar  baz ", "foo bar  ")]
+    #[case::unicode_word_is_removed("héllo wörld", "héllo ")]
+    #[case::whitespace_only_query_ends_up_empty("   ", "")]
+    #[case::empty_query_stays_empty("", "")]
+    #[case::tabs_separate_words("one\ttwo\tthree", "one\ttwo\t")]
+    fn pop_search_word_drops_the_last_word(#[case] query: &str, #[case] remaining: &str) {
         let mut app = App {
-            search_query: "foo bar  baz ".to_string(),
+            search_query: query.to_string(),
             ..App::default()
         };
         app.pop_search_word();
-        assert_eq!(app.search_query, "foo bar  ");
-    }
-
-    #[test]
-    fn pop_search_word_removes_unicode_word() {
-        let mut app = App {
-            search_query: "héllo wörld".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "héllo ");
-    }
-
-    #[test]
-    fn pop_search_word_on_only_whitespace_is_noop() {
-        let mut app = App {
-            search_query: "   ".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "");
-    }
-
-    #[test]
-    fn pop_search_word_on_empty_query_is_noop() {
-        let mut app = App::default();
-        app.pop_search_word();
-        assert_eq!(app.search_query, "");
-    }
-
-    #[test]
-    fn pop_search_word_handles_tab_separated_words() {
-        let mut app = App {
-            search_query: "one\ttwo\tthree".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "one\ttwo\t");
+        assert_eq!(app.search_query, remaining);
     }
 
     #[test]

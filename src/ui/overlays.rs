@@ -1339,6 +1339,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::widgets::ListState;
+    use rstest::rstest;
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
         terminal
@@ -1831,22 +1832,16 @@ command = "true"
         );
     }
 
-    #[test]
-    fn merge_dialog_at_60_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(60, 24);
-        assert_snapshot("submit_dialog_merge_60x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn merge_dialog_at_80_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(80, 24);
-        assert_snapshot("submit_dialog_merge_80x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn merge_dialog_at_120_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(120, 24);
-        assert_snapshot("submit_dialog_merge_120x24", &snapshot_text(&terminal));
+    #[rstest]
+    #[case::at_60_columns(60)]
+    #[case::at_80_columns(80)]
+    #[case::at_120_columns(120)]
+    fn merge_dialog_matches_snapshot(#[case] width: u16) {
+        let terminal = render_merge_dialog(width, 24);
+        assert_snapshot(
+            &format!("submit_dialog_merge_{width}x24"),
+            &snapshot_text(&terminal),
+        );
     }
 
     fn click(app: &mut App, column: u16, row: u16) {
@@ -2582,16 +2577,15 @@ command = "true"
         }
     }
 
-    #[test]
-    fn bulk_merge_form_at_60_columns_matches_snapshot() {
-        let terminal = render_bulk_merge_dialog(60, 24);
-        assert_snapshot("form_bulk_merge_60x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn bulk_merge_form_at_80_columns_matches_snapshot() {
-        let terminal = render_bulk_merge_dialog(80, 24);
-        assert_snapshot("form_bulk_merge_80x24", &snapshot_text(&terminal));
+    #[rstest]
+    #[case::at_60_columns(60)]
+    #[case::at_80_columns(80)]
+    fn bulk_merge_form_matches_snapshot(#[case] width: u16) {
+        let terminal = render_bulk_merge_dialog(width, 24);
+        assert_snapshot(
+            &format!("form_bulk_merge_{width}x24"),
+            &snapshot_text(&terminal),
+        );
     }
 
     #[test]

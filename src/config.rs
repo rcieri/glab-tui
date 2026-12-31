@@ -13,7 +13,7 @@ pub use layout::{
 };
 
 use crate::utils::private_fs;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1285,6 +1285,65 @@ impl Theme {
             .find(|(n, _)| *n == name)
             .and_then(|(_, toml_str)| toml::from_str::<ThemeToml>(toml_str).ok())
             .and_then(|tf| tf.to_theme())
+    }
+
+    /// Style for a filled accent badge or active navigation item (`accent`
+    /// background with a contrasting foreground).
+    ///
+    /// When `self.bg` is `Color::Reset` (the `terminal` preset), `REVERSED`
+    /// over `Reset` draws the terminal's default background as the text color
+    /// against `accent`, keeping readable contrast in both light and dark
+    /// terminal themes.
+    pub fn badge_style(&self, accent: Color) -> Style {
+        if self.bg == Color::Reset {
+            Style::default()
+                .fg(accent)
+                .bg(Color::Reset)
+                .add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(self.highlight_bg)
+                .bg(accent)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Style for a selected/highlighted row or item.
+    ///
+    /// When `highlight_bg` is `Color::Reset` (the `terminal` preset),
+    /// `REVERSED` swaps the terminal's foreground and background so selection
+    /// stays readable in both light and dark terminal themes.
+    pub fn selection_style(&self) -> Style {
+        if self.highlight_bg == Color::Reset {
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default().bg(self.highlight_bg)
+        }
+    }
+
+    /// Patches `style` for a selected row (`highlight_bg`, or `REVERSED` when
+    /// `highlight_bg` is `Color::Reset`).
+    pub fn apply_selection(&self, style: Style) -> Style {
+        if self.highlight_bg == Color::Reset {
+            style.bg(Color::Reset).add_modifier(Modifier::REVERSED)
+        } else {
+            style.bg(self.highlight_bg)
+        }
+    }
+
+    /// Style for the blinking block cursor inside inline text editors.
+    pub fn cursor_style(&self) -> Style {
+        if self.highlight_bg == Color::Reset {
+            Style::default()
+                .fg(self.text_normal)
+                .bg(Color::Reset)
+                .add_modifier(Modifier::REVERSED | Modifier::SLOW_BLINK)
+        } else {
+            Style::default()
+                .fg(self.highlight_bg)
+                .bg(self.text_normal)
+                .add_modifier(Modifier::SLOW_BLINK)
+        }
     }
 }
 
@@ -3247,7 +3306,47 @@ diff_addition_emph_bg = "#123456"
         assert_eq!(theme.bg, Color::Reset);
         assert_eq!(theme.text_normal, Color::Reset);
         assert_eq!(theme.text_muted, Color::DarkGray);
-        assert_eq!(theme.highlight_bg, Color::Blue);
+        assert_eq!(theme.highlight_bg, Color::Reset);
+    }
+
+    #[test]
+    fn terminal_preset_badge_and_selection_styles_reverse_over_reset() {
+        let terminal = Theme::preset("terminal").expect("terminal preset parses");
+        assert_eq!(
+            terminal.badge_style(terminal.border_focused),
+            Style::default()
+                .fg(terminal.border_focused)
+                .bg(Color::Reset)
+                .add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        );
+        assert_eq!(
+            terminal.selection_style(),
+            Style::default().add_modifier(Modifier::REVERSED)
+        );
+        assert_eq!(
+            terminal.apply_selection(Style::default().fg(terminal.green)),
+            Style::default()
+                .fg(terminal.green)
+                .bg(Color::Reset)
+                .add_modifier(Modifier::REVERSED)
+        );
+
+        let default = Theme::default();
+        assert_eq!(
+            default.badge_style(default.border_focused),
+            Style::default()
+                .fg(default.highlight_bg)
+                .bg(default.border_focused)
+                .add_modifier(Modifier::BOLD)
+        );
+        assert_eq!(
+            default.selection_style(),
+            Style::default().bg(default.highlight_bg)
+        );
+        assert_eq!(
+            default.apply_selection(Style::default().fg(default.green)),
+            Style::default().fg(default.green).bg(default.highlight_bg)
+        );
     }
 
     #[test]

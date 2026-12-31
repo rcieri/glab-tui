@@ -224,10 +224,7 @@ fn render_save_menu(
         .iter()
         .map(|&(choice, label)| {
             let style = if selection == Some(choice) {
-                Style::default()
-                    .fg(ctx.theme.highlight_bg)
-                    .bg(ctx.theme.border_focused)
-                    .add_modifier(Modifier::BOLD)
+                ctx.theme.badge_style(ctx.theme.border_focused)
             } else {
                 Style::default().fg(ctx.theme.text_normal)
             };
@@ -583,21 +580,24 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
                     .is_some_and(|value| selector.selected_items.contains(value));
                 let is_excluded = value.is_some_and(|value| selector.is_excluded(&value));
                 let is_cursor = i == selector.cursor_idx;
-                let item_bg = if is_cursor {
-                    theme.highlight_bg
-                } else {
-                    theme.bg
+                let apply_row_bg = |s: Style| {
+                    if is_cursor {
+                        theme.apply_selection(s)
+                    } else {
+                        s.bg(theme.bg)
+                    }
                 };
-                let text_style = Style::default().fg(theme.text_normal).bg(item_bg);
+                let text_style = apply_row_bg(Style::default().fg(theme.text_normal));
                 let style = if is_cursor {
                     text_style.add_modifier(Modifier::BOLD)
                 } else {
                     text_style
                 };
-                let match_style = Style::default()
-                    .fg(theme.yellow)
-                    .bg(item_bg)
-                    .add_modifier(Modifier::BOLD);
+                let match_style = apply_row_bg(
+                    Style::default()
+                        .fg(theme.yellow)
+                        .add_modifier(Modifier::BOLD),
+                );
                 let is_mixed = matches!(
                     &selector.purpose,
                     crate::app::SelectorPurpose::People(picker) if picker.is_mixed(item)
@@ -613,16 +613,17 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
                 };
                 let mut spans = vec![Span::styled(
                     format!(" {marker} "),
-                    Style::default()
-                        .fg(marker_color)
-                        .bg(item_bg)
-                        .add_modifier(Modifier::BOLD),
+                    apply_row_bg(
+                        Style::default()
+                            .fg(marker_color)
+                            .add_modifier(Modifier::BOLD),
+                    ),
                 )];
                 let is_group = is_switch_repo && switch_repo_groups.contains(item);
                 if is_group {
                     spans.push(Span::styled(
                         format!("{} ", icons.label_group),
-                        Style::default().fg(theme.text_muted).bg(item_bg),
+                        apply_row_bg(Style::default().fg(theme.text_muted)),
                     ));
                 }
                 // The fuzzy indices count characters of the raw item, so the
@@ -642,10 +643,10 @@ fn render_selector(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, size: Rect
                 {
                     spans.push(Span::styled(
                         format!(" {path}"),
-                        Style::default().fg(theme.text_muted).bg(item_bg),
+                        apply_row_bg(Style::default().fg(theme.text_muted)),
                     ));
                 }
-                ListItem::new(Line::from(spans)).style(Style::default().bg(item_bg))
+                ListItem::new(Line::from(spans)).style(apply_row_bg(Style::default()))
             })
             .collect();
         let mut state = selector.state;
@@ -708,10 +709,7 @@ fn configure_row_item(
     let t = &ctx.theme;
     let icons = ctx.icons;
     let tab = app.active_tab;
-    let active_style = Style::default()
-        .fg(t.highlight_bg)
-        .bg(t.border_focused)
-        .add_modifier(Modifier::BOLD);
+    let active_style = t.badge_style(t.border_focused);
     let checkbox = |checked: bool| if checked { "x" } else { " " };
     let radio = |selected: bool| {
         if selected {
@@ -788,10 +786,7 @@ fn configure_row_item(
                 format!("[ {} ]", app.page_size)
             };
             let style = if editing_page_size {
-                Style::default()
-                    .fg(t.highlight_bg)
-                    .bg(t.green)
-                    .add_modifier(Modifier::BOLD)
+                t.badge_style(t.green)
             } else {
                 plain_style
             };
@@ -1318,7 +1313,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
             ])
             .height(1),
         )
-        .row_highlight_style(Style::default().bg(theme.highlight_bg))
+        .row_highlight_style(theme.selection_style())
         .column_spacing(2);
     f.render_stateful_widget(table, table_area, &mut app.help_table_state);
     let mut scrollbar_state =

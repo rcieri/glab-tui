@@ -146,7 +146,7 @@ pub(crate) fn render_labels_cell(
     if labels.is_empty() {
         let mut style = Style::default().fg(theme.text_muted);
         if is_selected {
-            style = style.bg(theme.highlight_bg).add_modifier(Modifier::BOLD);
+            style = theme.apply_selection(style).add_modifier(Modifier::BOLD);
         }
         return Cell::from(Line::from("—").alignment(Alignment::Left)).style(style);
     }
@@ -154,10 +154,12 @@ pub(crate) fn render_labels_cell(
     let mut char_styles: Vec<(char, Style)> = Vec::new();
     let mut current_len = 0;
 
-    let base_bg = if is_selected {
-        Some(theme.highlight_bg)
-    } else {
-        None
+    let apply_row_bg = |s: Style| {
+        if is_selected {
+            theme.apply_selection(s)
+        } else {
+            s
+        }
     };
 
     for (idx, label) in labels.iter().enumerate() {
@@ -167,17 +169,10 @@ pub(crate) fn render_labels_cell(
         if idx > 0 {
             let comma = ", ";
             if current_len + comma.len() > max_len {
-                let mut style = Style::default().fg(theme.text_muted);
-                if let Some(bg) = base_bg {
-                    style = style.bg(bg);
-                }
-                char_styles.push(('…', style));
+                char_styles.push(('…', apply_row_bg(Style::default().fg(theme.text_muted))));
                 break;
             }
-            let mut style = Style::default().fg(theme.text_normal);
-            if let Some(bg) = base_bg {
-                style = style.bg(bg);
-            }
+            let style = apply_row_bg(Style::default().fg(theme.text_normal));
             for c in comma.chars() {
                 char_styles.push((c, style));
             }
@@ -185,12 +180,11 @@ pub(crate) fn render_labels_cell(
         }
 
         let label_color = get_label_color(label, label_colors, theme);
-        let mut label_style = Style::default()
-            .fg(label_color)
-            .add_modifier(Modifier::BOLD);
-        if let Some(bg) = base_bg {
-            label_style = label_style.bg(bg);
-        }
+        let label_style = apply_row_bg(
+            Style::default()
+                .fg(label_color)
+                .add_modifier(Modifier::BOLD),
+        );
 
         let mut text_to_add = label.as_str();
         let mut truncated = false;
@@ -203,11 +197,7 @@ pub(crate) fn render_labels_cell(
                 text_to_add = &text_to_add[..safe_end];
                 truncated = true;
             } else {
-                let mut style = Style::default().fg(theme.text_muted);
-                if let Some(bg) = base_bg {
-                    style = style.bg(bg);
-                }
-                char_styles.push(('…', style));
+                char_styles.push(('…', apply_row_bg(Style::default().fg(theme.text_muted))));
                 break;
             }
         }
@@ -218,11 +208,7 @@ pub(crate) fn render_labels_cell(
         current_len += text_to_add.len();
 
         if truncated {
-            let mut style = Style::default().fg(theme.text_muted);
-            if let Some(bg) = base_bg {
-                style = style.bg(bg);
-            }
-            char_styles.push(('…', style));
+            char_styles.push(('…', apply_row_bg(Style::default().fg(theme.text_muted))));
             break;
         }
     }
@@ -268,10 +254,7 @@ pub(crate) fn render_labels_cell(
         spans.push(Span::styled(current_chunk, current_style));
     }
 
-    let mut cell_style = Style::default();
-    if let Some(bg) = base_bg {
-        cell_style = cell_style.bg(bg);
-    }
+    let cell_style = apply_row_bg(Style::default());
 
     Cell::from(Line::from(spans).alignment(Alignment::Left)).style(cell_style)
 }
@@ -627,8 +610,8 @@ pub(crate) fn render_fuzzy_cell(
 ) -> Cell<'static> {
     let mut styled_base = base_style;
     if is_selected {
-        styled_base = styled_base
-            .bg(theme.highlight_bg)
+        styled_base = theme
+            .apply_selection(styled_base)
             .add_modifier(Modifier::BOLD);
     }
     let sanitized = sanitize_untrusted(text);
@@ -641,7 +624,9 @@ pub(crate) fn render_fuzzy_cell(
             let mut highlight_style = Style::default()
                 .fg(theme.yellow)
                 .add_modifier(Modifier::BOLD);
-            if let Some(bg) = styled_base.bg {
+            if is_selected {
+                highlight_style = theme.apply_selection(highlight_style);
+            } else if let Some(bg) = styled_base.bg {
                 highlight_style = highlight_style.bg(bg);
             }
             Line::from(highlight_fuzzy_match(
@@ -1396,5 +1381,31 @@ mod tests {
         let lines = vec![Line::from("a"), Line::from(""), Line::from("b")];
 
         assert_eq!(rendered_line_count(&lines, 10, true), 3);
+    }
+
+    #[test]
+    fn render_fuzzy_cell_reverses_selected_row_in_terminal_preset() {
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::{Constraint, Rect};
+        use ratatui::widgets::{Row, Table, Widget};
+
+        let theme = Theme::preset("terminal").expect("terminal preset parses");
+        let cell = render_fuzzy_cell(
+            "OPEN",
+            "op",
+            true,
+            false,
+            Style::default().fg(theme.green).bg(theme.green_bg),
+            Alignment::Left,
+            &theme,
+        );
+        let area = Rect::new(0, 0, 10, 1);
+        let mut buf = Buffer::empty(area);
+        Table::new([Row::new([cell])], [Constraint::Length(10)]).render(area, &mut buf);
+
+        assert_eq!(buf[(0, 0)].bg, Color::Reset);
+        assert!(buf[(0, 0)].modifier.contains(Modifier::REVERSED));
+        assert_eq!(buf[(2, 0)].bg, Color::Reset);
+        assert!(buf[(2, 0)].modifier.contains(Modifier::REVERSED));
     }
 }

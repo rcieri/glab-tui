@@ -5,7 +5,9 @@ bg = ""
 border = "dark-gray"
 border_focused = "green"
 header_fg = "green"
-highlight_bg = "blue"
+# Reset lets selected rows reverse the terminal's own fg/bg so contrast holds
+# in both light and dark terminal themes.
+highlight_bg = ""
 inactive_bg = ""
 text_normal = ""
 text_muted = "dark-gray"

@@ -1,3 +1,14 @@
+//! Browsing [`Scope`]: `Repository` (`owner/repo`) vs `Group` (GitLab group /
+//! GitHub org).
+//!
+//! `Scope::Group` is inferred from the remote URL by `git_helpers::parse_group`,
+//! from `--group` / `config.group`, or from `parse_project_path_from_web_url`.
+//! Listing backend methods accept `&Scope` and use `cli_group_arg()` to inject
+//! `-g` (glab) / org flags instead of `-R`. Recent groups persist in
+//! `recent_groups.json`. In group scope, creation/edit forms embed a selectable
+//! "Project" field that dynamically fetches project-scoped labels, assignees,
+//! and milestones.
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Scope {
     Repository(String),

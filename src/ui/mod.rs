@@ -1,3 +1,18 @@
+//! Top-level UI rendering (`render`) and diff line rendering
+//! (`render_diff_line_content`, `RowHighlight`).
+//!
+//! `render` is called on every tick and must never perform I/O, API calls, or
+//! heavy computation. It builds one `RenderCtx` per frame and passes it to
+//! every render function.
+//!
+//! A diff row's `RowHighlight` (`Plain` / `Selected` / `SearchMatch`) decides
+//! its colors: a search-matched row draws every token, prefix and header in
+//! `diff_search_fg` without syntax colors (only matched characters are bold and
+//! underlined); a selected row keeps syntax colors on `highlight_bg`; and only
+//! a plain row gets word-level marks (`emphasize_ranges`, falling back to
+//! `REVERSED` when the emphasis background equals the row's). Syntax colors
+//! equal to the row background are dropped via `syntax_style_on_row`.
+
 pub mod cards;
 pub mod compaction;
 pub mod dashboard;

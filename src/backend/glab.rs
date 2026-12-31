@@ -1,3 +1,6 @@
+//! GitLab backend (`GlabBackend`), implementing `Backend` and its area
+//! sub-traits by shelling out to the `glab` CLI.
+
 use super::bounded_output::CapturedStdout;
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;

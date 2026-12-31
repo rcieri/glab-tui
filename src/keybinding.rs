@@ -1,3 +1,22 @@
+//! Keybinding string parsing (`parse_binding`), matching
+//! (`keybinding_matches`), and multi-key sequence buffering (`KeyBuffer`).
+//!
+//! `parse_binding` is the only reader of binding strings: `keybinding_matches`,
+//! `binding_key_event` (custom commands), and `KeySequences` (sequence
+//! prefixes) all go through it. Never read a binding string by hand.
+//!
+//! A binding is one key (plain character, named key such as `End`, `Return`,
+//! `F1`, or modifier combo such as `Ctrl+x`) or a sequence of two or more
+//! plain characters (`gg`, `gcc`). Named keys and modifier combos never take
+//! part in a sequence, and a binding with a space inside matches nothing.
+//!
+//! Terminal `Event::Key` goes through `App::receive_key` into
+//! `App::key_buffer`, which resolves prefixes and expires ambiguous bindings
+//! after `keybinding_timeout_ms` (`App::expire_typed_keys`). Keys typed into
+//! a text field (`App::is_capturing_text`) pass straight through. Handlers
+//! take `&KeyPress`, which derefs to its `KeyEvent` (sequences deref to
+//! `KeyCode::Null`).
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};

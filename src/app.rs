@@ -45,6 +45,46 @@
 //! exclusions and applies the ones in `App::config`. `App::save_layout` reads
 //! those back after a save, so they match the config files. A jump to one row
 //! clears its tab's filters (`App::clear_tab_filters`), saved ones included.
+//!
+//! # Modal Stack (`modal_stack`)
+//!
+//! Overlays live on `App::modal_stack: Vec<Modal>` (pushed via
+//! `open_date_picker` etc., popped when dismissed). Mouse clicks on overlays
+//! resolve against the layout of their last draw; `DatePicker`,
+//! `SubmitDialog`, `ConfigureOverlay`, and `ReviewThreadsOverview` keep that
+//! layout on their own state, while `Selector` and `Help` keep it on `App`
+//! (`App::selector_layout`, `App::help_layout`).
+//!
+//! # Visual Select Mode
+//!
+//! `v` (`selection_toggle`) toggles visual select mode on Issues, MRs, and
+//! Branches (and Todos). Navigating (`j`/`k`/arrows) paints row selection
+//! dynamically. Selected rows show a 1-wide `checked_bg` bar and `[SELECT]` in
+//! the header. `Space` continues to toggle individual item selection.
+//!
+//! # DatePicker
+//!
+//! `DatePicker` selects dates (`year`, `month`, `day`, `DatePickerAction`).
+//! Open with `App::open_date_picker(...)`; `h`/`l` step day, `k`/`j` step week,
+//! `[`/`]` or PgUp/PgDn step month, `Enter` confirms, `Esc`/`q` cancels.
+//! Mouse clicks resolve via `ui::date_picker_month_cells` and
+//! `ui::date_picker_day_at` using `DAY_COLUMNS` / `DAY_GAP_COLUMNS`.
+//!
+//! # SubmitDialog & Confirmations
+//!
+//! - Mutating and destructive actions open a `SubmitDialog`. Confirmed bulk
+//!   job cancels are paced with `pace_bulk_operation()`.
+//! - Pipeline and job actions resolve their project through
+//!   `App::project_path_for_pipeline(id)` or `App::project_path_for_jobs()`.
+//!   `active_pipeline_project` only ever holds what `pipeline_project`
+//!   resolved, never the scope. Never pass `app.scope.as_str()` as a
+//!   pipeline/job project: in group scope it is the group path.
+//! - `SubmitDialog` builds its `Form` via `SubmitDialog::build_with_project`
+//!   and reads merge choices via `SubmitDialog::merge_choices()`
+//!   (`MergeChoices::options(sha, squashes_every_merge)`), never from labels.
+//! - Destructive actions (`ConfirmAction::is_destructive()`) open with
+//!   `Form::danger()`, putting focus and primary on Cancel; merges, rebases,
+//!   reviews, and re-runs open on Submit.
 
 use crate::backend::{BackendKind, Capabilities};
 use crate::command_log::{CommandLog, Invocation, LogRow, StatusFilter, TerminalCommand};

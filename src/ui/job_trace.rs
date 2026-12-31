@@ -18,6 +18,31 @@
 //! the pane. [`JobTraceView::viewport_height`] is the rows the last draw gave
 //! the log, which the page-scroll keys step by on the Jobs tab, since the job
 //! header above the log takes part of `detail_rect`.
+//!
+//! # Jobs Tab & Follow Mode
+//!
+//! - `fetch::fetch_current_branch_jobs` reads the branch with
+//!   `git_helpers::get_current_branch`, then asks `Backend::find_branch_pipeline_id`
+//!   for the newest pipeline of that branch (on GitLab also its open MR's
+//!   `refs/merge-requests/<iid>/head` pipeline). Never list every MR or
+//!   pipeline to find it.
+//! - Starting a manual job (`start_job`) and cancelling a job (`cancel`) are
+//!   GitLab only (unavailable on GitHub in `keymap`).
+//! - The preview uses `render_entity_inspector` with `build_job_document`
+//!   (sized from `inspector::read_only_fields_height`, capped at half the
+//!   pane when a trace is open). Scrolling to a line goes through
+//!   `App::scroll_job_trace_to_line` (clearing `detail_scroll_to_bottom`).
+//!   `jump_to_failure` (`E`) uses `App::pending_job_trace_failure` if the trace
+//!   is not loaded yet.
+//! - `copy_url` (`y`) copies `Job::web_url`, `copy_id` (`Y`) copies the job id,
+//!   `copy_sha` defaults to `Alt+y`, and `open_in_browser` (`o`) opens
+//!   `WebTarget::Job`.
+//! - A truncated log shows `[TRUNCATED: first 16 MiB]` in the Jobs pane title
+//!   and stops follow mode. Follow mode (`f`, GitLab only) polls
+//!   `Backend::get_job_trace_since(cursor)` every 5s (`Event::JobTraceFollowed`),
+//!   reading `?byte_offset=&byte_limit=` in chunks up to 500 KiB sorted by
+//!   `classify_ranged_reply` (servers ignoring range params are remembered in
+//!   `PROJECTS_IGNORING_TRACE_RANGES`). `App::close_job_trace` ends follow mode.
 
 use super::helpers::rendered_line_count;
 use crate::config::Theme;

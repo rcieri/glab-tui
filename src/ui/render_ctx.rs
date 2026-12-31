@@ -1,5 +1,14 @@
 //! `RenderCtx`, where render functions read colors, glyphs and the host from.
 
+//! `RenderCtx`, where render functions read colors, glyphs and the host from.
+//!
+//! `ui::render` builds one `RenderCtx` per frame (`Theme`, `&Icons`,
+//! `BackendKind`) and passes it right after `f: &mut Frame` to every render
+//! function (`ctx.theme`, `ctx.icons`, `ctx.kind`, `ctx.header_style()`,
+//! `ctx.highlight_style()`). Leaf helpers that only need colors take
+//! `theme: &Theme`; ones that only need glyphs take `icons: &Icons`. Tests use
+//! `RenderCtx::new(&app, &icons)` or `RenderCtx::for_tests()`.
+
 use crate::app::App;
 use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};

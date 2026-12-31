@@ -1,3 +1,67 @@
+//! Per-file reviewed marks, content fingerprints ([`Fingerprint`]), and GitHub
+//! pull-request "Viewed" checkbox sync ([`ViewedSync`]).
+//!
+//! # Reviewed-file marks
+//!
+//! - `m` toggles `DiffView::reviewed_files` (a `HashSet` of diff-relative file
+//!   paths) for the selected file, or for every file below the selected
+//!   directory; `M` toggles `DiffView::hide_reviewed`. On GitHub they sync with
+//!   the per-user "Viewed" checkboxes (`sync_viewed_files`, default on); GitLab
+//!   has no API for its viewed state, so marks there are local only.
+//! - The tree is flattened through `DiffTreeNode::flatten_ex`, which stamps
+//!   `FlatDiffTreeNode::is_reviewed` (on a directory: every file below it is
+//!   reviewed) and, when filtering, drops reviewed files plus directories left
+//!   with no unreviewed file.
+//! - `DiffTreeNode::sync_expansion_to_review` folds a directory when it
+//!   becomes fully reviewed and unfolds it when it stops being fully reviewed,
+//!   cascading up through parents.
+//! - Marks persist in `CachePrefs::review_marks` (`project_path -> mr_iid ->
+//!   path -> fingerprint`, keyed by project like `draft_comments`, since a
+//!   group-scope cache serves every project in the group), written via
+//!   `App::store_review_marks` on every toggle and every `DiffFetched`, and
+//!   re-seeded by `DiffView::restore_review_state`. The [`Fingerprint`] is an
+//!   FNV-1a digest of the file's raw diff lines (ANSI-stripped, hashed before
+//!   tab expansion and with `\r` kept). A mark whose fingerprint no longer
+//!   matches comes back unreviewed and lands in `changed_since_review`
+//!   (rendered with `Icons::file_changed_since_review`); it stays in the cache
+//!   with its old fingerprint until the file is toggled.
+//!
+//! # GitHub sync
+//!
+//! - `fetch::fetch_diff_view` fetches the diff, notes and
+//!   `Backend::list_viewed_files` (GraphQL `pullRequest.files { path
+//!   viewerViewedState }`, paged by 100) concurrently, gated by
+//!   `App::syncs_viewed_files`. `DiffFetched::viewed_files` is `None` on GitLab
+//!   or with sync off, and `Err` when the fetch failed: local marks apply then,
+//!   and `DiffFetched` raises one `show_cli_error` on every fetch that fails,
+//!   merged with a comments failure and led by the held-back drafts notice.
+//!   When present the server state replaces local marks (`VIEWED` -> reviewed,
+//!   `DISMISSED` -> `changed_since_review`, never hidden by `M`) and
+//!   `DiffView::pull_request_id` holds the PR's GraphQL node id. Local marks are
+//!   never uploaded unprompted.
+//! - Syncs live on `App::viewed_syncs` (node id -> `PullRequestViewedSync`)
+//!   for the session, not on the view, so closing the diff loses neither queued
+//!   intents nor the request in flight. They survive a scope switch too:
+//!   `reset_on_scope_change` leaves them alone, `Event::ViewedSyncFlush` and
+//!   `Event::ViewedFilesSynced` travel on the raw `tx` instead of
+//!   `app.scoped_sender`, and each batch goes out through the entry's own
+//!   client. On `DiffFetched`, `App::reload_viewed_sync` reloads the entry's
+//!   confirmed state (`ViewedSync::reload`) and lays over the view the changes
+//!   settled since `DiffFetched::fetched_at` (`App::viewed_settles`) and
+//!   `ViewedSync::unsettled`.
+//! - Writes: `m` queues intents with `App::queue_viewed_sync`, and the first
+//!   one schedules `Event::ViewedSyncFlush(node id)` after a 400 ms debounce.
+//!   The flush drains up to 50 intents that differ from the server-confirmed
+//!   state and sends them through `Backend::set_files_viewed` as one aliased
+//!   GraphQL mutation (`f<i>` per change). `GhBackend::run_gh_keeping_graphql_data`
+//!   still returns a reply whose `data` is not null, and
+//!   `rejected_viewed_paths` lists each null or missing alias as a
+//!   [`RejectedViewedPath`]. `ViewedSync` keeps one request in flight per PR.
+//!   `ViewedSync::settle` confirms every change but the rejected ones,
+//!   `App::apply_viewed_corrections` applies corrections to the open diff and
+//!   saved marks across `scopes`, and `ViewedSync::claim_follow_up_flush`
+//!   schedules another flush for leftover intents.
+
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 

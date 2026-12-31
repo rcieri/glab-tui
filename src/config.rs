@@ -4,6 +4,44 @@
 //! defaults, and `Config::save_layout` writes the settings of the Configure View
 //! back to one of them.
 
+//! The config file, the themes and the icon sets.
+//!
+//! `Config::load` merges the global file and the repo-local ones over the
+//! defaults, and `Config::save_layout` writes the settings of the Configure View
+//! back to one of them. `Config::load` **never** writes; `config.toml` is
+//! created solely by an explicit save (`save_layout`). A Global save runs
+//! `mask_repo_local_values` over `SAVED_KEYS` so repo-local overrides never
+//! leak into the global file.
+//!
+//! # Config Fields & Theme System
+//!
+//! - `backend: Option<BackendKind>` overrides automatic backend detection
+//!   everywhere (`git_helpers::detect_backend(remote_url, config.backend)`).
+//! - `page_size` (total item budget per tab) and `api_per_page` (clamped to
+//!   1-100 via `api_per_page_clamped()`) thread through `Backend` pagination
+//!   methods (`_per_request` is a no-op on GitHub).
+//! - `fetch_label_colors` (default `true`) selects between API label colors
+//!   and the theme palette; light colors fall back via `is_light_color()`.
+//! - `[layout]` (`LayoutConfig`) holds tab order (`LayoutConfig::tab_order`,
+//!   `App::available_tabs`) and pane settings. `App::land_on_available_tab`
+//!   moves off a hidden active tab. `Config::save_layout` removes deprecated
+//!   `disabled_tabs` / `[ui]` from the file it writes.
+//! - Theme selection: `Config::theme_preset` and `ThemeOverrides` resolve
+//!   into `App::theme` via `App::apply_config()`. `Theme::default()` derives
+//!   from `src/themes/default.toml`. `theme_preset = "auto"` resolves to
+//!   `theme_dark` / `theme_light` via `Config::resolve_theme(terminal_appearance)`.
+//!   Theme picker live preview uses `App::open_theme_picker()` and
+//!   `App::sync_theme_preview()` with `Backdrop::Unchanged`.
+//! - `parse_color` reads `#rrggbb`, ANSI names, and palette indexes `0`-`255`.
+//!   Empty color strings in theme TOMLs map to `Color::Reset`. Form tokens
+//!   (`accent`, `key_hint`, `danger_border`, `backdrop_dim`) are set in every
+//!   bundled theme TOML and fall back for user themes that omit them.
+//! - Built-in presets (39) are compiled via `include_str!` in `BUNDLED_THEMES`;
+//!   user themes in `~/.config/glab-tui/themes/` take precedence.
+//! - Icons: `App::icons` (`Arc<Icons>`) is built from `Config::icons` (`Nerd`
+//!   or `Ascii`). Never write a glyph literal in render code; add a field to
+//!   `Icons` and fill it in both `Icons::nerd()` and `Icons::ascii()`.
+
 pub(crate) mod filter_presets;
 pub(crate) mod layout;
 

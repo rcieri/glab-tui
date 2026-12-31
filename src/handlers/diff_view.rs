@@ -1,3 +1,61 @@
+//! Diff view key handler, layout switching (`set_layout`), inline review
+//! comments, and review threads overview.
+//!
+//! # Diff View & Parser Invariants
+//!
+//! - `DiscussionNote` / `NotePosition` live in `domain::mr`; `list_mr_notes`
+//!   fetches notes via the API. Current comments live in `app.current_comments`.
+//! - Diffs load through `fetch::fetch_diff_view` on a blocking thread and send
+//!   `DiffFetched { diff_view, comments, viewed_files, fetched_at }`. `D`
+//!   (`keybindings.mrs.view_diff`) is ignored while `app.diff_loading` is set.
+//! - The parser in `DiffView::new` follows each hunk's `@@` line counts: while
+//!   a hunk still owes lines, every line is content, so a removed `-- comment`
+//!   or added `++ x` is never read as a file header. `\ No newline at end of
+//!   file` is a `Meta` row with no line numbers. Paths are read with
+//!   `parse_diff_git_paths` / `parse_patch_header_path`, keeping spaces and
+//!   decoding git's C-style quoting.
+//! - Gutter width is calculated in `DiffView::new` from the widest line number
+//!   (floored at 4). Tabs expand to spaces at tab stops at parse time
+//!   (`expand_tabs`).
+//! - Leaving the diff view with pending drafts opens `SubmitDialog`
+//!   (`ConfirmAction::SubmitReview(mr_iid)`) with `Submit`, `Keep drafts`,
+//!   `Discard` and `Cancel`. Reviews are submitted from the dedicated
+//!   submit-review overlay (`App::review_submit`, `handlers::review_submit`),
+//!   never a `Selector`, so drafts are cleared only on `Event::ReviewSubmitted`.
+//!
+//! # Split / Unified Layout
+//!
+//! `App::diff_layout` (`DiffLayout`: `Auto`, `SideBySide`, `Unified`) is the
+//! session's choice, never saved. `render` resolves it against the pane's
+//! inner width (`DiffLayout::is_side_by_side` ->
+//! `compaction::fits_side_by_side_diff`) and applies it with
+//! `DiffView::set_side_by_side`, which keeps both `lines` and
+//! `side_by_side_lines` built and only re-indexes the active layout
+//! (`index_active_rows`). `render` leaves the layout alone while a line
+//! selection is active. `1` / `2` pin side-by-side / unified, `d` pins the
+//! other layout, and `0` returns to `Auto`, all via `set_layout`.
+//!
+//! # Word-Level Marks & Suggestions
+//!
+//! - `DiffView::new` pairs equal-length runs of removed/added lines in
+//!   `mark_changed_words` (`mark_changed_pairs`) and stores
+//!   `word_diff::changed_ranges` in `DiffLine::changed_ranges`.
+//! - `format_comment_with_suggestions` in `ui::helpers` renders `` ```suggestion ``
+//!   blocks as inline diffs.
+//!
+//! # Review Threads Overview (`T`)
+//!
+//! - `T` opens `App::review_threads` (`ReviewThreadsOverview`), rebuilt on
+//!   every `DiffFetched`. Anchor matching goes through `DiffView::anchors_note`
+//!   (old side ignored in a since-review diff); do not re-inline the predicate.
+//! - `Enter` calls `DiffView::jump_to_anchor`, expanding the tree
+//!   (`DiffTreeNode::expand_path_to`) or turning `hide_reviewed` off if needed.
+//!   `a` reuses `Selector::comment_actions` / `Selector::comment_choice`.
+//! - GitHub's `list_mr_notes` joins review comments (`pulls/{}/comments`),
+//!   `reviewThreads`, and conversation comments/reviews (`gh pr view --json
+//!   comments,reviews`, `parse_pr_conversation`). `NoteKind::accepts_replies`
+//!   is false for `Conversation` and `ReviewSummary`.
+
 use crate::app::App;
 use crate::backend::WorktreeCheckout;
 use crate::domain::review::{DraftComment, ReviewEvent};
@@ -916,7 +974,6 @@ fn toggle_hunk_reviewed(app: &mut App, diff_view: &mut app::DiffView) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::App;
     use crossterm::event::{KeyEvent, KeyModifiers};
 
     fn open_diff(app: &mut App) {

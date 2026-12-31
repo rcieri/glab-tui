@@ -5,6 +5,21 @@
 //! applies them one at a time until the layout fits, so screens share one
 //! algorithm instead of each inventing its own thresholds.
 
+//! Ordered compaction: how a screen gives up layout when the terminal is too
+//! small for its full form.
+//!
+//! A screen lists the steps it can take, most expendable first, and [`compact`]
+//! applies them one at a time until the layout fits, so screens share one
+//! algorithm instead of each inventing its own thresholds.
+//!
+//! - Workspace (`place_preview` for `preview = "auto"`): keeps preview beside
+//!   the list at `preview_columns` while the list keeps `MIN_LIST_COLUMNS`,
+//!   narrows to `MIN_PREVIEW_COLUMNS`, stacks below the list, drops the
+//!   terminal log, then hides the preview below `MIN_STACKED_PANE_ROWS`.
+//!   Measured on the width the configured sidebar leaves.
+//! - Diff view (`fits_side_by_side_diff`): goes unified below two
+//!   `MIN_SIDE_BY_SIDE_PANE_COLUMNS` panes plus `SIDE_BY_SIDE_DIVIDER_COLUMNS`.
+
 use ratatui::layout::Rect;
 
 /// Applies `rules` to `full` in order, stopping at the first layout that

@@ -1,3 +1,6 @@
+//! GitHub backend (`GhBackend`), implementing `Backend` and its area
+//! sub-traits by shelling out to the `gh` CLI.
+
 use super::cli_args::{normalize_labels, strip_ats};
 use super::cli_runner::CliRunner;
 use super::local_git;

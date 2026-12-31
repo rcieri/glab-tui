@@ -280,11 +280,7 @@ If asked to add a new Tab (e.g., "Deployments"):
 7.  **Handle List Actions:** For the tab's open-in-browser, copy and select actions, add its rows to `shared_action` and `browser_target` in [src/handlers/list_actions.rs](src/handlers/list_actions.rs), and pick its arm in `needs_row` (empty list). Nothing goes into `handle_active_tab_key`. The cursor keys, mouse scroll and clicks already go through `list_navigation_mut` (step 1).
 8.  **Render:** In [src/ui/tabs.rs](src/ui/tabs.rs), add a `render_tab_deployments` that calls `app.deployments.render(f, area, TableContext { .. })` and builds the details preview from `app.deployments.cursor_row()` with `render_list_preview`.
 
-## 5. CLI Command Mapping
-
-Every `glab` / `gh` call glab-tui makes is listed per backend and operation in [docs/cli-mapping.md](docs/cli-mapping.md); read it before adding or changing a call, and keep it in step with the code.
-
-## 6. Development & Quality Standards
+## 5. Development & Quality Standards
 
 * **Error Handling:** Use `anyhow::Result`. Bubble up errors and display them in the UI via `App::show_error(msg)`. Do not `unwrap()` or `panic!()` in UI or event handling code.
 * **Test env isolation:** Unit tests that mutate process-global environment variables (config paths via `GLAB_TUI_CONFIG`/`XDG_CONFIG_HOME`, cache dirs) must acquire `config::TEST_ENV_MUTEX` first (`config::lock_test_env()`, which also takes it after another test panicked holding it) — env vars are visible to every test thread, and overlapping mutations caused an intermittent Windows CI failure. Never introduce a second ad-hoc mutex for env mutation; reuse the crate-wide one. `App::default()` starts from `Config::default()` and reads no config file, and unit tests see only the bundled themes, so tests build their `App` with it; `App::new()` and `Config::load()` read the developer's global and repo-local config, so a test that calls them isolates the config first with `config::isolate_config()`: the mutex, a temporary home (`HOME`, `USERPROFILE`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, with `GLAB_TUI_CONFIG` unset) and that home as working directory, so no repo-local config is found either. Outside `config.rs`, a test changes the working directory only through `isolate_config()`.
@@ -304,6 +300,6 @@ Every `glab` / `gh` call glab-tui makes is listed per backend and operation in [
   `.github/workflows/msrv.yml` checks the MSRV with `cargo hack check
   --rust-version`. Clippy's `incompatible_msrv` flags newer std APIs.
 
-## 7. Releases
+## 6. Releases
 
 Releases go through `scripts/release.sh`, see [docs/release.md](docs/release.md).

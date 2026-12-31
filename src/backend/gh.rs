@@ -942,6 +942,7 @@ mod related_prs_types {
 }
 
 /// Build a GraphQL query to fetch stack info for a batch of PR numbers.
+/// `gh pr list --json` has no stack fields.
 fn pr_stack_graphql_query(owner: &str, repo: &str, pr_numbers: &[u64]) -> String {
     let owner = owner.replace('\\', "\\\\").replace('"', "\\\"");
     let repo = repo.replace('\\', "\\\\").replace('"', "\\\"");
@@ -3036,6 +3037,8 @@ impl MrOps for GhBackend {
         Ok(())
     }
 
+    /// With these fields `gh pr list` times out (502/504), so they are
+    /// fetched in batched GraphQL queries after the list loads.
     async fn list_mr_state(&self, project: &str, iids: &[u64]) -> Result<MrStateMap> {
         if iids.is_empty() {
             return Ok(HashMap::new());
@@ -3307,6 +3310,8 @@ impl ReviewOps for GhBackend {
     }
 
     async fn list_mr_notes(&self, project: &str, mr_iid: u64) -> Result<Vec<DiscussionNote>> {
+        // `gh pr view --json comments` lacks inline line/position fields needed
+        // for diff review, and REST comments carry no resolution state.
         let endpoint = format!("/repos/{project}/pulls/{mr_iid}/comments?per_page=100");
         let owner = project.split('/').next().unwrap_or(project);
         let repo = project.split('/').nth(1).unwrap_or(project);
@@ -3337,6 +3342,7 @@ impl ReviewOps for GhBackend {
         Ok(notes)
     }
 
+    /// REST and `gh pr` expose no per-user "Viewed" state.
     async fn list_viewed_files(
         &self,
         project: &str,
@@ -3389,6 +3395,7 @@ impl ReviewOps for GhBackend {
         rejected_viewed_paths(&raw, changes)
     }
 
+    /// `gh pr review` has no inline comments; one call carries the whole review.
     async fn submit_review(
         &self,
         project: &str,
@@ -3409,6 +3416,7 @@ impl ReviewOps for GhBackend {
         Ok(())
     }
 
+    /// `gh pr comment` cannot reply to a review comment.
     async fn reply_to_thread(
         &self,
         project: &str,
@@ -3482,8 +3490,9 @@ impl ReviewOps for GhBackend {
 
 #[async_trait]
 impl CiOps for GhBackend {
-    /// `_per_request` is unused in the GitHub backend — `gh api repos/{owner}/{repo}/actions/runs`
-    /// uses `per_page` for pagination.
+    /// `gh run list --json` has no actor, repository, or head commit (Actor
+    /// column, project path, triggering commit). `_per_request` is unused —
+    /// `gh api repos/{owner}/{repo}/actions/runs` uses `per_page` for pagination.
     async fn list_pipelines(
         &self,
         scope: &Scope,
@@ -3933,6 +3942,8 @@ impl ReleaseOps for GhBackend {
                 ));
             }
         };
+        // `gh release list --json` has no body or author (the release preview's
+        // description and author).
         let raw = self
             .cli
             .run(
@@ -4267,6 +4278,8 @@ impl NotificationOps for GhBackend {
     }
 
     async fn get_notification_detail(&self, detail_api_path: &str) -> Result<NotificationDetail> {
+        // Comments and non-issue/PR subjects (releases, discussions, commits)
+        // have no native command; issues and PRs use `gh issue/pr view`.
         let raw = match native_detail_args(detail_api_path) {
             Some(args) => self.cli.run(&args, "Fetching Notification").await?,
             None => {
@@ -4399,9 +4412,10 @@ impl DeploymentOps for GhBackend {
         let deployments = self
             .list_rest_deployments(project, STOP_DEPLOYMENT_LOOKBACK, Some(name))
             .await?;
-        // GitHub serves an environment from its newest deployment whose
-        // latest status is `success`: a newer failed, pending or status-less
-        // one (such as a rollback no workflow picked up) is not live.
+        // GitHub has no environment stop: deactivating the live deployment is
+        // its equivalent. GitHub serves an environment from its newest
+        // deployment whose latest status is `success`: a newer failed, pending
+        // or status-less one (such as a rollback no workflow picked up) is not live.
         for deployment in &deployments {
             let statuses = self
                 .cli

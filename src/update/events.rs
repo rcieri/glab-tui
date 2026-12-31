@@ -82,7 +82,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     .as_ref()
                     .is_some_and(|(id, ..)| app.jobs.view_rows().any(|job| job.id == *id));
                 if !same_run {
-                    app.detail_scroll = 0;
                     app.close_job_trace();
                     // A retry lists the job under a new id, and its log belongs
                     // to the previous run.
@@ -106,7 +105,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 app.jobs.set_items(jobs);
                 app.active_pipeline_id = Some(pipeline_id);
                 app.jobs.reset_cursor();
-                app.detail_scroll = 0;
                 app.close_job_trace();
             }
         }
@@ -123,7 +121,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             if app.trace_job_id() == Some(job_id) {
                 match result {
                     Ok(trace) => {
-                        app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(trace));
+                        app.job_trace =
+                            Some(crate::ui::job_trace::JobTraceView::new(job_id, trace));
                         app.detail_scroll_to_bottom = app.job_trace_follow;
                         app.job_trace_last_refresh = std::time::Instant::now();
                         app.details_zoomed = true;
@@ -988,6 +987,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
 /// instead, and comes back here once the opening's reply is applied. While
 /// another tab is active, Jobs is fetched when it is next entered: leaving it
 /// may have closed the pipeline the mutation was on.
+/// A mutation of jobs changes the status of their pipeline, so the pipelines
+/// are refetched too, or when next shown if none are loaded.
 fn refetch_tab(
     app: &mut App,
     client: &crate::domain::client::GitlabClient,
@@ -995,6 +996,13 @@ fn refetch_tab(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    if tab == Tab::Jobs {
+        if app.active_tab == Tab::Pipelines || app.has_rows(Tab::Pipelines) {
+            refetch_tab(app, &client.clone().muted(), Tab::Pipelines, tx, fx);
+        } else {
+            app.tab_fetches.forget(Tab::Pipelines);
+        }
+    }
     if app.waits_for_pipeline_opening(tab) {
         if let Some(opening) = app.opening_pipeline.as_mut() {
             opening.refetch_jobs = true;

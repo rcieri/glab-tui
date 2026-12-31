@@ -33,6 +33,7 @@ pub(crate) fn sync_after_scope_change(
 /// superseded is dropped by generation, even when both builds are for the
 /// same scope.
 pub(crate) fn spawn_client_for_scope(app: &mut App, tx: &UnboundedSender<Event>, fx: &mut Effects) {
+    app.last_kind = app.kind();
     app.gitlab_client = None;
     let config = app.config.clone();
     let scope = app.scope.clone();

@@ -2079,7 +2079,7 @@ mod tests {
             runner: None,
             ..Default::default()
         }]);
-        app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(trace));
+        app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(1, trace));
         app
     }
 

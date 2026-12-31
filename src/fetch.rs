@@ -911,7 +911,9 @@ pub fn spawn_fetch_issue(
 /// Whether MRs/PRs listed in `scope` get their approval, mergeability and
 /// check state. GitHub org listings carry none.
 fn fetches_mr_state(client: &domain::client::GitlabClient, scope: &crate::scope::Scope) -> bool {
-    !client.is_github || scope.is_repository()
+    client
+        .capabilities(scope)
+        .contains(crate::backend::Capabilities::LIST_MR_STATE)
 }
 
 /// Puts the fetched approval, mergeability, head pipeline and check status on

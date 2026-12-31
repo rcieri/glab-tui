@@ -263,10 +263,7 @@ fn verdict_lines(overlay: &ReviewSubmit, icons: &Icons, theme: &Theme) -> Vec<Li
                 &icons.radio_off
             };
             let style = if is_selected && overlay.focus == ReviewSubmitFocus::Verdicts {
-                Style::default()
-                    .fg(theme.highlight_bg)
-                    .bg(theme.border_focused)
-                    .add_modifier(Modifier::BOLD)
+                theme.badge_style(theme.border_focused)
             } else if is_selected {
                 Style::default().fg(theme.green).bg(theme.bg)
             } else {
@@ -321,10 +318,7 @@ fn render_summary(f: &mut Frame, overlay: &ReviewSubmit, area: Rect, theme: &The
             } else {
                 theme.text_normal
             });
-    let cursor_style = Style::default()
-        .fg(theme.highlight_bg)
-        .bg(theme.text_normal)
-        .add_modifier(Modifier::SLOW_BLINK);
+    let cursor_style = theme.cursor_style();
     let (before, after) = summary.split_at(overlay.summary.cursor_byte_offset());
     let before = displayable(before);
     let cursor = before.len();

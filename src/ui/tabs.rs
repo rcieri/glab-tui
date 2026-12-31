@@ -1116,7 +1116,9 @@ impl DeploymentColumn {
                     icons,
                 );
                 let mut style = Style::default().fg(fg);
-                if let Some(bg) = bg {
+                if is_selected {
+                    style = theme.apply_selection(style);
+                } else if let Some(bg) = bg {
                     style = style.bg(bg);
                 }
                 if is_bold {

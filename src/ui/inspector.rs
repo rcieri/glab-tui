@@ -273,10 +273,7 @@ fn render_content_pane(
             }
 
             let desc_lines = if is_desc_selected && menu.editing {
-                let cursor_style = Style::default()
-                    .fg(theme.highlight_bg)
-                    .bg(theme.text_normal)
-                    .add_modifier(Modifier::SLOW_BLINK);
+                let cursor_style = theme.cursor_style();
                 let block_cursor_style = Style::default()
                     .fg(theme.text_normal)
                     .add_modifier(Modifier::SLOW_BLINK);
@@ -629,10 +626,7 @@ pub(crate) fn build_field_list_items(
                     } else {
                         Modifier::empty()
                     });
-                let cursor_style = Style::default()
-                    .fg(theme.highlight_bg)
-                    .bg(theme.text_normal)
-                    .add_modifier(Modifier::SLOW_BLINK);
+                let cursor_style = theme.cursor_style();
 
                 let wrapped_lines = build_wrapped_text_lines(
                     val,

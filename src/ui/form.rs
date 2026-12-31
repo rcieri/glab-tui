@@ -210,10 +210,7 @@ impl Styles {
             text,
             muted,
             label: muted.add_modifier(Modifier::BOLD),
-            focused: Style::default()
-                .fg(theme.highlight_bg)
-                .bg(theme.border_focused)
-                .add_modifier(Modifier::BOLD),
+            focused: theme.badge_style(theme.border_focused),
         }
     }
 }

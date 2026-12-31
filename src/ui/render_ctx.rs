@@ -26,7 +26,7 @@ impl<'a> RenderCtx<'a> {
     }
 
     pub(crate) fn highlight_style(&self) -> Style {
-        Style::default().bg(self.theme.highlight_bg)
+        self.theme.selection_style()
     }
 
     pub(crate) fn header_style(&self) -> Style {

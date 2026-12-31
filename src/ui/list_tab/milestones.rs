@@ -176,13 +176,13 @@ impl ColumnDef for MilestoneColumn {
                 } else {
                     ("CLOSED", theme.red, theme.red_bg)
                 };
-                let bg = if ctx.is_highlighted {
-                    theme.highlight_bg
+                let style = Style::default().fg(fg).add_modifier(Modifier::BOLD);
+                let style = if ctx.is_highlighted {
+                    theme.apply_selection(style)
                 } else {
-                    badge_bg
+                    style.bg(badge_bg)
                 };
-                Cell::from(Line::from(text).alignment(Alignment::Center))
-                    .style(Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD))
+                Cell::from(Line::from(text).alignment(Alignment::Center)).style(style)
             }
             Self::Title => fuzzy(
                 &row.title,

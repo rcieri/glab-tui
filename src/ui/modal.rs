@@ -39,6 +39,12 @@ pub(crate) fn clear_area(f: &mut Frame, ctx: &RenderCtx<'_>, area: Rect) {
 /// Style of a dialog button, filled with its accent (or `border_focused`
 /// without one) while focused.
 pub(crate) fn button_style(theme: &Theme, is_focused: bool, accent: Option<Color>) -> Style {
+    if is_focused && theme.bg == Color::Reset {
+        return Style::default()
+            .fg(accent.unwrap_or(theme.border_focused))
+            .bg(Color::Reset)
+            .add_modifier(Modifier::REVERSED | Modifier::BOLD);
+    }
     let (fg, bg) = match (is_focused, accent) {
         (true, Some(accent)) => (theme.bg, accent),
         (false, Some(accent)) => (accent, theme.bg),
@@ -92,6 +98,27 @@ mod tests {
         assert_eq!(
             button_style(&theme, false, None),
             Style::default().fg(theme.text_normal).bg(theme.bg)
+        );
+    }
+
+    #[test]
+    fn terminal_preset_focused_button_reverses_over_reset() {
+        let theme = Theme::preset("terminal").expect("terminal preset parses");
+        let accent = theme.green;
+
+        assert_eq!(
+            button_style(&theme, true, Some(accent)),
+            Style::default()
+                .fg(accent)
+                .bg(Color::Reset)
+                .add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        );
+        assert_eq!(
+            button_style(&theme, true, None),
+            Style::default()
+                .fg(theme.border_focused)
+                .bg(Color::Reset)
+                .add_modifier(Modifier::REVERSED | Modifier::BOLD)
         );
     }
 }

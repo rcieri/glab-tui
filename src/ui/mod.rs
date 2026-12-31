@@ -115,30 +115,27 @@ fn bulk_selection_lines(app: &App, theme: &Theme) -> Vec<Line<'static>> {
 fn render_mode_indicator(f: &mut Frame, ctx: &RenderCtx<'_>, app: &App, area: Rect) {
     let theme = &ctx.theme;
 
-    let (label, bg, fg) = if let Some(menu) = app.edit_menu() {
+    let (label, bg) = if let Some(menu) = app.edit_menu() {
         if menu.entity_kind.is_create() {
             // CREATE — distinct palette so the user knows they're filling
             // out a new entity, not editing an existing one.
-            (" CREATE ", theme.green, theme.highlight_bg)
+            (" CREATE ", theme.green)
         } else {
             // EDIT — reuse the GROUPED badge palette (blue).
-            (" EDIT ", theme.blue, theme.highlight_bg)
+            (" EDIT ", theme.blue)
         }
     } else if app.select_mode {
         // SELECT — distinct palette (purple) for yazi-style select mode.
-        (" SELECT ", theme.purple, theme.highlight_bg)
+        (" SELECT ", theme.purple)
     } else if app.details_zoomed {
         // PREVIEW — reuse the SEARCHING badge palette (yellow).
-        (" PREVIEW ", theme.yellow, theme.highlight_bg)
+        (" PREVIEW ", theme.yellow)
     } else {
         // NORMAL — reuse the GLAB-TUI header palette (border_focused).
-        (" NORMAL ", theme.border_focused, theme.highlight_bg)
+        (" NORMAL ", theme.border_focused)
     };
 
-    let line = Line::from(vec![Span::styled(
-        label,
-        Style::default().bg(bg).fg(fg).add_modifier(Modifier::BOLD),
-    )]);
+    let line = Line::from(vec![Span::styled(label, theme.badge_style(bg))]);
 
     let indicator = Paragraph::new(line)
         .style(Style::default().bg(theme.bg))
@@ -208,10 +205,7 @@ fn render_top_nav(f: &mut Frame, ctx: &RenderCtx<'_>, app: &App, area: Rect) -> 
         let x = (base_x as usize + start.saturating_sub(offset)) as u16;
         let is_active = *tab == app.shown_tab();
         let style = if is_active {
-            Style::default()
-                .bg(theme.border_focused)
-                .fg(theme.highlight_bg)
-                .add_modifier(Modifier::BOLD)
+            theme.badge_style(theme.border_focused)
         } else {
             Style::default().fg(theme.text_muted)
         };
@@ -505,10 +499,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     let mut title_spans = vec![
         Span::styled(
             format!(" {header_icon} GLAB-TUI "),
-            Style::default()
-                .bg(ctx.theme.border_focused)
-                .fg(ctx.theme.highlight_bg)
-                .add_modifier(Modifier::BOLD),
+            ctx.theme.badge_style(ctx.theme.border_focused),
         ),
         Span::styled(
             format!(" {} {} ", ctx.icons.separator, app.scope_label()),
@@ -525,10 +516,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 group_col,
                 if ascending { "asc" } else { "desc" }
             ),
-            Style::default()
-                .bg(ctx.theme.blue)
-                .fg(ctx.theme.highlight_bg)
-                .add_modifier(Modifier::BOLD),
+            ctx.theme.badge_style(ctx.theme.blue),
         ));
         if app.is_typing_search || !app.search_query.is_empty() {
             title_spans.push(Span::raw(" "));
@@ -537,10 +525,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     if app.is_typing_search {
         title_spans.push(Span::styled(
             format!(" {} SEARCHING ", icons.label_searching),
-            Style::default()
-                .bg(ctx.theme.yellow)
-                .fg(ctx.theme.highlight_bg)
-                .add_modifier(Modifier::BOLD),
+            ctx.theme.badge_style(ctx.theme.yellow),
         ));
         title_spans.push(Span::styled(
             format!(" {}_ ", app.search_query),
@@ -549,10 +534,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
     } else if !app.search_query.is_empty() {
         title_spans.push(Span::styled(
             format!(" {} FILTERED ", icons.label_filtered),
-            Style::default()
-                .bg(ctx.theme.yellow)
-                .fg(ctx.theme.highlight_bg)
-                .add_modifier(Modifier::BOLD),
+            ctx.theme.badge_style(ctx.theme.yellow),
         ));
         title_spans.push(Span::styled(
             format!(" {} ", app.search_query),
@@ -564,10 +546,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
         title_spans.push(Span::raw(" "));
         title_spans.push(Span::styled(
             format!(" {} ", stale.label()),
-            Style::default()
-                .bg(theme.red)
-                .fg(theme.highlight_bg)
-                .add_modifier(Modifier::BOLD),
+            theme.badge_style(theme.red),
         ));
     }
     if let Some(status) = app.header_notice() {
@@ -612,12 +591,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
             .map(|t| {
                 let title = format!(" {} ", t.title(kind, ctx.icons).to_uppercase());
                 if *t == app.shown_tab() {
-                    ListItem::new(title).style(
-                        Style::default()
-                            .bg(ctx.theme.border_focused)
-                            .fg(ctx.theme.highlight_bg)
-                            .add_modifier(Modifier::BOLD),
-                    )
+                    ListItem::new(title).style(ctx.theme.badge_style(ctx.theme.border_focused))
                 } else {
                     ListItem::new(title).style(Style::default().fg(ctx.theme.text_muted))
                 }
@@ -905,10 +879,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
             if diff_view.search_active {
                 title_spans.push(Span::styled(
                     format!(" {} SEARCHING ", ctx.icons.label_searching),
-                    Style::default()
-                        .bg(ctx.theme.yellow)
-                        .fg(ctx.theme.highlight_bg)
-                        .add_modifier(Modifier::BOLD),
+                    ctx.theme.badge_style(ctx.theme.yellow),
                 ));
                 title_spans.push(Span::styled(
                     format!(" {}_ ", diff_view.search_query),
@@ -926,10 +897,7 @@ pub fn render(f: &mut Frame, app: &mut App) {
                 );
                 title_spans.push(Span::styled(
                     format!(" {} FILTERED ", ctx.icons.label_filtered),
-                    Style::default()
-                        .bg(ctx.theme.yellow)
-                        .fg(ctx.theme.highlight_bg)
-                        .add_modifier(Modifier::BOLD),
+                    ctx.theme.badge_style(ctx.theme.yellow),
                 ));
                 title_spans.push(Span::styled(
                     format!(" {}{} ", diff_view.search_query, match_info),
@@ -1096,13 +1064,17 @@ pub fn render(f: &mut Frame, app: &mut App) {
 
                     let mut item_style = Style::default().fg(fg_color);
                     let sel_bg = if is_selected {
-                        let bg = if diff_view.focus_on_files {
-                            ctx.theme.highlight_bg
+                        if diff_view.focus_on_files {
+                            item_style = ctx
+                                .theme
+                                .apply_selection(item_style)
+                                .add_modifier(Modifier::BOLD);
+                            Some(ctx.theme.highlight_bg)
                         } else {
-                            ctx.theme.border
-                        };
-                        item_style = item_style.bg(bg).add_modifier(Modifier::BOLD);
-                        Some(bg)
+                            item_style =
+                                item_style.bg(ctx.theme.border).add_modifier(Modifier::BOLD);
+                            Some(ctx.theme.border)
+                        }
                     } else {
                         if node.is_reviewed {
                             item_style = item_style.add_modifier(Modifier::DIM);
@@ -2636,5 +2608,34 @@ diff --git a/a.rs b/a.rs
             !app.top_nav_hits.is_empty(),
             "shown on Pipelines because its preview does not zoom"
         );
+    }
+
+    #[test]
+    fn terminal_preset_badges_and_sidebar_use_reversed_contrast() {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).expect("terminal");
+        let mut app = App::default();
+        app.theme = Theme::preset("terminal").expect("terminal preset parses");
+
+        terminal.draw(|f| render(f, &mut app)).unwrap();
+        let buf = terminal.backend().buffer();
+
+        // Header badge (` GLAB-TUI `) at top-left uses REVERSED over border_focused.
+        let header_cell = &buf[(2, 0)];
+        assert_eq!(header_cell.fg, app.theme.border_focused);
+        assert_eq!(header_cell.bg, Color::Reset);
+        assert!(header_cell.modifier.contains(Modifier::REVERSED));
+
+        // Mode indicator (` NORMAL `) at top-right uses REVERSED over border_focused.
+        let mode_cell = &buf[(118, 0)];
+        assert_eq!(mode_cell.fg, app.theme.border_focused);
+        assert_eq!(mode_cell.bg, Color::Reset);
+        assert!(mode_cell.modifier.contains(Modifier::REVERSED));
+
+        // Active sidebar item (first row inside sidebar border: y = 3, x = 2) uses REVERSED.
+        let sidebar_cell = &buf[(2, 3)];
+        assert_eq!(sidebar_cell.fg, app.theme.border_focused);
+        assert_eq!(sidebar_cell.bg, Color::Reset);
+        assert!(sidebar_cell.modifier.contains(Modifier::REVERSED));
     }
 }

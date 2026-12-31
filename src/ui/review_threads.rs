@@ -112,11 +112,7 @@ fn render_thread_list(
 
     let list = List::new(items)
         .style(Style::default().bg(theme.bg))
-        .highlight_style(
-            Style::default()
-                .bg(theme.highlight_bg)
-                .add_modifier(Modifier::BOLD),
-        );
+        .highlight_style(theme.selection_style().add_modifier(Modifier::BOLD));
     f.render_stateful_widget(list, area, &mut overview.state);
 }
 

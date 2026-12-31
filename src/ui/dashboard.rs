@@ -144,7 +144,7 @@ impl Context<'_> {
                 .add_modifier(Modifier::BOLD),
         );
         let background = if self.has_keys(row) {
-            Style::default().bg(self.theme.highlight_bg)
+            self.theme.selection_style()
         } else {
             Style::default()
         };
@@ -357,10 +357,7 @@ fn card_title(ctx: &Context, card: DashboardCard) -> Line<'static> {
                 StaleData::FromCache => " cached ",
                 StaleData::RefreshFailed => " offline ",
             },
-            Style::default()
-                .bg(theme.red)
-                .fg(theme.highlight_bg)
-                .add_modifier(Modifier::BOLD),
+            theme.badge_style(theme.red),
         ));
     }
     Line::from(title)
@@ -1002,7 +999,7 @@ fn render_item_list(f: &mut Frame, ctx: &Context, area: Rect) {
     let table = Table::new(rows, columns.constraints())
         .block(block)
         .column_spacing(LIST_COLUMN_SPACING)
-        .row_highlight_style(Style::default().bg(theme.highlight_bg))
+        .row_highlight_style(theme.selection_style())
         .highlight_symbol(highlight_symbol)
         .highlight_spacing(HighlightSpacing::Always);
     let mut state = TableState::default()

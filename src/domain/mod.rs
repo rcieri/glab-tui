@@ -5,6 +5,7 @@ pub mod dashboard;
 pub mod deployments;
 pub mod issues;
 pub mod job_trace;
+pub mod keys;
 pub mod labels;
 pub mod milestones;
 pub mod mr;

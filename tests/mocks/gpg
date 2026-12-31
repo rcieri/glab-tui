@@ -1,0 +1,17 @@
+#!/bin/bash
+
+# The local `gpg`: the keyring listing, the description of an armored key
+# and the export of a key. Nothing is recorded in the CLI call log, which
+# only holds `gh` and `glab`.
+FIXTURES_DIR="${TEST_FIXTURES_DIR}"
+
+if [[ "$1 $2" == "--list-keys --with-colons" ]]; then
+    cat "$FIXTURES_DIR/gpg_colons_local.txt"
+elif [[ "$1 $2" == "--show-keys --with-colons" ]]; then
+    cat "$FIXTURES_DIR/gpg_colons_server.txt"
+elif [[ "$1 $2" == "--armor --export" ]]; then
+    printf -- '-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nexported-%s\n-----END PGP PUBLIC KEY BLOCK-----\n' "$3"
+else
+    echo "mock gpg: unhandled: $*" >&2
+    exit 2
+fi

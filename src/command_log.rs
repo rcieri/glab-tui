@@ -33,6 +33,7 @@ pub enum Program {
     Glab,
     Gh,
     Git,
+    Gpg,
 }
 
 impl Program {
@@ -41,6 +42,7 @@ impl Program {
             Self::Glab => "glab",
             Self::Gh => "gh",
             Self::Git => "git",
+            Self::Gpg => "gpg",
         }
     }
 }

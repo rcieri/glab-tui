@@ -34,7 +34,7 @@ fn settle_detail_scroll(app: &mut App, max: u16) {
 
 /// Draw `doc` read-only in a list tab's preview pane, or a placeholder when
 /// no row is selected.
-fn render_list_preview(
+pub(super) fn render_list_preview(
     f: &mut Frame,
     ctx: &RenderCtx<'_>,
     app: &mut App,

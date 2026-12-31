@@ -46,7 +46,7 @@ const RUNNABLE_PARENTS: [&str; 2] = ["gh codespace ports", "glab orbit"];
 
 /// glab commands glab-tui calls whose probe ended `unknown`, each with why
 /// it runs without a terminal anyway.
-const TERMINAL_UNKNOWN: [(&str, &str); 4] = [
+const TERMINAL_UNKNOWN: [(&str, &str); 5] = [
     (
         "glab auth status",
         "runs piped at every startup (git_helpers::detect_backend); without a \
@@ -65,6 +65,10 @@ const TERMINAL_UNKNOWN: [(&str, &str); 4] = [
         "glab runner update",
         "refuses without --pause or --unpause before any request; given one, \
          it connects",
+    ),
+    (
+        "glab ssh-key add",
+        "refuses without --title before any request; given one, it connects",
     ),
 ];
 

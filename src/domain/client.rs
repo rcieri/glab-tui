@@ -3,6 +3,7 @@ use crate::backend::{
     WebTarget,
 };
 use crate::config::Config;
+use crate::domain::keys::{AccountKeys, KeyAddition, KeyMaterial, KeyTarget};
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::DiscussionNote;
 use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
@@ -597,6 +598,68 @@ impl GitlabClient {
 
     pub async fn list_local_tags(&self) -> Result<Vec<String>> {
         self.backend.list_local_tags().await
+    }
+
+    /// Everything the Keys tab shows, read concurrently: the account, both
+    /// server lists and the keys on this machine. A failed local `gpg` call
+    /// leaves the local GPG list empty.
+    pub async fn fetch_account_keys(&self) -> AccountKeys {
+        let (identity, ssh, gpg, local_ssh, local_gpg) = tokio::join!(
+            self.backend.account_identity(),
+            self.backend.list_ssh_keys(),
+            self.backend.list_gpg_keys(),
+            crate::backend::local_keys::list_ssh_keys(crate::backend::local_keys::ssh_dir()),
+            self.backend.list_local_gpg_keys(),
+        );
+        AccountKeys {
+            identity: identity.ok(),
+            ssh: ssh.map_err(|error| format!("{error:#}")),
+            gpg: gpg.map_err(|error| format!("{error:#}")),
+            local_ssh,
+            local_gpg: local_gpg.unwrap_or_default(),
+        }
+    }
+
+    pub async fn add_key(&self, addition: &KeyAddition) -> Result<()> {
+        match addition {
+            // `CliRunner` takes and logs its arguments as UTF-8.
+            KeyAddition::SshFile { path, title } if path.to_str().is_none() => {
+                let text = tokio::fs::read_to_string(path).await?;
+                self.add_key_text(&text, Some(title)).await
+            }
+            KeyAddition::SshFile { path, title } => self.backend.add_ssh_key(path, title).await,
+            KeyAddition::LocalGpg { fingerprint } => {
+                // The Terminal log records what a command prints, here the key.
+                let unlogged = self.clone().muted();
+                let armored = unlogged.backend.export_local_gpg_key(fingerprint).await?;
+                self.add_key_text(&armored, None).await
+            }
+            KeyAddition::Pasted {
+                material: KeyMaterial::Ssh { line, .. },
+                title,
+            } => self.add_key_text(line, Some(title)).await,
+            KeyAddition::Pasted {
+                material: KeyMaterial::Gpg { armored },
+                ..
+            } => self.add_key_text(armored, None).await,
+        }
+    }
+
+    /// Uploads key text held in memory through an owner-only temporary file:
+    /// an SSH key when it has a `title`, else a GPG key.
+    async fn add_key_text(&self, text: &str, title: Option<&str>) -> Result<()> {
+        let file = crate::backend::local_keys::write_temp_key(text).await?;
+        match title {
+            Some(title) => self.backend.add_ssh_key(file.path(), title).await,
+            None => self.backend.add_gpg_key(file.path()).await,
+        }
+    }
+
+    pub async fn delete_key(&self, target: &KeyTarget) -> Result<()> {
+        match target {
+            KeyTarget::Ssh(key) => self.backend.delete_ssh_key(key).await,
+            KeyTarget::Gpg(key) => self.backend.delete_gpg_key(key).await,
+        }
     }
 
     pub async fn update_milestone(

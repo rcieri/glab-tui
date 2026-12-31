@@ -39,6 +39,25 @@
 //! A failure stays until a list that shows the pipeline is fetched, because
 //! `fetch::prefetch_highlighted` asks after nearly every event, the failed
 //! reply included.
+//!
+//! # Pipelines Tab
+//!
+//! - `Enter` descends into a pipeline, so the inspector is opened with
+//!   `toggle_preview` (`i`). `build_pipeline_document` shows the triggering
+//!   commit, a red `Failed Jobs` count, and `InspectorContent::PipelineStages`
+//!   lists each failed job with `Job::failure_reason` (`script_failure` ->
+//!   `script failure` on GitLab; timeout or first failed step via
+//!   `github_job_failure_reason` on GitHub).
+//! - Code that fetches pipeline statuses passes them to `PipelineJobs::see`,
+//!   a mutation that reruns jobs sends `Event::JobsChanged`, and both then run
+//!   `App::sync_cached_jobs`. Optimistic statuses are never passed to `see`.
+//! - `r` and `R` share `spawn_pipeline_retry` (`PipelineRetry::Pipeline` /
+//!   `FailedJobs`) in `handlers::tabs`: `gh run rerun --failed` on GitHub; on
+//!   GitLab, lists failed jobs and retries each one (since pipeline retry also
+//!   reruns canceled jobs).
+//! - `s` steps the Pipelines `Status` column filter through
+//!   `PIPELINE_STATUS_FILTER_CYCLE` with `App::cycle_pipeline_status_filter`
+//!   (reusing `column_filters`).
 
 use std::collections::{HashMap, HashSet};
 

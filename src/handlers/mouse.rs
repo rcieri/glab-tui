@@ -1,6 +1,14 @@
 //! Clicks and scrolling. A click on an overlay is resolved against the layout its
 //! last draw recorded.
 
+//! Clicks and scrolling. A click on an overlay is resolved against the layout its
+//! last draw recorded.
+//!
+//! `SubmitDialog`, `DatePicker`, `ConfigureOverlay`, and `ReviewThreadsOverview`
+//! keep their layout on their own state; `Selector` and `Help` keep it on
+//! `App` (`App::selector_layout`, `App::help_layout`). Clicks on a text input
+//! are ignored.
+
 use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;

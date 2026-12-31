@@ -1,3 +1,6 @@
+//! CLI argument parsing (`clap`) and subcommands (`review`, `clean-cache`,
+//! `doctor`).
+
 use crate::git_helpers;
 use clap::{Parser, Subcommand};
 use std::process::Command;

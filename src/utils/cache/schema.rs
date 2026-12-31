@@ -9,6 +9,32 @@
 //! fetch replaces. The two are read independently, so a change to the shape of
 //! any data field costs that data, never the prefs.
 
+//! The on-disk layout of a project cache file (`~/.cache/glab-tui/`,
+//! migrated from `~/.glab-tui-cache`):
+//!
+//! ```json
+//! { "schema_version": 2, "prefs": { ... }, "data": { ... } }
+//! ```
+//!
+//! `prefs` (`CachePrefs`) holds what the user made and the hosts cannot give
+//! back (reviewed file and hunk marks, unsent review drafts), each field read
+//! on its own (`or_default`). `data` (`CacheData`) holds API results, which the
+//! next fetch replaces. The two are read independently, so a change to the
+//! shape of any data field costs that data, never the prefs. Column, group-by
+//! and filter choices live in `config.toml` (`[<pane>]`), not in the cache.
+//!
+//! `ProjectCache::from_json` reads every schema version (version 0 has no
+//! `schema_version`; `MIGRATIONS[n]` rewrites `n` to `n + 1`; newer versions
+//! keep prefs and drop data). `CacheData` bounds what it keeps via
+//! `set_pipeline_jobs` (`MAX_CACHED_PIPELINE_JOBS` = 100), `set_environments`,
+//! and `set_deployments` — always go through these setters.
+//!
+//! `save_cache` queues a snapshot to the writer thread (`COALESCE_WINDOW` =
+//! 500 ms) and writes via `private_fs::write_atomic`. `load_cache` checks the
+//! queued snapshot before disk. `main` holds a `FlushCacheOnExit` guard
+//! (`flush_cache_writes`). `clean-cache` removes temp files older than
+//! `LEFTOVER_TEMP_FILE_AGE` (60 s).
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};

@@ -1,5 +1,38 @@
 //! Todos tab actions: GitLab todos and GitHub notifications.
 
+//! Todos tab actions: GitLab todos and GitHub notifications.
+//!
+//! - The read filter lives on `GitlabClient::show_read_notifications` (default
+//!   `false`, unread only). `App::toggle_show_read_todos` flips it, and the
+//!   refetch drops a list fetched before it.
+//! - Mutations report `Event::TodoChanged(TodoChange, Result)`. On success
+//!   `App::apply_todo_change` updates `app.todos` in place (no refetch): read
+//!   and done items are restated while the tab shows them and dropped
+//!   otherwise, and GitHub's done notifications always leave the list.
+//! - Batch selection: `App::selected_todos` is filled by `select_todo`
+//!   (`Space`), `selection_toggle` (`v`), and `select_all`. With a selection,
+//!   `mark_as_read` and `mark_as_done` act on `App::todo_ids_to_act_on` and
+//!   clear the selection (`mark_as_read` skips already-read items via
+//!   `App::unread_todo_ids_to_act_on`).
+//! - Inspector: `Enter` opens the target on this tab, so `toggle_preview` (`p`)
+//!   shows the preview (`build_todo_document`). GitLab fills `body` from the
+//!   todo list; GitHub fetches `Notification::detail_api_path` on `Event::Tick`
+//!   via `fetch::dispatch_inspected_todo_detail_fetch` ->
+//!   `Event::TodoDetailFetched`. Failures stay in `App::failed_todo_details`
+//!   until the next list refresh. `set_todos` keeps a fetched body while
+//!   `updated_at` is unchanged.
+//! - `Notification::reference` (`!N` for GitLab MR, `#N` otherwise, `None` for
+//!   targets without a view) and `type_label` (`MR` / `PR` / `Issue`) feed the
+//!   ID and Type columns, inspector, out-of-scope error, and `copy_reference`.
+//!   `target_type` remains a search and filter alias.
+//! - GitLab todos have no read state: `mark_notification_as_read` and
+//!   `mark_notification_as_done` both run `glab todo done`.
+//! - `mark_as_read` and `Enter` share `activate_todo`: a batch selection is
+//!   marked read, otherwise `open_selected` jumps to the highlighted todo in
+//!   its own project (`Scope::contains_project`, `App::focus_issue` /
+//!   `focus_mr`), raising an error and leaving it unread if out of scope or
+//!   unviewable.
+
 use crate::app::{App, ConfirmAction, SubmitDialog};
 use crate::domain::client::GitlabClient;
 use crate::domain::notifications::{self, Notification, NotificationTarget, TodoChange};

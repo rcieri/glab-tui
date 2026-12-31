@@ -1,3 +1,10 @@
+//! Per-tab list and preview rendering (`render_tab_*`, `render_list_preview`).
+//!
+//! `ListTab` tabs draw only the columns enabled in `app.enabled_columns`, in
+//! `app.column_order` (fed by `sync_list_views`), so `ListTab::render` needs
+//! no per-cell check. When rendering the MR/PR pipeline status column, check
+//! `is_github` to display "Pipeline" (GitLab) or "Action" (GitHub).
+
 use crate::app::{App, EntityDocument, InspectorContent};
 use crate::command_log::StatusFilter;
 use crate::tab::Tab;

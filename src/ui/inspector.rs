@@ -1,3 +1,26 @@
+//! Entity inspector and form rendering (`render_entity_inspector`).
+//!
+//! - **Unified render pipeline:** Read-only details preview and interactive
+//!   edit/create modes share a single rendering path driven by
+//!   `render_entity_inspector(f, ctx, &doc, area, mode, &label_colors)`.
+//!   `InspectorMode` (`ReadOnly` vs `Interactive`) is the only structural
+//!   switch, and `EntityDocument` is the single source of truth for both modes.
+//! - **Single-column layout:** The markdown description spans full-width at
+//!   the top, and the metadata fields list is stacked beneath it with aligned
+//!   `│` separators.
+//! - **Navigation & inline editing:** In interactive mode, `j`/`k`/arrows
+//!   navigate across all editable rows including Description/Release Notes.
+//!   `Enter` toggles inline editing (or opens external `$EDITOR` / `Ctrl+E`).
+//!   `ReadOnly` and `Section` spacer fields are skipped during interactive
+//!   navigation and render with a muted shield icon.
+//! - **Mode indicators:** The top banner right-aligns a mode badge
+//!   (`[NORMAL]`, `[PREVIEW]`, `[EDIT]`, `[CREATE]`). Pressing `Esc` in edit
+//!   forms pops back to the previous zoom state.
+//! - **In-menu creation & bulk edit:** Issue and MR/PR creation forms embed
+//!   "Create from Issue" (`--related-issue` on GitLab / `Closes #N` on GitHub)
+//!   and "Description Template" rows directly in the menu. Bulk edit menus
+//!   carry `InspectorContent::Custom` listing selected `#iid` / titles.
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 

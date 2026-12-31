@@ -9,6 +9,42 @@
 //! a command only when a built-in takes its key on every host, in every scope
 //! and on every tab it applies to.
 
+//! User-defined shell commands bound to keys through
+//! `[[custom_keybindings.<pane>]]`, following gh-dash's keybinding model and
+//! template argument names so its examples port unchanged (`prs` is a serde
+//! alias of `mrs`, normalized per file before global/repo-local merge).
+//!
+//! Built-in actions come first: `bound_command` finds a command only for a key
+//! no built-in action takes on the active tab, by the rule in `keymap`, and
+//! `runnable_commands` lists the commands it can find there. Host and scope
+//! can change while glab-tui runs, so `CustomCommands::load` drops and reports
+//! a command only when a built-in takes its key on every host, in every scope
+//! and on every tab it applies to.
+//!
+//! # Panes, Dispatch & Execution
+//!
+//! - Panes: `universal`, `issues`, `mrs`, `pipelines` (`PipelineId`, `Ref`,
+//!   `Sha`), `jobs` (`JobId`, `JobName` = `Job::api_name`, `Stage` GitLab-only,
+//!   `Status`), `branches` (`BranchName`, `CommitSha`), and `diff`
+//!   (`FilePath`, `LineNumber` from `DiffView::cursor_file_position()`).
+//!   `diff_view_action()` reports shadowed keys from `KeyContext::DiffView` +
+//!   `DIFF_VIEW_GLOBAL_ACTIONS` (guarded by `diff_shadow_report_matches_what_the_key_router_lets_through`).
+//! - Template arguments live in `CommandPane::template_arguments()`; row
+//!   values are resolved in `handlers::custom_commands` (`RepoPath` via
+//!   `local_checkout::for_project`).
+//! - Non-empty `selected_*` turns a command into a bulk run (`targets()`),
+//!   executing inside one `editor::suspend_while` handoff.
+//! - `background = true` skips the handoff (`Handoff::Background`,
+//!   `setsid(2)` via `detach_from_terminal()` so Go/termenv tools do not
+//!   query `/dev/tty` for background color) and sends
+//!   `Event::CustomCommandFinished(RunReport)`.
+//! - Custom-command log rows start with `CUSTOM_COMMAND_LOG_PREFIX` so
+//!   `App::latest_running_cli_command()` skips them.
+//! - `render()` splices a value into `sh -c` only when it is a single plain
+//!   word (rejects `-`/`+` prefixes, whitespace, control chars, and
+//!   `SHELL_SIGNIFICANT_CHARACTERS`). Every value is also exported as
+//!   `GLAB_TUI_<NAME>`.
+
 use crate::app::App;
 use crate::backend::{BackendKind, Capabilities};
 use crate::config::{Config, CustomKeybinding};

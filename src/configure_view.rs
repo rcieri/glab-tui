@@ -2,6 +2,29 @@
 //! renderer and its mouse handler all walk the same list, so a row's index
 //! means the same thing to each of them.
 
+//! The rows of the Configure View, in display order. Its key handler, its
+//! renderer and its mouse handler all walk the same list, so a row's index
+//! means the same thing to each of them.
+//!
+//! - Sections: **COLUMNS** (checkbox, in display order), **GROUP BY**
+//!   (single-select), **ORDER** (Ascending/Descending), page size / prefetch /
+//!   theme, **TABS** and **LAYOUT** (both global), and Save. Add rows in
+//!   [`configure_rows`], never by index arithmetic. Clicks resolve through
+//!   `ConfigureOverlay::visible_rows` (inside `ConfigureOverlay::layout`) and
+//!   do what `Space` does (`activate_row`).
+//! - Keys: `j`/`k` move, `Tab`/`Shift+Tab` jump between sections, `Space`
+//!   toggles, `Enter` opens a column's filter, `J`/`K` reorder a column
+//!   (`App::move_column`) or shown tab (`move_tab`), `h`/`l` step a LAYOUT
+//!   setting (`LayoutSetting::step`). Runtime changes stay in memory until
+//!   Save View.
+//! - Column order lives in `App::column_order` (`Tab -> Vec<String>`),
+//!   ordered by `column_order::order_columns`. `App::save_layout` writes the
+//!   enabled columns in display order.
+//! - Column filters live in `app.column_filters` (kept) and
+//!   `app.column_exclusions` (hidden); any path that applies or clears one
+//!   handles both. Group state lives in `app.group_by_column` and
+//!   `app.group_ascending`.
+
 use crate::app::App;
 use crate::config::{LayoutConfig, NavPosition, PaneSize, PreviewPlacement};
 use crate::tab::Tab;

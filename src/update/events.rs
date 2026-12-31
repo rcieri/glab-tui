@@ -1,3 +1,5 @@
+//! `events::apply`: applies background `Event` results to `App` state.
+
 use crate::app::App;
 use crate::domain::mr::head_pipelines;
 use crate::effect::{Effects, ForegroundJob};

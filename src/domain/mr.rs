@@ -1,6 +1,33 @@
 //! Merge requests and pull requests: the listed rows, their stacks, the merge
 //! methods a project accepts and the notes of their discussions.
 
+//! Merge requests and pull requests: the listed rows, their stacks, the merge
+//! methods a project accepts and the notes of their discussions.
+//!
+//! # Merge Methods
+//!
+//! - Merge methods come from the project's settings, never a fixed list.
+//!   `Backend::list_merge_methods` reads them (`gh repo view --json
+//!   mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerDefaultMergeMethod`
+//!   on GitHub; `glab repo view --output json` -> `merge_method` /
+//!   `squash_option`, mapped by `parse_project_merge_methods` on GitLab) into
+//!   [`MergeMethods`], cached for the session in `App::merge_methods`.
+//! - `fetch::fetch_missing_merge_methods` starts a read for each project the
+//!   open merge dialog waits on; `Event::MergeMethodsFetched` applies them via
+//!   `App::apply_merge_methods` -> `Form::apply_loaded`.
+//! - On GitLab `merge_method` and `squash_option` deserialize into enums
+//!   (`ProjectMergeMethod`, `SquashOption`), with `""` for `squash_option`
+//!   reading as `default_off`. A plain merge (`MergeMethod::Merge`) is labelled
+//!   "Fast-forward" on a GitLab `ff` project and "Merge commit" elsewhere. A
+//!   project with `squash_option: always` (`MergeMethods::squashes_every_merge`)
+//!   offers no Merge commit, labels Rebase "Rebase and squash", and leaves the
+//!   MR's squash flag alone. A single-MR merge preselects Squash when the MR's
+//!   own flag is set and the project allows it, otherwise the project's
+//!   preferred method. `Rebase` is never sent with `--sha`. A bulk merge
+//!   offers `MergeMethods::intersect`. `SubmitDialog::merge_blocker` refuses
+//!   Submit until a method is picked; a failed read is not retried while the
+//!   dialog is open.
+
 use crate::domain::client::GitlabClient;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

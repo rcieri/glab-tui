@@ -1,3 +1,29 @@
+//! Review verdicts ([`ReviewEvent`]), draft comments ([`DraftComment`]), and
+//! review submission state.
+//!
+//! # Draft Comments
+//!
+//! - Draft comments are the open diff's working copy in `app.draft_comments`
+//!   and are submitted atomically. Every add, edit, delete, discard and submit
+//!   calls `App::persist_draft_comments(project_path, mr_iid)` with the open
+//!   diff's `DiffView::project_path`, which mirrors them into
+//!   `ProjectCache::draft_comments` (`project_path -> mr_iid -> Vec<DraftComment>`)
+//!   and saves the cache, so drafts survive closing the diff and restarting.
+//!   The project is part of the key because a group-scope cache is shared by
+//!   every project in the group and the same iid recurs across them.
+//! - `DiffFetched` restores drafts through `App::restore_draft_comments`,
+//!   which checks each one with `DiffView::contains_draft_anchor` (its first
+//!   and, for a range, last line through `contains_anchor`). Drafts whose lines
+//!   left the diff go to `app.stale_draft_comments` with a toast giving the
+//!   count: they are never shown or submitted, `persist_draft_comments` writes
+//!   them back with the rest, and they load again once their lines are back.
+//!   `Keep drafts` and `Discard` treat them like the other drafts.
+//! - Every review mutation goes through `Backend::submit_review`,
+//!   `reply_to_thread`, or `set_thread_resolved`; the diff view and the
+//!   `glab-tui review` subcommand share them. A comment posted outside review
+//!   mode is a one-comment `submit_review`. Do not shell out to `gh api` /
+//!   `glab api` for reviews from the event loop.
+
 /// The verdict a submitted review carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]

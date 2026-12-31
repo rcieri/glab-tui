@@ -2,6 +2,14 @@
 //! `LayoutPlan::compute` is a pure function of the terminal size, the `[layout]`
 //! config and the state of the panes.
 
+//! Splits the screen into header, navigation, list, preview and terminal pane.
+//! `LayoutPlan::compute` is a pure function of the terminal size, the `[layout]`
+//! config and the state of the panes (`App::compute_layout`). `ui::render`
+//! draws into its rects and stores the plan in `App::layout` for the mouse
+//! handler. Thresholds come from `[layout]` (`nav_min_width` 80,
+//! `preview_min_width` 68, `terminal_pane_min_height` 18, `preview = right |
+//! bottom | auto | off`).
+
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 
 use crate::config::{LayoutConfig, NavPosition, PaneSize, PreviewPlacement};

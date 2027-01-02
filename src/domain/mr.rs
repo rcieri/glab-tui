@@ -106,6 +106,10 @@ pub struct MergeRequest {
     pub stack: Option<StackInfo>,
     #[serde(default)]
     pub stack_entries: Option<Vec<StackEntry>>,
+    /// Whether the conversation is locked: GitLab's `discussion_locked`.
+    /// `None` while unknown, never "unlocked".
+    #[serde(default, alias = "discussion_locked")]
+    pub is_locked: Option<bool>,
 }
 
 /// The head pipelines of `mrs`, as far as they are known.

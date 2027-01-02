@@ -88,7 +88,11 @@ fn apply_form_action(
             let Some(dialog) = app.pop_submit_dialog() else {
                 return;
             };
-            if button == SubmitDialog::SUBMIT_BUTTON_INDEX {
+            if button == SubmitDialog::SUBMIT_BUTTON_INDEX
+                && let Some(lock) = dialog.thread_lock()
+            {
+                crate::handlers::thread_lock::run(app, lock, dialog.project_path, tx.clone(), fx);
+            } else if button == SubmitDialog::SUBMIT_BUTTON_INDEX {
                 let merge = dialog.merge_choices();
                 run_submit_action(
                     app,
@@ -659,6 +663,10 @@ fn run_submit_action(
         }
         crate::app::ConfirmAction::MarkAllTodosRead => {
             crate::handlers::todos::mark_all_read(app, &tx, fx);
+        }
+        // What a lock asks for is read from the dialog's form, which
+        // `apply_form_action` still holds, so it never reaches here.
+        crate::app::ConfirmAction::LockThread(..) | crate::app::ConfirmAction::UnlockThread(..) => {
         }
         crate::app::ConfirmAction::DeleteFilterPreset { tab, name } => {
             app.delete_filter_preset(tab, &name);

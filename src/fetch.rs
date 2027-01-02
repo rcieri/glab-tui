@@ -1460,6 +1460,7 @@ mod tests {
             workflow: None,
             project_path: String::new(),
             web_url: None,
+            is_locked: None,
             related_issues: None,
             stack: None,
             stack_entries: None,
@@ -1635,6 +1636,7 @@ mod tests {
         app.pending_related_mrs_iid = Some(7);
         app.pending_related_mrs_since = Some(now);
         app.issues.push(crate::domain::issues::Issue {
+            is_locked: None,
             iid: 7,
             title: "already fetched".into(),
             state: "opened".into(),
@@ -1956,6 +1958,7 @@ mod tests {
 
         let mut issues = vec![
             Issue {
+                is_locked: None,
                 iid: 1,
                 title: "Bug 1".into(),
                 state: "opened".into(),
@@ -1997,6 +2000,7 @@ mod tests {
                 assignees: vec![],
                 due_date: None,
                 related_mrs: None,
+                is_locked: None,
             },
         ];
 

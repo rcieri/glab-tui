@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Breaking Changes
+- **`L` locks conversations**: `L` on the Issues and MRs/PRs tabs is now the `toggle_lock` key, so `[[custom_keybindings.issues]]`, `[[custom_keybindings.mrs]]` and `[[custom_keybindings.universal]]` entries bound to it no longer run there, and the `issues` and `mrs` ones are reported as never running. Remap `issues.toggle_lock` / `mrs.toggle_lock` to keep them (#381).
+
+### Features
+- **Lock and unlock conversations**: `L` on an issue or MR/PR (`keybindings.issues.toggle_lock`, `keybindings.mrs.toggle_lock`) opens a dialog that locks the conversation, or unlocks it when it is locked. On GitHub it offers a lock reason (off-topic, resolved, spam, too heated or none), on both hosts an optional closing comment posted after the lock and an option to close the item as well. The inspector shows a Locked row. GitLab reads the state from `discussion_locked`. `gh` lists no lock state, so GitHub repositories add one `gh issue list` and one `gh pr list` call narrowed to `--search is:locked` to each refresh, and GitHub's search index can trail a lock by a few seconds.
+
 ## [0.10.1] - 2026-12-31
 
 ### Breaking Changes

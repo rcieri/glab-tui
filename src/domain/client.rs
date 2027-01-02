@@ -10,6 +10,7 @@ use crate::config::Config;
 use crate::domain::milestones::Milestone;
 use crate::domain::mr::DiscussionNote;
 use crate::domain::review::{DraftComment, ReviewEvent, ReviewedRange};
+use crate::domain::thread_lock::LockChange;
 use crate::scope::Scope;
 use anyhow::{Context, Result};
 
@@ -162,6 +163,14 @@ impl GitlabClient {
 
     pub async fn reopen_mr(&self, project: &str, iid: u64) -> Result<()> {
         self.backend.reopen_mr(project, iid).await
+    }
+
+    pub async fn set_issue_lock(&self, project: &str, iid: u64, change: &LockChange) -> Result<()> {
+        self.backend.set_issue_lock(project, iid, change).await
+    }
+
+    pub async fn set_mr_lock(&self, project: &str, iid: u64, change: &LockChange) -> Result<()> {
+        self.backend.set_mr_lock(project, iid, change).await
     }
 
     pub async fn delete_mr(&self, project: &str, iid: u64) -> Result<()> {

@@ -1,3 +1,7 @@
+//! Runs a child process to its end under a deadline: one that outlives
+//! `command_timeout_seconds` is killed, so a `gh` or `glab` call waiting for a
+//! prompt cannot block its task forever.
+
 use anyhow::Result;
 use std::process::{Output, Stdio};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};

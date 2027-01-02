@@ -2,6 +2,13 @@
 //! focus model for all of them. `ui::form` draws it. An overlay that draws a
 //! list, a table or a calendar itself puts a [`GroupKind::Custom`] region in
 //! its form and reads the region's rect back from [`FormLayout::groups`].
+//!
+//! The form moves the focus and changes values itself. Its key and click
+//! methods return a [`FormAction`] when there is something left for the owner to
+//! carry out. The owner reads a group back by its [`GroupId`], never by label or
+//! position. Values still being fetched when the form opens go into a
+//! [`Group::loading`] group and arrive through [`Form::apply_loaded`], which
+//! keeps what the user changed in the meantime.
 
 use crate::app::TextBuffer;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

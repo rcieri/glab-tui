@@ -9,6 +9,10 @@
 //! sorts by, the ages a search, filter or sort reads) change, so renderers
 //! and handlers read it instead of re-running the pipeline.
 //!
+//! `App::sync_list_views` runs before each draw and rebuilds the active tab's
+//! view if its rows or inputs changed. Handlers move the cursor through
+//! `App::list_navigation_mut`, which syncs the views first.
+//!
 //! `ColumnDef::Extra` hands a cell, `extra_search_texts` or `extra_sort_key`
 //! the tab state it reads beyond its row.
 //!

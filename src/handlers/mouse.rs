@@ -1,3 +1,6 @@
+//! Clicks and scrolling. A click on an overlay is resolved against the layout its
+//! last draw recorded.
+
 use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;

@@ -30,6 +30,7 @@ pub mod pipelines;
 pub mod releases;
 pub mod runners;
 pub mod todos;
+pub mod variables;
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};

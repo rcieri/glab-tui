@@ -12,7 +12,7 @@ use super::diff::centered_rect_fixed;
 use super::modal::{button_style, clear_area};
 use crate::config::{Icons, Theme};
 use crate::form::{
-    ButtonTone, ClickTarget, Focus, Form, FormLayout, FormTone, Group, GroupKind, GroupPath,
+    ButtonTone, ClickTarget, Echo, Focus, Form, FormLayout, FormTone, Group, GroupKind, GroupPath,
     ItemList, LineInput, ListEntry, NoteLevel, Preview, Progress, Radio, Rows, Toggles,
 };
 use crate::notice::{Notice, NoticeLevel};
@@ -687,6 +687,7 @@ fn group_rows(
             path,
             form.focus(),
             &ctx.theme,
+            ctx.icons,
             content_width,
         )],
         GroupKind::Preview(preview) => {
@@ -696,6 +697,7 @@ fn group_rows(
             let kept = fit.list_entries.unwrap_or(list.entries.len());
             item_rows(list, kept, ctx, styles, content_width)
         }
+        GroupKind::Note(note) if note.text.is_empty() => Vec::new(),
         GroupKind::Note(note) => {
             let (icon, style) = match note.level {
                 NoteLevel::Info => (None, styles.text),
@@ -909,6 +911,33 @@ fn toggle_rows(
         .collect()
 }
 
+/// The text a line input draws, and the byte offset of its cursor in it. A
+/// masked secret is one mask glyph per character, a revealed one is shown
+/// with its line breaks and other control characters made visible.
+fn echoed_text(input: &LineInput, icons: &Icons) -> (String, usize) {
+    let value = input.buffer.value();
+    let before_cursor = &value[..input.buffer.cursor_byte_offset()];
+    match input.echo {
+        Echo::Plain => (displayable(value), displayable(before_cursor).len()),
+        Echo::Masked => (
+            icons.input_mask.repeat(value.chars().count()),
+            icons.input_mask.len() * before_cursor.chars().count(),
+        ),
+        Echo::Revealed => {
+            let revealed = |text: &str| -> String {
+                text.chars()
+                    .map(|c| match c {
+                        '\n' => icons.input_newline.clone(),
+                        c if c.is_control() => "?".to_string(),
+                        c => c.to_string(),
+                    })
+                    .collect()
+            };
+            (revealed(value), revealed(before_cursor).len())
+        }
+    }
+}
+
 /// The input across the row with its counter at the end. A text too long
 /// for the row shows the part that ends at the cursor.
 fn line_input_row(
@@ -916,6 +945,7 @@ fn line_input_row(
     path: GroupPath,
     focus: Focus,
     theme: &Theme,
+    icons: &Icons,
     width: usize,
 ) -> BodyRow {
     let is_editing = focus == Focus::Editing(path);
@@ -943,9 +973,7 @@ fn line_input_row(
         field
     };
 
-    let value = input.buffer.value();
-    let shown = displayable(value);
-    let cursor = displayable(&value[..input.buffer.cursor_byte_offset()]).len();
+    let (shown, cursor) = echoed_text(input, icons);
     let (head, tail) = shown.split_at_checked(cursor).unwrap_or((&shown, ""));
     let (under_cursor, rest) = tail.split_at(tail.chars().next().map_or(0, char::len_utf8));
     let cursor_columns = Span::raw(under_cursor).width().max(1);
@@ -1668,12 +1696,83 @@ mod tests {
     fn a_wide_text_scrolls_by_display_columns_so_the_counter_stays_in_the_row() {
         let theme = Theme::default();
         let input = LineInput::new("漢".repeat(30), Some(72));
-        let row = line_input_row(&input, GroupPath::top(0), Focus::Button(0), &theme, 22);
+        let row = line_input_row(
+            &input,
+            GroupPath::top(0),
+            Focus::Button(0),
+            &theme,
+            &Icons::ascii(),
+            22,
+        );
         assert_eq!(
             rows_text(std::slice::from_ref(&row)),
             [format!("{}   30/72", "漢".repeat(7))]
         );
         assert_eq!(row.line.width(), 22);
+    }
+
+    #[test]
+    fn a_masked_secret_draws_one_mask_glyph_per_character() {
+        let theme = Theme::default();
+        let icons = Icons::ascii();
+        let input = LineInput::secret("hunter2");
+        let row = line_input_row(
+            &input,
+            GroupPath::top(0),
+            Focus::Button(0),
+            &theme,
+            &icons,
+            12,
+        );
+        assert_eq!(rows_text(std::slice::from_ref(&row)), ["*******"]);
+    }
+
+    #[test]
+    fn a_revealed_secret_draws_its_text_with_line_breaks_made_visible() {
+        let theme = Theme::default();
+        let icons = Icons::ascii();
+        let mut input = LineInput::secret("ab\ncd");
+        input.toggle_reveal();
+        let row = line_input_row(
+            &input,
+            GroupPath::top(0),
+            Focus::Button(0),
+            &theme,
+            &icons,
+            12,
+        );
+        assert_eq!(rows_text(std::slice::from_ref(&row)), ["ab|cd"]);
+    }
+
+    #[test]
+    fn the_cursor_of_a_masked_secret_sits_after_the_character_before_it() {
+        let theme = Theme::default();
+        let icons = Icons::ascii();
+        let mut input = LineInput::secret("abcd");
+        input.buffer.apply_edit_key(crossterm::event::KeyCode::Left);
+        input.buffer.apply_edit_key(crossterm::event::KeyCode::Left);
+        let editing = Focus::Editing(GroupPath::top(0));
+        let row = line_input_row(&input, GroupPath::top(0), editing, &theme, &icons, 12);
+        let spans: Vec<&str> = row.line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(spans[..3], ["**", "*", "*"]);
+    }
+
+    #[test]
+    fn a_note_without_text_takes_no_rows() {
+        let form = Form::new(
+            "Warn",
+            vec![
+                Group::note(NoteLevel::Warning, ""),
+                Group::note(NoteLevel::Info, "kept"),
+            ],
+            ButtonRow::single(Button::new("Close", ButtonTone::Neutral)),
+        );
+        let icons = Icons::ascii();
+        let ctx = ctx(&icons);
+        assert_eq!(
+            rows_text(&body_rows(&form, &ctx, 40, Fit::at(Compaction::Roomy), &[])),
+            ["kept"]
+        );
     }
 
     #[test]
@@ -1683,7 +1782,14 @@ mod tests {
         input.buffer.apply_edit_key(crossterm::event::KeyCode::Left);
         input.buffer.apply_edit_key(crossterm::event::KeyCode::Left);
         let editing = Focus::Editing(GroupPath::top(0));
-        let row = line_input_row(&input, GroupPath::top(0), editing, &theme, 20);
+        let row = line_input_row(
+            &input,
+            GroupPath::top(0),
+            editing,
+            &theme,
+            &Icons::ascii(),
+            20,
+        );
         let spans: Vec<&str> = row.line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(spans[..3], ["ab", "c", "d"]);
     }
@@ -1696,7 +1802,14 @@ mod tests {
             input.buffer.apply_edit_key(crossterm::event::KeyCode::Left);
         }
         let editing = Focus::Editing(GroupPath::top(0));
-        let row = line_input_row(&input, GroupPath::top(0), editing, &theme, 20);
+        let row = line_input_row(
+            &input,
+            GroupPath::top(0),
+            editing,
+            &theme,
+            &Icons::ascii(),
+            20,
+        );
         let spans: Vec<&str> = row.line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(spans[..3], ["ab", "c", "d"]);
     }

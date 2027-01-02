@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+- **Variables tab**: A new tab after Environments lists CI/CD variables and secrets on both hosts: a GitLab project's or group's variables, and a GitHub repository's, its environments' or an organization's variables and secrets. Rows carry no value. `n` creates, `Enter` edits, `d` deletes (with confirmation) and `y` copies the key name. The overlay masks the value until `v` reveals it, edits it in `$EDITOR` with `e`, overwrites it on close, warns when a masked GitLab value breaks the masking rules, and the value reaches `glab` / `gh` on stdin only, so the Terminal tab logs the call without it and cannot re-run it. GitHub secrets and GitLab hidden variables are write only. A GitLab group variable with an environment scope and a GitHub organization variable shared with selected repositories cannot be edited with the pinned CLIs.
+
 ## [0.10.1] - 2026-12-31
 
 ### Breaking Changes

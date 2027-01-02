@@ -43,6 +43,7 @@ mod switch_repo;
 mod tabs;
 mod todos;
 mod unhandled_calls;
+mod variables;
 mod viewed_files;
 
 use screen_wait::ScreenWait;

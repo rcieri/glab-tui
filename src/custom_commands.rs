@@ -1,10 +1,20 @@
 //! User-defined shell commands bound to keys through
 //! `[[custom_keybindings.<pane>]]`, following gh-dash's keybinding model and
 //! template argument names so its examples port unchanged.
+//!
+//! Built-in actions come first: `bound_command` finds a command only for a key
+//! no built-in action takes on the active tab, by the rule in `keymap`, and
+//! `runnable_commands` lists the commands it can find there. Host and scope
+//! can change while glab-tui runs, so `CustomCommands::load` drops and reports
+//! a command only when a built-in takes its key on every host, in every scope
+//! and on every tab it applies to.
 
+use crate::app::App;
+use crate::backend::{BackendKind, Capabilities};
 use crate::config::{Config, CustomKeybinding};
 use crate::keybinding::{KeyPress, binding_key_event, keybinding_matches};
-use crate::keymap::{Action, DIFF_VIEW_GLOBAL_ACTIONS, KeyContext, tab_table};
+use crate::keymap::{Action, DIFF_VIEW_GLOBAL_ACTIONS, KeyContext, Keymap, Place};
+use crate::scope::Scope;
 use crate::tab::Tab;
 
 /// Characters a POSIX shell, bash or zsh acts on in an unquoted word: quoting,
@@ -21,14 +31,36 @@ const ENVIRONMENT_PREFIX: &str = "GLAB_TUI_";
 
 /// The built-in action that takes `event` on `tab`'s list view before any
 /// custom binding is consulted.
-fn builtin_action(config: &Config, tab: Tab, event: &KeyPress) -> Option<Action> {
+fn builtin_action(keybindings: &Keymap, tab: Tab, event: &KeyPress) -> Option<Action> {
     [
         KeyContext::Global,
         KeyContext::Tab(tab),
         KeyContext::ListView,
     ]
     .into_iter()
-    .find_map(|context| config.keybindings.resolve(context, event))
+    .find_map(|context| keybindings.resolve(context, event))
+}
+
+fn limited_to(keybindings: &Keymap, place: &Place) -> Keymap {
+    let mut keybindings = keybindings.clone();
+    keybindings.limit_to(place);
+    keybindings
+}
+
+pub fn bound_command<'a>(app: &'a App, event: &KeyPress) -> Option<&'a CustomCommand> {
+    let place = app.place();
+    let keybindings = limited_to(&app.config.keybindings, &place);
+    app.custom_commands
+        .bound(&keybindings, &place, app.active_tab, event)
+}
+
+/// The commands a keypress on the active tab can run, pane-specific ones
+/// first.
+pub fn runnable_commands(app: &App) -> Vec<&CustomCommand> {
+    let place = app.place();
+    let keybindings = limited_to(&app.config.keybindings, &place);
+    app.custom_commands
+        .runnable(&keybindings, &place, app.active_tab)
 }
 
 /// The built-in action that takes `event` in the diff view before any custom
@@ -116,17 +148,20 @@ impl CommandPane {
         }
     }
 
-    /// Whether this pane's commands run from `tab`'s list view.
-    pub fn applies_to(self, tab: Tab) -> bool {
-        match self {
-            CommandPane::Universal => true,
-            CommandPane::Issues => tab == Tab::Issues,
-            CommandPane::MergeRequests => tab == Tab::MergeRequests,
-            CommandPane::Pipelines => tab == Tab::Pipelines,
-            CommandPane::Jobs => tab == Tab::Jobs,
-            CommandPane::Branches => tab == Tab::Branches,
-            CommandPane::Diff => false,
-        }
+    /// Whether this pane's commands run from `tab`'s list view on a backend
+    /// with `capabilities`. All but the universal ones act on a row, so their
+    /// tab has to be listable.
+    fn applies_to(self, tab: Tab, capabilities: Capabilities) -> bool {
+        let own_tab = match self {
+            CommandPane::Universal => return true,
+            CommandPane::Issues => Tab::Issues,
+            CommandPane::MergeRequests => Tab::MergeRequests,
+            CommandPane::Pipelines => Tab::Pipelines,
+            CommandPane::Jobs => Tab::Jobs,
+            CommandPane::Branches => Tab::Branches,
+            CommandPane::Diff => return false,
+        };
+        tab == own_tab && tab.is_listable_with(capabilities)
     }
 
     fn bindings(self, config: &Config) -> &[CustomKeybinding] {
@@ -151,8 +186,6 @@ pub struct CustomCommand {
     pub name: Option<String>,
     pub command: String,
     pub background: bool,
-    /// Tabs where another binding on the same key takes the keypress first.
-    pub shadowed_on: Vec<Tab>,
 }
 
 impl CustomCommand {
@@ -163,13 +196,9 @@ impl CustomCommand {
             .filter(|name| !name.trim().is_empty())
             .unwrap_or(&self.command)
     }
-
-    pub fn is_reachable_on(&self, tab: Tab) -> bool {
-        self.pane.applies_to(tab) && !self.shadowed_on.contains(&tab)
-    }
 }
 
-/// A config entry that is ignored or only partly usable.
+/// A config entry that is ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigProblem {
     /// Which entry: its table, position and key.
@@ -184,7 +213,7 @@ pub struct CustomCommands {
 
 impl CustomCommands {
     /// Validates every custom keybinding in `config`, keeping the usable ones
-    /// and describing every entry that is dropped or shadowed somewhere.
+    /// and describing every entry that is dropped.
     pub fn load(config: &Config) -> (Self, Vec<ConfigProblem>) {
         let mut commands: Vec<CustomCommand> = Vec::new();
         let mut problems: Vec<ConfigProblem> = config
@@ -208,15 +237,7 @@ impl CustomCommands {
                     binding.key
                 );
                 match validate(config, pane, binding, &commands) {
-                    Ok((command, shadow_problem)) => {
-                        if let Some(problem) = shadow_problem {
-                            problems.push(ConfigProblem {
-                                binding: description,
-                                problem,
-                            });
-                        }
-                        commands.push(command);
-                    }
+                    Ok(command) => commands.push(command),
                     Err(problem) => problems.push(ConfigProblem {
                         binding: description,
                         problem,
@@ -227,18 +248,33 @@ impl CustomCommands {
         (Self { commands }, problems)
     }
 
-    /// The command `event` runs on `tab`, if a custom binding claims it.
-    pub fn find(&self, tab: Tab, event: &KeyPress) -> Option<&CustomCommand> {
-        self.commands
-            .iter()
-            .find(|command| command.is_reachable_on(tab) && keybinding_matches(&command.key, event))
+    /// The command `event` runs on `tab` in `place`, which `keybindings` are
+    /// limited to.
+    fn bound(
+        &self,
+        keybindings: &Keymap,
+        place: &Place,
+        tab: Tab,
+        event: &KeyPress,
+    ) -> Option<&CustomCommand> {
+        if builtin_action(keybindings, tab, event).is_some() {
+            return None;
+        }
+        self.commands.iter().find(|command| {
+            command.pane.applies_to(tab, place.capabilities())
+                && keybinding_matches(&command.key, event)
+        })
     }
 
-    /// Commands a keypress on `tab` can run, pane-specific ones first.
-    pub fn reachable_on(&self, tab: Tab) -> impl Iterator<Item = &CustomCommand> {
+    fn runnable(&self, keybindings: &Keymap, place: &Place, tab: Tab) -> Vec<&CustomCommand> {
         self.commands
             .iter()
-            .filter(move |command| command.is_reachable_on(tab))
+            .filter(|command| {
+                binding_key_event(&command.key)
+                    .and_then(|event| self.bound(keybindings, place, tab, &KeyPress::Key(event)))
+                    .is_some_and(|bound| std::ptr::eq(bound, *command))
+            })
+            .collect()
     }
 
     /// The diff-view command `event` runs, if a custom binding claims it.
@@ -255,14 +291,13 @@ impl CustomCommands {
     }
 }
 
-/// Checks one entry, returning the command plus a note when it is shadowed
-/// on some of its tabs, or why it is dropped.
+/// Checks one entry, returning the command or why it is dropped.
 fn validate(
     config: &Config,
     pane: CommandPane,
     binding: &CustomKeybinding,
     accepted: &[CustomCommand],
-) -> Result<(CustomCommand, Option<String>), String> {
+) -> Result<CustomCommand, String> {
     if binding.key.trim().is_empty() {
         return Err("missing `key`".to_string());
     }
@@ -294,69 +329,52 @@ fn validate(
         name: binding.name.clone(),
         command: binding.command.clone(),
         background: binding.background,
-        shadowed_on: Vec::new(),
     };
-    if pane == CommandPane::Diff {
-        return match diff_view_action(config, &event) {
-            Some(action) => Err(format!(
-                "never runs: {} takes the key first",
-                action.config_key()
-            )),
-            None => Ok((command, None)),
-        };
-    }
-
-    let tabs: Vec<Tab> = Tab::ALL
-        .into_iter()
-        .filter(|tab| pane.applies_to(*tab))
-        .filter(|tab| tab.is_enabled_in(config))
-        .collect();
-    let mut builtin_shadows: Vec<(Tab, Action)> = Vec::new();
-    let mut shadowed_on: Vec<Tab> = Vec::new();
-    for tab in &tabs {
-        if let Some(action) = builtin_action(config, *tab, &event) {
-            builtin_shadows.push((*tab, action));
-            shadowed_on.push(*tab);
-        } else if accepted.iter().any(|command| {
-            command.is_reachable_on(*tab) && keybinding_matches(&command.key, &event)
-        }) {
-            shadowed_on.push(*tab);
-        }
-    }
-
-    let mut actions: Vec<String> = Vec::new();
-    for (_, action) in &builtin_shadows {
-        let config_key = action.config_key();
-        if !actions.contains(&config_key) {
-            actions.push(config_key);
-        }
-    }
-    let shadow_problem = if builtin_shadows.len() == tabs.len() {
-        return Err(format!(
-            "never runs: {} takes the key first",
-            actions.join(", ")
-        ));
-    } else if builtin_shadows.is_empty() {
-        None
+    let takers = if pane == CommandPane::Diff {
+        diff_view_action(config, &event).map(|action| vec![action])
     } else {
-        let shadowed_tables: Vec<&str> = builtin_shadows
-            .iter()
-            .map(|(tab, _)| tab_table(*tab))
-            .collect();
-        Some(format!(
-            "does not run on the {} tab(s): {} takes the key first",
-            shadowed_tables.join(", "),
-            actions.join(", ")
-        ))
+        builtins_taking_everywhere(config, pane, &event)
     };
+    match takers {
+        Some(actions) => {
+            let config_keys: Vec<String> = actions.into_iter().map(Action::config_key).collect();
+            Err(format!(
+                "never runs: {} takes the key first",
+                config_keys.join(", ")
+            ))
+        }
+        None => Ok(command),
+    }
+}
 
-    Ok((
-        CustomCommand {
-            shadowed_on,
-            ..command
-        },
-        shadow_problem,
-    ))
+/// The built-in actions that take `event` on every host, in every scope and on
+/// every tab a command of `pane` applies to, or `None` when one of these
+/// places leaves the key to the command.
+fn builtins_taking_everywhere(
+    config: &Config,
+    pane: CommandPane,
+    event: &KeyPress,
+) -> Option<Vec<Action>> {
+    let mut actions: Vec<Action> = Vec::new();
+    for kind in [BackendKind::GitLab, BackendKind::GitHub] {
+        for scope in [
+            Scope::Repository(String::new()),
+            Scope::Group(String::new()),
+        ] {
+            let place = Place { kind, scope };
+            let keybindings = limited_to(&config.keybindings, &place);
+            for tab in Tab::ALL {
+                if !pane.applies_to(tab, place.capabilities()) {
+                    continue;
+                }
+                let action = builtin_action(&keybindings, tab, event)?;
+                if !actions.contains(&action) {
+                    actions.push(action);
+                }
+            }
+        }
+    }
+    Some(actions)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -536,6 +554,27 @@ mod tests {
         KeyPress::Key(binding_key_event(&c.to_string()).expect("plain character key"))
     }
 
+    /// Lookups on a tab of a GitLab repository with the default keys.
+    impl CustomCommands {
+        fn find(&self, tab: Tab, event: &KeyPress) -> Option<&CustomCommand> {
+            let place = gitlab_repository();
+            self.bound(&limited_to(&Keymap::default(), &place), &place, tab, event)
+        }
+
+        fn reachable_on(&self, tab: Tab) -> impl Iterator<Item = &CustomCommand> {
+            let place = gitlab_repository();
+            self.runnable(&limited_to(&Keymap::default(), &place), &place, tab)
+                .into_iter()
+        }
+    }
+
+    fn gitlab_repository() -> Place {
+        Place {
+            kind: BackendKind::GitLab,
+            scope: Scope::default(),
+        }
+    }
+
     fn values(pairs: &[(&'static str, &str)]) -> TemplateValues {
         let mut values = TemplateValues::default();
         for (argument, value) in pairs {
@@ -660,7 +699,13 @@ command = "lazygit"
 
         let (commands, problems) = CustomCommands::load(&config);
         assert_eq!(problems, vec![]);
-        assert!(commands.find(Tab::Pipelines, &key('g')).is_some());
+        let place = gitlab_repository();
+        let keybindings = limited_to(&config.keybindings, &place);
+        assert!(
+            commands
+                .bound(&keybindings, &place, Tab::Pipelines, &key('g'))
+                .is_some()
+        );
     }
 
     #[test]
@@ -759,18 +804,21 @@ command = "true"
 
         assert!(commands.find(Tab::Pipelines, &key('e')).is_some());
         assert!(commands.find(Tab::Issues, &key('e')).is_none());
-        assert_eq!(problems.len(), 1);
-        assert!(
-            problems[0]
-                .problem
-                .starts_with("does not run on the issues, mrs"),
-            "{}",
-            problems[0].problem
-        );
-        assert!(
-            problems[0]
-                .problem
-                .contains("keybindings.issues.edit_entity")
+        assert_eq!(problems, vec![]);
+    }
+
+    /// `f` on Jobs follows the log on GitLab and opens the search on GitHub.
+    #[test]
+    fn a_binding_taken_by_another_action_on_each_host_names_both() {
+        let config = config_with("[[jobs]]\nkey = \"f\"\ncommand = \"true\"\n");
+        let (_, problems) = CustomCommands::load(&config);
+
+        let reasons: Vec<&str> = problems.iter().map(|p| p.problem.as_str()).collect();
+        assert_eq!(
+            reasons,
+            vec![
+                "never runs: keybindings.jobs.toggle_trace_follow, keybindings.list.search takes the key first"
+            ]
         );
     }
 
@@ -943,8 +991,47 @@ command = "true"
         );
     }
 
+    /// Some actions whose default key no built-in takes in some host or scope.
+    const KEYS_FREE_SOMEWHERE: &[Action] = &[
+        Action::IssuesDrillIntoScope,
+        Action::MrsRevokeMr,
+        Action::MrsDeleteEntity,
+        Action::MrsDrillIntoScope,
+        Action::MrsRebaseMr,
+        Action::MrsViewRelatedPipelines,
+        Action::MrsViewStack,
+        Action::PipelinesTriggerPipeline,
+        Action::PipelinesOpenWorkflow,
+        Action::JobsStartJob,
+        Action::JobsCancel,
+        Action::JobsEnterPipeline,
+    ];
+
+    /// Whether some host and scope list `tab` and have no action that takes
+    /// `key` from its custom commands.
+    fn is_free_somewhere(tab: Tab, key: &str) -> bool {
+        let press = KeyPress::Key(binding_key_event(key).expect("bindable key"));
+        [BackendKind::GitLab, BackendKind::GitHub]
+            .into_iter()
+            .flat_map(|kind| {
+                [
+                    Scope::Repository(String::new()),
+                    Scope::Group(String::new()),
+                ]
+                .map(|scope| Place { kind, scope })
+            })
+            .filter(|place| tab.is_listable_with(place.capabilities()))
+            .any(|place| {
+                !Action::ALL.iter().any(|action| {
+                    let is_asked = action.context() == KeyContext::Tab(tab)
+                        || matches!(action.context(), KeyContext::Global | KeyContext::ListView);
+                    is_asked && place.offers(*action) && Keymap::default().matches(*action, &press)
+                })
+            })
+    }
+
     #[test]
-    fn every_builtin_key_of_a_pane_is_reported_when_a_custom_binding_claims_it() {
+    fn a_custom_binding_is_reported_only_on_a_key_a_builtin_takes_everywhere() {
         for (pane, context) in [
             ("issues", KeyContext::Tab(Tab::Issues)),
             ("mrs", KeyContext::Tab(Tab::MergeRequests)),
@@ -959,10 +1046,19 @@ command = "true"
                         "[[{pane}]]\nkey = \"{key}\"\ncommand = \"true\"\n"
                     ));
                     let (_, problems) = CustomCommands::load(&config);
+                    let is_free = match context {
+                        KeyContext::Tab(tab) => is_free_somewhere(tab, key),
+                        _ => false,
+                    };
                     assert_eq!(
-                        problems.len(),
-                        1,
-                        "custom {pane} key {key:?} must be reported as taken by {}",
+                        problems.is_empty(),
+                        is_free,
+                        "custom {pane} key {key:?} on {}: {problems:?}",
+                        action.config_key()
+                    );
+                    assert!(
+                        is_free || !KEYS_FREE_SOMEWHERE.contains(&action),
+                        "{} takes its key everywhere",
                         action.config_key()
                     );
                 }
@@ -1011,7 +1107,6 @@ command = "true"
                 name: None,
                 command: "true".to_string(),
                 background: false,
-                shadowed_on: Vec::new(),
             }],
         };
         let press = KeyPress::Key(binding_key_event(key).expect("bindable key"));
@@ -1186,37 +1281,12 @@ command = "true"
     }
 
     #[test]
-    fn the_dashboard_key_shadows_a_universal_binding_only_once_the_dashboard_is_on() {
-        let mut config = config_with(
-            r#"
-[[universal]]
-key = "w"
-command = "true"
-"#,
-        );
-        let problems = |config: &Config| -> Vec<String> {
-            CustomCommands::load(config)
-                .1
-                .into_iter()
-                .map(|problem| problem.problem)
-                .collect()
-        };
+    fn the_dashboard_key_keeps_a_universal_binding_off_the_dashboard() {
+        let config = config_with("[[universal]]\nkey = \"w\"\ncommand = \"true\"\n");
+        let (commands, problems) = CustomCommands::load(&config);
 
-        assert_eq!(
-            problems(&config),
-            vec![
-                "does not run on the pipelines, jobs, terminal tab(s): keybindings.pipelines.toggle_watch, keybindings.jobs.toggle_trace_wrap, keybindings.terminal.toggle_wrap takes the key first"
-                    .to_string()
-            ]
-        );
-
-        config.dashboard.enabled = true;
-        assert_eq!(
-            problems(&config),
-            vec![
-                "does not run on the dashboard, pipelines, jobs, terminal tab(s): keybindings.dashboard.cycle_window, keybindings.pipelines.toggle_watch, keybindings.jobs.toggle_trace_wrap, keybindings.terminal.toggle_wrap takes the key first"
-                    .to_string()
-            ]
-        );
+        assert_eq!(problems, vec![]);
+        assert!(commands.find(Tab::Dashboard, &key('w')).is_none());
+        assert!(commands.find(Tab::Issues, &key('w')).is_some());
     }
 }

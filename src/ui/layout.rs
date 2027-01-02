@@ -1,3 +1,7 @@
+//! Splits the screen into header, navigation, list, preview and terminal pane.
+//! `LayoutPlan::compute` is a pure function of the terminal size, the `[layout]`
+//! config and the state of the panes.
+
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 
 use crate::config::{LayoutConfig, NavPosition, PaneSize, PreviewPlacement};

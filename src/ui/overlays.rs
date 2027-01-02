@@ -1,3 +1,8 @@
+//! Draws the open overlays in stacking order (`render_overlays`), and those
+//! without a module of their own: the selector, text input, date picker,
+//! confirmation dialog, Configure View and help. The edit menu and the Fetching
+//! Diff box are drawn in `ui/mod.rs`.
+
 use super::form::{Backdrop, Extent, FormFrame, FormSize, render_form};
 use super::helpers::highlight_fuzzy_match;
 use crate::app::App;
@@ -933,15 +938,16 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
     let custom_commands: Vec<crate::custom_commands::CustomCommand> = if app.diff_view().is_some() {
         app.custom_commands.in_diff().cloned().collect()
     } else {
-        app.custom_commands
-            .reachable_on(app.active_tab)
+        crate::custom_commands::runnable_commands(app)
+            .into_iter()
             .cloned()
             .collect()
     };
 
+    let place = app.place();
     let mut shortcuts: Vec<Shortcut> = Action::ALL
         .iter()
-        .filter(|action| action.spec().support.includes(ctx.kind) && app.offers(**action))
+        .filter(|action| place.offers(**action))
         .map(|&action| {
             let spec = action.spec();
             Shortcut {
@@ -1342,6 +1348,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::widgets::ListState;
+    use rstest::rstest;
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
         terminal
@@ -1431,6 +1438,15 @@ mod tests {
     }
 
     fn render_jobs_help(is_github: bool) -> String {
+        render_help_on(is_github, crate::scope::Scope::default(), Tab::Jobs, "")
+    }
+
+    fn render_help_on(
+        is_github: bool,
+        scope: crate::scope::Scope,
+        tab: Tab,
+        custom_keybindings: &str,
+    ) -> String {
         let mut terminal = Terminal::new(TestBackend::new(160, 80)).unwrap();
         let mut app = App::default();
         app.gitlab_client = Some(crate::domain::client::GitlabClient {
@@ -1442,8 +1458,11 @@ mod tests {
             show_read_notifications: false,
             opened_pipeline: None,
         });
+        app.scope = scope;
+        app.config.custom_keybindings = toml::from_str(custom_keybindings).unwrap();
+        app.load_keybindings();
         app.open_help();
-        app.active_tab = Tab::Jobs;
+        app.active_tab = tab;
 
         let icons = std::sync::Arc::clone(&app.icons);
         let ctx = &crate::ui::render_ctx::RenderCtx::new(&app, &icons);
@@ -1501,6 +1520,42 @@ mod tests {
             text.contains("Create pipeline with interactive form"),
             "{text:?}"
         );
+    }
+
+    #[rstest::rstest]
+    #[case::repository(crate::scope::Scope::Repository("acme/app".to_string()), false)]
+    #[case::group(crate::scope::Scope::Group("acme".to_string()), true)]
+    fn help_lists_either_the_drill_key_or_the_custom_command_on_it(
+        #[case] scope: crate::scope::Scope,
+        #[case] drills: bool,
+    ) {
+        let text = render_help_on(
+            false,
+            scope,
+            Tab::Issues,
+            "[[issues]]\nkey = \"G\"\nname = \"my command\"\ncommand = \"true\"\n",
+        );
+
+        assert_eq!(
+            text.contains("Narrow a group scope to the selected issue's project"),
+            drills,
+            "{text:?}"
+        );
+        assert_eq!(text.contains("my command"), !drills, "{text:?}");
+    }
+
+    #[rstest::rstest]
+    #[case::github(true)]
+    #[case::gitlab(false)]
+    fn help_lists_a_custom_command_on_the_start_job_key_only_on_github(#[case] is_github: bool) {
+        let text = render_help_on(
+            is_github,
+            crate::scope::Scope::default(),
+            Tab::Jobs,
+            "[[universal]]\nkey = \"S\"\nname = \"my command\"\ncommand = \"true\"\n",
+        );
+
+        assert_eq!(text.contains("my command"), is_github, "{text:?}");
     }
 
     #[test]
@@ -1786,22 +1841,16 @@ command = "true"
         );
     }
 
-    #[test]
-    fn merge_dialog_at_60_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(60, 24);
-        assert_snapshot("submit_dialog_merge_60x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn merge_dialog_at_80_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(80, 24);
-        assert_snapshot("submit_dialog_merge_80x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn merge_dialog_at_120_columns_matches_snapshot() {
-        let terminal = render_merge_dialog(120, 24);
-        assert_snapshot("submit_dialog_merge_120x24", &snapshot_text(&terminal));
+    #[rstest]
+    #[case::at_60_columns(60)]
+    #[case::at_80_columns(80)]
+    #[case::at_120_columns(120)]
+    fn merge_dialog_matches_snapshot(#[case] width: u16) {
+        let terminal = render_merge_dialog(width, 24);
+        assert_snapshot(
+            &format!("submit_dialog_merge_{width}x24"),
+            &snapshot_text(&terminal),
+        );
     }
 
     fn click(app: &mut App, column: u16, row: u16) {
@@ -2537,16 +2586,15 @@ command = "true"
         }
     }
 
-    #[test]
-    fn bulk_merge_form_at_60_columns_matches_snapshot() {
-        let terminal = render_bulk_merge_dialog(60, 24);
-        assert_snapshot("form_bulk_merge_60x24", &snapshot_text(&terminal));
-    }
-
-    #[test]
-    fn bulk_merge_form_at_80_columns_matches_snapshot() {
-        let terminal = render_bulk_merge_dialog(80, 24);
-        assert_snapshot("form_bulk_merge_80x24", &snapshot_text(&terminal));
+    #[rstest]
+    #[case::at_60_columns(60)]
+    #[case::at_80_columns(80)]
+    fn bulk_merge_form_matches_snapshot(#[case] width: u16) {
+        let terminal = render_bulk_merge_dialog(width, 24);
+        assert_snapshot(
+            &format!("form_bulk_merge_{width}x24"),
+            &snapshot_text(&terminal),
+        );
     }
 
     #[test]

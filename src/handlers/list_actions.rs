@@ -138,6 +138,7 @@ fn needs_row(tab: Tab, shared: SharedAction) -> bool {
         | Tab::Runners
         | Tab::Branches
         | Tab::Environments
+        | Tab::Files
         | Tab::Dashboard
         | Tab::Terminal => matches!(
             shared,
@@ -321,7 +322,7 @@ fn browser_target(app: &App, tab: Tab) -> Option<Result<BrowserTarget, String>> 
             project: scope.as_str().to_string(),
             name: app.environments.cursor_row()?.name.clone(),
         },
-        Tab::Dashboard | Tab::Terminal => return None,
+        Tab::Files | Tab::Dashboard | Tab::Terminal => return None,
     };
     Some(Ok(target))
 }

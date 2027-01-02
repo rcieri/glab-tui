@@ -393,6 +393,8 @@ pub enum SelectorPurpose {
     StackEntries,
     LinkedIssues,
     PipelineSelect,
+    /// The pipeline whose artifacts the Files tab lists.
+    ArtifactPipeline,
     CommentChoice {
         mr_iid: u64,
     },
@@ -442,6 +444,12 @@ impl SelectorPurpose {
                 | SelectorPurpose::RelatedMrs
                 | SelectorPurpose::LinkedIssues
         )
+    }
+
+    /// Whether a search no entry matches offers a `+ Create "<query>"` row.
+    /// A picker over the host's own entries has nothing to create.
+    pub fn offers_create(&self) -> bool {
+        !matches!(self, SelectorPurpose::ArtifactPipeline)
     }
 }
 
@@ -595,7 +603,7 @@ impl Selector {
                         items.push((format!("+ Fetch {label} from API"), None));
                     }
                 }
-            } else {
+            } else if self.purpose.offers_create() {
                 items.push((format!("+ Create \"{query}\""), None));
             }
         }
@@ -5085,6 +5093,7 @@ pub struct App {
     pub dashboard_clock: crate::domain::dashboard::Now,
     pub branches: ListTab<BranchColumn>,
     pub environments: ListTab<EnvironmentColumn>,
+    pub files: crate::files_tab::FilesTab,
     pub environment_deployments: Option<EnvironmentDeployments>,
     pub group_by_column: std::collections::HashMap<Tab, Option<String>>,
     pub group_ascending: std::collections::HashMap<Tab, bool>,
@@ -5264,6 +5273,7 @@ impl App {
             dashboard_clock: crate::domain::dashboard::Now::current(config.dashboard.idle_days()),
             branches: ListTab::default(),
             environments: ListTab::default(),
+            files: crate::files_tab::FilesTab::default(),
             environment_deployments: None,
             group_by_column: std::collections::HashMap::new(),
             group_ascending: std::collections::HashMap::new(),
@@ -5768,6 +5778,7 @@ impl App {
         self.pipeline_descent.on_screen_mut().reset_cursor();
         self.runners.reset_cursor();
         self.releases.reset_cursor();
+        self.files.reset();
         self.todos.reset_cursor();
         self.milestones.reset_cursor();
         self.branches.reset_cursor();
@@ -7178,6 +7189,7 @@ impl App {
             Tab::Releases => Some(&mut self.releases),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Files => Some(self.files.focused_list_mut()),
             _ => None,
         }
     }
@@ -7200,6 +7212,7 @@ impl App {
             Tab::Releases => Some(&self.releases),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Files => Some(&self.files.secure_files),
             _ => None,
         }
     }
@@ -7262,6 +7275,7 @@ impl App {
             ref mut releases,
             ref mut branches,
             ref mut environments,
+            ref mut files,
             ref pipeline_jobs,
             ref pipeline_watches,
             ref milestone_progress_cache,
@@ -7352,6 +7366,10 @@ impl App {
             Tab::Releases => releases.refresh(inputs),
             Tab::Branches => branches.refresh(inputs),
             Tab::Environments => environments.refresh(inputs),
+            Tab::Files => {
+                files.secure_files.refresh(inputs);
+                files.artifacts.refresh(inputs);
+            }
             _ => {}
         }
     }
@@ -7415,6 +7433,7 @@ impl App {
             Tab::Milestones => !self.milestones.items().is_empty(),
             Tab::Branches => !self.branches.items().is_empty(),
             Tab::Environments => !self.environments.items().is_empty(),
+            Tab::Files => self.files.has_rows(),
             Tab::Dashboard | Tab::Jobs | Tab::Terminal => false,
         }
     }
@@ -8150,6 +8169,7 @@ impl App {
     pub fn tick(&mut self) {
         let open_request = self.open_modal_request();
         self.notices.expire(std::time::Instant::now(), open_request);
+        self.files.advance_download_animation();
     }
 
     pub fn unresolved_threads_count(&self) -> usize {
@@ -9187,6 +9207,9 @@ impl App {
 
     pub fn collect_unique_column_values(&self, tab: Tab, col: &str) -> Vec<String> {
         use std::collections::BTreeSet;
+        if tab == Tab::Files {
+            return self.files.distinct_filter_values(col, self.kind());
+        }
         let mut values: BTreeSet<String> = BTreeSet::new();
         // Rows listed for one state cannot offer the others, so every state
         // stays selectable while the server narrows the list.
@@ -16833,15 +16856,29 @@ index 123456..789012 100644
             1002,
             crate::domain::pipelines::ChildLevel {
                 children: vec![nav_pipe(2001)],
-                pending: Vec::new(),
+                pending: vec![crate::domain::pipelines::PendingTrigger {
+                    bridge_id: 92,
+                    name: "trigger:deploy".to_string(),
+                    status: "manual".to_string(),
+                }],
             },
         );
 
         app.reset_on_scope_change();
+        app.pipeline_descent.set_top(vec![nav_pipe(3001)]);
 
         assert_eq!(app.nav_depth(), 0);
         assert_eq!(app.nav_breadcrumb(), "");
         assert!(app.pipeline_descent.pending().is_empty());
+        assert_eq!(
+            app.pipeline_descent
+                .top()
+                .iter()
+                .map(|pipeline| pipeline.id)
+                .collect::<Vec<_>>(),
+            vec![3001],
+            "the new scope's pipelines, not the saved roots of the old one"
+        );
     }
 
     #[test]

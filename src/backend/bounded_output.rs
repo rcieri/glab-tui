@@ -1,10 +1,11 @@
 //! Child process output read up to a byte limit, so a command that writes
 //! without end (a CI log, a diff) cannot make glab-tui buffer all of it.
+//! `output_into_file` copies stdout into a file instead of memory.
 
 use std::io;
 use std::process::{ExitStatus, Stdio};
-use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::Command;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{ChildStdout, Command};
 
 /// Stderr only ever feeds an error message.
 const STDERR_MAX_BYTES: usize = 64 * 1024;
@@ -54,14 +55,64 @@ pub(crate) async fn output_bounded_within(
     max_stdout_bytes: Option<usize>,
     timeout: std::time::Duration,
 ) -> io::Result<BoundedOutput> {
-    let invocation = super::subprocess::describe(command);
     // Uncapped runs carry mutations (merge, approve, delete): a CLI already
     // started finishes even when glab-tui quits before it does.
+    let kill_on_drop = max_stdout_bytes.is_some();
+    output_with(command, kill_on_drop, timeout, |stdout| async move {
+        let (bytes, is_truncated) = match max_stdout_bytes {
+            Some(limit) => read_prefix(stdout, limit).await?,
+            None => (read_all(stdout).await?, false),
+        };
+        Ok(CapturedStdout {
+            bytes,
+            is_truncated,
+        })
+    })
+    .await
+}
+
+/// Runs `command` like `output_bounded`, copying stdout into `file` instead
+/// of keeping it: `stdout.bytes` stays empty. A child that writes more than
+/// `max_stdout_bytes` is killed, with `stdout.is_truncated` set.
+pub(crate) async fn output_into_file(
+    command: &mut Command,
+    file: &mut tokio::fs::File,
+    max_stdout_bytes: u64,
+) -> io::Result<BoundedOutput> {
+    output_with(
+        command,
+        true,
+        crate::config::command_timeout(),
+        |stdout| async move {
+            let is_truncated = copy_prefix(stdout, file, max_stdout_bytes).await?;
+            Ok(CapturedStdout {
+                bytes: Vec::new(),
+                is_truncated,
+            })
+        },
+    )
+    .await
+}
+
+/// Spawns `command`, hands its stdout to `read_stdout` while stderr is read
+/// beside it, and kills the child once `read_stdout` reports it cut the
+/// output short, or once the whole run outlives `timeout`.
+async fn output_with<Read, Reading>(
+    command: &mut Command,
+    kill_on_drop: bool,
+    timeout: std::time::Duration,
+    read_stdout: Read,
+) -> io::Result<BoundedOutput>
+where
+    Read: FnOnce(ChildStdout) -> Reading,
+    Reading: Future<Output = io::Result<CapturedStdout>>,
+{
+    let invocation = super::subprocess::describe(command);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(max_stdout_bytes.is_some());
+        .kill_on_drop(kill_on_drop);
     let mut child = command
         .spawn()
         .map_err(|e| io::Error::other(format!("Failed to execute: {invocation}: {e}")))?;
@@ -74,17 +125,11 @@ pub(crate) async fn output_bounded_within(
     let (kill_tx, kill_rx) = tokio::sync::oneshot::channel::<()>();
 
     let read_stdout = async move {
-        let (bytes, is_truncated) = match max_stdout_bytes {
-            Some(limit) => read_prefix(stdout, limit).await?,
-            None => (read_all(stdout).await?, false),
-        };
-        if is_truncated {
+        let stdout = read_stdout(stdout).await?;
+        if stdout.is_truncated {
             let _ = kill_tx.send(());
         }
-        io::Result::Ok(CapturedStdout {
-            bytes,
-            is_truncated,
-        })
+        io::Result::Ok(stdout)
     };
     let read_stderr = read_prefix_draining(stderr, STDERR_MAX_BYTES);
     let killer = async {
@@ -136,6 +181,19 @@ async fn read_all(mut reader: impl AsyncRead + Unpin) -> io::Result<Vec<u8>> {
 async fn read_prefix(reader: impl AsyncRead + Unpin, limit: usize) -> io::Result<(Vec<u8>, bool)> {
     let (kept, rest) = read_prefix_from(reader, limit).await?;
     Ok((kept, rest.is_some()))
+}
+
+/// Copies the first `limit` bytes of `reader` into `file`, and whether
+/// `reader` had more (one byte of it consumed to find out).
+async fn copy_prefix(
+    mut reader: impl AsyncRead + Unpin,
+    file: &mut tokio::fs::File,
+    limit: u64,
+) -> io::Result<bool> {
+    tokio::io::copy(&mut (&mut reader).take(limit), file).await?;
+    file.flush().await?;
+    let mut probe = [0u8; 1];
+    Ok(reader.read(&mut probe).await? > 0)
 }
 
 /// The first `limit` bytes of `reader`. The rest is read and thrown away, so
@@ -228,5 +286,37 @@ mod tests {
         assert_eq!(output.stdout.bytes, b"out");
         assert_eq!(output.stderr.len(), STDERR_MAX_BYTES);
         assert!(output.stderr.iter().all(|&b| b == b'e'));
+    }
+
+    async fn output_into_a_file(script: &str, limit: u64) -> (BoundedOutput, Vec<u8>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stdout");
+        let mut file = tokio::fs::File::create(&path).await.unwrap();
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            output_into_file(&mut shell(script), &mut file, limit),
+        )
+        .await
+        .expect("the child ends or is killed at the limit")
+        .unwrap();
+        (output, std::fs::read(&path).unwrap())
+    }
+
+    #[tokio::test]
+    async fn output_within_the_limit_is_copied_whole_into_the_file() {
+        let (output, written) = output_into_a_file("head -c 300000 /dev/zero", 300_000).await;
+        assert!(output.succeeded());
+        assert!(!output.stdout.is_truncated);
+        assert!(output.stdout.bytes.is_empty());
+        assert_eq!(written, vec![0u8; 300_000]);
+    }
+
+    #[tokio::test]
+    async fn endless_output_into_a_file_stops_at_the_limit_and_the_child_is_killed() {
+        let (output, written) =
+            output_into_a_file("trap '' PIPE; while :; do printf 'glab-tui'; done", 1000).await;
+        assert!(output.succeeded());
+        assert!(output.stdout.is_truncated);
+        assert_eq!(written, b"glab-tui".repeat(125));
     }
 }

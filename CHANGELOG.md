@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+- **Files tab**: A new tab (after Environments) lists a GitLab project's secure files (`GET /projects/:id/secure_files`) above the artifacts of one pipeline, the checked-out branch's newest by default and `p` picks another one (GitLab jobs' `artifacts`, GitHub's `GET /repos/{owner}/{repo}/actions/runs/{run}/artifacts`). `d` queues downloads into the current directory (`glab securefile download`, a GitLab job's archive by job id as `<job id>-<job>.zip`, `gh run download`), one at a time, with `queued`, a progress bar, `saved` or `failed` on the row. `K` keeps a GitLab artifact past its expiry, and anything expiring within 7 days is highlighted. GitHub has no secure files, so that section is left out there.
+
+### Bug Fixes
+- **Saving an ascending order locally**: Save View → Local now keeps an ascending group order over a global `group_ascending = false`. The next start went back to descending.
+
 ## [0.10.1] - 2026-12-31
 
 ### Breaking Changes

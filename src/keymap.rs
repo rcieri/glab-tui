@@ -9,9 +9,9 @@
 //! An action that cannot do anything here does not take its key: the next
 //! action bound to it, or a custom command, gets it. `Place::offers` decides
 //! that from the host, the scope, whether the tab can be listed (only
-//! `UNLISTED_TAB_ACTIONS` act where it cannot) and, for a rebase,
-//! `Capabilities::LIST_MR_STATE`, never from the data: in an empty list a
-//! key keeps its meaning. The key router limits the `Keymap` to its `Place`
+//! `UNLISTED_TAB_ACTIONS` act where it cannot) and the capability a rebase
+//! and the Files tab's `keep_artifact` and `switch_section` each need, never
+//! from the data: in an empty list a key keeps its meaning. The key router limits the `Keymap` to its `Place`
 //! before any handler runs (`Keymap::limit_to`), so `matches` and `resolve`
 //! follow the rule and a handler needs no host or scope check of its own. The
 //! help and custom commands ask the same rule.
@@ -73,6 +73,7 @@ fn tab_table(tab: Tab) -> &'static str {
         Tab::Milestones => "milestones",
         Tab::Branches => "branches",
         Tab::Environments => "environments",
+        Tab::Files => "files",
         Tab::Terminal => "terminal",
     }
 }
@@ -113,6 +114,8 @@ impl Place {
             Action::IssuesDrillIntoScope | Action::MrsDrillIntoScope => self.scope.is_group(),
             Action::MrsViewStack => self.scope.is_repository(),
             Action::MrsRebaseMr => capabilities.contains(Capabilities::LIST_MR_STATE),
+            Action::FilesKeepArtifact => capabilities.contains(Capabilities::KEEP_ARTIFACTS),
+            Action::FilesSwitchSection => capabilities.contains(Capabilities::SECURE_FILES),
             Action::MrsViewRelatedPipelines | Action::JobsEnterPipeline => {
                 Tab::Pipelines.is_listable_with(capabilities)
             }
@@ -225,6 +228,7 @@ const TODOS: KeyContext = KeyContext::Tab(Tab::Todos);
 const MILESTONES: KeyContext = KeyContext::Tab(Tab::Milestones);
 const BRANCHES: KeyContext = KeyContext::Tab(Tab::Branches);
 const ENVIRONMENTS: KeyContext = KeyContext::Tab(Tab::Environments);
+const FILES: KeyContext = KeyContext::Tab(Tab::Files);
 const TERMINAL: KeyContext = KeyContext::Tab(Tab::Terminal);
 const DASHBOARD: KeyContext = KeyContext::Tab(Tab::Dashboard);
 
@@ -393,6 +397,11 @@ registry! {
     EnvironmentsStopEnvironment => ActionSpec::new(ENVIRONMENTS, "stop_environment", &["d"], "Stop environment").destructive();
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
+
+    FilesDownload => ActionSpec::new(FILES, "download", &["d"], "Download the highlighted file or artifact into the current directory (queued)");
+    FilesKeepArtifact => ActionSpec::new(FILES, "keep_artifact", &["K"], "Keep the highlighted artifact past its expiry").only(Support::GitLab);
+    FilesPickPipeline => ActionSpec::new(FILES, "pick_pipeline", &["p"], "Pick the pipeline whose artifacts are listed");
+    FilesSwitchSection => ActionSpec::new(FILES, "switch_section", &["J"], "Move between secure files and artifacts").only(Support::GitLab);
 
     TerminalToggleWrap => ActionSpec::new(TERMINAL, "toggle_wrap", &["w"], "Toggle terminal line wrapping");
     TerminalClearLog => ActionSpec::new(TERMINAL, "clear_log", &["C"], "Clear the terminal log");

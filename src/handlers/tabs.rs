@@ -692,6 +692,24 @@ fn open_stack_selector(app: &mut App, project: &str, pr_number: u64) {
     app.open_selector(selector);
 }
 
+/// Scrolls the detail pane by one line for the `scroll_down`/`scroll_up`
+/// bindings. Returns true if one of them matched and was applied.
+fn scroll_preview_by_line(app: &mut App, key_event: &KeyPress) -> bool {
+    if !app.detail_visible {
+        return false;
+    }
+    let keybindings = &app.config.keybindings;
+    if keybindings.matches(Action::GlobalScrollDown, key_event) {
+        app.detail_scroll = app.detail_scroll.saturating_add(1);
+        true
+    } else if keybindings.matches(Action::GlobalScrollUp, key_event) {
+        app.detail_scroll = app.detail_scroll.saturating_sub(1);
+        true
+    } else {
+        false
+    }
+}
+
 /// Scrolls the detail pane by a full or half page for the
 /// `scroll_page_down`/`scroll_page_up`/`scroll_half_page_down`/
 /// `scroll_half_page_up` bindings, against the usable height of
@@ -2220,6 +2238,9 @@ pub fn handle_active_tab_key(
         crate::tab::Tab::Environments => {
             handled = handle_environments_key(app, key_event, tx, fx);
         }
+        crate::tab::Tab::Files => {
+            handled = crate::handlers::files::handle_key(app, key_event, tx, fx);
+        }
         crate::tab::Tab::Terminal => {
             handled = crate::handlers::terminal::handle_tab_key(app, key_event);
         }
@@ -2255,20 +2276,6 @@ pub fn handle_active_tab_key(
             && app
                 .config
                 .keybindings
-                .matches(Action::GlobalScrollDown, key_event)
-        {
-            app.detail_scroll = app.detail_scroll.saturating_add(1);
-        } else if app.detail_visible
-            && app
-                .config
-                .keybindings
-                .matches(Action::GlobalScrollUp, key_event)
-        {
-            app.detail_scroll = app.detail_scroll.saturating_sub(1);
-        } else if app.detail_visible
-            && app
-                .config
-                .keybindings
                 .matches(Action::GlobalScrollToEnd, key_event)
         {
             // Only the flag — the last line's index is the render pass's
@@ -2284,7 +2291,8 @@ pub fn handle_active_tab_key(
             // `scroll_top` jumps to the first line directly: 0 is a known
             // index, no flag round-trip needed.
             app.detail_scroll = 0;
-        } else if !apply_page_scroll(app, key_event)
+        } else if !scroll_preview_by_line(app, key_event)
+            && !apply_page_scroll(app, key_event)
             && !list_actions::move_half_page(app, key_event, tx)
         {
             detail_scrolled = false;
@@ -3151,6 +3159,96 @@ pub(crate) mod tests {
             &KeyEvent::new(KeyCode::Char('J'), KeyModifiers::SHIFT),
         );
         assert_eq!(app.detail_scroll, 6, "the old default no longer fires");
+    }
+
+    fn repository_app(is_github: bool) -> App {
+        let mut app = App::default();
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github,
+            backend: crate::backend::create_backend(is_github),
+            tx: None,
+            page_size: 30,
+            api_per_page: 30,
+            show_read_notifications: false,
+            opened_pipeline: None,
+        });
+        app.scope = crate::scope::Scope::Repository("group/project".to_string());
+        app
+    }
+
+    #[tokio::test]
+    async fn a_scroll_key_shared_with_an_unavailable_runner_action_only_scrolls() {
+        let mut app = repository_app(true);
+        app.active_tab = crate::tab::Tab::Runners;
+        app.runners.set_items(vec![crate::domain::runners::Runner {
+            id: 1,
+            ..Default::default()
+        }]);
+        app.sync_list_views();
+        assert!(app.runners.cursor_row().is_some());
+        app.detail_visible = true;
+        app.detail_scroll = 5;
+        app.config.keybindings.set(Action::GlobalScrollDown, &["p"]);
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+        let p = KeyPress::from(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+
+        handle_active_tab_key(&mut app, &p, &tx, &mut fx);
+        assert_eq!(app.detail_scroll, 6);
+        app.detail_visible = false;
+        handle_active_tab_key(&mut app, &p, &tx, &mut fx);
+        assert_eq!(app.detail_scroll, 6);
+        assert!(fx.into_vec().is_empty(), "no pause call on GitHub");
+    }
+
+    fn files_tab_app(is_github: bool) -> App {
+        let mut app = repository_app(is_github);
+        app.active_tab = crate::tab::Tab::Files;
+        app.files
+            .set_artifacts(crate::domain::files::PipelineArtifacts {
+                pipeline: None,
+                artifacts: vec![crate::domain::files::Artifact {
+                    id: 1,
+                    job_name: String::new(),
+                    name: "dist".to_string(),
+                    size_bytes: 10,
+                    expires_at: Some("2999-01-01T00:00:00Z".to_string()),
+                    is_expired: false,
+                }],
+            });
+        app.sync_list_views();
+        app.detail_visible = true;
+        app.detail_scroll = 5;
+        app
+    }
+
+    #[tokio::test]
+    async fn j_and_k_scroll_the_files_preview_on_github_and_keep_nothing() {
+        let mut app = files_tab_app(true);
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+        let shift = |c| KeyPress::from(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT));
+
+        handle_active_tab_key(&mut app, &shift('J'), &tx, &mut fx);
+        assert_eq!(app.detail_scroll, 6);
+        handle_active_tab_key(&mut app, &shift('K'), &tx, &mut fx);
+        assert_eq!(app.detail_scroll, 5);
+        assert!(fx.into_vec().is_empty(), "no keep call on GitHub");
+    }
+
+    #[tokio::test]
+    async fn j_and_k_stay_files_actions_on_gitlab() {
+        let mut app = files_tab_app(false);
+        let tx = app.tx.clone();
+        let mut fx = crate::effect::Effects::default();
+        let shift = |c| KeyPress::from(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT));
+
+        handle_active_tab_key(&mut app, &shift('J'), &tx, &mut fx);
+        assert_eq!(app.files.focus, crate::files_tab::FilesSection::SecureFiles);
+        handle_active_tab_key(&mut app, &shift('J'), &tx, &mut fx);
+        handle_active_tab_key(&mut app, &shift('K'), &tx, &mut fx);
+        assert_eq!(app.detail_scroll, 5);
+        assert_eq!(fx.into_vec().len(), 1, "K keeps the highlighted artifact");
     }
 
     #[tokio::test]

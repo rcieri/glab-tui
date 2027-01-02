@@ -6,11 +6,23 @@
 //! and submit-review overlays, the configure popup, the date picker,
 //! edit-menu navigation and the help list still match literal keys.
 //!
+//! An action that cannot do anything here does not take its key: the next
+//! action bound to it, or a custom command, gets it. `Place::offers` decides
+//! that from the host, the scope, whether the tab can be listed (only
+//! `UNLISTED_TAB_ACTIONS` act where it cannot) and, for a rebase,
+//! `Capabilities::LIST_MR_STATE`, never from the data: in an empty list a
+//! key keeps its meaning. The key router limits the `Keymap` to its `Place`
+//! before any handler runs (`Keymap::limit_to`), so `matches` and `resolve`
+//! follow the rule and a handler needs no host or scope check of its own. The
+//! help and custom commands ask the same rule.
+//!
 //! `[keybindings.<table>] <field> = "key"` (or a list of keys) replaces an
 //! action's default keys in its context: the old keys stop triggering it.
 
+use crate::backend::{BackendKind, Capabilities};
 use crate::custom_commands::ConfigProblem;
 use crate::keybinding::{KeyPress, is_readable_binding, keybinding_matches};
+use crate::scope::Scope;
 use crate::tab::Tab;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -51,7 +63,7 @@ impl KeyContext {
 }
 
 /// The `[keybindings.<table>]` and `[custom_keybindings.<pane>]` name of a tab.
-pub fn tab_table(tab: Tab) -> &'static str {
+fn tab_table(tab: Tab) -> &'static str {
     match tab {
         Tab::Dashboard => "dashboard",
         Tab::Issues => "issues",
@@ -68,9 +80,7 @@ pub fn tab_table(tab: Tab) -> &'static str {
     }
 }
 
-/// Which hosts an action does anything on. The key is taken on both, so a
-/// custom binding never fires in its place. The help modal hides it where it
-/// does nothing.
+/// Which hosts an action does anything on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {
     Both,
@@ -85,6 +95,39 @@ impl Support {
             Support::GitLab => kind.is_gitlab(),
             Support::GitHub => kind.is_github(),
         }
+    }
+}
+
+/// Where a key is pressed: what `Place::offers` decides from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub kind: BackendKind,
+    pub scope: Scope,
+}
+
+impl Place {
+    pub fn capabilities(&self) -> Capabilities {
+        self.kind.capabilities(&self.scope)
+    }
+
+    pub fn offers(&self, action: Action) -> bool {
+        let capabilities = self.capabilities();
+        let acts_in_scope = match action {
+            Action::IssuesDrillIntoScope | Action::MrsDrillIntoScope => self.scope.is_group(),
+            Action::MrsViewStack => self.scope.is_repository(),
+            Action::MrsRebaseMr => capabilities.contains(Capabilities::LIST_MR_STATE),
+            Action::MrsViewRelatedPipelines | Action::JobsEnterPipeline => {
+                Tab::Pipelines.is_listable_with(capabilities)
+            }
+            _ => true,
+        };
+        if !acts_in_scope || !action.spec().support.includes(self.kind) {
+            return false;
+        }
+        let KeyContext::Tab(tab) = action.context() else {
+            return true;
+        };
+        tab.is_listable_with(capabilities) || UNLISTED_TAB_ACTIONS.contains(&action)
     }
 }
 
@@ -266,7 +309,7 @@ registry! {
     MrsViewComments => ActionSpec::new(MRS, "view_comments", &["C"], "Open the comments panel of the selected {mr} (conversation and review threads, no diff needed)");
     MrsAddWorktree => ActionSpec::new(MRS, "add_worktree", &[], "Check out the selected {mr}'s head into a git worktree beside the checkout");
 
-    PipelinesTriggerPipeline => ActionSpec::new(PIPELINES, "trigger_pipeline", &["p"], "Trigger a new pipeline from the current branch");
+    PipelinesTriggerPipeline => ActionSpec::new(PIPELINES, "trigger_pipeline", &["p"], "Trigger a new pipeline from the current branch").only(Support::GitLab);
     PipelinesRunNew => ActionSpec::new(PIPELINES, "run_new", &["n"], "Create pipeline with interactive form");
     PipelinesEnterJobs => ActionSpec::new(PIPELINES, "enter_jobs", &["Alt+j"], "View the selected pipeline's own jobs");
     PipelinesRetry => ActionSpec::new(PIPELINES, "retry", &["r"], "Retry selected pipeline(s)");
@@ -507,6 +550,8 @@ type RawTables = BTreeMap<String, toml::Value>;
 #[serde(from = "RawTables", into = "BindingTables")]
 pub struct Keymap {
     bindings: Vec<Vec<String>>,
+    /// The actions that match no key, see `limit_to`.
+    unavailable: Vec<Action>,
     problems: Vec<ConfigProblem>,
 }
 
@@ -517,6 +562,7 @@ impl Default for Keymap {
                 .iter()
                 .map(|spec| spec.defaults.iter().map(|key| key.to_string()).collect())
                 .collect(),
+            unavailable: Vec::new(),
             problems: Vec::new(),
         }
     }
@@ -618,10 +664,24 @@ impl Keymap {
         self.bindings[action as usize] = keys.iter().map(|key| key.to_string()).collect();
     }
 
-    pub fn matches(&self, action: Action, press: &KeyPress) -> bool {
-        self.bindings(action)
+    /// Leaves the keys of every action `place` does not offer to the next
+    /// action bound to them, until the next call.
+    pub fn limit_to(&mut self, place: &Place) {
+        self.unavailable = Action::ALL
             .iter()
-            .any(|binding| keybinding_matches(binding, press))
+            .copied()
+            .filter(|action| !place.offers(*action))
+            .collect();
+    }
+
+    /// Whether `press` triggers `action` in the place the keymap is limited
+    /// to.
+    pub fn matches(&self, action: Action, press: &KeyPress) -> bool {
+        !self.unavailable.contains(&action)
+            && self
+                .bindings(action)
+                .iter()
+                .any(|binding| keybinding_matches(binding, press))
     }
 
     /// The first action of `context`, in registry order, that `press`
@@ -664,6 +724,68 @@ mod tests {
         assert_eq!(Action::ALL.len(), ACTIONS.len());
         for (index, action) in Action::ALL.iter().enumerate() {
             assert_eq!(*action as usize, index, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn only_tab_actions_are_limited_to_a_host_or_scope() {
+        for kind in [BackendKind::GitLab, BackendKind::GitHub] {
+            for scope in [
+                Scope::Repository("acme/app".to_string()),
+                Scope::Group("acme".to_string()),
+            ] {
+                let place = Place { kind, scope };
+                for &action in Action::ALL {
+                    assert!(
+                        matches!(action.context(), KeyContext::Tab(_)) || place.offers(action),
+                        "{action:?} in {place:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    const GITLAB_REPOSITORY: (BackendKind, bool) = (BackendKind::GitLab, false);
+    const GITLAB_GROUP: (BackendKind, bool) = (BackendKind::GitLab, true);
+    const GITHUB_REPOSITORY: (BackendKind, bool) = (BackendKind::GitHub, false);
+    const GITHUB_ORGANIZATION: (BackendKind, bool) = (BackendKind::GitHub, true);
+
+    #[rstest::rstest]
+    #[case::trigger_pipeline(Action::PipelinesTriggerPipeline, &[GITLAB_REPOSITORY])]
+    #[case::view_stack(Action::MrsViewStack, &[GITHUB_REPOSITORY])]
+    #[case::rebase(
+        Action::MrsRebaseMr,
+        &[GITLAB_REPOSITORY, GITLAB_GROUP, GITHUB_REPOSITORY]
+    )]
+    #[case::related_pipelines(
+        Action::MrsViewRelatedPipelines,
+        &[GITLAB_REPOSITORY, GITHUB_REPOSITORY, GITHUB_ORGANIZATION]
+    )]
+    #[case::enter_pipeline(
+        Action::JobsEnterPipeline,
+        &[GITLAB_REPOSITORY, GITHUB_REPOSITORY, GITHUB_ORGANIZATION]
+    )]
+    fn an_action_is_offered_only_where_it_can_act(
+        #[case] action: Action,
+        #[case] places: &[(BackendKind, bool)],
+    ) {
+        for place in [
+            GITLAB_REPOSITORY,
+            GITLAB_GROUP,
+            GITHUB_REPOSITORY,
+            GITHUB_ORGANIZATION,
+        ] {
+            let (kind, is_group) = place;
+            let scope = if is_group {
+                Scope::Group("acme".to_string())
+            } else {
+                Scope::Repository("acme/app".to_string())
+            };
+            assert_eq!(
+                Place { kind, scope }.offers(action),
+                places.contains(&place),
+                "{place:?}"
+            );
         }
     }
 

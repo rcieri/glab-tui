@@ -1,3 +1,10 @@
+//! The local git checkout, remote URLs, and the backend detection built on them.
+//!
+//! Most functions only read. `ensure_source_branch_pushed` reaches `origin` and
+//! may create and push the branch, and `checkout_branch` switches the branch: run
+//! both in `spawn_blocking`. A function whose doc calls it safe on the UI thread
+//! may run inline there.
+
 use crate::backend::BackendKind;
 
 /// A local read, safe on the UI thread: `git symbolic-ref --short HEAD`
@@ -608,6 +615,7 @@ mod tests {
         remote_for_project, strip_remote_prefix,
     };
     use crate::backend::BackendKind;
+    use rstest::rstest;
 
     #[test]
     fn parses_web_url_for_custom_hosts() {
@@ -679,71 +687,35 @@ mod tests {
         );
     }
 
-    #[test]
-    fn keeps_nested_subgroups_over_https() {
-        assert_eq!(
-            parse_project_path("https://gitlab.example.com/dev/cbr/salesforce/salesforce.git")
-                .as_deref(),
-            Some("dev/cbr/salesforce/salesforce")
-        );
-    }
-
-    #[test]
-    fn keeps_nested_subgroups_over_scp_style_ssh() {
-        assert_eq!(
-            parse_project_path("git@gitlab.example.com:dev/cbr/salesforce/salesforce.git")
-                .as_deref(),
-            Some("dev/cbr/salesforce/salesforce")
-        );
-    }
-
-    #[test]
-    fn parses_single_namespace_https() {
-        assert_eq!(
-            parse_project_path("https://gitlab.com/group/repo.git").as_deref(),
-            Some("group/repo")
-        );
-    }
-
-    #[test]
-    fn parses_ssh_scheme_with_port() {
-        assert_eq!(
-            parse_project_path("ssh://git@gitlab.example.com:2222/group/sub/repo.git").as_deref(),
-            Some("group/sub/repo")
-        );
-    }
-
-    #[test]
-    fn parses_https_with_port() {
-        assert_eq!(
-            parse_project_path("https://gitlab.example.com:8443/group/sub/repo.git").as_deref(),
-            Some("group/sub/repo")
-        );
-    }
-
-    #[test]
-    fn ignores_embedded_credentials() {
-        assert_eq!(
-            parse_project_path("https://user:token@gitlab.example.com/group/sub/repo.git")
-                .as_deref(),
-            Some("group/sub/repo")
-        );
-    }
-
-    #[test]
-    fn tolerates_missing_git_suffix_and_trailing_slash() {
-        assert_eq!(
-            parse_project_path("https://gitlab.example.com/group/sub/repo/").as_deref(),
-            Some("group/sub/repo")
-        );
-    }
-
-    #[test]
-    fn preserves_project_names_containing_git() {
-        assert_eq!(
-            parse_project_path("https://gitlab.example.com/group/my.github.git").as_deref(),
-            Some("group/my.github")
-        );
+    #[rstest]
+    #[case::nested_subgroups_over_https(
+        "https://gitlab.example.com/dev/cbr/salesforce/salesforce.git",
+        "dev/cbr/salesforce/salesforce"
+    )]
+    #[case::nested_subgroups_over_scp_style_ssh(
+        "git@gitlab.example.com:dev/cbr/salesforce/salesforce.git",
+        "dev/cbr/salesforce/salesforce"
+    )]
+    #[case::single_namespace_over_https("https://gitlab.com/group/repo.git", "group/repo")]
+    #[case::ssh_scheme_with_port(
+        "ssh://git@gitlab.example.com:2222/group/sub/repo.git",
+        "group/sub/repo"
+    )]
+    #[case::https_with_port("https://gitlab.example.com:8443/group/sub/repo.git", "group/sub/repo")]
+    #[case::embedded_credentials(
+        "https://user:token@gitlab.example.com/group/sub/repo.git",
+        "group/sub/repo"
+    )]
+    #[case::trailing_slash_without_git_suffix(
+        "https://gitlab.example.com/group/sub/repo/",
+        "group/sub/repo"
+    )]
+    #[case::project_name_containing_git(
+        "https://gitlab.example.com/group/my.github.git",
+        "group/my.github"
+    )]
+    fn project_path_is_everything_after_the_host(#[case] url: &str, #[case] path: &str) {
+        assert_eq!(parse_project_path(url).as_deref(), Some(path));
     }
 
     #[tokio::test]
@@ -777,53 +749,34 @@ mod tests {
         assert_eq!(parse_project_path(""), None);
     }
 
-    #[test]
-    fn gh_resolved_base_names_the_remote() {
-        assert_eq!(
-            parse_gh_resolved("remote.upstream.gh-resolved base\n"),
-            Some(GhDefaultRepo::Remote("upstream".to_string()))
-        );
-    }
-
-    #[test]
-    fn gh_resolved_explicit_value_names_the_project() {
-        assert_eq!(
-            parse_gh_resolved("remote.origin.gh-resolved rcieri/glab-tui\n"),
-            Some(GhDefaultRepo::Project("rcieri/glab-tui".to_string()))
-        );
-    }
-
-    #[test]
-    fn gh_resolved_keeps_dots_in_remote_names() {
-        assert_eq!(
-            parse_gh_resolved("remote.my.fork.gh-resolved base\n"),
-            Some(GhDefaultRepo::Remote("my.fork".to_string()))
-        );
-    }
-
-    #[test]
-    fn gh_resolved_takes_the_first_entry() {
-        assert_eq!(
-            parse_gh_resolved("remote.origin.gh-resolved base\nremote.upstream.gh-resolved base\n"),
-            Some(GhDefaultRepo::Remote("origin".to_string()))
-        );
-    }
-
-    #[test]
-    fn gh_resolved_skips_malformed_lines() {
-        assert_eq!(
-            parse_gh_resolved("remote.origin.gh-resolved\nremote.upstream.gh-resolved base\n"),
-            Some(GhDefaultRepo::Remote("upstream".to_string()))
-        );
-    }
-
-    #[test]
-    fn absent_gh_resolved_yields_nothing() {
-        assert_eq!(parse_gh_resolved(""), None);
-        assert_eq!(
-            parse_gh_resolved("remote.origin.url git@github.com:o/r.git"),
-            None
-        );
+    #[rstest]
+    #[case::base_names_the_remote(
+        "remote.upstream.gh-resolved base\n",
+        Some(GhDefaultRepo::Remote("upstream".to_string()))
+    )]
+    #[case::explicit_value_names_the_project(
+        "remote.origin.gh-resolved rcieri/glab-tui\n",
+        Some(GhDefaultRepo::Project("rcieri/glab-tui".to_string()))
+    )]
+    #[case::dots_in_remote_names_are_kept(
+        "remote.my.fork.gh-resolved base\n",
+        Some(GhDefaultRepo::Remote("my.fork".to_string()))
+    )]
+    #[case::first_entry_wins(
+        "remote.origin.gh-resolved base\nremote.upstream.gh-resolved base\n",
+        Some(GhDefaultRepo::Remote("origin".to_string()))
+    )]
+    #[case::malformed_lines_are_skipped(
+        "remote.origin.gh-resolved\nremote.upstream.gh-resolved base\n",
+        Some(GhDefaultRepo::Remote("upstream".to_string()))
+    )]
+    #[case::empty_output_yields_nothing("", None)]
+    #[case::absent_key_yields_nothing("remote.origin.url git@github.com:o/r.git", None)]
+    fn gh_resolved_config_names_the_default_repo(
+        #[case] config_output: &str,
+        #[case] default_repo: Option<GhDefaultRepo>,
+    ) {
+        assert_eq!(parse_gh_resolved(config_output), default_repo);
     }
 
     #[test]

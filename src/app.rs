@@ -4868,6 +4868,9 @@ pub struct App {
     pub group_repos: Vec<String>,
     pub project_cache: crate::utils::cache::ProjectCache,
     pub gitlab_client: Option<crate::domain::client::GitlabClient>,
+    /// The host `kind` names while there is no client: that of the last
+    /// client a scope switch dropped, or GitLab before the first one.
+    pub last_kind: BackendKind,
     pub terminal_commands: CommandLog,
     pub terminal_wrap: bool,
     pub terminal_status_filter: StatusFilter,
@@ -5149,6 +5152,7 @@ impl App {
             group_repos: vec![],
             project_cache: crate::utils::cache::ProjectCache::default(),
             gitlab_client: None,
+            last_kind: BackendKind::GitLab,
             terminal_commands: CommandLog::default(),
             terminal_wrap: false,
             terminal_status_filter: StatusFilter::default(),
@@ -6615,12 +6619,28 @@ impl App {
         Ok(())
     }
 
-    /// Closes the shown job log, ending follow mode and any pending jump in it.
+    /// Closes the shown job log, ending follow mode and any pending jump in it,
+    /// and scrolls the detail pane back to the top.
     pub fn close_job_trace(&mut self) {
         self.job_trace = None;
+        self.detail_scroll = 0;
         self.job_trace_follow = false;
         self.detail_scroll_to_bottom = false;
         self.job_trace_scroll_to_line = None;
+    }
+
+    /// Closes the open log once its own job is no longer the highlighted one,
+    /// also when no job is, as under a search that matches none. Selection
+    /// moves come from many places (keys, mouse, search, filters, refetches,
+    /// tab switches), so `update` calls this after every event.
+    pub fn close_job_trace_of_another_job(&mut self) {
+        let Some(log_job) = self.job_trace.as_ref().map(|view| view.job_id()) else {
+            return;
+        };
+        self.sync_list_views();
+        if self.selected_job().map(|job| job.id) != Some(log_job) {
+            self.close_job_trace();
+        }
     }
 
     /// Scrolls the shown job log to the first failure line after line
@@ -7077,8 +7097,9 @@ impl App {
     }
 
     /// Rebuilds `custom_commands` from the current config. Returns every
-    /// `[keybindings]` entry that binds nothing and every ignored or
-    /// shadowed custom keybinding, for `report_config_problems`.
+    /// `[keybindings]` entry that binds nothing and every custom
+    /// keybinding that is invalid or can never run, for
+    /// `report_config_problems`.
     pub fn load_keybindings(&mut self) -> Vec<(&'static str, ConfigProblem)> {
         let (commands, custom_problems) =
             crate::custom_commands::CustomCommands::load(&self.config);
@@ -7135,8 +7156,7 @@ impl App {
     pub fn kind(&self) -> BackendKind {
         self.gitlab_client
             .as_ref()
-            .map(|c| c.backend.kind())
-            .unwrap_or(BackendKind::GitLab)
+            .map_or(self.last_kind, |client| client.backend.kind())
     }
 
     /// What the backend can do in the current scope.
@@ -7144,23 +7164,18 @@ impl App {
         self.kind().capabilities(&self.scope)
     }
 
-    /// Whether `action` can act in the current scope: a tab action needs its
-    /// tab listable (bar `UNLISTED_TAB_ACTIONS`), and runner edits need
-    /// `MANAGE_RUNNERS`.
-    pub fn offers(&self, action: crate::keymap::Action) -> bool {
-        use crate::keymap::{Action, KeyContext, UNLISTED_TAB_ACTIONS};
-        let capabilities = self.capabilities();
-        let KeyContext::Tab(tab) = action.context() else {
-            return true;
-        };
-        if !tab.is_listable_with(capabilities) {
-            return UNLISTED_TAB_ACTIONS.contains(&action);
+    pub fn place(&self) -> crate::keymap::Place {
+        crate::keymap::Place {
+            kind: self.kind(),
+            scope: self.scope.clone(),
         }
-        let edits_runner = matches!(
-            action,
-            Action::RunnersPause | Action::RunnersResume | Action::RunnersEditDescription
-        );
-        !edits_runner || capabilities.contains(Capabilities::MANAGE_RUNNERS)
+    }
+
+    /// Makes the keys match only the actions `Place::offers` accepts here. The
+    /// key router calls it before it asks which action a key triggers.
+    pub fn limit_keys_to_place(&mut self) {
+        let place = self.place();
+        self.config.keybindings.limit_to(&place);
     }
 
     /// The `ListTab` behind `tab`. Only the active tab's view is brought up
@@ -11304,51 +11319,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pop_search_word_drops_trailing_word_and_whitespace() {
+    #[rstest]
+    #[case::trailing_word_and_whitespace_are_dropped("foo bar  baz ", "foo bar  ")]
+    #[case::unicode_word_is_removed("héllo wörld", "héllo ")]
+    #[case::whitespace_only_query_ends_up_empty("   ", "")]
+    #[case::empty_query_stays_empty("", "")]
+    #[case::tabs_separate_words("one\ttwo\tthree", "one\ttwo\t")]
+    fn pop_search_word_drops_the_last_word(#[case] query: &str, #[case] remaining: &str) {
         let mut app = App {
-            search_query: "foo bar  baz ".to_string(),
+            search_query: query.to_string(),
             ..App::default()
         };
         app.pop_search_word();
-        assert_eq!(app.search_query, "foo bar  ");
-    }
-
-    #[test]
-    fn pop_search_word_removes_unicode_word() {
-        let mut app = App {
-            search_query: "héllo wörld".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "héllo ");
-    }
-
-    #[test]
-    fn pop_search_word_on_only_whitespace_is_noop() {
-        let mut app = App {
-            search_query: "   ".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "");
-    }
-
-    #[test]
-    fn pop_search_word_on_empty_query_is_noop() {
-        let mut app = App::default();
-        app.pop_search_word();
-        assert_eq!(app.search_query, "");
-    }
-
-    #[test]
-    fn pop_search_word_handles_tab_separated_words() {
-        let mut app = App {
-            search_query: "one\ttwo\tthree".to_string(),
-            ..App::default()
-        };
-        app.pop_search_word();
-        assert_eq!(app.search_query, "one\ttwo\t");
+        assert_eq!(app.search_query, remaining);
     }
 
     #[test]

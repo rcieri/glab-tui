@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+- **Jobs tab pipeline tree**: GitLab jobs are listed under collapsible stage headers (`z` folds the stage, `Z` all of them) and GitHub shows the highlighted job's steps. The preview, open by default on this tab and hidden with `i`, shows the log tail of the highlighted job once the highlight rests, a pipeline opens on its first failed job, `R` retries the whole pipeline, `f` also follows a log (and opens it when none is shown), and a header line names the pipeline, its trigger (push, schedule, merge request, manual run, parent pipeline), actor, duration and failed jobs. The pipeline inspector words its Source / Event the same way.
+
+### Bug Fixes
+- **A cancelled job log stays closed**: Cancelling a job log with `Esc` while it loaded, or moving to another job, no longer opens it once the fetch lands.
+
 ## [0.10.1] - 2026-12-31
 
 ### Breaking Changes

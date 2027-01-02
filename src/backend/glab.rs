@@ -2667,19 +2667,74 @@ impl CiOps for GlabBackend {
         }
     }
 
-    async fn find_branch_pipeline_id(&self, project: &str, branch: &str) -> Result<Option<u64>> {
-        let (branch_pipeline, mr_iid) = tokio::try_join!(
+    /// The listing has neither actor nor duration, so the newest pipeline is
+    /// read again by id.
+    async fn find_branch_pipeline(&self, project: &str, branch: &str) -> Result<Option<Pipeline>> {
+        let (branch_pipeline_id, mr_iid) = tokio::try_join!(
             self.find_latest_pipeline_id(project, branch),
             self.find_open_mr_iid(project, branch),
         )?;
-        let mr_pipeline = match mr_iid {
+        let mr_pipeline_id = match mr_iid {
             Some(iid) => {
                 let mr_head_ref = format!("refs/merge-requests/{iid}/head");
                 self.find_latest_pipeline_id(project, &mr_head_ref).await?
             }
             None => None,
         };
-        Ok(branch_pipeline.max(mr_pipeline))
+        match branch_pipeline_id.max(mr_pipeline_id) {
+            Some(id) => self.get_pipeline(project, id).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn get_pipeline(&self, project: &str, pipeline_id: u64) -> Result<Pipeline> {
+        #[derive(Deserialize)]
+        struct GiPipeline {
+            id: u64,
+            status: Option<String>,
+            #[serde(rename = "ref")]
+            pipe_ref: Option<String>,
+            updated_at: Option<String>,
+            created_at: Option<String>,
+            source: Option<String>,
+            sha: Option<String>,
+            web_url: Option<String>,
+            duration: Option<u64>,
+            user: Option<GiUser>,
+        }
+        #[derive(Deserialize)]
+        struct GiUser {
+            username: Option<String>,
+        }
+        let encoded = Self::encode_path(project);
+        let raw = self
+            .cli
+            .raw_api(
+                &format!("/projects/{encoded}/pipelines/{pipeline_id}"),
+                "GET",
+                None,
+                "Fetching Pipeline",
+            )
+            .await?;
+        let p: GiPipeline =
+            serde_json::from_str(&raw).context("parsing the pipeline GitLab returned")?;
+        Ok(Pipeline {
+            id: p.id,
+            status: p.status.unwrap_or_default(),
+            r#ref: p.pipe_ref.unwrap_or_default(),
+            updated_at: p.updated_at.unwrap_or_default(),
+            name: String::new(),
+            display_title: String::new(),
+            event: p.source.clone().unwrap_or_default(),
+            head_sha: p.sha.unwrap_or_default(),
+            actor_login: p.user.and_then(|user| user.username).unwrap_or_default(),
+            duration_seconds: p.duration,
+            created_at: p.created_at,
+            source: p.source,
+            project_path: project.to_string(),
+            web_url: p.web_url,
+            commit: None,
+        })
     }
 
     async fn get_pipeline_status(&self, project: &str, pipeline_id: u64) -> Result<String> {
@@ -2763,6 +2818,7 @@ impl CiOps for GlabBackend {
                     .filter(|file_type| file_type != "trace")
                     .collect(),
                 commit: j.commit,
+                steps: Vec::new(),
             })
             .collect();
         Ok(crate::domain::pipelines::process_pipeline_jobs(all_jobs))

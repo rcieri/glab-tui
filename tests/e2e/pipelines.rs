@@ -172,6 +172,44 @@ fn a_jobs_tab_refresh_fetches_the_opened_pipeline_again() {
         .expect("the refresh fetches the opened pipeline's jobs");
 }
 
+/// Whether a line of the screen holds both the opened pipeline's id and the
+/// header's word for `status`.
+fn header_shows(session: &TestSession, status: &str) -> bool {
+    session
+        .emulator
+        .get_text()
+        .lines()
+        .any(|line| line.contains(PIPELINE_ROW) && line.contains(status))
+}
+
+/// A refresh of the Jobs tab reads the opened pipeline again, so its header
+/// follows the pipeline past the state the Pipelines tab listed.
+#[test]
+fn a_jobs_tab_refresh_reads_the_opened_pipelines_state_again() {
+    let mut session = session_on_pipelines(&[("TEST_GLAB_PIPELINE_STATUS", "failed")]);
+    session.send_input(b"\x1bj");
+    session
+        .wait_for_screen_contains("rspec", 5000)
+        .expect("the Jobs tab shows the opened pipeline's job");
+    assert!(
+        !header_shows(&session, "failed"),
+        "the header starts from the listed state:\n{}",
+        session.emulator.get_text()
+    );
+
+    session.press_keys(b"\x12");
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !header_shows(&session, "failed") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the header never showed the state the refresh read:\n{}",
+            session.emulator.get_text()
+        );
+        session.settle(50);
+    }
+}
+
 /// Retrying, starting or cancelling a job ends in a refresh of the Jobs tab,
 /// so a refresh that fails is reported like any other.
 #[rstest]

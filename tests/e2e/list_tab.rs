@@ -122,8 +122,9 @@ fn github_jobs_tab_leaves_out_the_gitlab_only_stage_column_and_searches_through_
 
     session.send_input(b"/");
     session.send_input(b"no such job");
+    // The job summary under the table still names the job.
     session
-        .wait_for_screen_without("rspec", 5000)
+        .wait_for_screen_without("#54321", 5000)
         .expect("search must filter the jobs view");
 }
 

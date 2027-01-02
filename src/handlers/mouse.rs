@@ -549,6 +549,19 @@ mod tests {
         .unwrap()
     }
 
+    /// The first row of the drawn screen that holds `text`.
+    fn row_of(terminal: &Terminal<TestBackend>, text: &str) -> u16 {
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .find(|&y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains(text)
+            })
+            .unwrap_or_else(|| panic!("{text:?} is drawn"))
+    }
+
     #[test]
     fn clicking_a_table_row_highlights_that_row() {
         let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
@@ -561,18 +574,7 @@ mod tests {
         ]);
         app.refresh_list_view(Tab::Issues);
         terminal.draw(|f| crate::ui::render(f, &mut app)).unwrap();
-        let buffer = terminal.backend().buffer();
-        let row_of = |text: &str| {
-            (0..buffer.area.height)
-                .find(|&y| {
-                    (0..buffer.area.width)
-                        .map(|x| buffer[(x, y)].symbol())
-                        .collect::<String>()
-                        .contains(text)
-                })
-                .expect("issue drawn")
-        };
-        let clicked_row = row_of("second issue");
+        let clicked_row = row_of(&terminal, "second issue");
 
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut fx = Effects::default();
@@ -585,6 +587,39 @@ mod tests {
         handle_mouse_event(&mut app, &click, &tx, &mut fx);
 
         assert_eq!(app.issues.cursor_pos(), Some(1));
+    }
+
+    #[test]
+    fn clicking_a_job_below_the_pipeline_header_highlights_that_job() {
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let mut app = App::default();
+        app.active_tab = Tab::Jobs;
+        app.jobs.set_items(
+            [(1, "first-job"), (2, "second-job")]
+                .into_iter()
+                .map(|(id, name)| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "status": "success", "stage": "test", "name": name
+                    }))
+                    .unwrap()
+                })
+                .collect(),
+        );
+        app.refresh_list_view(Tab::Jobs);
+        terminal.draw(|f| crate::ui::render(f, &mut app)).unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+        for (name, id) in [("second-job", 2), ("first-job", 1)] {
+            let click = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 30,
+                row: row_of(&terminal, name),
+                modifiers: KeyModifiers::NONE,
+            };
+            handle_mouse_event(&mut app, &click, &tx, &mut Effects::default());
+
+            assert_eq!(app.selected_job().map(|job| job.id), Some(id), "{name}");
+        }
     }
 
     /// Clicks the `+ Create` row a search for `nightly` appends, and returns

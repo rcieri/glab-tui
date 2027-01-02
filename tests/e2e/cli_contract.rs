@@ -720,11 +720,21 @@ fn the_mocks_record_what_they_print() {
     for (is_github, argv) in [
         (true, ["gh", "api", "user", "--jq", ".login"].as_slice()),
         (false, ["glab", "todo", "list", "--output=json"].as_slice()),
+        (
+            false,
+            [
+                "glab",
+                "api",
+                "/projects/test-owner%2Ftest-repo/pipelines/7",
+            ]
+            .as_slice(),
+        ),
     ] {
         let sandbox = crate::Sandbox::new(is_github).unwrap();
         let printed = std::process::Command::new(sandbox.bin_dir.join(argv[0]))
             .args(&argv[1..])
             .envs(sandbox.envs())
+            .current_dir(&sandbox.repo_dir)
             .output()
             .unwrap()
             .stdout;

@@ -1,0 +1,80 @@
+[
+  {
+    "id": "disc-issue-1",
+    "individual_note": false,
+    "notes": [
+      {
+        "id": 301,
+        "type": null,
+        "body": "Can we reproduce this on main?",
+        "author": {
+          "id": 2,
+          "username": "reviewer-user",
+          "name": "Reviewer"
+        },
+        "created_at": "2026-07-06T09:00:00Z",
+        "system": false,
+        "position": null,
+        "resolvable": false,
+        "resolved": false
+      },
+      {
+        "id": 302,
+        "type": null,
+        "body": "Reproduced, bisecting now.",
+        "author": {
+          "id": 1,
+          "username": "test-user",
+          "name": "Test User"
+        },
+        "created_at": "2026-07-06T09:30:00Z",
+        "system": false,
+        "position": null,
+        "resolvable": false,
+        "resolved": false
+      }
+    ]
+  },
+  {
+    "id": "disc-issue-2",
+    "individual_note": true,
+    "notes": [
+      {
+        "id": 303,
+        "type": null,
+        "body": "Linked the fix to the next milestone.",
+        "author": {
+          "id": 2,
+          "username": "reviewer-user",
+          "name": "Reviewer"
+        },
+        "created_at": "2026-07-06T10:00:00Z",
+        "system": false,
+        "position": null,
+        "resolvable": false,
+        "resolved": false
+      }
+    ]
+  },
+  {
+    "id": "disc-issue-system",
+    "individual_note": true,
+    "notes": [
+      {
+        "id": 304,
+        "type": null,
+        "body": "changed the description",
+        "author": {
+          "id": 1,
+          "username": "test-user",
+          "name": "Test User"
+        },
+        "created_at": "2026-07-06T11:00:00Z",
+        "system": true,
+        "position": null,
+        "resolvable": false,
+        "resolved": false
+      }
+    ]
+  }
+]

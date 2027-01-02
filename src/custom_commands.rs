@@ -639,7 +639,7 @@ key = "w"
 key = "w"
 command = "tmux new-window -c {{.RepoPath}} 'lazyworktree create --from-pr {{.PrNumber}}'"
 [[mrs]]
-key = "C"
+key = "E"
 name = "review in editor"
 command = "nvim -c ':DiffviewOpen {{.BaseRefName}}...{{.HeadRefName}}'"
 "#,
@@ -656,7 +656,7 @@ command = "nvim -c ':DiffviewOpen {{.BaseRefName}}...{{.HeadRefName}}'"
             "no name falls back to the command"
         );
         let review = commands
-            .find(Tab::MergeRequests, &key('C'))
+            .find(Tab::MergeRequests, &key('E'))
             .expect("C on MRs");
         assert_eq!(review.label(), "review in editor");
         assert!(

@@ -1,9 +1,12 @@
 use crate::app::App;
+use crate::command_log::LogRow;
+use crate::domain::comments::CommentEntity;
 use crate::domain::mr::head_pipelines;
 use crate::effect::{Effects, ForegroundJob};
 use crate::event::{CommandOutcome, Event};
 use crate::handlers;
 use crate::handlers::tabs::PipelineContents;
+use crate::notice::{CLI_LOG_HINT, Notice};
 use crate::pipeline_jobs::StatusList;
 use crate::tab::Tab;
 use tokio::sync::mpsc::UnboundedSender;
@@ -720,6 +723,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             app.diff_loading = false;
             let mut diff_view = *diff_view;
             let mr_iid = diff_view.mr_iid;
+            let project_path = diff_view.project_path.clone();
             let held_back = app.restore_draft_comments(&diff_view);
             let reopened = app
                 .diff_view()
@@ -814,6 +818,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             if let (Some(overview), Some(diff_view)) = (overview_mut, diff_ref) {
                 overview.refresh(&app.current_comments, diff_view);
             }
+            handlers::comments::land_in_diff(app, &project_path, mr_iid);
             app.last_fetched_mr_iid = Some(mr_iid);
             app.in_review_mode = true;
             if let Some(row) = app
@@ -828,8 +833,27 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         }
         Event::DiffFetchFailed(err_msg) => {
             app.diff_loading = false;
+            if let Some(panel) = app.comments_panel_mut() {
+                panel.awaiting_diff = None;
+            }
             app.show_cli_error(err_msg);
         }
+        Event::CommentsFetched { request, result } => {
+            handlers::comments::apply_fetched(app, request, result);
+        }
+        Event::CommentPosted {
+            target,
+            log_row,
+            result,
+        } => {
+            handlers::comments::settle_post(app, &target, &result);
+            settle_panel_mutation(app, target.entity, log_row, result, tx, fx);
+        }
+        Event::ThreadResolved {
+            entity,
+            log_row,
+            result,
+        } => settle_panel_mutation(app, entity, log_row, result, tx, fx),
         Event::ViewedSyncFlush(pull_request_id) => {
             let Some(entry) = app.viewed_syncs.get_mut(&pull_request_id) else {
                 return;
@@ -1020,12 +1044,31 @@ fn refetch_tab(
     crate::fetch::spawn_tab_refresh(fx, client, app, tab, tx);
 }
 
+/// Ends a mutation of the comments panel on the log entry it started. A
+/// failure raises its toast without `show_cli_error`, which would mark
+/// whichever command still runs as failed too.
+fn settle_panel_mutation(
+    app: &mut App,
+    entity: CommentEntity,
+    log_row: LogRow,
+    result: Result<(), String>,
+    tx: &UnboundedSender<Event>,
+    fx: &mut Effects,
+) {
+    app.settle_command(log_row, &result, None);
+    match result {
+        Ok(()) => refetch_after_mutation(app, handlers::comments::tab_of(entity), tx, fx),
+        Err(error) => app.push_notice(Notice::error(error).with_detail(CLI_LOG_HINT)),
+    }
+}
+
 /// Refetches `tab`, and the open diff, which a successful mutation may have
 /// changed.
 fn refetch_after_mutation(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, fx: &mut Effects) {
     if let Some(client) = app.gitlab_client.clone() {
         refetch_tab(app, &client.muted(), tab, tx, fx);
     }
+    handlers::comments::refetch_open_panel(app, fx, tx);
     let (Some((project_context, mr_iid, scope)), Some(client)) = (
         app.diff_view().map(|d| {
             let scope = d.since_review.clone().map_or(

@@ -103,28 +103,7 @@ fn jump_to_review_thread(app: &mut App, overview: &crate::app::ReviewThreadsOver
         }
         (_, Some(position)) => position,
     };
-    let Some(diff_view) = app.diff_view_mut() else {
-        return false;
-    };
-    let was_hiding_reviewed = diff_view.hide_reviewed;
-    if let Some(opened_file) = diff_view.jump_to_anchor(position) {
-        let stopped_hiding_reviewed = was_hiding_reviewed && !diff_view.hide_reviewed;
-        let project_path = diff_view.project_path.clone();
-        let mr_iid = diff_view.mr_iid;
-        app.remember_fold_choice(&project_path, mr_iid, &[opened_file], false);
-        if stopped_hiding_reviewed {
-            app.hide_reviewed_files = false;
-            app.show_notice("Showing reviewed files to reach the thread");
-        }
-        return true;
-    }
-    let file_path = position
-        .new_path
-        .as_deref()
-        .or(position.old_path.as_deref())
-        .unwrap_or_default();
-    app.show_error(format!("{file_path} is no longer part of this diff."));
-    false
+    crate::handlers::diff_view::jump_to_anchor(app, position)
 }
 
 fn review_thread_actions_selector(

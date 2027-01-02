@@ -150,7 +150,7 @@ fn thread_row(thread: &ReviewThread, theme: &Theme) -> Line<'static> {
     Line::from(spans)
 }
 
-fn pluralize_reply(count: usize) -> &'static str {
+pub(super) fn pluralize_reply(count: usize) -> &'static str {
     if count == 1 { "reply" } else { "replies" }
 }
 
@@ -168,7 +168,7 @@ fn status_badge(thread: &ReviewThread, theme: &Theme) -> Span<'static> {
     )
 }
 
-fn review_state_badge(thread: &ReviewThread, theme: &Theme) -> Vec<Span<'static>> {
+pub(super) fn review_state_badge(thread: &ReviewThread, theme: &Theme) -> Vec<Span<'static>> {
     let Some(state) = thread.review_state() else {
         return Vec::new();
     };
@@ -215,7 +215,7 @@ fn anchor_spans(anchor: &ThreadAnchor, theme: &Theme) -> Vec<Span<'static>> {
     }
 }
 
-fn location(file_path: &str, line: Option<u64>) -> String {
+pub(super) fn location(file_path: &str, line: Option<u64>) -> String {
     match line {
         Some(line) => format!("{file_path}:{line}"),
         None => file_path.to_string(),

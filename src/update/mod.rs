@@ -68,6 +68,8 @@ fn may_move_highlight(event: &Event) -> bool {
 mod tests {
     use super::*;
     use crate::app::{TextInput, TextInputAction};
+    use crate::comments_panel::CommentsPanel;
+    use crate::domain::comments::{CommentEntity, CommentTarget};
     use crate::effect::{EditPurpose, ForegroundJob};
     use crate::event::CommandOutcome;
     use crate::keybinding::KeyPress;
@@ -4661,6 +4663,115 @@ mod tests {
                 .for_tab(Tab::Issues),
             []
         );
+    }
+
+    fn logged(command: &str, status: &str) -> Event {
+        Event::TerminalCommandLogged(Box::new(crate::command_log::TerminalCommand {
+            timestamp: String::new(),
+            command: command.to_string(),
+            status: status.to_string(),
+            execution: crate::command_log::Execution::default(),
+        }))
+    }
+
+    fn log_status(app: &App, row: crate::command_log::LogRow) -> Option<&str> {
+        app.terminal_commands
+            .get(row)
+            .map(|entry| entry.status.as_str())
+    }
+
+    fn commented_mr() -> CommentTarget {
+        CommentTarget {
+            entity: CommentEntity::MergeRequest,
+            project: "group/repo".to_string(),
+            iid: 42,
+        }
+    }
+
+    #[test]
+    fn a_post_that_lands_first_leaves_a_pending_resolve_to_its_own_failure() {
+        let mut app = App::default();
+        let resolve_row = app.start_command("Resolving a thread on MR #42".to_string());
+        let post_row = app.start_command("Commenting on MR #42".to_string());
+
+        for event in [
+            logged("ADDING MR COMMENT", "Success"),
+            Event::CommentPosted {
+                target: commented_mr(),
+                log_row: post_row,
+                result: Ok(()),
+            },
+            logged("FETCHING MR NOTES", "Success"),
+            logged("RESOLVING THREAD", "Failed: 403"),
+            Event::ThreadResolved {
+                entity: CommentEntity::MergeRequest,
+                log_row: resolve_row,
+                result: Err("403".to_string()),
+            },
+        ] {
+            update(&mut app, event);
+        }
+
+        assert_eq!(log_status(&app, post_row), Some("Success"));
+        assert_eq!(log_status(&app, resolve_row), Some("Failed: 403"));
+    }
+
+    #[test]
+    fn a_failed_post_leaves_a_pending_resolve_to_its_own_success() {
+        let mut app = App::default();
+        let resolve_row = app.start_command("Resolving a thread on MR #42".to_string());
+        let post_row = app.start_command("Commenting on MR #42".to_string());
+
+        for event in [
+            logged("ADDING MR COMMENT", "Failed: 403"),
+            Event::CommentPosted {
+                target: commented_mr(),
+                log_row: post_row,
+                result: Err("403".to_string()),
+            },
+        ] {
+            update(&mut app, event);
+        }
+        assert_eq!(log_status(&app, resolve_row), Some("Running"));
+        update(
+            &mut app,
+            Event::ThreadResolved {
+                entity: CommentEntity::MergeRequest,
+                log_row: resolve_row,
+                result: Ok(()),
+            },
+        );
+
+        assert_eq!(log_status(&app, post_row), Some("Failed: 403"));
+        assert_eq!(log_status(&app, resolve_row), Some("Success"));
+    }
+
+    #[test]
+    fn a_refresh_failing_while_a_post_runs_leaves_the_post_to_its_own_success() {
+        let mut app = App::default();
+        let request = app.next_request_tag();
+        let mut panel = CommentsPanel::new(commented_mr());
+        panel.request = Some(request);
+        app.open_comments_panel(panel);
+        let post_row = app.start_command("Commenting on MR #42".to_string());
+
+        for event in [
+            logged("FETCHING MR NOTES", "Failed: 502"),
+            Event::CommentsFetched {
+                request,
+                result: Err("502".to_string()),
+            },
+            logged("ADDING MR COMMENT", "Success"),
+            Event::CommentPosted {
+                target: commented_mr(),
+                log_row: post_row,
+                result: Ok(()),
+            },
+        ] {
+            update(&mut app, event);
+        }
+
+        assert_eq!(log_status(&app, post_row), Some("Success"));
     }
 
     #[test]

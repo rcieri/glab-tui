@@ -13,7 +13,6 @@ use std::path::Path;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::{App, ConfirmAction, SubmitDialog};
-use crate::backend::Capabilities;
 use crate::domain::client::GitlabClient;
 use crate::domain::packages::{self, FilesStatus, Package, PackageFile, PackageVersion};
 use crate::effect::Effects;
@@ -126,11 +125,6 @@ fn plan_download(app: &App) -> Result<DownloadPlan, String> {
         "copy the install command with `{}` instead",
         keys.display(Action::PackagesCopyInstallCommand)
     );
-    if !app.capabilities().contains(Capabilities::DOWNLOAD_PACKAGES) {
-        return Err(format!(
-            "GitHub's package API has no file download, {copy_hint}"
-        ));
-    }
     let line = app
         .packages
         .selected_line()
@@ -481,7 +475,7 @@ mod tests {
 
     #[test]
     fn packages_list_in_a_repository_of_either_host_and_download_from_gitlab_only() {
-        use crate::backend::BackendKind;
+        use crate::backend::{BackendKind, Capabilities};
         use crate::scope::Scope;
         let repository = Scope::Repository("acme/widgets".to_string());
         let group = Scope::Group("acme".to_string());

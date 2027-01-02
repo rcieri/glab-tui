@@ -13,6 +13,7 @@
 //! `tool` (1.1.0 and 1.0.0) and the container `image` of this repository,
 //! and an npm package of another repository the tab must leave out.
 
+use crate::custom_keybindings::wait_for_file_to_exist;
 use crate::{Sandbox, TestSession};
 
 const REDRAW_WINDOW_MS: u64 = 500;
@@ -560,14 +561,20 @@ fn github_delete_of_a_container_tag_names_the_whole_image_version() {
 }
 
 #[test]
-fn github_download_says_the_host_has_none() {
-    let mut session = packages_session(true);
+fn github_leaves_the_download_key_to_a_custom_command() {
+    let mut session = launch_packages_tab_with_config(
+        true,
+        "[[custom_keybindings.universal]]\nkey = \"D\"\ncommand = \"touch download_key_ran\"\n",
+        &[],
+    );
+    session
+        .wait_for_screen_contains("tool", 30000)
+        .expect("the packages are listed");
 
     session.press_keys(b"D");
 
-    session
-        .wait_for_screen_contains("GitHub's package API has no file download", 5000)
-        .expect("D says why GitHub cannot download");
+    let marker = session.sandbox.repo_dir.join("download_key_ran");
+    wait_for_file_to_exist(&mut session, &marker);
 }
 
 #[test]

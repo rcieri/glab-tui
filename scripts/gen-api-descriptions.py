@@ -26,7 +26,9 @@ To change a pin, edit SOURCES, run the script and commit the new files.
                                           [--out DIR] [--inputs DIR]
 
 --check writes nothing and exits 1 when a generated file differs from what
-the pins and inputs produce (CI runs it). PyYAML is needed for GitLab's YAML.
+the pins and inputs produce (CI runs it). Downloads need curl and are kept in
+--spec-dir (default target/api-descriptions/). PyYAML is needed for GitLab's
+YAML.
 
 Rules for the response schemas:
   * Every 2xx response is kept. 204 and 205 are marked bodyless.

@@ -1,3 +1,7 @@
+//! The background and button style the overlays share, and the frame of the
+//! Terminal command inspector. Form overlays get their frame from
+//! `ui::form::render_form`.
+
 use crate::config::Theme;
 use crate::ui::render_ctx::RenderCtx;
 use ratatui::{

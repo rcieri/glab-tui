@@ -130,11 +130,23 @@
           ],
           "type": "MarkFileAsViewedPayload"
         },
+        "resolveReviewThread": {
+          "args": [
+            "input"
+          ],
+          "type": "ResolveReviewThreadPayload"
+        },
         "unmarkFileAsViewed": {
           "args": [
             "input"
           ],
           "type": "UnmarkFileAsViewedPayload"
+        },
+        "unresolveReviewThread": {
+          "args": [
+            "input"
+          ],
+          "type": "UnresolveReviewThreadPayload"
         }
       },
       "kind": "object"
@@ -342,6 +354,9 @@
           ],
           "type": "PullRequestReviewCommentConnection!"
         },
+        "id": {
+          "type": "ID!"
+        },
         "isResolved": {
           "type": "Boolean!"
         }
@@ -442,6 +457,14 @@
       },
       "kind": "object"
     },
+    "ResolveReviewThreadPayload": {
+      "fields": {
+        "thread": {
+          "type": "PullRequestReviewThread"
+        }
+      },
+      "kind": "object"
+    },
     "StatusCheckRollup": {
       "fields": {
         "state": {
@@ -460,6 +483,14 @@
       "fields": {
         "clientMutationId": {
           "type": "String"
+        }
+      },
+      "kind": "object"
+    },
+    "UnresolveReviewThreadPayload": {
+      "fields": {
+        "thread": {
+          "type": "PullRequestReviewThread"
         }
       },
       "kind": "object"

@@ -4,12 +4,12 @@
 //! error goes to stderr with a non-zero exit code. `comment` and `submit` check
 //! every anchor against the diff before they post anything.
 //!
-//! `threads` prints the thread ids that `reply` and `resolve` take
-//! (`resolve` works on GitLab only). On GitHub it also lists the conversation
-//! comments and review summaries of the PR, as `general` threads with their
-//! node id (`IC_…`, `PRR_…`) and `"resolvable": false`. `reply` refuses those
-//! ids without a call. Only a review summary has a `review_state`, and the
-//! `id` of its note is `null`.
+//! `threads` prints the thread ids that `reply` and `resolve` take. On GitHub
+//! it also lists the conversation comments and review summaries of the PR, as
+//! `general` threads with their node id (`IC_…`, `PRR_…`) and
+//! `"resolvable": false`. `reply` refuses those ids without a call, `resolve`
+//! after reading the threads. Only a review summary has a `review_state`, and
+//! the `id` of its note is `null`.
 
 use crate::app::{DiffLine, DiffView};
 use crate::domain::client::GitlabClient;
@@ -80,7 +80,7 @@ pub enum ReviewCommand {
         /// MR/PR number
         iid: u64,
     },
-    /// Resolve a review thread (GitLab only)
+    /// Resolve a review thread
     Resolve {
         /// MR/PR number
         iid: u64,
@@ -361,8 +361,21 @@ pub async fn run(command: ReviewCommand, repo: Option<String>) -> Result<ReviewO
             thread,
             unresolve,
         } => {
+            let notes = list_mr_notes(&client, &project, iid).await?;
+            let threads = group_threads(&notes, |_| true);
+            let target = threads
+                .iter()
+                .find(|candidate| candidate.id == thread)
+                .with_context(|| {
+                    format!("thread {thread} not found among the discussions of {iid}")
+                })?;
+            if !target.is_resolvable() {
+                bail!(
+                    "cannot resolve thread '{thread}': a general comment or review summary has no resolved state"
+                );
+            }
             client
-                .set_thread_resolved(&project, iid, &thread, !unresolve)
+                .set_thread_resolved(&project, iid, target.resolution_id(), !unresolve)
                 .await?;
             Ok(json!({ "iid": iid, "thread": thread, "resolved": !unresolve }).into())
         }

@@ -766,6 +766,9 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 }
             }
             app.apply_diff_folds(&mut diff_view);
+            if !reopened && let Some(previous) = app.diff_view() {
+                diff_view.resume_from(previous);
+            }
             app.open_diff_view(diff_view);
             let set_aside = match held_back {
                 0 => None,
@@ -778,12 +781,16 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             };
             let mut failures = Vec::new();
             match comments {
-                Ok(comments) => app.current_comments = comments,
+                Ok(mut comments) => {
+                    app.thread_resolutions.lay_over(&mut comments, fetched_at);
+                    app.current_comments = comments;
+                }
                 Err(err) => {
                     app.current_comments.clear();
                     failures.push(format!("Failed to load review comments: {err}"));
                 }
             }
+            app.refresh_diff_threads();
             if let Some(err) = viewed_error {
                 failures.push(format!(
                     "Failed to load GitHub viewed state, so marks stay local until the next \
@@ -801,18 +808,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             } else {
                 let messages: Vec<String> = set_aside.into_iter().chain(failures).collect();
                 app.show_cli_error(messages.join(". "));
-            }
-            let mut diff_ref: Option<&crate::app::DiffView> = None;
-            let mut overview_mut: Option<&mut crate::app::ReviewThreadsOverview> = None;
-            for m in &mut app.modal_stack {
-                match m {
-                    crate::app::Modal::Diff(d) => diff_ref = Some(&**d),
-                    crate::app::Modal::ReviewThreads(r) => overview_mut = Some(&mut **r),
-                    _ => {}
-                }
-            }
-            if let (Some(overview), Some(diff_view)) = (overview_mut, diff_ref) {
-                overview.refresh(&app.current_comments, diff_view);
             }
             app.last_fetched_mr_iid = Some(mr_iid);
             app.in_review_mode = true;
@@ -854,8 +849,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 Ok(refused) => refused.iter().map(|r| r.path.as_str()).collect(),
                 Err(_) => changes.iter().map(|(path, _)| path.as_str()).collect(),
             };
-            app.viewed_settles = app.viewed_settles.next();
-            let settled_at = app.viewed_settles;
+            app.settles = app.settles.next();
+            let settled_at = app.settles;
             let mut settled = None;
             if let Some(entry) = app.viewed_syncs.get_mut(&pull_request_id) {
                 let corrections = entry.sync.settle(&changes, &rejected, settled_at);
@@ -966,6 +961,36 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
         Event::JobStatusRevert { job_id, status } => {
             app.jobs.update(&job_id, |job| job.status = status);
         }
+        Event::ThreadResolutionFinished {
+            thread_id,
+            was_resolved,
+            result,
+        } => {
+            match result {
+                Ok(()) => {
+                    // Before the refetch below takes the count, so that what
+                    // it reads wins over this request.
+                    app.settles = app.settles.next();
+                    app.thread_resolutions.accept(&thread_id, app.settles);
+                    apply(
+                        app,
+                        Event::CommandCompleted(Tab::MergeRequests, Ok(CommandOutcome::Mutated)),
+                        tx,
+                        fx,
+                    );
+                }
+                Err(error) => {
+                    app.thread_resolutions.refuse(&thread_id);
+                    crate::domain::diff_threads::set_resolved(
+                        &mut app.current_comments,
+                        &thread_id,
+                        was_resolved,
+                    );
+                    app.refresh_diff_threads();
+                    app.show_cli_error(error);
+                }
+            }
+        }
         Event::WatchedPipelinePolled(reply) => {
             handlers::pipeline_watch::apply_poll(app, reply, tx, fx);
         }
@@ -1039,7 +1064,7 @@ fn refetch_after_mutation(app: &mut App, tab: Tab, tx: &UnboundedSender<Event>, 
         return;
     };
     let sync_viewed = app.syncs_viewed_files();
-    let fetched_at = app.viewed_settles;
+    let fetched_at = app.settles;
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         if let Ok((diff_view, comments, viewed_files)) =

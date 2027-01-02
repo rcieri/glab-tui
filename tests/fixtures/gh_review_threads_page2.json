@@ -5,7 +5,7 @@
         "reviewThreads": {
           "pageInfo": { "hasNextPage": false, "endCursor": "cursor-2" },
           "nodes": [
-            { "isResolved": false, "comments": { "nodes": [ { "fullDatabaseId": "205" } ] } }
+            { "id": "PRRT_thread_205", "isResolved": false, "comments": { "nodes": [ { "fullDatabaseId": "205" } ] } }
           ]
         }
       }

@@ -703,6 +703,7 @@
             "endCursor": {}
           },
           "nodes": {
+            "id": {},
             "isResolved": {},
             "comments": {
               "nodes": {
@@ -758,6 +759,18 @@
     },
     "unmarkFileAsViewed": {
       "clientMutationId": {}
+    },
+    "resolveReviewThread": {
+      "thread": {
+        "id": {},
+        "isResolved": {}
+      }
+    },
+    "unresolveReviewThread": {
+      "thread": {
+        "id": {},
+        "isResolved": {}
+      }
     }
   }
 }

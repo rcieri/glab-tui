@@ -33,7 +33,7 @@ fn spawn_open_diff(
     };
     app.diff_loading = true;
     let sync_viewed = app.syncs_viewed_files();
-    let fetched_at = app.viewed_settles;
+    let fetched_at = app.settles;
     let tx = app.scoped_sender(tx.clone());
     fx.spawn(async move {
         let event = match crate::fetch::fetch_diff_view(

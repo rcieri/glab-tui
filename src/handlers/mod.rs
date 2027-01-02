@@ -1,6 +1,7 @@
 pub mod assign;
 pub mod confirm;
 pub mod custom_commands;
+pub mod diff_threads;
 pub mod diff_view;
 pub mod editor_result;
 pub mod list_actions;

@@ -2388,6 +2388,7 @@ mod tests {
             api_per_page: 10,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.push_modal(crate::app::Modal::EditMenu(Box::new(
             crate::app::EditMenu {
@@ -2439,6 +2440,7 @@ mod tests {
             api_per_page: 10,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.issues.set_items(vec![
             serde_json::from_value(serde_json::json!({
@@ -2591,6 +2593,7 @@ mod tests {
             api_per_page: 10,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.releases.set_items(vec![
             serde_json::from_value(serde_json::json!({

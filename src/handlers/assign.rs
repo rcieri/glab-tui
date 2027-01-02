@@ -372,6 +372,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.issues.set_items(vec![
             serde_json::from_value(serde_json::json!({

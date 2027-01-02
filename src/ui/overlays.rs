@@ -885,6 +885,7 @@ fn submit_dialog_icon<'a>(action: &crate::app::ConfirmAction, icons: &'a Icons) 
         }
         ConfirmAction::RerunCommand(_) => &icons.tab_terminal,
         ConfirmAction::RollbackDeployment { .. } => &icons.label_deployment,
+        ConfirmAction::EditProjectField(_) => &icons.tab_project,
     }
 }
 
@@ -909,6 +910,7 @@ fn help_category(context: KeyContext, is_github: bool) -> &'static str {
             Tab::Milestones => "Milestones",
             Tab::Branches => "Branches",
             Tab::Environments => "Environments",
+            Tab::Projects => "Projects",
             Tab::Terminal => "Terminal",
             Tab::Dashboard => "Dashboard",
         },
@@ -1130,6 +1132,7 @@ pub(crate) fn render_help(f: &mut Frame, ctx: &RenderCtx<'_>, app: &mut App, siz
             Tab::Todos => &["Global & Nav", "TODOs", CUSTOM_COMMANDS_CATEGORY],
             Tab::Branches => &["Global & Nav", "Branches", CUSTOM_COMMANDS_CATEGORY],
             Tab::Environments => &["Global & Nav", "Environments", CUSTOM_COMMANDS_CATEGORY],
+            Tab::Projects => &["Global & Nav", "Projects", CUSTOM_COMMANDS_CATEGORY],
             Tab::Terminal => &["Global & Nav", "Terminal", CUSTOM_COMMANDS_CATEGORY],
             Tab::Dashboard => &["Global & Nav", "Dashboard", CUSTOM_COMMANDS_CATEGORY],
         }
@@ -1402,6 +1405,7 @@ mod tests {
             api_per_page: 50,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.open_help();
         app.active_tab = Tab::MergeRequests;
@@ -1453,6 +1457,7 @@ mod tests {
             api_per_page: 50,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.scope = scope;
         app.config.custom_keybindings = toml::from_str(custom_keybindings).unwrap();
@@ -1496,6 +1501,7 @@ mod tests {
             api_per_page: 50,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.scope = crate::scope::Scope::Group("acme".to_string());
         app.open_help();

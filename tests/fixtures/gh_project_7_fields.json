@@ -1,0 +1,31 @@
+{
+  "fields": [
+    {"id": "PVTF_title", "name": "Title", "type": "ProjectV2Field"},
+    {"id": "PVTF_assignees", "name": "Assignees", "type": "ProjectV2Field"},
+    {
+      "id": "PVTSSF_status",
+      "name": "Status",
+      "type": "ProjectV2SingleSelectField",
+      "options": [
+        {"id": "opt_todo", "name": "Todo"},
+        {"id": "opt_doing", "name": "In progress"},
+        {"id": "opt_done", "name": "Done"}
+      ]
+    },
+    {
+      "id": "PVTSSF_priority",
+      "name": "Priority",
+      "type": "ProjectV2SingleSelectField",
+      "options": [
+        {"id": "opt_p0", "name": "P0"},
+        {"id": "opt_p1", "name": "P1"},
+        {"id": "opt_p2", "name": "P2"}
+      ]
+    },
+    {"id": "PVTF_estimate", "name": "Estimate", "type": "ProjectV2Field"},
+    {"id": "PVTF_notes", "name": "Notes", "type": "ProjectV2Field"},
+    {"id": "PVTF_due", "name": "Due", "type": "ProjectV2Field"},
+    {"id": "PVTF_points", "name": "Points", "type": "ProjectV2Field"}
+  ],
+  "totalCount": 8
+}

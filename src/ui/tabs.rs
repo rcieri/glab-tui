@@ -1032,6 +1032,65 @@ pub(crate) fn render_tab_environments(
     }
 }
 
+pub(crate) fn render_tab_projects(
+    f: &mut Frame,
+    ctx: &RenderCtx<'_>,
+    app: &mut App,
+    content_area: Rect,
+    detail_rect: Rect,
+    main_block: Block<'_>,
+) {
+    let theme = &ctx.theme;
+    let icons = ctx.icons;
+    if app.projects.board.is_none() {
+        let message = if app.tab_fetches.is_loading(app.active_tab) {
+            format!("{} Loading projects...", icons.label_loading)
+        } else {
+            app.tab_fetches
+                .failure_reason(Tab::Projects)
+                .unwrap_or("No project loaded")
+                .to_string()
+        };
+        f.render_widget(
+            Paragraph::new(format!("\n\n {}", sanitize_untrusted(&message)))
+                .alignment(Alignment::Center)
+                .block(main_block)
+                .style(Style::default().fg(theme.text_muted)),
+            content_area,
+        );
+        render_list_preview(f, ctx, app, detail_rect, None, &icons.tab_project);
+        return;
+    }
+    match app.projects.view {
+        crate::project_board::ProjectView::Board => {
+            super::project_board::render_board(f, ctx, app, content_area, main_block);
+        }
+        crate::project_board::ProjectView::Table => {
+            app.project_items.render(
+                f,
+                content_area,
+                TableContext {
+                    kind: ctx.kind,
+                    block: main_block,
+                    header_style: ctx.header_style(),
+                    highlight_style: ctx.highlight_style(),
+                    theme,
+                    icons,
+                    query: &app.search_query,
+                    is_checked: None,
+                    show_cursor: true,
+                    extra: (),
+                },
+            );
+        }
+    }
+    let doc = app.projects.board.as_ref().and_then(|board| {
+        app.selected_project_item()
+            .map(|item| crate::entity_editor::build_project_item_document(item, board))
+    });
+    render_list_preview(f, ctx, app, detail_rect, doc, &icons.tab_project);
+}
+
 /// Rows the deployments table takes in the detail pane: all of them when
 /// they fit in half the pane, so the selected deployment's details always
 /// keep the other half.
@@ -1643,6 +1702,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.active_tab = Tab::MergeRequests;
         app.enabled_columns.insert(
@@ -1757,6 +1817,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.active_tab = Tab::MergeRequests;
         app.enabled_columns.insert(
@@ -1871,6 +1932,7 @@ mod tests {
                 api_per_page: 30,
                 show_read_notifications: false,
                 opened_pipeline: None,
+                project_pick: None,
             });
             app.enabled_columns.insert(
                 Tab::MergeRequests,
@@ -1946,6 +2008,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.active_tab = Tab::MergeRequests;
         app.tab_fetches.start(Tab::MergeRequests);
@@ -1982,6 +2045,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.active_tab = Tab::MergeRequests;
         app.tab_fetches.start(Tab::MergeRequests);
@@ -2324,6 +2388,7 @@ mod tests {
             api_per_page: 30,
             show_read_notifications: false,
             opened_pipeline: None,
+            project_pick: None,
         });
         app.jobs.set_items(vec![crate::domain::pipelines::Job {
             id: 1,
@@ -2491,6 +2556,7 @@ mod tests {
                     api_per_page: 30,
                     show_read_notifications: false,
                     opened_pipeline: None,
+                    project_pick: None,
                 });
                 app.active_tab = tab;
                 let columns = tab.columns(kind, false);

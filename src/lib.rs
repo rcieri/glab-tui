@@ -31,6 +31,7 @@ pub mod people_picker;
 pub mod pipeline_descent;
 pub mod pipeline_jobs;
 pub mod pipeline_watch;
+pub mod project_board;
 pub mod review_submit;
 pub mod scope;
 pub mod syntax;

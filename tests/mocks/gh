@@ -66,6 +66,27 @@ if [[ "$*" == "repo view --json mergeCommitAllowed"* ]]; then
     exit 0
 fi
 
+# GitHub Projects. The project number is the third argument: 7 is the first
+# open project (the board the tab opens on), 3 the one `p` can switch to.
+# TEST_GH_PROJECT_SCOPE_ERROR makes every call fail like a token without the
+# project scopes.
+if [[ "$1" == "project" ]]; then
+    if [[ -n "$TEST_GH_PROJECT_SCOPE_ERROR" ]]; then
+        echo "error: your authentication token is missing required scopes [read:project]" >&2
+        echo "To request it, run:  gh auth refresh -s read:project" >&2
+        exit 1
+    fi
+    case "$2" in
+        list) cat "$FIXTURES_DIR/gh_projects.json" ;;
+        view) cat "$FIXTURES_DIR/gh_project_$3.json" ;;
+        field-list) cat "$FIXTURES_DIR/gh_project_$3_fields.json" ;;
+        item-list) cat "$FIXTURES_DIR/gh_project_$3_items.json" ;;
+        item-edit) ;;
+        *) unhandled "$@" ;;
+    esac
+    exit 0
+fi
+
 # The branch list: the fixture, plus the branch a `git/refs` POST created.
 branches_json() {
     if [[ -f "$LOG_FILE.created_branch" ]]; then

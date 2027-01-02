@@ -10,12 +10,15 @@
 //!   and whether its render function draws the group-scope placeholder
 //!   (`group_scope_unavailable`) instead of a list.
 //! * On a tab that cannot be listed only `keymap::UNLISTED_TAB_ACTIONS` act;
-//!   `App::offers` consumes every other tab action and omits it from Help.
+//!   `Place::offers` leaves out every other tab action, which frees its key.
 //! * In a GitLab group only Milestones (`LIST_MILESTONES`) is listed among the
 //!   flagged tabs: Pipelines, Runners, Releases, Branches and Environments are
 //!   not fetched.
 //! * In a GitHub org only Pipelines (`LIST_PIPELINES`, enumerating
 //!   `orgs/{org}/repos` then `repos/{repo}/actions/runs` per repo) is listed.
+//! * `LIST_MR_STATE` is missing only in a GitHub org, whose PRs are listed
+//!   without approval, mergeability and check state. A rebase is decided on
+//!   the mergeability.
 //! * Issues, MRs, Jobs, Todos and Terminal take no flag: issues and MRs
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
@@ -39,5 +42,7 @@ bitflags::bitflags! {
         const LIST_BRANCHES = 1 << 5;
         /// Environments and their deployments.
         const LIST_ENVIRONMENTS = 1 << 6;
+        /// The approval, mergeability and check state of the listed MRs/PRs.
+        const LIST_MR_STATE = 1 << 7;
     }
 }

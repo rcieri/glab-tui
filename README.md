@@ -477,7 +477,7 @@ A commented set of ready-to-copy bindings (worktrees with `lazyworktree`, Neovim
 - **Bulk runs:** with issues, MRs/PRs, pipelines, jobs, or branches selected (`Space`, or `v` select mode), an `issues`/`mrs`/`pipelines`/`jobs`/`branches` binding runs once per selected item, in number/name order, within a single terminal handoff — e.g. one worktree per selected issue. A failing or refused item does not stop the others; each run is logged and one toast summarises the failures.
 - Row arguments come from the highlighted issue, MR/PR, pipeline, job, or branch. `RepoPath` is the local checkout: the repository glab-tui runs in (it follows the `Ctrl+S` switcher) when one of its remotes, or `gh repo set-default`, names the row's project, else the recently used checkout whose `origin` is that project (always the latter in group scope). GitHub jobs have no stage, so `{{.Stage}}` is refused there. `JobName` is the full name GitLab or GitHub reports, so a matrix job's (`rspec: [3.2, pg]`, `build (ubuntu, 3.2)`) holds spaces and brackets: pass it as `"$GLAB_TUI_JOB_NAME"`.
 - Every argument is also exported as an environment variable: `GLAB_TUI_REPO_NAME`, `GLAB_TUI_REPO_PATH`, `GLAB_TUI_PR_NUMBER`, `GLAB_TUI_HEAD_REF_NAME`, `GLAB_TUI_BASE_REF_NAME`, `GLAB_TUI_AUTHOR`, `GLAB_TUI_ISSUE_NUMBER`, `GLAB_TUI_ISSUE_TITLE`, `GLAB_TUI_PIPELINE_ID`, `GLAB_TUI_REF`, `GLAB_TUI_SHA`, `GLAB_TUI_BRANCH_NAME`, `GLAB_TUI_COMMIT_SHA`, `GLAB_TUI_FILE_PATH`, `GLAB_TUI_LINE_NUMBER`, `GLAB_TUI_JOB_ID`, `GLAB_TUI_JOB_NAME`, `GLAB_TUI_STAGE`, `GLAB_TUI_STATUS`. Titles, branch names and file paths are written by third parties, so a `{{.Arg}}` is spliced into the command only when its value is a single plain word: a value that starts with `-` or `+` (an option, or a `+cmd` that vim, nvim and less run as a command), or contains whitespace, a control character or any of `` ` `` `$` `;` `&` `|` `<` `>` `(` `)` `\` `"` `'` `~` `*` `?` `[` `]` `{` `}` `#` `=`, is refused. The environment variable is the only safe way to pass free text such as `IssueTitle`: quote it, and put it after `--` when the value could start with `-` or `+`, e.g. `echo "$GLAB_TUI_ISSUE_TITLE"` or `some-tool -- "$GLAB_TUI_ISSUE_TITLE"`.
-- Built-in keys always win. Every built-in key is an action in the same registry the help modal lists. A plain character matches only with its own modifiers (Shift for an uppercase letter), so `Ctrl+q` is free while `q` quits. Named keys (Enter, Esc, arrows, Home, F-keys) still match whatever the modifiers, and `Ctrl+`/`Alt+` combos also match with extra modifiers, so a custom `Ctrl+Enter` is reported as taken by `keybindings.list.open`. `J`/`K` and PageUp/PageDown are reported as taken even though they only scroll while the detail pane is open. A custom key that a built-in action takes first is reported in the Terminal tab at startup, naming the action's config key (e.g. `keybindings.list.next_row`); remap that action to free the key. A pane-specific binding overrides a universal one on the same key.
+- Built-in keys always win. Every built-in key is an action in the same registry the help modal lists. A plain character matches only with its own modifiers (Shift for an uppercase letter), so `Ctrl+q` is free while `q` quits. Named keys (Enter, Esc, arrows, Home, F-keys) still match whatever the modifiers, and `Ctrl+`/`Alt+` combos also match with extra modifiers, so a custom `Ctrl+Enter` is reported as taken by `keybindings.list.open`. `J`/`K` and PageUp/PageDown are reported as taken even though they only scroll while the detail pane is open. A built-in action takes its key only where it can do something: `S` (`start_job`) exists only on GitLab, so a custom command on `S` runs on GitHub, and `G` (`drill_into_scope`) needs a group, so it is free in a single repository. The help modal lists what runs on the current tab. A custom key that built-in actions take on every host, in every scope and on every tab of its table is reported in the Terminal tab at startup, naming their config keys (e.g. `keybindings.list.next_row`); remap the action to free the key. A command that runs only in some of these places is not reported. A pane-specific binding overrides a universal one on the same key.
 - Invalid entries (missing `key` or `command`, an unbindable key, an argument the table does not offer, an unsupported table) are skipped and reported the same way instead of breaking the rest of the config. A custom `key` is a single key: a key sequence such as `gg` counts as unbindable here. A repo-local `config.toml` that defines a table replaces the global list for that table.
 
 ---
@@ -724,7 +724,7 @@ With several rows selected, a person assigned to only some of them has a third m
 
 ### Merge Requests tab
 
-> Remappable via `[keybindings.mrs]` in `config.toml`.
+> Remappable via `[keybindings.mrs]` in `config.toml`. `R` and `Y` are free in a GitHub organization, and `P` in a GitLab group.
 
 | Key | Action | Config |
 |---|---|---|
@@ -857,7 +857,7 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 | `Alt+j` | View selected pipeline's own jobs directly (skip downstream pipelines) | `enter_jobs` |
 | `Esc` / `Backspace` | Go back (jobs → pipelines, trace → jobs) | `list.back` |
 | `n` | Create / run a pipeline with an interactive form (branch/ref, workflow inputs, variables) | `run_new` |
-| `p` | Trigger a new pipeline from the current branch (`glab ci run --mr`) | `trigger_pipeline` |
+| `p` | Trigger a new pipeline from the current branch (`glab ci run --branch <branch>`) *(GitLab only)* | `trigger_pipeline` |
 | `r` | Retry selected pipeline (or all checked pipelines). GitLab reruns its failed and canceled jobs, GitHub the whole run | `retry` |
 | `R` | Retry only the failed jobs of the selected pipeline (or all checked pipelines) | `retry_failed` |
 | `s` | Filter by status: All → Running → Failed → Success → All | `cycle_status_filter` |
@@ -889,7 +889,7 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 | `E` | Jump to the next failure line in the job trace (fetches the trace first when it is not shown) | `jump_to_failure` |
 | `o` | Open job in browser | `open_in_browser` |
 | `e` | Open job trace in `$EDITOR` | `view_trace_editor` |
-| `p` | Switch to pipeline selector | `enter_pipeline` |
+| `p` | Switch to pipeline selector. Not in a GitLab group | `enter_pipeline` |
 | `s` | Select all jobs in the current stage | `select_stage` |
 | `w` | Toggle trace word wrap | `toggle_trace_wrap` |
 | `f` | Follow the trace of a running job: every 5 seconds, append what the log gained (GitLab asks only for the new bytes) | `toggle_trace_follow` |
@@ -902,13 +902,13 @@ It adds a worktree named after the checkout, `<checkout>-pr-<number>` on GitHub 
 | `Ctrl+d` / `Ctrl+u` | (in trace view) scroll half page down / up | `global.scroll_half_page_down` / `global.scroll_half_page_up` |
 | `Home` / `End` | (in trace view) jump to top / bottom | `global.scroll_top` / `global.scroll_to_end` |
 
-glab-tui reads at most the first 16 MiB of a job log. A longer one is marked `[TRUNCATED: first 16 MiB]` in the pane title (press `o` to open the full log in the browser). A diff larger than 32 MiB is refused with an error rather than shown in part.
+glab-tui reads at most the first 16 MiB of a job log. A longer one is marked `[TRUNCATED: first 16 MiB]` in the pane title (press `o` to open the full log in the browser). A diff larger than 32 MiB is refused with an error rather than shown in part. `f` follows a trace only on GitLab: on GitHub it opens the search.
 
 ---
 
 ### Runners tab
 
-> Remappable via `[keybindings.runners]` in `config.toml`. Pause, resume and edit are GitLab-only: GitHub's runner API has no pause, resume or description endpoint, so on GitHub these keys do nothing. The tab lists a single repository's runners, so it is unavailable in group scope.
+> Remappable via `[keybindings.runners]` in `config.toml`. Pause, resume and edit are GitLab-only: GitHub's runner API has no pause, resume or description endpoint, so on GitHub these keys are free. The tab lists a single repository's runners, so it is unavailable in group scope.
 
 | Key | Action | Config |
 |---|---|---|

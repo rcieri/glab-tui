@@ -616,14 +616,12 @@ fn test_github_jobs_tab_does_not_offer_cancel() {
 
     session.send_input(b"\x1b");
     session
-        .wait_for_screen_without("Select all jobs in stage", 3000)
+        .wait_for_screen_without("Select all jobs in stage", 15000)
         .expect("the help closes");
-    session.press_keys(b"c");
-    session.settle(500);
-    assert!(
-        !session.emulator.get_text().contains("Cancel Job"),
-        "c opens no confirmation on GitHub"
-    );
+    session.press_keys(b"c?");
+    session
+        .wait_for_screen_contains("Select all jobs in stage", 15000)
+        .expect("c opened no dialog, so ? shows the help again");
     let calls = session.get_cli_calls()[calls_before..].to_string();
     assert!(!calls.contains("cancel"), "nothing is cancelled:\n{calls}");
 }

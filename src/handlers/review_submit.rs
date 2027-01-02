@@ -1,4 +1,10 @@
 //! Keys, clicks and the background submission of the submit-review overlay.
+//!
+//! `open` is the only way to open it. `submit` posts copies of the pending
+//! drafts, and only `finish` removes them, once the host accepted the review: a
+//! failed submission loses nothing. While a submission runs, the overlay
+//! swallows every key and `update::keys` refuses the force-quit key, since the
+//! host may already hold drafts that are still in the cache.
 
 use crate::app::{App, REVIEW_SUBMIT_LOG_PREFIX};
 use crate::effect::{EditPurpose, Effects, ForegroundJob};

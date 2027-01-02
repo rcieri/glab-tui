@@ -1,5 +1,12 @@
 //! The state transition at the heart of the event loop: `update` applies one
 //! event to `App` and returns what the loop has to do about it.
+//!
+//! `keys` routes a resolved keypress, `events` applies background results and
+//! mouse events, and `tick` runs what waits for time to pass, such as the
+//! debounced preview fetches (related MRs and issues, PR stack, todo detail).
+//! After every event that can move the highlight or change what is cached for it,
+//! `fetch::prefetch_highlighted` fetches the missing jobs of a pipeline or of an
+//! MR's head pipeline, or the issues of a milestone.
 
 mod events;
 mod keys;
@@ -31,6 +38,7 @@ pub fn update(app: &mut App, event: Event) -> Vec<Effect> {
         Event::KeyPress(key_event) => keys::handle_key(app, &key_event, &tx, &mut fx),
         event => events::apply(app, event, &tx, &mut fx),
     }
+    app.close_job_trace_of_another_job();
     if may_move_highlight {
         crate::fetch::prefetch_highlighted(app, &tx, &mut fx);
     }
@@ -2323,7 +2331,10 @@ mod tests {
     fn app_with_searched_job_trace() -> App {
         let mut app = App::default();
         app.active_tab = Tab::Jobs;
+        app.jobs.set_items(jobs(&[1]));
+        app.jobs.select(&1);
         app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(
+            1,
             crate::domain::job_trace::JobTrace::from_read(b"error: boom\n", false),
         ));
         app.job_trace_search_query = "boom".to_string();
@@ -2369,10 +2380,10 @@ mod tests {
     }
 
     fn open_log() -> crate::ui::job_trace::JobTraceView {
-        crate::ui::job_trace::JobTraceView::new(crate::domain::job_trace::JobTrace::from_read(
-            b"line 1\n",
-            false,
-        ))
+        crate::ui::job_trace::JobTraceView::new(
+            71,
+            crate::domain::job_trace::JobTrace::from_read(b"line 1\n", false),
+        )
     }
 
     /// The Jobs tab showing pipeline 7 with job 71 selected and its log open.
@@ -2459,6 +2470,133 @@ mod tests {
 
         assert_eq!(app.selected_job().map(|job| job.id), Some(72));
         assert!(app.job_trace.is_none());
+    }
+
+    fn receive_the_log_while_typing_a_search(app: &mut App) {
+        app.job_trace = None;
+        type_text(app, "/job-7");
+        let trace = crate::domain::job_trace::JobTrace::from_read(b"line 1\n", false);
+        update(app, Event::JobTraceFetched(71, Ok(trace)));
+        assert!(app.job_trace.is_some());
+        type_text(app, "0");
+    }
+
+    fn keep_only(app: &mut App, column: &str, value: &str) {
+        app.open_selector(crate::app::Selector {
+            title: String::new(),
+            all_items: vec![value.to_string()],
+            selected_items: [value.to_string()].into(),
+            cursor_idx: 0,
+            search_query: String::new(),
+            is_filtering: false,
+            is_loading: false,
+            entity_iid: 0,
+            entity_type: String::new(),
+            purpose: crate::app::SelectorPurpose::ColumnFilter {
+                tab: Tab::Jobs,
+                column: column.to_string(),
+                excluded: Default::default(),
+            },
+            multi_select: true,
+            state: ratatui::widgets::ListState::default(),
+            request: None,
+        });
+        update(app, press(KeyCode::Enter, KeyModifiers::NONE));
+    }
+
+    fn pick_a_column_filter(app: &mut App) {
+        keep_only(app, "Name", "job-70");
+    }
+
+    fn retry_under_a_status_filter(app: &mut App) {
+        let failed = |id| {
+            let mut job = job(id);
+            job.status = "failed".to_string();
+            job
+        };
+        app.jobs.set_items(vec![failed(70), failed(71)]);
+        app.jobs.select(&71);
+        keep_only(app, "Status", "FAILED");
+        assert!(app.job_trace.is_some());
+        type_text(app, "r");
+    }
+
+    fn search_on_another_tab(app: &mut App) {
+        app.switch_to_tab(Tab::Issues);
+        type_text(app, "/job-70");
+        update(app, press(KeyCode::Enter, KeyModifiers::NONE));
+        app.switch_to_tab(Tab::Jobs);
+        update(app, Event::Resize(80, 24));
+    }
+
+    fn search_from_a_github_log(app: &mut App) {
+        app.gitlab_client = Some(crate::domain::client::GitlabClient {
+            is_github: true,
+            backend: crate::backend::create_backend(true),
+            ..app_with_client().gitlab_client.unwrap()
+        });
+        type_text(app, "fjob-70");
+    }
+
+    #[rstest]
+    #[case::search_from_a_github_log(search_from_a_github_log)]
+    #[case::log_received_while_typing(receive_the_log_while_typing_a_search)]
+    #[case::column_filter(pick_a_column_filter)]
+    #[case::retry_under_a_status_filter(retry_under_a_status_filter)]
+    #[case::search_on_another_tab(search_on_another_tab)]
+    fn a_log_closes_once_another_job_is_highlighted(#[case] move_highlight: fn(&mut App)) {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.sync_list_views();
+
+        move_highlight(&mut app);
+
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+        app.sync_list_views();
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+    }
+
+    #[test]
+    fn a_search_that_matches_no_job_closes_the_log_and_ends_follow_mode() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.is_typing_search = true;
+
+        type_text(&mut app, "nothing");
+
+        assert!(app.selected_job().is_none());
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
+    fn a_refresh_after_which_a_filter_hides_every_job_closes_the_followed_log() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace_follow = true;
+        app.jobs.set_items(jobs(&[71]));
+        keep_only(&mut app, "Status", "RUNNING");
+        assert!(app.job_trace.is_some());
+        let mut finished = job(71);
+        finished.status = "success".to_string();
+
+        update(&mut app, Event::JobsTabFetched(7, vec![finished]));
+
+        assert!(app.selected_job().is_none());
+        assert!(app.job_trace.is_none());
+        assert!(!app.job_trace_follow);
+    }
+
+    #[test]
+    fn moving_to_another_job_ends_a_follow_whose_log_is_not_open_yet() {
+        let mut app = jobs_tab_showing_pipeline_7();
+        app.job_trace = None;
+        app.job_trace_follow = true;
+
+        type_text(&mut app, "k");
+
+        assert_eq!(app.selected_job().map(|job| job.id), Some(70));
+        assert!(!app.job_trace_follow);
     }
 
     #[test]
@@ -4250,6 +4388,34 @@ mod tests {
         assert_eq!(app.selected_job().map(|job| job.id), Some(70));
         assert!(app.job_trace.is_none(), "the log shown is job 71's");
         assert!(!app.job_trace_follow, "the next log opens unfollowed");
+    }
+
+    fn search_for_job_70(app: &mut App) {
+        app.is_typing_search = true;
+        type_text(app, "job-70");
+    }
+
+    fn scroll_up_with_the_mouse(app: &mut App) {
+        update(app, mouse(crossterm::event::MouseEventKind::ScrollUp, 5));
+    }
+
+    fn press_esc(app: &mut App) {
+        app.details_zoomed = true;
+        update(app, press(KeyCode::Esc, KeyModifiers::NONE));
+    }
+
+    #[rstest]
+    #[case::search(search_for_job_70)]
+    #[case::mouse(scroll_up_with_the_mouse)]
+    #[case::esc(press_esc)]
+    fn closing_a_log_scrolls_the_detail_pane_back_to_the_top(#[case] close: fn(&mut App)) {
+        let mut app = jobs_list_drawn_beside_the_followed_log();
+        app.detail_scroll = 500;
+
+        close(&mut app);
+
+        assert!(app.job_trace.is_none());
+        assert_eq!(app.detail_scroll, 0);
     }
 
     #[test]

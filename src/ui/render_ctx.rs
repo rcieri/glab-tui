@@ -1,3 +1,5 @@
+//! `RenderCtx`, where render functions read colors, glyphs and the host from.
+
 use crate::app::App;
 use crate::backend::BackendKind;
 use crate::config::{Icons, Theme};

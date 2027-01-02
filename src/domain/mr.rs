@@ -1,3 +1,6 @@
+//! Merge requests and pull requests: the listed rows, their stacks, the merge
+//! methods a project accepts and the notes of their discussions.
+
 use crate::domain::client::GitlabClient;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

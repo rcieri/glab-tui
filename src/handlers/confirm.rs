@@ -16,8 +16,8 @@ pub fn confirmation(app: &mut App, action: Action) {
         Action::IssuesDeleteEntity => selected_issue(app, ConfirmAction::DeleteIssue),
         Action::MrsCloseEntity => selected_mr(app, ConfirmAction::CloseMr),
         Action::MrsReopenEntity => selected_mr(app, ConfirmAction::ReopenMr),
-        Action::MrsDeleteEntity => delete_mr(app),
-        Action::MrsRevokeMr => revoke_mr(app),
+        Action::MrsDeleteEntity => selected_mr(app, ConfirmAction::DeleteMr),
+        Action::MrsRevokeMr => selected_mr(app, ConfirmAction::RevokeMr),
         Action::PipelinesCancel => cancel_pipeline(app),
         Action::JobsCancel => cancel_jobs(app),
         Action::ReleasesDeleteRelease => delete_release(app),
@@ -62,22 +62,6 @@ fn selected_mr(app: &mut App, build: fn(u64) -> ConfirmAction) {
     ));
 }
 
-fn revoke_mr(app: &mut App) {
-    if app.is_github() {
-        app.show_error("Revoking approval isn't supported on GitHub".to_string());
-        return;
-    }
-    selected_mr(app, ConfirmAction::RevokeMr)
-}
-
-fn delete_mr(app: &mut App) {
-    if app.is_github() {
-        app.show_error("GitHub does not support deleting pull requests".to_string());
-        return;
-    }
-    selected_mr(app, ConfirmAction::DeleteMr)
-}
-
 fn cancel_pipeline(app: &mut App) {
     let Some(pipe_id) = app
         .pipeline_descent
@@ -96,10 +80,6 @@ fn cancel_pipeline(app: &mut App) {
 }
 
 fn cancel_jobs(app: &mut App) {
-    // GitHub cancels only whole runs, never a single job.
-    if app.is_github() {
-        return;
-    }
     let Some(job_id) = app.selected_job().map(|j| j.id()) else {
         return;
     };

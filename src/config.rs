@@ -1,3 +1,9 @@
+//! The config file, the themes and the icon sets.
+//!
+//! `Config::load` merges the global file and the repo-local ones over the
+//! defaults, and `Config::save_layout` writes the settings of the Configure View
+//! back to one of them.
+
 pub(crate) mod filter_presets;
 pub(crate) mod layout;
 

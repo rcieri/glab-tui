@@ -20,7 +20,7 @@
 //!   secret gist) with one file named [`NEW_SNIPPET_FILE_NAME`]. An empty
 //!   clipboard is refused before the prompt opens.
 //! * `P` (GitLab, repository scope, `Capabilities::PROJECT_SNIPPETS`: the key
-//!   router drops it where `App::offers` says no) flips
+//!   router drops it where `Place::offers` says no) flips
 //!   `App::snippet_source` between the user's snippets and the repository's
 //!   and lists again. `v` (GitLab) picks a new visibility in a selector.
 //! * Every change reports through `Event::CommandCompleted` (a pushed edit

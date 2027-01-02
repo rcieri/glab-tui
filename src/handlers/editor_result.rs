@@ -1,3 +1,6 @@
+//! Applies `Event::EditorClosed`, the text an editor saved for its
+//! `EditPurpose`.
+
 use crate::app::{App, FieldType};
 use crate::domain::mr::DiscussionNote;
 use crate::effect::{EditPurpose, Effects};

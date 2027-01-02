@@ -1,3 +1,6 @@
+//! The glab-tui library. The `glab-tui` binary and the fuzz targets link it, so
+//! whatever they call is `pub`.
+
 #![allow(clippy::should_implement_trait, clippy::new_without_default)]
 
 pub mod app;

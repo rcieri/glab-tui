@@ -913,6 +913,9 @@ pub fn handle_key(
                         let entity_type = selector.entity_type.clone();
                         let entity_iid = selector.entity_iid;
                         let filtered_items = selector.get_filtered_items();
+                        if filtered_items.is_empty() && !selector.purpose.offers_new_values() {
+                            return;
+                        }
                         let mut selected_list: Vec<String> =
                             selector.selected_items.iter().cloned().collect();
 
@@ -930,6 +933,13 @@ pub fn handle_key(
                                         selected_list = vec![query];
                                     }
                                 }
+                            } else if matches!(
+                                field,
+                                app::SelectorField::IssueType
+                                    | app::SelectorField::Severity
+                                    | app::SelectorField::Epic
+                            ) {
+                                selected_list = vec![item.clone()];
                             } else if !selector.multi_select
                                 && selected_list.is_empty()
                                 && field != app::SelectorField::Milestone
@@ -1119,6 +1129,7 @@ mod tests {
     use super::*;
     use crate::app::{EditEntityKind, EditMenu, Field, Selector, SelectorPurpose};
     use ratatui::widgets::ListState;
+    use rstest::rstest;
 
     fn new_mr_menu() -> EditMenu {
         EditMenu {
@@ -1139,6 +1150,50 @@ mod tests {
             desc_scroll: 0,
             source_on_forge: false,
         }
+    }
+
+    #[rstest]
+    #[case::search_without_a_match(&["issue", "task", "--"], "zzzz")]
+    #[case::types_still_loading(&[], "")]
+    fn enter_without_a_highlighted_type_keeps_the_type_row(
+        #[case] types: &[&str],
+        #[case] search_query: &str,
+    ) {
+        let mut app = App::default();
+        app.open_edit_menu(EditMenu {
+            title: "Edit Issue #7".to_string(),
+            entity_project: String::new(),
+            fields: vec![Field::multi_select("Type", "--".to_string())],
+            entity_iid: 7,
+            entity_kind: EditEntityKind::EditIssue,
+            ..new_mr_menu()
+        });
+        app.open_selector(Selector {
+            title: "Select Type".to_string(),
+            all_items: types.iter().map(ToString::to_string).collect(),
+            selected_items: std::collections::HashSet::new(),
+            cursor_idx: 0,
+            search_query: search_query.to_string(),
+            is_filtering: false,
+            is_loading: types.is_empty(),
+            entity_iid: 7,
+            entity_type: "issue".to_string(),
+            purpose: SelectorPurpose::Field(app::SelectorField::IssueType),
+            multi_select: false,
+            state: ListState::default(),
+            request: None,
+        });
+        let tx = app.tx.clone();
+        let enter = KeyPress::from(crossterm::event::KeyEvent::new(
+            KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ));
+
+        handle_key(&mut app, &enter, &tx, &mut Effects::default());
+
+        assert!(app.selector().is_none(), "Enter closes the selector");
+        let menu = app.edit_menu().expect("the edit menu stays open");
+        assert_eq!(menu.fields[0].value, "--");
     }
 
     fn open_switch_repo(app: &mut App, item: &str) {

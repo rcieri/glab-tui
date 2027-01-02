@@ -10,7 +10,8 @@
 //! action bound to it, or a custom command, gets it. `Place::offers` decides
 //! that from the host, the scope, whether the tab can be listed (only
 //! `UNLISTED_TAB_ACTIONS` act where it cannot) and, for a rebase,
-//! `Capabilities::LIST_MR_STATE`, never from the data: in an empty list a
+//! `Capabilities::LIST_MR_STATE` and, for the epic tree,
+//! `Capabilities::ISSUE_EPICS`, never from the data: in an empty list a
 //! key keeps its meaning. The key router limits the `Keymap` to its `Place`
 //! before any handler runs (`Keymap::limit_to`), so `matches` and `resolve`
 //! follow the rule and a handler needs no host or scope check of its own. The
@@ -113,6 +114,7 @@ impl Place {
             Action::IssuesDrillIntoScope | Action::MrsDrillIntoScope => self.scope.is_group(),
             Action::MrsViewStack => self.scope.is_repository(),
             Action::MrsRebaseMr => capabilities.contains(Capabilities::LIST_MR_STATE),
+            Action::IssuesToggleEpicTree => capabilities.contains(Capabilities::ISSUE_EPICS),
             Action::MrsViewRelatedPipelines | Action::JobsEnterPipeline => {
                 Tab::Pipelines.is_listable_with(capabilities)
             }
@@ -279,6 +281,8 @@ registry! {
     IssuesSelectAll => ActionSpec::new(ISSUES, "select_all", &["Ctrl+a"], "Select all filtered issues (in select mode)");
     IssuesDrillIntoScope => ActionSpec::new(ISSUES, "drill_into_scope", &["G"], "Narrow a group scope to the selected issue's project");
     IssuesJumpRelatedMrs => ActionSpec::new(ISSUES, "jump_related_mrs", &["M"], "Jump to related {merge_request}s");
+    IssuesEditClassification => ActionSpec::new(ISSUES, "edit_classification", &["T"], "Open the edit menu on the type, severity and epic rows");
+    IssuesToggleEpicTree => ActionSpec::new(ISSUES, "toggle_epic_tree", &["E"], "Toggle the epic tree view (issues grouped under their epic)").on_github("Toggle the epic tree view (issues grouped under their parent issue)");
 
     MrsCreateMr => ActionSpec::new(MRS, "create_mr", &["n"], "Create new {merge_request}");
     MrsApproveMr => ActionSpec::new(MRS, "approve_mr", &["a"], "Approve selected {mr}");
@@ -736,6 +740,10 @@ mod tests {
     #[case::view_stack(Action::MrsViewStack, &[GITHUB_REPOSITORY])]
     #[case::rebase(
         Action::MrsRebaseMr,
+        &[GITLAB_REPOSITORY, GITLAB_GROUP, GITHUB_REPOSITORY]
+    )]
+    #[case::toggle_epic_tree(
+        Action::IssuesToggleEpicTree,
         &[GITLAB_REPOSITORY, GITLAB_GROUP, GITHUB_REPOSITORY]
     )]
     #[case::related_pipelines(

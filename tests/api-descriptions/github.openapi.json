@@ -1243,7 +1243,16 @@
           "title": {
             "type": "string"
           },
-          "type": {},
+          "type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/issue-type"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string"
           },
@@ -1273,6 +1282,45 @@
           "title",
           "updated_at",
           "user"
+        ],
+        "type": "object"
+      },
+      "issue-type": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer"
+          },
+          "is_enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },

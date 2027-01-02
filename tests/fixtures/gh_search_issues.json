@@ -17,7 +17,10 @@
       "milestone": null,
       "assignees": [],
       "html_url": "https://github.com/acme/project-b/issues/5",
-      "repository_url": "https://api.github.com/repos/acme/project-b"
+      "repository_url": "https://api.github.com/repos/acme/project-b",
+      "type": {
+        "name": "Bug"
+      }
     }
   ]
 }

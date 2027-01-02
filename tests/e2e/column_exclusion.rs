@@ -18,8 +18,8 @@ fn a_saved_exclusion_hides_its_row_until_x_lifts_it() {
     session.settle(300);
     assert!(!list_pane(&session).contains(EIGHT));
 
-    // Configure View, Title column (third row).
-    session.press_keys(b",jj");
+    // Configure View, Title column (fifth row).
+    session.press_keys(b",jjjj");
     session
         .wait_for_screen_contains("Title (-1)", 5000)
         .expect("the column row counts the excluded value");

@@ -1977,6 +1977,10 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         let closed = crate::domain::issues::Issue {
             iid: 34,
@@ -1996,6 +2000,10 @@ mod tests {
             project_path: "owner/repo".into(),
             web_url: String::new(),
             related_mrs: None,
+            issue_type: None,
+            severity: None,
+            weight: None,
+            epic: None,
         };
         let content = InspectorContent::MilestoneRelated {
             description: "Release 1.0".to_string(),

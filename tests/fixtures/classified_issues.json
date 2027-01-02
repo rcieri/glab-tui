@@ -1,0 +1,20 @@
+[
+  {"iid": 118, "title": "Login loop on expired token", "state": "opened", "updated_at": "2026-07-06T12:00:00Z",
+   "author": {"username": "test-user"}, "labels": [], "assignees": [], "web_url": "",
+   "issue_type": "incident", "severity": "CRITICAL", "weight": 5,
+   "epic": {"id": 33, "iid": 12, "title": "Auth hardening", "url": "/groups/test-owner/-/epics/12", "group_id": 7}},
+  {"iid": 121, "title": "Rate limiter returns wrong header", "state": "opened", "updated_at": "2026-07-06T11:00:00Z",
+   "author": {"username": "test-user"}, "labels": [], "assignees": [], "web_url": "",
+   "issue_type": "issue", "severity": "UNKNOWN", "weight": null,
+   "epic": {"id": 33, "iid": 12, "title": "Auth hardening", "url": "/groups/test-owner/-/epics/12", "group_id": 7}},
+  {"iid": 124, "title": "Write merge overlay keys doc", "state": "opened", "updated_at": "2026-07-06T10:00:00Z",
+   "author": {"username": "test-user"}, "labels": [], "assignees": [], "web_url": "",
+   "issue_type": "task", "severity": "UNKNOWN", "weight": 2,
+   "epic": {"id": 40, "iid": 15, "title": "Docs", "url": "/groups/test-owner/-/epics/15", "group_id": 7}},
+  {"iid": 125, "title": "Theme loader ignores overrides", "state": "opened", "updated_at": "2026-07-06T09:00:00Z",
+   "author": {"username": "test-user"}, "labels": [], "assignees": [], "web_url": "",
+   "issue_type": "issue", "severity": "UNKNOWN", "weight": null, "epic": null},
+  {"iid": 126, "title": "Pager noise at night", "state": "opened", "updated_at": "2026-07-06T08:00:00Z",
+   "author": {"username": "test-user"}, "labels": [], "assignees": [], "web_url": "",
+   "issue_type": "incident", "severity": "UNKNOWN", "weight": null, "epic": null}
+]

@@ -1,3 +1,16 @@
+//! `glab-tui review`: code review for scripts and agents, without the TUI.
+//!
+//! A command prints one JSON document on stdout, `export` prints Markdown. An
+//! error goes to stderr with a non-zero exit code. `comment` and `submit` check
+//! every anchor against the diff before they post anything.
+//!
+//! `threads` prints the thread ids that `reply` and `resolve` take
+//! (`resolve` works on GitLab only). On GitHub it also lists the conversation
+//! comments and review summaries of the PR, as `general` threads with their
+//! node id (`IC_…`, `PRR_…`) and `"resolvable": false`. `reply` refuses those
+//! ids without a call. Only a review summary has a `review_state`, and the
+//! `id` of its note is `null`.
+
 use crate::app::{DiffLine, DiffView};
 use crate::domain::client::GitlabClient;
 use crate::domain::mr::{ReviewState, get_mr_diff, list_mr_notes};

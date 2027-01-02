@@ -1,3 +1,18 @@
+//! Background fetches, each reporting its result as an `Event`.
+//!
+//! - `spawn_refresh_active_tab` fetches one tab's list, `refresh_tab` is the same
+//!   fetch as a future, for code already running inside a task.
+//! - `spawn_refresh_shown_tab` refreshes the tab on screen, the Dashboard
+//!   included.
+//! - `spawn_refresh_all_tabs` fetches the other tabs ahead of time when
+//!   `prefetch_tabs` is set.
+//! - `prefetch_highlighted` fetches the missing jobs of the highlighted pipeline
+//!   or of the highlighted MR's head pipeline, or the issues of the highlighted
+//!   milestone. The other preview fetches (related MRs and issues, PR stack, todo
+//!   detail) wait for a debounce and run from the tick.
+//! - `derive_workflow` has to run on every MR/PR list that was fetched or read
+//!   from the cache, which does not hold the `workflow` column.
+
 use crate::app;
 use crate::domain;
 use crate::domain::state_query::StateQueries;
@@ -1013,7 +1028,9 @@ pub fn spawn_fetch_issue(
 /// Whether MRs/PRs listed in `scope` get their approval, mergeability and
 /// check state. GitHub org listings carry none.
 fn fetches_mr_state(client: &domain::client::GitlabClient, scope: &crate::scope::Scope) -> bool {
-    !client.is_github || scope.is_repository()
+    client
+        .capabilities(scope)
+        .contains(crate::backend::Capabilities::LIST_MR_STATE)
 }
 
 /// Puts the fetched approval, mergeability, head pipeline and check status on

@@ -1,3 +1,6 @@
+//! What the inspector shows and edits per entity: the documents of the previews,
+//! the fields of the edit and creation forms, and how a changed field is applied.
+
 pub fn branch_fields(
     branch_name: String,
     create_from: String,

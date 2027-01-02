@@ -373,8 +373,9 @@ fn render_footer(f: &mut Frame, ctx: &RenderCtx<'_>, app: &App, area: Rect) {
         (Action::FilesPickPipeline, "pipeline"),
         (Action::FilesSwitchSection, "section"),
     ];
+    let place = app.place();
     for (action, label) in hints {
-        if !action.spec().support.includes(ctx.kind) || !app.offers(action) {
+        if !place.offers(action) {
             continue;
         }
         spans.push(Span::styled(

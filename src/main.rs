@@ -1,3 +1,10 @@
+//! The `glab-tui` binary: it dispatches the subcommands, sets up the terminal
+//! and the `App`, and runs the event loop.
+//!
+//! Each pass draws, takes one event, hands it to `update::update` and runs the
+//! effects that returns (`run_effects`). Nothing else in the loop starts a task
+//! or a thread.
+
 use glab_tui_crate::*;
 
 use anyhow::Result;

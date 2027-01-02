@@ -1,3 +1,6 @@
+//! The refresh key, which also restarts the timers of the periodic refresh, and
+//! the page size change, which refetches the shown tab.
+
 use crate::app::App;
 use crate::effect::Effects;
 use crate::event::Event;

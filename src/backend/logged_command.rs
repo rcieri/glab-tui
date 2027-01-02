@@ -1,5 +1,12 @@
 //! A CLI call as the Terminal tab records it: what ran, when, for how long,
 //! and what it printed.
+//!
+//! `CliRunner` and `local_git::run_git_command` report their calls through
+//! `LoggedCommand`: `start` right before the child is spawned, `finish` once it
+//! ended, with `failure_reason` as the text after `Failed: `. A new runner must do
+//! the same, or the Terminal tab can neither inspect its calls nor run them again
+//! (`rerun`). Direct calls, such as the `git` calls in `git_helpers` and the
+//! `auth status` probes, are not logged.
 
 use std::time::Instant;
 

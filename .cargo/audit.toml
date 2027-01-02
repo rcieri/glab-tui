@@ -1,3 +1,5 @@
+# `cargo audit` reads its settings from this file only, not from an audit.toml
+# in the repository root.
 [advisories]
 ignore = [
     # chrono, a direct dependency; every version is affected. Advisory class:

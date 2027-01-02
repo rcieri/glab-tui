@@ -29,6 +29,7 @@ skip = [
     { crate = "foldhash", reason = "hashbrown 0.15 (petgraph, via arboard's tree_magic_mini) uses 0.1 while hashbrown 0.16/0.17 (ratatui) use 0.2." },
     { crate = "hashbrown", reason = "petgraph (via arboard's tree_magic_mini), kasuari and ratatui each pin a different hashbrown minor." },
     { crate = "syn", reason = "async-trait, clap_derive and serde_derive moved to syn 3 while darling, derive_more, instability and strum_macros (ratatui) are still on syn 2." },
+    { crate = "windows-link", reason = "tokio 1.55 uses 0.101 while chrono, gethostname, parking_lot_core and windows-sys 0.61 are still on 0.2." },
 ]
 
 [sources]

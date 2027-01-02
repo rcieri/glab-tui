@@ -1,3 +1,9 @@
+//! Pipelines, their jobs, and the child pipelines their trigger jobs start.
+//!
+//! `process_pipeline_jobs` turns the jobs an API lists into the rows shown: it
+//! splits the matrix off a job's name, keeps only the newest run of each job and
+//! orders them by stage.
+
 use crate::domain::client::GitlabClient;
 use crate::domain::job_trace::{JobTrace, TraceCursor, TraceUpdate};
 use anyhow::Result;

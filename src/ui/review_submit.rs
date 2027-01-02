@@ -1,3 +1,6 @@
+//! Draws the submit-review overlay. Its state is in `crate::review_submit`, its
+//! keys are in `crate::handlers::review_submit`.
+
 use super::diff::centered_rect_fixed;
 use super::modal::{button_style, clear_area};
 use crate::app::{App, OverlayKind};

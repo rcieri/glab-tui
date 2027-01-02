@@ -1,4 +1,5 @@
 pub mod branches;
+pub mod ci_caches;
 pub mod client;
 pub mod contributions;
 pub mod dashboard;

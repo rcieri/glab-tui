@@ -639,7 +639,13 @@
             }
           }
         }
-      }
+      },
+      "id": {}
+    }
+  },
+  "graphql_mutation": {
+    "runnerCacheClear": {
+      "errors": {}
     }
   }
 }

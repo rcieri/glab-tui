@@ -8,6 +8,7 @@ mod api_lists;
 mod api_requests;
 mod assign_people;
 mod branch_selector;
+mod ci_cache;
 mod cli_contract;
 mod column_exclusion;
 mod config;

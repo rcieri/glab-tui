@@ -4,6 +4,7 @@
 use crate::backend::{BackendKind, Capabilities};
 use crate::config::Icons;
 use crate::ui::list_tab::branches::BranchColumn;
+use crate::ui::list_tab::cache::CacheColumn;
 use crate::ui::list_tab::environments::EnvironmentColumn;
 use crate::ui::list_tab::issues::IssueColumn;
 use crate::ui::list_tab::jobs::JobColumn;
@@ -31,11 +32,12 @@ pub enum Tab {
     Milestones,
     Branches,
     Environments,
+    Cache,
     Terminal,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 12] = [
+    pub const ALL: [Tab; 13] = [
         Tab::Dashboard,
         Tab::Issues,
         Tab::MergeRequests,
@@ -47,6 +49,7 @@ impl Tab {
         Tab::Milestones,
         Tab::Branches,
         Tab::Environments,
+        Tab::Cache,
         Tab::Terminal,
     ];
 
@@ -63,6 +66,7 @@ impl Tab {
             Tab::Milestones => "milestones",
             Tab::Branches => "branches",
             Tab::Environments => "environments",
+            Tab::Cache => "cache",
             Tab::Terminal => "terminal",
         }
     }
@@ -84,6 +88,7 @@ impl Tab {
             | Tab::Milestones
             | Tab::Branches
             | Tab::Environments
+            | Tab::Cache
             | Tab::Terminal => false,
         }
     }
@@ -98,6 +103,7 @@ impl Tab {
             Tab::Milestones => Capabilities::LIST_MILESTONES,
             Tab::Branches => Capabilities::LIST_BRANCHES,
             Tab::Environments => Capabilities::LIST_ENVIRONMENTS,
+            Tab::Cache => Capabilities::LIST_CACHES | Capabilities::CLEAR_RUNNER_CACHES,
             Tab::Issues
             | Tab::MergeRequests
             | Tab::Jobs
@@ -107,9 +113,12 @@ impl Tab {
         }
     }
 
-    /// Whether a backend with `capabilities` can list this tab's rows.
+    /// Whether a backend with `capabilities` can list this tab's rows. A tab
+    /// naming several flags is listable with any one of them: the Cache tab
+    /// lists caches on GitHub and offers one clear action on GitLab.
     pub fn is_listable_with(&self, capabilities: Capabilities) -> bool {
-        capabilities.contains(self.listing_capability())
+        let needed = self.listing_capability();
+        needed.is_empty() || capabilities.intersects(needed)
     }
 
     /// The tabs whose lists the Dashboard tab summarizes, and refreshes when
@@ -150,6 +159,7 @@ impl Tab {
             "milestones" => Some(Tab::Milestones),
             "branches" => Some(Tab::Branches),
             "environments" => Some(Tab::Environments),
+            "cache" | "caches" => Some(Tab::Cache),
             "terminal" => Some(Tab::Terminal),
             _ => None,
         }
@@ -186,6 +196,7 @@ impl Tab {
             Tab::Milestones => format!("{} Milestones", icons.tab_milestone),
             Tab::Branches => format!("{} Branches", icons.tab_branch),
             Tab::Environments => format!("{} Environments", icons.tab_environment),
+            Tab::Cache => format!("{} Cache", icons.tab_cache),
             Tab::Terminal => format!("{} Terminal", icons.tab_terminal),
         }
     }
@@ -202,6 +213,7 @@ impl Tab {
             Tab::Milestones => column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Cache => column_labels::<CacheColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }
@@ -218,6 +230,7 @@ impl Tab {
             Tab::Milestones => default_column_labels::<MilestoneColumn>(kind, is_group),
             Tab::Branches => default_column_labels::<BranchColumn>(kind, is_group),
             Tab::Environments => default_column_labels::<EnvironmentColumn>(kind, is_group),
+            Tab::Cache => default_column_labels::<CacheColumn>(kind, is_group),
             Tab::Dashboard | Tab::Terminal => vec![],
         }
     }

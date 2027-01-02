@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+- **Cache tab**: A new tab between Environments and Terminal manages CI caches. On GitHub it lists the repository's Actions caches (`gh cache list`) by size under a usage header that turns yellow above 80% of the cache limit and red above 95% (from the cache usage API), with `Space`, `v` and `Ctrl+a` selection whose size the status row totals, `d` deleting the selection or the highlighted cache after a confirmation that starts on Cancel (`gh cache delete`), `D` selecting the caches in view unused for more than 7 days and `s` cycling the sort. GitLab has no per-cache API, so the tab offers one action there, `C` clearing the project's runner caches (the `runnerCacheClear` GraphQL mutation). The tab is repository scope only. Remap its keys under `[keybindings.cache]`.
+
+### Bug Fixes
+- **Saved ascending order survives a restart**: Save View now writes `group_ascending = true` when the file underneath sorts the pane descending, so a Cache view with no grouping, or a repo-local ascending view over a descending global one, no longer comes back descending (#859).
+- **A grouping cleared in one repository stays cleared**: Saving a view with no grouping to the repo-local config now writes `group_by_column = ""` when the global config groups that tab, so the global grouping no longer comes back on the next start (#859).
+
 ## [0.10.1] - 2026-12-31
 
 ### Breaking Changes

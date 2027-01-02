@@ -459,8 +459,8 @@ pub(crate) fn move_half_page(
     true
 }
 
-/// Closes the open log after a Jobs navigation key, so it never stays under
-/// another job.
+/// Closes the open log after a Jobs navigation key and ends follow mode, also
+/// one turned on before its log opened.
 fn close_log_left_behind(app: &mut App) {
     if app.active_tab == Tab::Jobs {
         app.close_job_trace();

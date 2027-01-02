@@ -1,3 +1,6 @@
+//! Cells, badges and labels shared by the tables, the inspector and the diff
+//! view.
+
 use ratatui::{
     layout::Alignment,
     style::{Color, Modifier, Style},

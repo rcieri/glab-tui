@@ -1,3 +1,10 @@
+//! The offline cache, one JSON file per repository or group, and the lists of
+//! recent repositories and groups.
+//!
+//! `schema` holds the versioned file layout, `writer` the thread that writes the
+//! saves. `save_cache` only queues one, so code that reads a cache file from disk
+//! calls `flush_cache_writes` first.
+
 mod schema;
 mod writer;
 

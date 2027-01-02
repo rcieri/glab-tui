@@ -4129,7 +4129,9 @@ fn view_subcommand(entity: ViewEntity) -> &'static str {
 pub(crate) fn capabilities(scope: &Scope) -> Capabilities {
     match scope {
         Scope::Repository(_) => Capabilities::all(),
-        Scope::Group(_) => Capabilities::LIST_MILESTONES | Capabilities::ISSUE_EPICS,
+        Scope::Group(_) => {
+            Capabilities::LIST_MILESTONES | Capabilities::LIST_MR_STATE | Capabilities::ISSUE_EPICS
+        }
     }
 }
 

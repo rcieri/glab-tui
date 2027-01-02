@@ -1,3 +1,7 @@
+//! `GitlabClient`, the GitLab or GitHub backend of the current scope with its
+//! page sizes and the sender its calls are logged through. The domain modules and
+//! the handlers reach the backend through it.
+
 use crate::backend::{
     Backend, BackendKind, Capabilities, IssueUpdate, MergeOptions, MrUpdate, NewIssue, NewMr,
     WebTarget,

@@ -92,7 +92,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     .as_ref()
                     .is_some_and(|(id, ..)| app.jobs.view_rows().any(|job| job.id == *id));
                 if !same_run {
-                    app.detail_scroll = 0;
                     app.close_job_trace();
                     // A retry lists the job under a new id, and its log belongs
                     // to the previous run.
@@ -116,7 +115,6 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                 app.jobs.set_items(jobs);
                 app.active_pipeline_id = Some(pipeline_id);
                 app.open_jobs_on_first_failure();
-                app.detail_scroll = 0;
                 app.close_job_trace();
             }
         }
@@ -136,7 +134,8 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
             if app.trace_job_id() == Some(job_id) {
                 match result {
                     Ok(trace) => {
-                        app.job_trace = Some(crate::ui::job_trace::JobTraceView::new(trace));
+                        app.job_trace =
+                            Some(crate::ui::job_trace::JobTraceView::new(job_id, trace));
                         app.detail_scroll_to_bottom = app.job_trace_follow;
                         app.job_trace_last_refresh = std::time::Instant::now();
                         app.details_zoomed = true;
@@ -168,7 +167,7 @@ pub(super) fn apply(app: &mut App, event: Event, tx: &UnboundedSender<Event>, fx
                     job_id,
                     status,
                     fetched_at: std::time::Instant::now(),
-                    outcome: result.map(|tail| crate::ui::job_trace::TailView::new(*tail)),
+                    outcome: result.map(|tail| crate::ui::job_trace::TailView::new(job_id, *tail)),
                 });
             }
         }

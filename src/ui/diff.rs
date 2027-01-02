@@ -1,3 +1,6 @@
+//! Comments and suggestions as the diff view draws them, and the centered rects
+//! of the overlays.
+
 use crate::syntax::{LineHighlighter, ScopeKinds, styled_tokens, syntax_for_path};
 use crate::ui::render_ctx::RenderCtx;
 use crate::utils::format::sanitize_untrusted;

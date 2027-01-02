@@ -18,6 +18,7 @@ pub(super) fn handle_key(
     tx: &UnboundedSender<Event>,
     fx: &mut Effects,
 ) {
+    app.limit_keys_to_place();
     if app
         .config
         .keybindings

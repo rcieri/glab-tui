@@ -45,9 +45,9 @@ pub struct TailView {
 }
 
 impl TailView {
-    pub fn new(tail: LogTail) -> Self {
+    pub fn new(job_id: u64, tail: LogTail) -> Self {
         Self {
-            view: JobTraceView::new(tail.trace),
+            view: JobTraceView::new(job_id, tail.trace),
             total_lines: tail.total_lines,
         }
     }
@@ -62,18 +62,20 @@ impl TailView {
     /// from and keeps its last `max_lines` lines, parsed again. `false`, and
     /// the lines unchanged, when the update was stale.
     pub fn apply(&mut self, update: TraceUpdate, max_lines: usize) -> bool {
+        let job_id = self.view.job_id();
         let mut tail = LogTail {
             trace: std::mem::take(&mut self.view).into_trace(),
             total_lines: self.total_lines,
         };
         let is_applied = tail.apply(update, max_lines);
-        *self = Self::new(tail);
+        *self = Self::new(job_id, tail);
         is_applied
     }
 }
 
 #[derive(Debug, Default)]
 pub struct JobTraceView {
+    job_id: u64,
     trace: JobTrace,
     lines: Vec<Line<'static>>,
     parsed: Option<Parsed>,
@@ -122,11 +124,16 @@ impl WrappedRows {
 }
 
 impl JobTraceView {
-    pub fn new(trace: JobTrace) -> Self {
+    pub fn new(job_id: u64, trace: JobTrace) -> Self {
         Self {
+            job_id,
             trace,
             ..Self::default()
         }
+    }
+
+    pub fn job_id(&self) -> u64 {
+        self.job_id
     }
 
     pub fn trace(&self) -> &JobTrace {
@@ -321,7 +328,7 @@ mod tests {
     #[test]
     fn lines_after_appends_match_parsing_the_whole_log_at_once() {
         let theme = Theme::default();
-        let mut view = JobTraceView::new(trace_of("step 1\n\x1b[31mfail"));
+        let mut view = JobTraceView::new(1, trace_of("step 1\n\x1b[31mfail"));
         assert_eq!(view.rows(&theme, None), 2);
 
         append(&mut view, "ed\x1b[0m\r\nstep 2\n");
@@ -338,7 +345,7 @@ mod tests {
     #[test]
     fn wrapped_rows_after_appends_match_counting_the_whole_log() {
         let theme = Theme::default();
-        let mut view = JobTraceView::new(trace_of("a long first line\nsecond"));
+        let mut view = JobTraceView::new(1, trace_of("a long first line\nsecond"));
         let before = parse_ansi_trace("a long first line\nsecond", &theme);
         assert_eq!(
             view.rows(&theme, Some(6)),
@@ -363,7 +370,7 @@ mod tests {
         let theme = Theme::default();
         let text = "a long first line\nsecond\nthird";
         let lines = parse_ansi_trace(text, &theme);
-        let mut view = JobTraceView::new(trace_of(text));
+        let mut view = JobTraceView::new(1, trace_of(text));
 
         assert_eq!(
             view.visible_lines(&theme, None, 1, 1),
@@ -384,7 +391,7 @@ mod tests {
     fn theme_change_restyles_every_line() {
         let dark = Theme::default();
         let light = Theme::preset("catppuccin-latte").unwrap();
-        let mut view = JobTraceView::new(trace_of("plain\n\x1b[1mbold\n"));
+        let mut view = JobTraceView::new(1, trace_of("plain\n\x1b[1mbold\n"));
         all_lines(&mut view, &dark);
 
         assert_eq!(
@@ -396,7 +403,7 @@ mod tests {
     #[test]
     fn restart_drops_the_lines_of_the_replaced_log() {
         let theme = Theme::default();
-        let mut view = JobTraceView::new(trace_of("old line\nold line 2\n"));
+        let mut view = JobTraceView::new(1, trace_of("old line\nold line 2\n"));
         all_lines(&mut view, &theme);
 
         let update = view.trace().cursor().restart_update(trace_of("new\n"));
@@ -411,7 +418,7 @@ mod tests {
     #[test]
     fn row_of_line_counts_the_rows_wrapped_lines_take() {
         let theme = Theme::default();
-        let mut view = JobTraceView::new(trace_of("a long first line\nsecond\nthird"));
+        let mut view = JobTraceView::new(1, trace_of("a long first line\nsecond\nthird"));
 
         assert_eq!(view.row_of_line(&theme, None, 2), 2);
         // At 6 cells the first line takes rows 0-2, "second" row 3, "third" row 4.
@@ -422,7 +429,7 @@ mod tests {
     #[test]
     fn failure_search_starts_at_the_line_holding_the_first_visible_row() {
         let theme = Theme::default();
-        let mut view = JobTraceView::new(trace_of("a long first line\nsecond\nthird"));
+        let mut view = JobTraceView::new(1, trace_of("a long first line\nsecond\nthird"));
 
         view.visible_lines(&theme, Some(6), 2, 2);
         assert_eq!(view.failure_search_start(), 0);
@@ -435,7 +442,7 @@ mod tests {
     #[test]
     fn failure_search_starts_at_the_jumped_to_line_until_it_leaves_the_pane() {
         let theme = Theme::default();
-        let mut view = JobTraceView::new(trace_of("0\n1\n2\n3\n4\n5\n"));
+        let mut view = JobTraceView::new(1, trace_of("0\n1\n2\n3\n4\n5\n"));
 
         assert_eq!(view.jump_to_line(&theme, None, 5), 5);
         view.visible_lines(&theme, None, 3, 3);

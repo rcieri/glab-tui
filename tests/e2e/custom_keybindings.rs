@@ -512,7 +512,7 @@ command = "touch ran; exec 3<>/dev/tty && touch tty_reachable"
     );
 }
 
-fn wait_for_file_to_exist(session: &mut TestSession, path: &Path) {
+pub(crate) fn wait_for_file_to_exist(session: &mut TestSession, path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !path.exists() {
         assert!(

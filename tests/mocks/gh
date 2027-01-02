@@ -288,6 +288,52 @@ fi
 if [[ "$*" == *"api"* ]]; then
     if [[ "$*" == "api user "* ]]; then
         echo "test-user"
+    elif [[ "$*" == *"/packages"* ]]; then
+        # The owner's packages by type, one package's versions, and deleting
+        # a version. Only npm and container packages exist.
+        if [[ " $* " == *" -X DELETE "* ]]; then
+            :
+        else
+            if [[ "$*" == *"/tool/versions"* ]]; then
+                fixture=gh_package_versions_tool.json
+            elif [[ "$*" == *"/image/versions"* ]]; then
+                fixture=gh_package_versions_image.json
+            elif [[ "$*" == *"package_type=npm"* && -n "$TEST_GH_TOOL_PAGE" ]]; then
+                # TEST_GH_TOOL_PAGE puts `tool` on that page. It and the pages
+                # before it are full of another repository's packages.
+                [[ "$*" =~ [?\&]page=([0-9]+) ]]
+                page=${BASH_REMATCH[1]}
+                print_npm_package() {
+                    printf '{"id": %d, "name": "%s", "package_type": "npm", "version_count": 2, "visibility": "public", "html_url": "https://github.com/orgs/test-owner/packages/npm/package/%s", "created_at": "2026-10-01T10:00:00Z", "updated_at": "2026-11-20T10:00:00Z", "repository": {"full_name": "test-owner/%s"}}' \
+                        "$1" "$2" "$2" "$3"
+                }
+                printf '['
+                if (( page <= TEST_GH_TOOL_PAGE )); then
+                    for n in $(seq 1 99); do
+                        print_npm_package "$((page * 100 + n))" "other-repo-tool-$page-$n" other-repo
+                        printf ','
+                    done
+                    if (( page == TEST_GH_TOOL_PAGE )); then
+                        print_npm_package 1 tool test-repo
+                    else
+                        print_npm_package "$((page * 100))" "other-repo-tool-$page" other-repo
+                    fi
+                fi
+                printf ']\n'
+                exit 0
+            elif [[ "$*" == *"package_type=npm"* ]]; then
+                fixture=gh_packages_npm.json
+            elif [[ "$*" == *"package_type=container"* ]]; then
+                fixture=gh_packages_container.json
+            else
+                fixture=""
+            fi
+            if [[ -z "$fixture" ]]; then
+                echo '[]'
+            else
+                cat "$FIXTURES_DIR/$fixture"
+            fi
+        fi
     elif [[ "$*" == "api /repos/test-owner/test-repo" ]]; then
         # Repository info: the branch list reads the default branch from it.
         echo '{"default_branch": "main"}'

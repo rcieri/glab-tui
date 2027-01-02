@@ -12,8 +12,8 @@
 //! * On a tab that cannot be listed only `keymap::UNLISTED_TAB_ACTIONS` act;
 //!   `Place::offers` leaves out every other tab action, which frees its key.
 //! * In a GitLab group only Milestones (`LIST_MILESTONES`) is listed among the
-//!   flagged tabs: Pipelines, Runners, Releases, Branches and Environments are
-//!   not fetched.
+//!   flagged tabs: Pipelines, Runners, Releases, Branches, Environments and
+//!   Packages are not fetched.
 //! * In a GitHub org only Pipelines (`LIST_PIPELINES`, enumerating
 //!   `orgs/{org}/repos` then `repos/{repo}/actions/runs` per repo) is listed.
 //! * `LIST_MR_STATE` is missing only in a GitHub org, whose PRs are listed
@@ -23,6 +23,8 @@
 //!   aggregate across the group or org (`search/issues` on GitHub), members
 //!   come from `/orgs/{org}/members`, and GitHub's `list_labels` returns empty.
 //! * `MANAGE_RUNNERS` (pause, resume, rename) is GitLab repository scope only.
+//! * `DOWNLOAD_PACKAGES` is GitLab repository scope only, and `glab packages
+//!   download` takes generic packages only.
 //! * Backend methods still return `Err` outside their capabilities, so a new
 //!   capability check goes through the table, never a host or scope test at the
 //!   call site.
@@ -44,5 +46,10 @@ bitflags::bitflags! {
         const LIST_ENVIRONMENTS = 1 << 6;
         /// The approval, mergeability and check state of the listed MRs/PRs.
         const LIST_MR_STATE = 1 << 7;
+        /// The repository's packages, their versions and deleting a version.
+        const LIST_PACKAGES = 1 << 8;
+        /// Saving a package file in the working directory: GitHub's package
+        /// API has no download.
+        const DOWNLOAD_PACKAGES = 1 << 9;
     }
 }

@@ -26,6 +26,7 @@ pub mod keybinding;
 pub mod keymap;
 pub mod local_checkout;
 pub mod notice;
+pub mod package_download;
 pub mod path_glob;
 pub mod people_picker;
 pub mod pipeline_descent;

@@ -1,0 +1,28 @@
+[
+  {
+    "id": 1,
+    "name": "tool",
+    "package_type": "npm",
+    "version_count": 2,
+    "visibility": "public",
+    "html_url": "https://github.com/orgs/test-owner/packages/npm/package/tool",
+    "created_at": "2026-10-01T10:00:00Z",
+    "updated_at": "2026-11-20T10:00:00Z",
+    "repository": {
+      "full_name": "test-owner/test-repo"
+    }
+  },
+  {
+    "id": 2,
+    "name": "other-repo-tool",
+    "package_type": "npm",
+    "version_count": 1,
+    "visibility": "public",
+    "html_url": "https://github.com/orgs/test-owner/packages/npm/package/other-repo-tool",
+    "created_at": "2026-10-01T10:00:00Z",
+    "updated_at": "2026-11-21T10:00:00Z",
+    "repository": {
+      "full_name": "test-owner/other-repo"
+    }
+  }
+]

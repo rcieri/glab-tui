@@ -1,0 +1,16 @@
+[
+  {
+    "id": 202,
+    "name": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "created_at": "2026-11-18T10:00:00Z",
+    "updated_at": "2026-11-18T10:00:00Z",
+    "metadata": {"package_type": "container", "container": {"tags": ["latest", "v2"]}}
+  },
+  {
+    "id": 201,
+    "name": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "created_at": "2026-10-02T10:00:00Z",
+    "updated_at": "2026-10-02T10:00:00Z",
+    "metadata": {"package_type": "container", "container": {"tags": []}}
+  }
+]

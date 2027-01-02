@@ -10,7 +10,8 @@
 //! action bound to it, or a custom command, gets it. `Place::offers` decides
 //! that from the host, the scope, whether the tab can be listed (only
 //! `UNLISTED_TAB_ACTIONS` act where it cannot) and, for a rebase,
-//! `Capabilities::LIST_MR_STATE`, never from the data: in an empty list a
+//! `Capabilities::LIST_MR_STATE` or, for the repository's snippets,
+//! `Capabilities::PROJECT_SNIPPETS`, never from the data: in an empty list a
 //! key keeps its meaning. The key router limits the `Keymap` to its `Place`
 //! before any handler runs (`Keymap::limit_to`), so `matches` and `resolve`
 //! follow the rule and a handler needs no host or scope check of its own. The
@@ -73,6 +74,7 @@ fn tab_table(tab: Tab) -> &'static str {
         Tab::Milestones => "milestones",
         Tab::Branches => "branches",
         Tab::Environments => "environments",
+        Tab::Snippets => "snippets",
         Tab::Terminal => "terminal",
     }
 }
@@ -113,6 +115,7 @@ impl Place {
             Action::IssuesDrillIntoScope | Action::MrsDrillIntoScope => self.scope.is_group(),
             Action::MrsViewStack => self.scope.is_repository(),
             Action::MrsRebaseMr => capabilities.contains(Capabilities::LIST_MR_STATE),
+            Action::SnippetsToggleSource => capabilities.contains(Capabilities::PROJECT_SNIPPETS),
             Action::MrsViewRelatedPipelines | Action::JobsEnterPipeline => {
                 Tab::Pipelines.is_listable_with(capabilities)
             }
@@ -225,6 +228,7 @@ const TODOS: KeyContext = KeyContext::Tab(Tab::Todos);
 const MILESTONES: KeyContext = KeyContext::Tab(Tab::Milestones);
 const BRANCHES: KeyContext = KeyContext::Tab(Tab::Branches);
 const ENVIRONMENTS: KeyContext = KeyContext::Tab(Tab::Environments);
+const SNIPPETS: KeyContext = KeyContext::Tab(Tab::Snippets);
 const TERMINAL: KeyContext = KeyContext::Tab(Tab::Terminal);
 const DASHBOARD: KeyContext = KeyContext::Tab(Tab::Dashboard);
 
@@ -393,6 +397,17 @@ registry! {
     EnvironmentsStopEnvironment => ActionSpec::new(ENVIRONMENTS, "stop_environment", &["d"], "Stop environment").destructive();
     EnvironmentsCopyUrl => ActionSpec::new(ENVIRONMENTS, "copy_url", &["y"], "Copy environment URL");
     EnvironmentsViewDeploymentLog => ActionSpec::new(ENVIRONMENTS, "view_deployment_log", &["e"], "Open the selected deployment's job log in $EDITOR").only(Support::GitLab);
+
+    SnippetsEditFile => ActionSpec::new(SNIPPETS, "edit_file", &["e"], "Edit the previewed file in $EDITOR and push it back on save");
+    SnippetsNewFromClipboard => ActionSpec::new(SNIPPETS, "new_from_clipboard", &["n"], "Create a snippet from the clipboard, asking for its title").on_github("Create a secret gist from the clipboard, asking for its description");
+    SnippetsNextFile => ActionSpec::new(SNIPPETS, "next_file", &["]"], "Preview the next file of the snippet").on_github("Preview the next file of the gist");
+    SnippetsPreviousFile => ActionSpec::new(SNIPPETS, "previous_file", &["["], "Preview the previous file of the snippet").on_github("Preview the previous file of the gist");
+    SnippetsToggleSource => ActionSpec::new(SNIPPETS, "toggle_source", &["P"], "Switch between your snippets and the repository's snippets").only(Support::GitLab);
+    SnippetsSetVisibility => ActionSpec::new(SNIPPETS, "set_visibility", &["v"], "Change the snippet's visibility").only(Support::GitLab);
+    SnippetsOpenInBrowser => ActionSpec::new(SNIPPETS, "open_in_browser", &["o"], "Open the snippet in browser").on_github("Open the gist in browser");
+    SnippetsCopyUrl => ActionSpec::new(SNIPPETS, "copy_url", &["y"], "Copy the snippet's URL").on_github("Copy the gist's URL");
+    SnippetsCopyContent => ActionSpec::new(SNIPPETS, "copy_content", &["Y"], "Copy the previewed file's content");
+    SnippetsDeleteSnippet => ActionSpec::new(SNIPPETS, "delete_snippet", &["d"], "Delete the snippet").on_github("Delete the gist").destructive();
 
     TerminalToggleWrap => ActionSpec::new(TERMINAL, "toggle_wrap", &["w"], "Toggle terminal line wrapping");
     TerminalClearLog => ActionSpec::new(TERMINAL, "clear_log", &["C"], "Clear the terminal log");
@@ -734,6 +749,7 @@ mod tests {
     #[rstest::rstest]
     #[case::trigger_pipeline(Action::PipelinesTriggerPipeline, &[GITLAB_REPOSITORY])]
     #[case::view_stack(Action::MrsViewStack, &[GITHUB_REPOSITORY])]
+    #[case::project_snippets(Action::SnippetsToggleSource, &[GITLAB_REPOSITORY])]
     #[case::rebase(
         Action::MrsRebaseMr,
         &[GITLAB_REPOSITORY, GITLAB_GROUP, GITHUB_REPOSITORY]

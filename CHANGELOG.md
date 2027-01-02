@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+- **Snippets tab (Gists on GitHub)**: A new tab after Environments lists your GitLab snippets (`P` switches to the repository's own) or GitHub gists in two-line rows with a visibility glyph, and previews the highlighted snippet's first file, syntax highlighted, in the side panel. `]` / `[` page through its files, `e` edits the previewed file in `$EDITOR` and pushes it back on save (an edit whose push failed is kept until you quit, and `e` opens it again), `n` creates a private snippet (a secret gist) from the clipboard after asking for a title, `v` changes a GitLab snippet's visibility, `o`, `y` and `Y` open it or copy its URL or the file, and `d` deletes it after a confirmation.
+
+### Bug Fixes
+- **A repo-local save keeps a cleared grouping and an ascending order**: Saving a view to the repo-local config now writes `group_by_column = ""` when the global config groups that tab and the view does not, and `group_ascending = true` when the global config sorts it descending, on every tab. The global values no longer come back on the next start (#866).
+
 ## [0.10.1] - 2026-12-31
 
 ### Breaking Changes

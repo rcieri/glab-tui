@@ -14,7 +14,7 @@ pub use layout::{
 
 use crate::utils::private_fs;
 use ratatui::style::Color;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::LazyLock as Lazy;
@@ -301,6 +301,7 @@ pub struct Icons {
     pub tab_milestone: String,
     pub tab_branch: String,
     pub tab_environment: String,
+    pub tab_snippet: String,
     pub tab_terminal: String,
     pub status_success: String,
     pub status_failed: String,
@@ -373,6 +374,10 @@ pub struct Icons {
     pub suggestion_start: String,
     pub suggestion_end: String,
     pub label_files: String,
+    pub snippet_public: String,
+    pub snippet_internal: String,
+    pub snippet_private: String,
+    pub snippet_secret: String,
     pub label_configure: String,
     pub label_diff: String,
     pub label_page_size: String,
@@ -431,6 +436,7 @@ impl Icons {
             tab_milestone: "\u{f45d}".to_string(),
             tab_branch: "\u{f418}".to_string(),
             tab_environment: "\u{f450}".to_string(),
+            tab_snippet: "\u{f40e}".to_string(),
             tab_terminal: "\u{f489}".to_string(),
             status_success: "\u{f49e}".to_string(),
             status_failed: "\u{f52f}".to_string(),
@@ -503,6 +509,10 @@ impl Icons {
             suggestion_start: "┌─── Code Suggestion ───".to_string(),
             suggestion_end: "└─── End of Suggestion ───".to_string(),
             label_files: "\u{f40d}".to_string(),
+            snippet_public: "\u{f444}".to_string(),
+            snippet_internal: "\u{f4aa}".to_string(),
+            snippet_private: "\u{f456}".to_string(),
+            snippet_secret: "\u{f456}".to_string(),
             label_configure: "\u{f423}".to_string(),
             label_diff: "\u{f440}".to_string(),
             label_page_size: "\u{f452}".to_string(),
@@ -563,6 +573,7 @@ impl Icons {
             tab_milestone: "%".to_string(),
             tab_branch: "/".to_string(),
             tab_environment: "=".to_string(),
+            tab_snippet: "~".to_string(),
             tab_terminal: "$".to_string(),
             status_success: "+".to_string(),
             status_failed: "x".to_string(),
@@ -635,6 +646,10 @@ impl Icons {
             suggestion_start: "+--- Code Suggestion ---".to_string(),
             suggestion_end: "+--- End of Suggestion ---".to_string(),
             label_files: "/".to_string(),
+            snippet_public: "o".to_string(),
+            snippet_internal: "+".to_string(),
+            snippet_private: "#".to_string(),
+            snippet_secret: "#".to_string(),
             label_configure: "*".to_string(),
             label_diff: "+".to_string(),
             label_page_size: "#".to_string(),
@@ -1069,7 +1084,7 @@ fn repo_local_config_paths() -> Vec<PathBuf> {
 }
 
 /// The pane names serialized in `save_layout`.
-pub const PANE_KEYS: [&str; 10] = [
+pub const PANE_KEYS: [&str; 11] = [
     "issues",
     "mrs",
     "pipelines",
@@ -1080,10 +1095,11 @@ pub const PANE_KEYS: [&str; 10] = [
     "milestones",
     "branches",
     "environments",
+    "snippets",
 ];
 
 /// The top-level keys `save_layout` writes.
-const SAVED_KEYS: [&str; 14] = [
+const SAVED_KEYS: [&str; 15] = [
     "theme_preset",
     "page_size",
     "prefetch_tabs",
@@ -1098,6 +1114,7 @@ const SAVED_KEYS: [&str; 14] = [
     PANE_KEYS[7],
     PANE_KEYS[8],
     PANE_KEYS[9],
+    PANE_KEYS[10],
 ];
 
 /// For each value `repo_local` sets, puts back in `written` what `global`
@@ -1481,9 +1498,18 @@ pub struct PaneConfig {
     pub columns: Option<Vec<String>>,
     pub column_filters: HashMap<String, Vec<String>>,
     pub column_exclusions: HashMap<String, Vec<String>>,
+    #[serde(deserialize_with = "column_unless_empty")]
     pub group_by_column: Option<String>,
     pub group_ascending: bool,
     pub page_size: Option<usize>,
+}
+
+/// Reads `""`, by which a local config clears a global grouping, as none.
+fn column_unless_empty<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let column = Option::<String>::deserialize(deserializer)?;
+    Ok(column.filter(|column| !column.is_empty()))
 }
 
 impl Default for PaneConfig {
@@ -1668,6 +1694,7 @@ pub struct Config {
     pub milestones: PaneConfig,
     pub branches: PaneConfig,
     pub environments: PaneConfig,
+    pub snippets: PaneConfig,
     pub terminal: PaneConfig,
     pub filter_presets: FilterPresets,
 }
@@ -1708,6 +1735,7 @@ impl Default for Config {
             milestones: PaneConfig::default(),
             branches: PaneConfig::default(),
             environments: PaneConfig::default(),
+            snippets: PaneConfig::default(),
             terminal: PaneConfig::default(),
             filter_presets: FilterPresets::default(),
         }
@@ -1748,6 +1776,7 @@ impl Config {
             Tab::Milestones => Some(&self.milestones),
             Tab::Branches => Some(&self.branches),
             Tab::Environments => Some(&self.environments),
+            Tab::Snippets => Some(&self.snippets),
             Tab::Terminal => Some(&self.terminal),
             Tab::Dashboard => None,
         }
@@ -1766,6 +1795,7 @@ impl Config {
             Tab::Milestones => Some(&mut self.milestones),
             Tab::Branches => Some(&mut self.branches),
             Tab::Environments => Some(&mut self.environments),
+            Tab::Snippets => Some(&mut self.snippets),
             Tab::Terminal => Some(&mut self.terminal),
             Tab::Dashboard => None,
         }
@@ -1811,7 +1841,7 @@ theme_preset = "default"
 # appearance = "dark"
 
 # Tab to open on launch. Valid values: dashboard, issues, mrs, pr, pipelines, runners,
-# releases, todos, milestones, branches, environments, terminal. Case-insensitive.
+# releases, todos, milestones, branches, environments, snippets, gists, terminal. Case-insensitive.
 # Overridden by the --tab CLI flag.
 # active_tab = "mrs"
 
@@ -1886,7 +1916,7 @@ page_size = 100
 # tab, and a name that is no tab is skipped (reported in the Terminal tab). A
 # [layout] value its key cannot hold keeps the default and is reported too.
 # Names: issues, mrs, pipelines, jobs, runners, releases, todos, milestones,
-# branches, environments, terminal.
+# branches, environments, snippets, terminal.
 # tabs = ["mrs", "issues", "pipelines", "todos", "terminal"]
 # nav_visible = true            # navigation sidebar (toggle_nav, Alt+n)
 # nav_width = 22
@@ -2243,7 +2273,7 @@ impl Config {
         }
         layout::remove_legacy_keys(table);
 
-        fn pane_to_value(pane: &PaneConfig) -> toml::Value {
+        fn pane_to_value(pane: &PaneConfig, base: &PaneConfig) -> toml::Value {
             let mut table = toml::Table::new();
             if let Some(cols) = &pane.columns {
                 table.insert(
@@ -2275,14 +2305,16 @@ impl Config {
                 }
                 table.insert(key.to_string(), toml::Value::Table(filters));
             }
-            if let Some(col) = &pane.group_by_column {
+            if pane.group_by_column.is_some() || base.group_by_column.is_some() {
                 table.insert(
                     "group_by_column".to_string(),
-                    toml::Value::String(col.clone()),
+                    toml::Value::String(pane.group_by_column.clone().unwrap_or_default()),
                 );
             }
             if !pane.group_ascending {
                 table.insert("group_ascending".to_string(), toml::Value::Boolean(false));
+            } else if !base.group_ascending {
+                table.insert("group_ascending".to_string(), toml::Value::Boolean(true));
             }
             toml::Value::Table(table)
         }
@@ -2299,6 +2331,7 @@ impl Config {
             (PANE_KEYS[7], &self.milestones, &base_config.milestones),
             (PANE_KEYS[8], &self.branches, &base_config.branches),
             (PANE_KEYS[9], &self.environments, &base_config.environments),
+            (PANE_KEYS[10], &self.snippets, &base_config.snippets),
         ] {
             if pane != base_pane {
                 let mut pane = pane.clone();
@@ -2312,7 +2345,7 @@ impl Config {
                 for column in base_pane.column_filters.keys() {
                     pane.column_filters.entry(column.clone()).or_default();
                 }
-                let val = pane_to_value(&pane);
+                let val = pane_to_value(&pane, base_pane);
                 if val.as_table().is_some_and(|t| !t.is_empty()) {
                     table.insert(tab_name.to_string(), val);
                 } else {
@@ -2778,6 +2811,32 @@ page_size = 250
     }
 
     #[test]
+    fn saving_globally_leaves_out_repo_local_snippets_settings() {
+        let _config = isolate_config();
+        let repo = std::env::current_dir().unwrap().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir(repo.join(".glab-tui")).unwrap();
+        let _cwd = CurrentDirGuard::enter(&repo);
+        private_fs::write(
+            &repo.join(".glab-tui").join("config.toml"),
+            "[snippets]\ngroup_ascending = false\n",
+        )
+        .unwrap();
+        private_fs::write(&Config::config_path(), "page_size = 50\n").unwrap();
+
+        let mut config = Config::load();
+        assert!(!config.snippets.group_ascending);
+        config.prefetch_tabs = true;
+        config.save_layout(SaveMenu::Global).unwrap();
+
+        let written: toml::Table =
+            toml::from_str(&std::fs::read_to_string(Config::config_path()).unwrap()).unwrap();
+        let expected: toml::Table =
+            toml::from_str("page_size = 50\nprefetch_tabs = true\n").unwrap();
+        assert_eq!(written, expected);
+    }
+
+    #[test]
     fn a_local_save_keeps_a_global_exclusion_cleared() {
         let _config = isolate_config();
         let repo = std::env::current_dir().unwrap().join("repo");
@@ -2867,6 +2926,47 @@ page_size = 250
         private_fs::write(&Config::config_path(), global).unwrap();
         private_fs::write(&repo.join(".glab-tui").join("config.toml"), repo_local).unwrap();
         CurrentDirGuard::enter(&repo)
+    }
+
+    #[test]
+    fn a_snippets_grouping_cleared_locally_stays_cleared_over_a_global_one() {
+        use crate::{app::App, tab::Tab};
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[issues]\ngroup_by_column = \"State\"\n[snippets]\ngroup_by_column = \"Visibility\"\n",
+            "",
+        );
+
+        let mut app = App::new();
+        app.group_by_column.insert(Tab::Snippets, None);
+        app.save_layout(SaveMenu::Local);
+
+        let restarted = App::new();
+        assert_eq!(restarted.sort_for(Tab::Snippets), None);
+        assert_eq!(restarted.sort_for(Tab::Issues), Some(("State", true)));
+        assert_eq!(
+            Config::load_global_only()
+                .snippets
+                .group_by_column
+                .as_deref(),
+            Some("Visibility"),
+            "a local save leaves the global grouping alone"
+        );
+    }
+
+    #[test]
+    fn an_ascending_snippets_view_saved_locally_overrides_a_descending_global_one() {
+        let _config = isolate_config();
+        let _cwd = enter_repo_with_configs(
+            "[snippets]\ngroup_by_column = \"Visibility\"\ngroup_ascending = false\n",
+            "",
+        );
+
+        let mut config = Config::load();
+        config.snippets.group_ascending = true;
+        config.save_layout(SaveMenu::Local).unwrap();
+
+        assert_eq!(Config::load().snippets, config.snippets);
     }
 
     #[test]

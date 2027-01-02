@@ -53,7 +53,8 @@ fn shared_action(action: Action) -> Option<SharedAction> {
         | Action::TodosOpenInBrowser
         | Action::MilestonesOpenInBrowser
         | Action::BranchesOpenInBrowser
-        | Action::EnvironmentsOpenInBrowser => OpenInBrowser,
+        | Action::EnvironmentsOpenInBrowser
+        | Action::SnippetsOpenInBrowser => OpenInBrowser,
         Action::IssuesCopyReference => Copy {
             what: "issue reference",
             copy: App::copy_selected_issue_reference,
@@ -110,6 +111,14 @@ fn shared_action(action: Action) -> Option<SharedAction> {
             what: "environment URL",
             copy: App::copy_selected_environment_url,
         },
+        Action::SnippetsCopyUrl => Copy {
+            what: "snippet URL",
+            copy: App::copy_selected_snippet_url,
+        },
+        Action::SnippetsCopyContent => Copy {
+            what: "file content",
+            copy: App::copy_previewed_snippet_file,
+        },
         Action::IssuesSelectionToggle
         | Action::MrsSelectionToggle
         | Action::PipelinesSelectionToggle
@@ -138,6 +147,7 @@ fn needs_row(tab: Tab, shared: SharedAction) -> bool {
         | Tab::Runners
         | Tab::Branches
         | Tab::Environments
+        | Tab::Snippets
         | Tab::Dashboard
         | Tab::Terminal => matches!(
             shared,
@@ -217,6 +227,9 @@ enum BrowserTarget {
     Job {
         web_url: String,
     },
+    Snippet {
+        web_url: String,
+    },
 }
 
 impl BrowserTarget {
@@ -244,6 +257,7 @@ impl BrowserTarget {
                 WebTarget::Environment { project, name }
             }
             BrowserTarget::Job { web_url } => WebTarget::Job { web_url },
+            BrowserTarget::Snippet { web_url } => WebTarget::Snippet { web_url },
         }
     }
 }
@@ -320,6 +334,9 @@ fn browser_target(app: &App, tab: Tab) -> Option<Result<BrowserTarget, String>> 
         Tab::Environments => BrowserTarget::Environment {
             project: scope.as_str().to_string(),
             name: app.environments.cursor_row()?.name.clone(),
+        },
+        Tab::Snippets => BrowserTarget::Snippet {
+            web_url: app.snippets.cursor_row()?.web_url.clone(),
         },
         Tab::Dashboard | Tab::Terminal => return None,
     };
@@ -442,11 +459,13 @@ pub(crate) fn move_half_page(
         return false;
     };
     // The table loses four rows to its borders, header and header gap.
-    let rows = (rect.height.saturating_sub(4) / 2).max(1) as usize;
+    let lines = rect.height.saturating_sub(4);
     if let Some(list) = app.list_navigation_mut(app.active_tab) {
+        let rows = (lines / list.row_height() / 2).max(1) as usize;
         list.move_by(down, rows);
         close_log_left_behind(app);
     } else if app.active_tab == Tab::Terminal {
+        let rows = (lines / 2).max(1) as usize;
         // The terminal log counts its scroll up from the newest line.
         app.terminal_scroll = if down {
             app.terminal_scroll.saturating_sub(rows)

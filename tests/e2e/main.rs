@@ -37,6 +37,7 @@ mod review_threads;
 mod runners;
 mod screen_wait;
 mod secondary_tabs;
+mod snippets;
 mod stacked_prs;
 mod state_filter;
 mod switch_repo;
